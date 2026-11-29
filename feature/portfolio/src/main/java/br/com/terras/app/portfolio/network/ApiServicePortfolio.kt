@@ -19,6 +19,11 @@ data class PortfolioMarketCoinDto(
     @SerialName("price_change_percentage_24h") val priceChangePercentage24h: Double? = null
 )
 
+@Serializable
+data class PortfolioMarketChartDto(
+    @SerialName("prices") val prices: List<List<Double>> = emptyList()
+)
+
 class ApiServicePortfolio(
     private val baseUrl: String,
     private val client: HttpClient
@@ -26,12 +31,15 @@ class ApiServicePortfolio(
 
     companion object {
         private const val COINS_MARKET_DATA_ROUTE = "v3/coins/markets"
+        private const val COINS_DETAIL_ROUTE = "v3/coins/"
+        private const val MARKET_CHART_SUFFIX = "/market_chart"
         private const val PARAM_VS_CURRENCY = "vs_currency"
         private const val PARAM_IDS = "ids"
         private const val PARAM_ORDER = "order"
         private const val PARAM_PER_PAGE = "per_page"
         private const val PARAM_PAGE = "page"
         private const val PARAM_SPARKLINE = "sparkline"
+        private const val PARAM_DAYS = "days"
         private const val CURRENCY_EN = "usd"
         private const val CURRENCY_PT = "brl"
     }
@@ -55,5 +63,11 @@ class ApiServicePortfolio(
         parameter(PARAM_PER_PAGE, perPage)
         parameter(PARAM_PAGE, 1)
         parameter(PARAM_SPARKLINE, false)
+    }.body()
+
+    suspend fun getCoinMarketChart(coinId: String, days: Int): PortfolioMarketChartDto = client.get {
+        url("$baseUrl$COINS_DETAIL_ROUTE$coinId$MARKET_CHART_SUFFIX")
+        parameter(PARAM_VS_CURRENCY, Locale.getDefault().getCurrencyParam())
+        parameter(PARAM_DAYS, days)
     }.body()
 }

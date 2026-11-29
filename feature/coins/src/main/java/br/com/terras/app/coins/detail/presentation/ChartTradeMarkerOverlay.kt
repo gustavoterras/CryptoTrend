@@ -61,8 +61,12 @@ import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 
 data class PositionedChartTradeMarker(
     val marker: ChartTradeMarkerVO,
@@ -75,21 +79,240 @@ internal fun buyMarkerColor(isDark: Boolean): Color =
 internal fun sellMarkerColor(isDark: Boolean): Color =
     if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
 
+private const val PRICE_MATCH_EPSILON = 1e-6
+
 private fun trailingClockToleranceMillis(minTs: Long, maxTs: Long): Long {
     val span = (maxTs - minTs).coerceAtLeast(0L)
     return max((span * 0.02).toLong(), 15L * 60L * 1000L)
 }
 
+private fun localDayBoundsMillis(timestampMillis: Long, zoneId: ZoneId): Pair<Long, Long> {
+    val localDate = Instant.ofEpochMilli(timestampMillis).atZone(zoneId).toLocalDate()
+    val startMillis = localDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    val endMillis = localDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+    return startMillis to endMillis
+}
+
+private fun smoothstep(s: Double): Double = s * s * (3.0 - 2.0 * s)
+
+private fun horizontalBezierX(s: Double): Double = s * (1.5 + s * (-1.5 + s))
+
+private fun solveSmoothstep(target: Double): Double {
+    val clamped = target.coerceIn(0.0, 1.0)
+    if (clamped <= 0.0) return 0.0
+    if (clamped >= 1.0) return 1.0
+    var lo = 0.0
+    var hi = 1.0
+    repeat(28) {
+        val mid = (lo + hi) * 0.5
+        if (smoothstep(mid) < clamped) lo = mid else hi = mid
+    }
+    return (lo + hi) * 0.5
+}
+
+private fun solveHorizontalBezierX(targetX: Double): Double {
+    val clamped = targetX.coerceIn(0.0, 1.0)
+    if (clamped <= 0.0) return 0.0
+    if (clamped >= 1.0) return 1.0
+    var lo = 0.0
+    var hi = 1.0
+    repeat(28) {
+        val mid = (lo + hi) * 0.5
+        if (horizontalBezierX(mid) < clamped) lo = mid else hi = mid
+    }
+    return (lo + hi) * 0.5
+}
+
+private fun resolveTimestampLineFraction(
+    data: List<DataPoint>,
+    timestampMillis: Long
+): Float {
+    val minTs = data.first().timestampMillis
+    val maxTs = data.last().timestampMillis
+    val clampedTs = timestampMillis.coerceIn(minTs, maxTs)
+    for (i in 0 until data.lastIndex) {
+        val tsA = data[i].timestampMillis
+        val tsB = data[i + 1].timestampMillis
+        if (clampedTs <= tsB || i == data.lastIndex - 1) {
+            val segSpan = tsB - tsA
+            val localT = if (segSpan > 0L) {
+                ((clampedTs - tsA).toDouble() / segSpan.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            return ((i + localT) / data.lastIndex.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    return 1f
+}
+
+private fun resolveLineDatePriceFraction(
+    data: List<DataPoint>,
+    marker: ChartTradeMarkerVO,
+    zoneId: ZoneId
+): Float {
+    val (dayStart, dayEnd) = localDayBoundsMillis(marker.timestampMillis, zoneId)
+    val targetPrice = marker.unitPrice
+    val lastIdxFloat = data.lastIndex.toFloat()
+
+    var hasOverlap = false
+    var closestFraction = 0f
+    var closestDiff = Double.POSITIVE_INFINITY
+
+    fun considerClosest(fraction: Float, price: Double) {
+        val diff = abs(price - targetPrice)
+        if (diff < closestDiff - PRICE_MATCH_EPSILON) {
+            closestDiff = diff
+            closestFraction = fraction
+        }
+    }
+
+    for (i in 0 until data.lastIndex) {
+        val tsA = data[i].timestampMillis
+        val tsB = data[i + 1].timestampMillis
+        val segMinTs = min(tsA, tsB)
+        val segMaxTs = max(tsA, tsB)
+        if (segMaxTs < dayStart || segMinTs > dayEnd) continue
+
+        hasOverlap = true
+        val segSpan = tsB - tsA
+        val tStart = if (segSpan > 0L) {
+            ((max(tsA, dayStart) - tsA).toDouble() / segSpan.toDouble()).coerceIn(0.0, 1.0)
+        } else {
+            0.0
+        }
+        val tEnd = if (segSpan > 0L) {
+            ((min(tsB, dayEnd) - tsA).toDouble() / segSpan.toDouble()).coerceIn(tStart, 1.0)
+        } else {
+            1.0
+        }
+
+        val sStart = solveHorizontalBezierX(tStart)
+        val sEnd = solveHorizontalBezierX(tEnd)
+        val pA = data[i].y
+        val pB = data[i + 1].y
+        val priceDelta = pB - pA
+        val priceAtStart = pA + priceDelta * smoothstep(sStart)
+        val priceAtEnd = pA + priceDelta * smoothstep(sEnd)
+        val segLow = min(priceAtStart, priceAtEnd)
+        val segHigh = max(priceAtStart, priceAtEnd)
+
+        if (targetPrice >= segLow - PRICE_MATCH_EPSILON && targetPrice <= segHigh + PRICE_MATCH_EPSILON) {
+            val matchedS = if (abs(priceDelta) <= PRICE_MATCH_EPSILON) {
+                sStart
+            } else {
+                val yRatio = ((targetPrice - pA) / priceDelta).coerceIn(0.0, 1.0)
+                solveSmoothstep(yRatio).coerceIn(sStart, sEnd)
+            }
+            val localX = horizontalBezierX(matchedS).toFloat().coerceIn(0f, 1f)
+            return ((i + localX) / lastIdxFloat).coerceIn(0f, 1f)
+        }
+
+        val startFrac = ((i + horizontalBezierX(sStart).toFloat()) / lastIdxFloat).coerceIn(0f, 1f)
+        val endFrac = ((i + horizontalBezierX(sEnd).toFloat()) / lastIdxFloat).coerceIn(0f, 1f)
+        considerClosest(startFrac, priceAtStart)
+        considerClosest(endFrac, priceAtEnd)
+    }
+
+    return if (hasOverlap) {
+        closestFraction
+    } else {
+        resolveTimestampLineFraction(data, marker.timestampMillis)
+    }
+}
+
+private fun resolveCandleDatePricePosition(
+    candles: List<CandlePoint>,
+    marker: ChartTradeMarkerVO,
+    zoneId: ZoneId
+): Pair<Int, Float> {
+    val (dayStart, dayEnd) = localDayBoundsMillis(marker.timestampMillis, zoneId)
+    val targetPrice = marker.unitPrice
+
+    val dayIndices = mutableListOf<Int>()
+    for (i in candles.indices) {
+        val candle = candles[i]
+        val cStart = min(candle.startTimestampMillis, candle.endTimestampMillis)
+        val cEnd = max(candle.startTimestampMillis, candle.endTimestampMillis)
+        if (cEnd >= dayStart && cStart <= dayEnd) {
+            dayIndices.add(i)
+            if (targetPrice >= candle.low - PRICE_MATCH_EPSILON &&
+                targetPrice <= candle.high + PRICE_MATCH_EPSILON
+            ) {
+                return i to 0.5f
+            }
+        }
+    }
+
+    if (dayIndices.isNotEmpty()) {
+        for (idxPos in 0 until dayIndices.lastIndex) {
+            val prevIdx = dayIndices[idxPos]
+            val nextIdx = dayIndices[idxPos + 1]
+            if (nextIdx == prevIdx + 1) {
+                val prevClose = candles[prevIdx].close
+                val nextOpen = candles[nextIdx].open
+                val gapLow = min(prevClose, nextOpen)
+                val gapHigh = max(prevClose, nextOpen)
+                if (targetPrice >= gapLow - PRICE_MATCH_EPSILON &&
+                    targetPrice <= gapHigh + PRICE_MATCH_EPSILON
+                ) {
+                    return nextIdx to 0.5f
+                }
+            }
+        }
+
+        var bestIndex = dayIndices.first()
+        var bestDiff = Double.POSITIVE_INFINITY
+        for (i in dayIndices) {
+            val candle = candles[i]
+            val diff = when {
+                targetPrice < candle.low -> candle.low - targetPrice
+                targetPrice > candle.high -> targetPrice - candle.high
+                else -> 0.0
+            }
+            if (diff < bestDiff - PRICE_MATCH_EPSILON) {
+                bestDiff = diff
+                bestIndex = i
+            }
+        }
+        return bestIndex to 0.5f
+    }
+
+    val minTs = candles.first().startTimestampMillis
+    val maxTs = candles.last().endTimestampMillis
+    val clampedTs = marker.timestampMillis.coerceIn(minTs, maxTs)
+    val candleIndex = candles.indexOfFirst { clampedTs <= it.endTimestampMillis }
+        .let { if (it < 0) candles.lastIndex else it }
+    val candle = candles[candleIndex]
+    val span = (candle.endTimestampMillis - candle.startTimestampMillis).coerceAtLeast(1L)
+    val localT = if (candle.endTimestampMillis > candle.startTimestampMillis) {
+        ((clampedTs - candle.startTimestampMillis).toDouble() / span.toDouble())
+            .toFloat()
+            .coerceIn(0.15f, 0.85f)
+    } else {
+        0.5f
+    }
+    return candleIndex to localT
+}
+
 fun filterVisibleTradeMarkers(
     markers: List<ChartTradeMarkerVO>,
     minTimestampMillis: Long,
-    maxTimestampMillis: Long
+    maxTimestampMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault()
 ): List<ChartTradeMarkerVO> {
     if (markers.isEmpty() || minTimestampMillis <= 0L || maxTimestampMillis <= minTimestampMillis) {
         return emptyList()
     }
     val upperBound = maxTimestampMillis + trailingClockToleranceMillis(minTimestampMillis, maxTimestampMillis)
-    return markers.filter { it.timestampMillis in minTimestampMillis..upperBound }
+    return markers.filter { marker ->
+        if (marker.timestampMillis in minTimestampMillis..upperBound) {
+            true
+        } else {
+            val (dayStart, dayEnd) = localDayBoundsMillis(marker.timestampMillis, zoneId)
+            dayEnd >= minTimestampMillis && dayStart <= upperBound
+        }
+    }
 }
 
 fun resolveLineTradeMarkers(
@@ -102,13 +325,14 @@ fun resolveLineTradeMarkers(
     plotBottom: Float,
     markerRadiusPx: Float,
     viewportLeftPx: Float = chartLeftPx,
-    viewportRightPx: Float = chartLeftPx + chartWidth
+    viewportRightPx: Float = chartLeftPx + chartWidth,
+    zoneId: ZoneId = ZoneId.systemDefault()
 ): List<PositionedChartTradeMarker> {
     if (data.size < 2 || markers.isEmpty() || chartWidth <= 0f) return emptyList()
 
     val minTs = data.first().timestampMillis
     val maxTs = data.last().timestampMillis
-    val visible = filterVisibleTradeMarkers(markers, minTs, maxTs)
+    val visible = filterVisibleTradeMarkers(markers, minTs, maxTs, zoneId)
     if (visible.isEmpty()) return emptyList()
 
     val minY = paddingTop + markerRadiusPx
@@ -117,25 +341,17 @@ fun resolveLineTradeMarkers(
     val allowedRight = viewportRightPx + markerRadiusPx
 
     return visible.mapNotNull { marker ->
-        val clampedTs = marker.timestampMillis.coerceIn(minTs, maxTs)
-        var fraction = 1f
-        for (i in 0 until data.lastIndex) {
-            val tsA = data[i].timestampMillis
-            val tsB = data[i + 1].timestampMillis
-            if (clampedTs <= tsB || i == data.lastIndex - 1) {
-                val segSpan = tsB - tsA
-                val localT = if (segSpan > 0L) {
-                    ((clampedTs - tsA).toDouble() / segSpan.toDouble()).toFloat().coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                fraction = ((i + localT) / data.lastIndex.toFloat()).coerceIn(0f, 1f)
-                break
-            }
-        }
+        val fraction = resolveLineDatePriceFraction(
+            data = data,
+            marker = marker,
+            zoneId = zoneId
+        )
         val rawX = chartLeftPx + fraction * chartWidth
         if (rawX < allowedLeft || rawX > allowedRight) return@mapNotNull null
-        val x = rawX.coerceIn(viewportLeftPx + markerRadiusPx, (viewportRightPx - markerRadiusPx).coerceAtLeast(viewportLeftPx + markerRadiusPx))
+        val x = rawX.coerceIn(
+            viewportLeftPx + markerRadiusPx,
+            (viewportRightPx - markerRadiusPx).coerceAtLeast(viewportLeftPx + markerRadiusPx)
+        )
         val y = priceToY(marker.unitPrice).coerceIn(minY, maxY)
         PositionedChartTradeMarker(marker = marker, center = Offset(x, y))
     }
@@ -151,13 +367,14 @@ fun resolveCandleTradeMarkers(
     chartBottom: Float,
     markerRadiusPx: Float,
     viewportLeftPx: Float = chartLeftPx,
-    viewportRightPx: Float = chartLeftPx + chartWidth
+    viewportRightPx: Float = chartLeftPx + chartWidth,
+    zoneId: ZoneId = ZoneId.systemDefault()
 ): List<PositionedChartTradeMarker> {
     if (candles.isEmpty() || markers.isEmpty() || chartWidth <= 0f) return emptyList()
 
     val minTs = candles.first().startTimestampMillis
     val maxTs = candles.last().endTimestampMillis
-    val visible = filterVisibleTradeMarkers(markers, minTs, maxTs)
+    val visible = filterVisibleTradeMarkers(markers, minTs, maxTs, zoneId)
     if (visible.isEmpty()) return emptyList()
 
     val slotWidth = chartWidth / candles.size
@@ -167,21 +384,17 @@ fun resolveCandleTradeMarkers(
     val allowedRight = viewportRightPx + markerRadiusPx
 
     return visible.mapNotNull { marker ->
-        val clampedTs = marker.timestampMillis.coerceIn(minTs, maxTs)
-        val candleIndex = candles.indexOfFirst { clampedTs <= it.endTimestampMillis }
-            .let { if (it < 0) candles.lastIndex else it }
-        val candle = candles[candleIndex]
-        val span = (candle.endTimestampMillis - candle.startTimestampMillis).coerceAtLeast(1L)
-        val localT = if (candle.endTimestampMillis > candle.startTimestampMillis) {
-            ((clampedTs - candle.startTimestampMillis).toDouble() / span.toDouble())
-                .toFloat()
-                .coerceIn(0.15f, 0.85f)
-        } else {
-            0.5f
-        }
+        val (candleIndex, localT) = resolveCandleDatePricePosition(
+            candles = candles,
+            marker = marker,
+            zoneId = zoneId
+        )
         val rawX = chartLeftPx + slotWidth * candleIndex + slotWidth * localT
         if (rawX < allowedLeft || rawX > allowedRight) return@mapNotNull null
-        val x = rawX.coerceIn(viewportLeftPx + markerRadiusPx, (viewportRightPx - markerRadiusPx).coerceAtLeast(viewportLeftPx + markerRadiusPx))
+        val x = rawX.coerceIn(
+            viewportLeftPx + markerRadiusPx,
+            (viewportRightPx - markerRadiusPx).coerceAtLeast(viewportLeftPx + markerRadiusPx)
+        )
         val y = priceToY(marker.unitPrice).coerceIn(minY, maxY)
         PositionedChartTradeMarker(marker = marker, center = Offset(x, y))
     }

@@ -1,5 +1,7 @@
 package br.com.terras.app.portfolio.domain.model
 
+import androidx.annotation.StringRes
+import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 
@@ -97,3 +99,44 @@ data class PortfolioSnapshot(
     val availableQuantitiesByCoin: Map<String, Double>,
     val hasTransactions: Boolean
 )
+
+enum class PortfolioEvolutionPeriod(
+    val label: String,
+    val days: Int,
+    @StringRes val labelRes: Int? = null
+) {
+    DAY("1D", 1),
+    WEEK("7D", 7),
+    MONTH("30D", 30),
+    THREE_MONTHS("90D", 90),
+    ALL("Tudo", 365, R.string.portfolio_evolution_period_all)
+}
+
+data class PortfolioEvolutionPointVO(
+    val timestampMillis: Long,
+    val portfolioValue: Double,
+    val investedCapital: Double,
+    val netProfit: Double,
+    val axisLabel: String,
+    val fullDateLabel: String
+)
+
+data class PortfolioEvolutionVO(
+    val period: PortfolioEvolutionPeriod,
+    val points: List<PortfolioEvolutionPointVO>,
+    val currentValue: Double,
+    val investedCapital: Double,
+    val periodChangeValue: Double,
+    val periodChangePercentage: Double,
+    val trend: TrendColor,
+    val currentValueFormatted: String,
+    val investedCapitalFormatted: String,
+    val periodChangeValueFormatted: String,
+    val periodChangePercentageFormatted: String
+)
+
+sealed interface PortfolioEvolutionState {
+    data object Loading : PortfolioEvolutionState
+    data class Ready(val chart: PortfolioEvolutionVO) : PortfolioEvolutionState
+    data object Error : PortfolioEvolutionState
+}

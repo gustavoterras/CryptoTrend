@@ -182,6 +182,7 @@
     <string name="portfolio_asset_count_singular">1 ativo</string>
     <string name="portfolio_asset_count_plural">%1$d ativos</string>
     <string name="portfolio_tab_assets">Ativos</string>
+    <string name="portfolio_tab_evolution">Evolução</string>
     <string name="portfolio_tab_history">Histórico</string>
     <string name="portfolio_offline_banner">Sem cotações ao vivo. Exibindo dados locais.</string>
     <string name="portfolio_summary_total_balance">Saldo total</string>
@@ -199,6 +200,15 @@
     <string name="portfolio_tx_delete_cd">Excluir operação</string>
     <string name="portfolio_others_symbol">OUTROS</string>
     <string name="portfolio_others_label">Outros (%1$d)</string>
+    <string name="portfolio_privacy_hide_cd">Ocultar saldos</string>
+    <string name="portfolio_privacy_show_cd">Mostrar saldos</string>
+    <string name="portfolio_evolution_title">Evolução do patrimônio</string>
+    <string name="portfolio_evolution_equity">Patrimônio</string>
+    <string name="portfolio_evolution_invested">Investido</string>
+    <string name="portfolio_evolution_result">Resultado</string>
+    <string name="portfolio_evolution_error">Não foi possível carregar a evolução no período.</string>
+    <string name="portfolio_evolution_chart_cd">Gráfico de evolução patrimonial</string>
+    <string name="portfolio_evolution_period_all">Tudo</string>
 
     <!-- Portfolio Transaction Sheet -->
     <string name="tx_sheet_choose_coin">Escolher criptomoeda</string>

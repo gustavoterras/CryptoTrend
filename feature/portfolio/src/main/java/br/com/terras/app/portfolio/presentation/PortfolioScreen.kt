@@ -26,8 +26,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,28 +63,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.airbnb.lottie.LottieProperty
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.rememberLottieComposition
-import com.airbnb.lottie.compose.rememberLottieDynamicProperties
-import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.com.terras.app.common.ai.AiAnalysisUiState
-import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
-import br.com.terras.app.dsm.ui.component.AiAnalysisTriggerBanner
 import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
-import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
-import br.com.terras.app.dsm.ui.theme.asMoneyStyle
-import br.com.terras.app.dsm.ui.component.AnimatedAiButton
 import br.com.terras.app.dsm.ui.component.AnimatedAddFab
+import br.com.terras.app.dsm.ui.component.AnimatedAiButton
+import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
@@ -94,7 +82,8 @@ import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.theme.DSMTheme
-import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
+import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.portfolio.domain.model.PortfolioHoldingVO
 import br.com.terras.app.portfolio.domain.model.PortfolioSummaryVO
 import br.com.terras.app.portfolio.domain.model.PortfolioTransactionVO
@@ -102,7 +91,17 @@ import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioIntent
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioSubTab
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioUiState
+import com.airbnb.lottie.LottieProperty
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.airbnb.lottie.compose.rememberLottieDynamicProperties
+import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import java.util.Locale
+
+private const val PRIVACY_MASK_LONG = "••••••"
+private const val PRIVACY_MASK_SHORT = "••••"
 
 @Composable
 fun PortfolioActivityCompose(
@@ -117,6 +116,8 @@ fun PortfolioActivityCompose(
     val aiAnalysisState by viewModel.aiPortfolioAnalysis.collectAsStateWithLifecycle()
     var showAiSheet by remember { mutableStateOf(false) }
 
+    val contentState = uiState as? PortfolioUiState.Content
+
     PortfolioScreenContent(
         uiState = uiState,
         onIntent = viewModel::handleIntent,
@@ -127,11 +128,14 @@ fun PortfolioActivityCompose(
         }
     )
 
-    if (showAiSheet && uiState is PortfolioUiState.Content) {
-        val contentState = uiState as PortfolioUiState.Content
+    if (showAiSheet && contentState != null) {
         PortfolioAiAnalysisSheet(
             assetCount = contentState.snapshot.summary.assetCount,
-            totalBalanceFormatted = contentState.snapshot.summary.totalValueFormatted,
+            totalBalanceFormatted = if (contentState.isPrivacyMode) {
+                PRIVACY_MASK_LONG
+            } else {
+                contentState.snapshot.summary.totalValueFormatted
+            },
             state = aiAnalysisState,
             onRetry = { viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi) },
             onDismiss = { showAiSheet = false }
@@ -216,11 +220,45 @@ fun PortfolioScreenContent(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             StickyHeaderView(
-                trailingAction = {
-                    AnimatedAiButton(
-                        onClick = onOpenAiAnalysis,
-                        testTag = "portfolio_ai_analysis_button"
-                    )
+                trailingAction = if (uiState is PortfolioUiState.Content) {
+                    {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("portfolio_privacy_toggle")
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (uiState.isPrivacyMode) {
+                                            R.drawable.ic_visibility_off_24dp
+                                        } else {
+                                            R.drawable.ic_visibility_24dp
+                                        }
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (uiState.isPrivacyMode) {
+                                            R.string.portfolio_privacy_show_cd
+                                        } else {
+                                            R.string.portfolio_privacy_hide_cd
+                                        }
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            AnimatedAiButton(
+                                onClick = onOpenAiAnalysis,
+                                testTag = "portfolio_ai_analysis_button"
+                            )
+                        }
+                    }
+                } else {
+                    null
                 }
             )
         },
@@ -496,12 +534,14 @@ private fun PortfolioSuccessContent(
 ) {
     val context = LocalContext.current
     val snapshot = state.snapshot
+    val isPrivacyMode = state.isPrivacyMode
     val palette = portfolioChartPalette()
     val othersSymbol = stringResource(R.string.portfolio_others_symbol)
-    val allocationSlices = remember(snapshot.holdings, palette, othersSymbol) {
+    val allocationSlices = remember(snapshot.holdings, palette, othersSymbol, isPrivacyMode) {
         buildAllocationSlices(
             holdings = snapshot.holdings,
             palette = palette,
+            isPrivacyMode = isPrivacyMode,
             othersSymbol = othersSymbol,
             othersLabelProvider = { count ->
                 context.getString(R.string.portfolio_others_label, count)
@@ -527,41 +567,14 @@ private fun PortfolioSuccessContent(
         }
 
         item(key = "summary_header") {
-            PortfolioSummaryHeader(summary = snapshot.summary)
-        }
-
-        if (allocationSlices.isNotEmpty()) {
-            item(key = "allocation_section") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.portfolio_allocation_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                    AllocationDonutChart(
-                        slices = allocationSlices,
-                        totalValueText = snapshot.summary.totalValueFormatted,
-                        assetCountLabel = if (snapshot.summary.assetCount == 1) {
-                            stringResource(R.string.portfolio_asset_count_singular)
-                        } else {
-                            stringResource(R.string.portfolio_asset_count_plural, snapshot.summary.assetCount)
-                        },
-                        selectedSliceId = state.selectedSliceId,
-                        onSelectSlice = { onIntent(PortfolioIntent.SelectAllocationSlice(it)) }
-                    )
-                }
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
+            PortfolioSummaryHeader(
+                summary = snapshot.summary,
+                isPrivacyMode = isPrivacyMode
+            )
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
         }
 
         item(key = "subtab_bar") {
@@ -593,10 +606,10 @@ private fun PortfolioSuccessContent(
             ) {
                 PortfolioSubTab.entries.forEachIndexed { index, tab ->
                     val isSelected = selectedIdx == index
-                    val tabTag = if (tab == PortfolioSubTab.ASSETS) {
-                        "portfolio_subtab_assets"
-                    } else {
-                        "portfolio_subtab_history"
+                    val tabTag = when (tab) {
+                        PortfolioSubTab.ASSETS -> "portfolio_subtab_assets"
+                        PortfolioSubTab.EVOLUTION -> "portfolio_subtab_evolution"
+                        PortfolioSubTab.HISTORY -> "portfolio_subtab_history"
                     }
                     Tab(
                         selected = isSelected,
@@ -608,7 +621,9 @@ private fun PortfolioSuccessContent(
                             Text(
                                 text = stringResource(tab.labelRes),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     )
@@ -616,35 +631,38 @@ private fun PortfolioSuccessContent(
             }
         }
 
-        if (state.activeTab == PortfolioSubTab.ASSETS) {
-            if (snapshot.holdings.isEmpty()) {
-                item(key = "no_active_positions") {
-                    NoActivePositionsSection(
-                        onAddOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) }
-                    )
-                }
-            } else {
-                itemsIndexed(snapshot.holdings, key = { _, item -> "holding_${item.coinId}" }) { index, holding ->
-                    HoldingRow(
-                        holding = holding,
-                        isHighlighted = state.selectedSliceId == holding.coinId,
-                        onOpenDetail = { onCoinClick(holding.coinId) },
-                        onQuickAdd = {
-                            onIntent(
-                                PortfolioIntent.OpenNewTransaction(
-                                    prefilledCoin = SelectableCoinVO(
-                                        id = holding.coinId,
-                                        symbol = holding.symbol,
-                                        name = holding.name,
-                                        imageUrl = holding.imageUrl,
-                                        currentPrice = if (holding.hasLiveQuote) holding.currentPrice else null
-                                    ),
-                                    lockCoin = true
-                                )
+        when (state.activeTab) {
+            PortfolioSubTab.ASSETS -> {
+                if (allocationSlices.isNotEmpty()) {
+                    item(key = "allocation_section") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.portfolio_allocation_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.surface
+                            )
+                            AllocationDonutChart(
+                                slices = allocationSlices,
+                                totalValueText = if (isPrivacyMode) {
+                                    PRIVACY_MASK_LONG
+                                } else {
+                                    snapshot.summary.totalValueFormatted
+                                },
+                                assetCountLabel = if (snapshot.summary.assetCount == 1) {
+                                    stringResource(R.string.portfolio_asset_count_singular)
+                                } else {
+                                    stringResource(R.string.portfolio_asset_count_plural, snapshot.summary.assetCount)
+                                },
+                                selectedSliceId = state.selectedSliceId,
+                                onSelectSlice = { onIntent(PortfolioIntent.SelectAllocationSlice(it)) }
                             )
                         }
-                    )
-                    if (index != snapshot.holdings.lastIndex) {
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 18.dp),
                             thickness = 1.dp,
@@ -652,20 +670,71 @@ private fun PortfolioSuccessContent(
                         )
                     }
                 }
+
+                if (snapshot.holdings.isEmpty()) {
+                    item(key = "no_active_positions") {
+                        NoActivePositionsSection(
+                            onAddOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) }
+                        )
+                    }
+                } else {
+                    itemsIndexed(snapshot.holdings, key = { _, item -> "holding_${item.coinId}" }) { index, holding ->
+                        HoldingRow(
+                            holding = holding,
+                            isHighlighted = state.selectedSliceId == holding.coinId,
+                            isPrivacyMode = isPrivacyMode,
+                            onOpenDetail = { onCoinClick(holding.coinId) },
+                            onQuickAdd = {
+                                onIntent(
+                                    PortfolioIntent.OpenNewTransaction(
+                                        prefilledCoin = SelectableCoinVO(
+                                            id = holding.coinId,
+                                            symbol = holding.symbol,
+                                            name = holding.name,
+                                            imageUrl = holding.imageUrl,
+                                            currentPrice = if (holding.hasLiveQuote) holding.currentPrice else null
+                                        ),
+                                        lockCoin = true
+                                    )
+                                )
+                            }
+                        )
+                        if (index != snapshot.holdings.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+                    }
+                }
             }
-        } else {
-            itemsIndexed(snapshot.transactions, key = { _, tx -> "tx_${tx.id}" }) { index, tx ->
-                TransactionHistoryRow(
-                    transaction = tx,
-                    onEdit = { onIntent(PortfolioIntent.OpenEditTransaction(tx)) },
-                    onDelete = { onIntent(PortfolioIntent.RequestDeleteTransaction(tx)) }
-                )
-                if (index != snapshot.transactions.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
+            PortfolioSubTab.EVOLUTION -> {
+                item(key = "evolution_section") {
+                    PortfolioEvolutionSection(
+                        evolutionState = state.evolutionState,
+                        selectedPeriod = state.selectedEvolutionPeriod,
+                        isPrivacyMode = isPrivacyMode,
+                        onSelectPeriod = { onIntent(PortfolioIntent.SelectEvolutionPeriod(it)) },
+                        onRetry = { onIntent(PortfolioIntent.RetryEvolutionChart) }
                     )
+                }
+            }
+            PortfolioSubTab.HISTORY -> {
+                itemsIndexed(snapshot.transactions, key = { _, tx -> "tx_${tx.id}" }) { index, tx ->
+                    TransactionHistoryRow(
+                        transaction = tx,
+                        isPrivacyMode = isPrivacyMode,
+                        onEdit = { onIntent(PortfolioIntent.OpenEditTransaction(tx)) },
+                        onDelete = { onIntent(PortfolioIntent.RequestDeleteTransaction(tx)) }
+                    )
+                    if (index != snapshot.transactions.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
                 }
             }
         }
@@ -710,11 +779,15 @@ private fun OfflineQuotesBanner(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun PortfolioSummaryHeader(summary: PortfolioSummaryVO) {
+private fun PortfolioSummaryHeader(
+    summary: PortfolioSummaryVO,
+    isPrivacyMode: Boolean
+) {
+    val displayedBalance = if (isPrivacyMode) PRIVACY_MASK_LONG else summary.totalValueFormatted
     val balanceFontSize = when {
-        summary.totalValueFormatted.length >= 18 -> 28.sp
-        summary.totalValueFormatted.length >= 15 -> 31.sp
-        summary.totalValueFormatted.length >= 12 -> 34.sp
+        displayedBalance.length >= 18 -> 28.sp
+        displayedBalance.length >= 15 -> 31.sp
+        displayedBalance.length >= 12 -> 34.sp
         else -> 36.sp
     }
 
@@ -734,14 +807,14 @@ private fun PortfolioSummaryHeader(summary: PortfolioSummaryVO) {
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = summary.totalValueFormatted,
+            OdometerText(
+                text = displayedBalance,
+                rawValue = if (isPrivacyMode) null else summary.totalValue,
+                animateChanges = !isPrivacyMode,
                 style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
                 fontSize = balanceFontSize,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.surface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -758,6 +831,11 @@ private fun PortfolioSummaryHeader(summary: PortfolioSummaryVO) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val change24hMoneyText = if (isPrivacyMode) {
+                    PRIVACY_MASK_SHORT
+                } else {
+                    summary.change24hValueFormatted
+                }
                 Text(
                     text = buildAnnotatedString {
                         append("24h ")
@@ -767,7 +845,7 @@ private fun PortfolioSummaryHeader(summary: PortfolioSummaryVO) {
                                 fontFeatureSettings = "tnum"
                             )
                         ) {
-                            append(summary.change24hValueFormatted)
+                            append(change24hMoneyText)
                         }
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -792,20 +870,21 @@ private fun PortfolioSummaryHeader(summary: PortfolioSummaryVO) {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                val pnlMoney = if (isPrivacyMode) PRIVACY_MASK_SHORT else summary.totalPnLFormatted
                 PortfolioStatRow(
                     label = stringResource(R.string.portfolio_summary_total_pnl),
-                    value = "${summary.totalPnLFormatted} (${summary.unrealizedPnLPercentageFormatted})",
+                    value = "$pnlMoney (${summary.unrealizedPnLPercentageFormatted})",
                     valueColor = summary.totalPnLTrend.textColor,
-                    moneySubstring = summary.totalPnLFormatted
+                    moneySubstring = pnlMoney
                 )
                 PortfolioStatRow(
                     label = stringResource(R.string.portfolio_summary_invested),
-                    value = summary.totalInvestedFormatted,
+                    value = if (isPrivacyMode) PRIVACY_MASK_SHORT else summary.totalInvestedFormatted,
                     valueColor = MaterialTheme.colorScheme.surface
                 )
                 PortfolioStatRow(
                     label = stringResource(R.string.portfolio_summary_realized),
-                    value = summary.realizedPnLFormatted,
+                    value = if (isPrivacyMode) PRIVACY_MASK_SHORT else summary.realizedPnLFormatted,
                     valueColor = summary.realizedPnLTrend.textColor
                 )
             }
@@ -884,6 +963,7 @@ private fun PortfolioStatRow(
 private fun HoldingRow(
     holding: PortfolioHoldingVO,
     isHighlighted: Boolean,
+    isPrivacyMode: Boolean,
     onOpenDetail: () -> Unit,
     onQuickAdd: () -> Unit
 ) {
@@ -937,16 +1017,18 @@ private fun HoldingRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 val avgPrefix = stringResource(R.string.portfolio_holding_avg_prefix)
+                val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.quantityFormatted
+                val avgPriceDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.averageBuyPriceFormatted
                 Text(
                     text = buildAnnotatedString {
-                        append("${holding.quantityFormatted} ${holding.symbol} • $avgPrefix ")
+                        append("$qtyDisplay ${holding.symbol} • $avgPrefix ")
                         withStyle(
                             SpanStyle(
                                 fontFamily = MoneyFontFamily,
                                 fontFeatureSettings = "tnum"
                             )
                         ) {
-                            append(holding.averageBuyPriceFormatted)
+                            append(avgPriceDisplay)
                         }
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -966,7 +1048,7 @@ private fun HoldingRow(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
-                text = holding.currentValueFormatted,
+                text = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.currentValueFormatted,
                 style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -975,6 +1057,7 @@ private fun HoldingRow(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End
             )
+            val pnlDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.unrealizedPnLFormatted
             Text(
                 text = buildAnnotatedString {
                     withStyle(
@@ -983,7 +1066,7 @@ private fun HoldingRow(
                             fontFeatureSettings = "tnum"
                         )
                     ) {
-                        append(holding.unrealizedPnLFormatted)
+                        append(pnlDisplay)
                     }
                     append(" (${holding.unrealizedPnLPercentageFormatted})")
                 },
@@ -1047,6 +1130,7 @@ private fun NoActivePositionsSection(onAddOperation: () -> Unit) {
 @Composable
 private fun TransactionHistoryRow(
     transaction: PortfolioTransactionVO,
+    isPrivacyMode: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1096,16 +1180,18 @@ private fun TransactionHistoryRow(
                         color = typeTrend.textColor
                     )
                 }
+                val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.quantityFormatted
+                val unitPriceDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.unitPriceFormatted
                 Text(
                     text = buildAnnotatedString {
-                        append("${transaction.quantityFormatted} × ")
+                        append("$qtyDisplay × ")
                         withStyle(
                             SpanStyle(
                                 fontFamily = MoneyFontFamily,
                                 fontFeatureSettings = "tnum"
                             )
                         ) {
-                            append(transaction.unitPriceFormatted)
+                            append(unitPriceDisplay)
                         }
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1134,7 +1220,7 @@ private fun TransactionHistoryRow(
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                text = transaction.totalValueFormatted,
+                text = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.totalValueFormatted,
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.surface,
@@ -1176,6 +1262,7 @@ private fun TransactionHistoryRow(
 private fun buildAllocationSlices(
     holdings: List<PortfolioHoldingVO>,
     palette: List<Color>,
+    isPrivacyMode: Boolean = false,
     othersSymbol: String = "OTHERS",
     othersLabelProvider: (Int) -> String = { count -> "Others ($count)" },
     locale: Locale = Locale.getDefault()
@@ -1192,7 +1279,7 @@ private fun buildAllocationSlices(
             id = holding.coinId,
             symbol = holding.symbol,
             label = holding.name,
-            valueText = holding.currentValueFormatted,
+            valueText = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.currentValueFormatted,
             percentage = holding.allocationPercentage.toFloat(),
             percentageText = holding.allocationPercentageFormatted,
             color = palette[index % palette.size]
@@ -1206,7 +1293,7 @@ private fun buildAllocationSlices(
             id = "others",
             symbol = othersSymbol,
             label = othersLabelProvider(rest.size),
-            valueText = restValue.formatMoney(locale),
+            valueText = if (isPrivacyMode) PRIVACY_MASK_SHORT else restValue.formatMoney(locale),
             percentage = restPct.toFloat(),
             percentageText = String.format(locale, "%.1f%%", restPct),
             color = palette.last()

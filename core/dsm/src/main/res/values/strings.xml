@@ -182,6 +182,7 @@
     <string name="portfolio_asset_count_singular">1 asset</string>
     <string name="portfolio_asset_count_plural">%1$d assets</string>
     <string name="portfolio_tab_assets">Assets</string>
+    <string name="portfolio_tab_evolution">Evolution</string>
     <string name="portfolio_tab_history">History</string>
     <string name="portfolio_offline_banner">No live quotes. Showing local data.</string>
     <string name="portfolio_summary_total_balance">Total balance</string>
@@ -199,6 +200,15 @@
     <string name="portfolio_tx_delete_cd">Delete transaction</string>
     <string name="portfolio_others_symbol">OTHERS</string>
     <string name="portfolio_others_label">Others (%1$d)</string>
+    <string name="portfolio_privacy_hide_cd">Hide balances</string>
+    <string name="portfolio_privacy_show_cd">Show balances</string>
+    <string name="portfolio_evolution_title">Portfolio evolution</string>
+    <string name="portfolio_evolution_equity">Equity</string>
+    <string name="portfolio_evolution_invested">Invested</string>
+    <string name="portfolio_evolution_result">Return</string>
+    <string name="portfolio_evolution_error">Unable to load portfolio evolution for this period.</string>
+    <string name="portfolio_evolution_chart_cd">Portfolio value evolution chart</string>
+    <string name="portfolio_evolution_period_all">All</string>
 
     <!-- Portfolio Transaction Sheet -->
     <string name="tx_sheet_choose_coin">Select cryptocurrency</string>

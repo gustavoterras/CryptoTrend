@@ -12,8 +12,11 @@ import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.portfolio.data.PortfolioMarketRepository
+import br.com.terras.app.portfolio.data.PortfolioPreferences
 import br.com.terras.app.portfolio.domain.PortfolioCalculator
 import br.com.terras.app.portfolio.domain.PortfolioUseCaseImpl
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
 import br.com.terras.app.portfolio.domain.model.PortfolioMarketQuote
 import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioIntent
@@ -97,11 +100,41 @@ class PortfolioViewModelTest {
             )
         )
     ) : PortfolioMarketRepository {
-        override suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>> =
-            quotesResult
+        var quotesFetchCount = 0
+        var chartFetchCount = 0
+
+        override suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>> {
+            quotesFetchCount++
+            return quotesResult
+        }
 
         override suspend fun getTopMarketCoins(limit: Int): Result<List<PortfolioMarketQuote>> =
             topCoinsResult
+
+        override suspend fun getCoinMarketChart(
+            coinId: String,
+            days: Int
+        ): Result<List<Pair<Long, Double>>> {
+            chartFetchCount++
+            val now = System.currentTimeMillis()
+            val start = now - days * 86_400_000L
+            return Result.success(
+                listOf(
+                    start to 350_000.0,
+                    (start + now) / 2 to 380_000.0,
+                    now to 400_000.0
+                )
+            )
+        }
+    }
+
+    private class FakePortfolioPreferences(
+        private var privacyMode: Boolean = false
+    ) : PortfolioPreferences {
+        override fun isPrivacyModeEnabled(): Boolean = privacyMode
+        override fun setPrivacyModeEnabled(enabled: Boolean) {
+            privacyMode = enabled
+        }
     }
 
     private class FakeSearchUseCase : SearchUseCase {
@@ -147,6 +180,7 @@ class PortfolioViewModelTest {
     private lateinit var localRepo: FakePortfolioLocalRepository
     private lateinit var marketRepo: FakePortfolioMarketRepository
     private lateinit var aiAnalyzer: FakePortfolioCryptoAiAnalyzer
+    private lateinit var preferences: FakePortfolioPreferences
     private lateinit var viewModel: PortfolioViewModel
 
     @Before
@@ -155,13 +189,14 @@ class PortfolioViewModelTest {
         localRepo = FakePortfolioLocalRepository()
         marketRepo = FakePortfolioMarketRepository()
         aiAnalyzer = FakePortfolioCryptoAiAnalyzer()
+        preferences = FakePortfolioPreferences()
         val useCase = PortfolioUseCaseImpl(
             localRepository = localRepo,
             marketRepository = marketRepo,
             searchUseCase = FakeSearchUseCase(),
             calculator = PortfolioCalculator()
         )
-        viewModel = PortfolioViewModel(useCase, aiAnalyzer)
+        viewModel = PortfolioViewModel(useCase, aiAnalyzer, preferences)
     }
 
     @After
@@ -268,6 +303,10 @@ class PortfolioViewModelTest {
         )
         advanceUntilIdle()
 
+        viewModel.handleIntent(PortfolioIntent.SelectSubTab(PortfolioSubTab.EVOLUTION))
+        advanceUntilIdle()
+        assertEquals(PortfolioSubTab.EVOLUTION, (viewModel.uiState.value as PortfolioUiState.Content).activeTab)
+
         viewModel.handleIntent(PortfolioIntent.SelectSubTab(PortfolioSubTab.HISTORY))
         viewModel.handleIntent(PortfolioIntent.SelectAllocationSlice("bitcoin"))
         advanceUntilIdle()
@@ -325,5 +364,73 @@ class PortfolioViewModelTest {
         val aiState = viewModel.aiPortfolioAnalysis.value
         assertTrue(aiState is AiAnalysisUiState.Error)
         assertEquals("Network timeout", (aiState as AiAnalysisUiState.Error).message)
+    }
+
+    @Test
+    fun `toggle privacy mode updates uiState and persists preference`() = runTest {
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 250_000.0,
+                timestamp = 1000L
+            )
+        )
+        advanceUntilIdle()
+
+        assertFalse((viewModel.uiState.value as PortfolioUiState.Content).isPrivacyMode)
+        assertFalse(preferences.isPrivacyModeEnabled())
+
+        viewModel.handleIntent(PortfolioIntent.TogglePrivacyMode)
+        advanceUntilIdle()
+
+        assertTrue((viewModel.uiState.value as PortfolioUiState.Content).isPrivacyMode)
+        assertTrue(preferences.isPrivacyModeEnabled())
+    }
+
+    @Test
+    fun `selecting evolution period loads chart and caches period series`() = runTest {
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 250_000.0,
+                timestamp = 1000L
+            )
+        )
+        advanceUntilIdle()
+
+        val initialState = viewModel.uiState.value as PortfolioUiState.Content
+        assertEquals(PortfolioEvolutionPeriod.WEEK, initialState.selectedEvolutionPeriod)
+        assertTrue(initialState.evolutionState is PortfolioEvolutionState.Ready)
+        val fetchesAfterWeek = marketRepo.chartFetchCount
+
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.MONTH))
+        advanceUntilIdle()
+        val monthState = viewModel.uiState.value as PortfolioUiState.Content
+        assertEquals(PortfolioEvolutionPeriod.MONTH, monthState.selectedEvolutionPeriod)
+        assertTrue(monthState.evolutionState is PortfolioEvolutionState.Ready)
+        val fetchesAfterMonth = marketRepo.chartFetchCount
+        assertEquals(fetchesAfterWeek + 1, fetchesAfterMonth)
+
+        // Switching back to cached WEEK period should reuse cache without refetching
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.WEEK))
+        advanceUntilIdle()
+        assertEquals(fetchesAfterMonth, marketRepo.chartFetchCount)
+
+        // Selecting ALL period resolves Ready state
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.ALL))
+        advanceUntilIdle()
+        val allState = viewModel.uiState.value as PortfolioUiState.Content
+        assertEquals(PortfolioEvolutionPeriod.ALL, allState.selectedEvolutionPeriod)
+        assertTrue(allState.evolutionState is PortfolioEvolutionState.Ready)
     }
 }

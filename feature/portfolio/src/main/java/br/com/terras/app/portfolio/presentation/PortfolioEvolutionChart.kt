@@ -1,0 +1,644 @@
+package br.com.terras.app.portfolio.presentation
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.terras.app.common.formatMoney
+import br.com.terras.app.common.formatShortMoney
+import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.ShimmerEffect
+import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPointVO
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private const val EVOLUTION_PRIVACY_MASK = "••••••"
+
+@Composable
+fun PortfolioEvolutionSection(
+    evolutionState: PortfolioEvolutionState,
+    selectedPeriod: PortfolioEvolutionPeriod,
+    isPrivacyMode: Boolean,
+    onSelectPeriod: (PortfolioEvolutionPeriod) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .testTag("portfolio_evolution_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.portfolio_evolution_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
+
+            if (evolutionState is PortfolioEvolutionState.Ready) {
+                val chart = evolutionState.chart
+                val changeColor = when (chart.trend) {
+                    TrendColor.FLAT -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> chart.trend.textColor
+                }
+                val displayText = if (isPrivacyMode) {
+                    "$EVOLUTION_PRIVACY_MASK (${chart.periodChangePercentageFormatted})"
+                } else {
+                    "${chart.periodChangeValueFormatted} (${chart.periodChangePercentageFormatted})"
+                }
+                Text(
+                    text = displayText,
+                    style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = changeColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("portfolio_evolution_period_delta")
+                )
+            }
+        }
+
+        val periods = PortfolioEvolutionPeriod.entries
+        SegmentedControl(
+            items = periods.map { period ->
+                period.labelRes?.let { stringResource(it) } ?: period.label
+            },
+            defaultSelectedItemIndex = periods.indexOf(selectedPeriod).coerceAtLeast(0),
+            equalWidth = true,
+            itemHeight = 32.dp,
+            itemSpacing = 6.dp,
+            chipHorizontalPadding = 4.dp,
+            chipVerticalPadding = 4.dp,
+            textStyle = MaterialTheme.typography.labelSmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("portfolio_evolution_periods")
+        ) { idx ->
+            onSelectPeriod(periods[idx])
+        }
+
+        when (evolutionState) {
+            is PortfolioEvolutionState.Loading -> {
+                PortfolioEvolutionSkeleton()
+            }
+            is PortfolioEvolutionState.Error -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(172.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+                        .padding(16.dp)
+                        .testTag("portfolio_evolution_error"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.portfolio_evolution_error),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = onRetry) {
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            color = MaterialTheme.colorScheme.scrim,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+            is PortfolioEvolutionState.Ready -> {
+                PortfolioEvolutionChartContent(
+                    chart = evolutionState.chart,
+                    isPrivacyMode = isPrivacyMode
+                )
+                PortfolioEvolutionMetricsRow(
+                    chart = evolutionState.chart,
+                    isPrivacyMode = isPrivacyMode
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioEvolutionSkeleton() {
+    val shimmer = ShimmerEffect()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("portfolio_evolution_loading"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.55f)
+                .height(14.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(shimmer)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(164.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(shimmer)
+        )
+    }
+}
+
+@Composable
+private fun PortfolioEvolutionChartContent(
+    chart: PortfolioEvolutionVO,
+    isPrivacyMode: Boolean
+) {
+    val points = chart.points
+    if (points.size < 2) return
+
+    var scrubbedIndex by remember(chart.period, points.size) { mutableStateOf<Int?>(null) }
+    val activePoint = scrubbedIndex?.let { points.getOrNull(it) }
+
+    val lineColor = when (chart.trend) {
+        TrendColor.DOWN -> TrendColor.DOWN.textColor
+        else -> MaterialTheme.colorScheme.scrim
+    }
+    val investedLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val pointSurfaceColor = MaterialTheme.colorScheme.background
+    val chartCd = stringResource(R.string.portfolio_evolution_chart_cd)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (activePoint != null) {
+            EvolutionScrubBar(
+                point = activePoint,
+                equityColor = lineColor,
+                isPrivacyMode = isPrivacyMode
+            )
+        } else {
+            EvolutionLegendBar(
+                equityColor = lineColor,
+                investedColor = investedLineColor,
+                investedFormatted = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted
+            )
+        }
+
+        val minRaw = remember(points) {
+            points.minOf { min(it.portfolioValue, it.investedCapital) }
+        }
+        val maxRaw = remember(points) {
+            points.maxOf { max(it.portfolioValue, it.investedCapital) }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(192.dp)
+                .semantics { contentDescription = chartCd }
+                .pointerInput(points) {
+                    detectTapGestures(
+                        onPress = { offset ->
+                            val idx = ((offset.x / size.width.coerceAtLeast(1)) * (points.size - 1))
+                                .roundToInt()
+                                .coerceIn(0, points.lastIndex)
+                            scrubbedIndex = idx
+                            tryAwaitRelease()
+                            scrubbedIndex = null
+                        }
+                    )
+                }
+                .pointerInput(points) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val idx = ((offset.x / size.width.coerceAtLeast(1)) * (points.size - 1))
+                                .roundToInt()
+                                .coerceIn(0, points.lastIndex)
+                            scrubbedIndex = idx
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val idx = ((change.position.x / size.width.coerceAtLeast(1)) * (points.size - 1))
+                                .roundToInt()
+                                .coerceIn(0, points.lastIndex)
+                            scrubbedIndex = idx
+                        },
+                        onDragEnd = { scrubbedIndex = null },
+                        onDragCancel = { scrubbedIndex = null }
+                    )
+                }
+                .testTag("portfolio_evolution_canvas")
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val topPad = 10.dp.toPx()
+                val bottomPad = 10.dp.toPx()
+                val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val range = (maxRaw - minRaw).let { diff ->
+                    if (diff < 1e-6) max(maxRaw * 0.1, 1.0) else diff
+                }
+                val paddedMin = (minRaw - range * 0.06).coerceAtLeast(0.0)
+                val paddedMax = maxRaw + range * 0.08
+                val paddedRange = (paddedMax - paddedMin).coerceAtLeast(1.0)
+
+                fun valueToY(value: Double): Float {
+                    val ratio = ((value - paddedMin) / paddedRange).toFloat().coerceIn(0f, 1f)
+                    return topPad + usableHeight * (1f - ratio)
+                }
+
+                fun indexToX(idx: Int): Float =
+                    (idx.toFloat() / points.lastIndex.toFloat()) * size.width
+
+                // Subtle horizontal guide lines
+                val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                listOf(0f, 0.5f, 1f).forEach { fraction ->
+                    val y = topPad + usableHeight * fraction
+                    drawLine(
+                        color = gridColor.copy(alpha = 0.55f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 0.8.dp.toPx(),
+                        pathEffect = dashGrid
+                    )
+                }
+
+                // Dashed Invested Capital baseline
+                val investedPath = Path().apply {
+                    points.forEachIndexed { idx, p ->
+                        val x = indexToX(idx)
+                        val y = valueToY(p.investedCapital)
+                        if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                    }
+                }
+                drawPath(
+                    path = investedPath,
+                    color = investedLineColor,
+                    style = Stroke(
+                        width = 1.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                        cap = StrokeCap.Round
+                    )
+                )
+
+                // Smooth Equity Bezier curve + vertical gradient fill
+                val equityStrokePath = Path().apply {
+                    moveTo(indexToX(0), valueToY(points[0].portfolioValue))
+                    for (i in 0 until points.lastIndex) {
+                        val x1 = indexToX(i)
+                        val y1 = valueToY(points[i].portfolioValue)
+                        val x2 = indexToX(i + 1)
+                        val y2 = valueToY(points[i + 1].portfolioValue)
+                        val midX = (x1 + x2) / 2f
+                        cubicTo(midX, y1, midX, y2, x2, y2)
+                    }
+                }
+
+                val fillPath = android.graphics.Path(equityStrokePath.asAndroidPath())
+                    .asComposePath()
+                    .apply {
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            lineColor.copy(alpha = 0.24f),
+                            lineColor.copy(alpha = 0.02f),
+                            Color.Transparent
+                        ),
+                        startY = topPad,
+                        endY = size.height
+                    )
+                )
+
+                drawPath(
+                    path = equityStrokePath,
+                    color = lineColor,
+                    style = Stroke(
+                        width = 2.2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                )
+
+                // Active scrub crosshair or latest endpoint dot
+                val focusIdx = scrubbedIndex ?: points.lastIndex
+                val focusPoint = points[focusIdx]
+                val focusX = indexToX(focusIdx)
+                val focusY = valueToY(focusPoint.portfolioValue)
+
+                if (scrubbedIndex != null) {
+                    drawLine(
+                        color = lineColor.copy(alpha = 0.55f),
+                        start = Offset(focusX, 0f),
+                        end = Offset(focusX, size.height),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    )
+                }
+
+                drawCircle(
+                    color = pointSurfaceColor,
+                    radius = if (scrubbedIndex != null) 5.5.dp.toPx() else 4.dp.toPx(),
+                    center = Offset(focusX, focusY),
+                    style = Fill
+                )
+                drawCircle(
+                    color = lineColor,
+                    radius = if (scrubbedIndex != null) 3.8.dp.toPx() else 2.6.dp.toPx(),
+                    center = Offset(focusX, focusY),
+                    style = Fill
+                )
+            }
+
+            if (!isPrivacyMode) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = maxRaw.formatShortMoney(),
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 2.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = minRaw.formatShortMoney(),
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
+            }
+        }
+
+        // X-axis reference timestamps
+        val midPoint = points[points.size / 2]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = points.first().axisLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = midPoint.axisLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = points.last().axisLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun EvolutionLegendBar(
+    equityColor: Color,
+    investedColor: Color,
+    investedFormatted: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(14.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(equityColor)
+                )
+                Text(
+                    text = stringResource(R.string.portfolio_evolution_equity),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.surface,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Canvas(modifier = Modifier.size(width = 14.dp, height = 3.dp)) {
+                    drawLine(
+                        color = investedColor,
+                        start = Offset(0f, size.height / 2f),
+                        end = Offset(size.width, size.height / 2f),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                    )
+                }
+                Text(
+                    text = "${stringResource(R.string.portfolio_evolution_invested)}: $investedFormatted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvolutionScrubBar(
+    point: PortfolioEvolutionPointVO,
+    equityColor: Color,
+    isPrivacyMode: Boolean
+) {
+    val equityText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.portfolioValue.formatMoney()
+    val investedText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.investedCapital.formatMoney()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("portfolio_evolution_scrub_readout"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = point.fullDateLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = equityText,
+                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                color = equityColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Text(
+                text = "• ${stringResource(R.string.portfolio_evolution_invested)}: $investedText",
+                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PortfolioEvolutionMetricsRow(
+    chart: PortfolioEvolutionVO,
+    isPrivacyMode: Boolean
+) {
+    val resultColor = when (chart.trend) {
+        TrendColor.FLAT -> MaterialTheme.colorScheme.surface
+        else -> chart.trend.textColor
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("portfolio_evolution_metrics_card"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        EvolutionMetricColumn(
+            label = stringResource(R.string.portfolio_evolution_equity),
+            value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.currentValueFormatted,
+            valueColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.weight(1f)
+        )
+        EvolutionMetricColumn(
+            label = stringResource(R.string.portfolio_evolution_invested),
+            value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted,
+            valueColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.weight(1f)
+        )
+        EvolutionMetricColumn(
+            label = stringResource(R.string.portfolio_evolution_result),
+            value = if (isPrivacyMode) {
+                "$EVOLUTION_PRIVACY_MASK (${chart.periodChangePercentageFormatted})"
+            } else {
+                chart.periodChangeValueFormatted
+            },
+            valueColor = resultColor,
+            modifier = Modifier.weight(1f),
+            alignment = Alignment.End
+        )
+    }
+}
+
+@Composable
+private fun EvolutionMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+    alignment: Alignment.Horizontal = Alignment.Start
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = alignment,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.asMoneyStyle(),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

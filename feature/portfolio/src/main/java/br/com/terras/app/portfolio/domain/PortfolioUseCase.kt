@@ -3,10 +3,15 @@ package br.com.terras.app.portfolio.domain
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.portfolio.data.PortfolioMarketRepository
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
 import br.com.terras.app.portfolio.domain.model.PortfolioMarketQuote
 import br.com.terras.app.portfolio.domain.model.PortfolioSnapshot
 import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.search.domain.SearchUseCase
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
@@ -17,6 +22,13 @@ interface PortfolioUseCase {
         quotes: Map<String, PortfolioMarketQuote>
     ): PortfolioSnapshot
 
+    fun buildEvolutionChart(
+        transactions: List<PortfolioTransactionRecord>,
+        priceSeriesByCoin: Map<String, List<Pair<Long, Double>>>,
+        quotes: Map<String, PortfolioMarketQuote>,
+        period: PortfolioEvolutionPeriod
+    ): PortfolioEvolutionVO
+
     fun canApplyTimelineMutation(
         transactions: List<PortfolioTransactionRecord>,
         coinId: String,
@@ -25,6 +37,10 @@ interface PortfolioUseCase {
     ): Boolean
 
     suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>>
+    suspend fun getCoinsMarketCharts(
+        coinIds: List<String>,
+        days: Int
+    ): Result<Map<String, List<Pair<Long, Double>>>>
     suspend fun getTopSelectableCoins(): Result<List<SelectableCoinVO>>
     suspend fun searchSelectableCoins(query: String): Result<List<SelectableCoinVO>>
     suspend fun insertTransaction(record: PortfolioTransactionRecord): Long
@@ -36,7 +52,8 @@ class PortfolioUseCaseImpl @Inject constructor(
     private val localRepository: PortfolioLocalRepository,
     private val marketRepository: PortfolioMarketRepository,
     private val searchUseCase: SearchUseCase,
-    private val calculator: PortfolioCalculator
+    private val calculator: PortfolioCalculator,
+    private val evolutionCalculator: PortfolioEvolutionCalculator = PortfolioEvolutionCalculator()
 ) : PortfolioUseCase {
 
     override fun observeTransactions(): Flow<List<PortfolioTransactionRecord>> =
@@ -46,6 +63,18 @@ class PortfolioUseCaseImpl @Inject constructor(
         transactions: List<PortfolioTransactionRecord>,
         quotes: Map<String, PortfolioMarketQuote>
     ): PortfolioSnapshot = calculator.calculate(transactions, quotes)
+
+    override fun buildEvolutionChart(
+        transactions: List<PortfolioTransactionRecord>,
+        priceSeriesByCoin: Map<String, List<Pair<Long, Double>>>,
+        quotes: Map<String, PortfolioMarketQuote>,
+        period: PortfolioEvolutionPeriod
+    ): PortfolioEvolutionVO = evolutionCalculator.calculate(
+        transactions = transactions,
+        priceSeriesByCoin = priceSeriesByCoin,
+        quotes = quotes,
+        period = period
+    )
 
     override fun canApplyTimelineMutation(
         transactions: List<PortfolioTransactionRecord>,
@@ -61,6 +90,36 @@ class PortfolioUseCaseImpl @Inject constructor(
 
     override suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>> =
         marketRepository.getMarketQuotes(coinIds)
+
+    override suspend fun getCoinsMarketCharts(
+        coinIds: List<String>,
+        days: Int
+    ): Result<Map<String, List<Pair<Long, Double>>>> {
+        val cleaned = coinIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return Result.success(emptyMap())
+        return coroutineScope {
+            val results = cleaned.map { coinId ->
+                async { coinId to marketRepository.getCoinMarketChart(coinId, days) }
+            }.awaitAll()
+
+            val collected = linkedMapOf<String, List<Pair<Long, Double>>>()
+            var firstFailure: Throwable? = null
+            results.forEach { (coinId, result) ->
+                result.onSuccess { series ->
+                    if (series.isNotEmpty()) {
+                        collected[coinId] = series
+                    }
+                }.onFailure { err ->
+                    if (firstFailure == null) firstFailure = err
+                }
+            }
+            if (collected.isEmpty() && firstFailure != null) {
+                Result.failure(firstFailure!!)
+            } else {
+                Result.success(collected)
+            }
+        }
+    }
 
     override suspend fun getTopSelectableCoins(): Result<List<SelectableCoinVO>> {
         return marketRepository.getTopMarketCoins(limit = 25).map { quotes ->
