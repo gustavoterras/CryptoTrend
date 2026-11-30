@@ -12,6 +12,7 @@ import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPointVO
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
 import br.com.terras.app.portfolio.domain.model.PortfolioMarketQuote
+import br.com.terras.app.portfolio.domain.model.PortfolioPeriodMoverVO
 import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
@@ -22,7 +23,18 @@ class PortfolioEvolutionCalculator @Inject constructor() {
     private data class HoldingState(
         var quantity: Double = 0.0,
         var costBasis: Double = 0.0,
-        var lastTxPrice: Double = 0.0
+        var realizedPnL: Double = 0.0,
+        var totalInflows: Double = 0.0,
+        var periodInflows: Double = 0.0,
+        var lastTxPrice: Double = 0.0,
+        var symbol: String = "",
+        var name: String = "",
+        var imageUrl: String = ""
+    )
+
+    private data class CoinPeriodBaseline(
+        val equity: Double,
+        val totalNetProfit: Double
     )
 
     companion object {
@@ -68,13 +80,26 @@ class PortfolioEvolutionCalculator @Inject constructor() {
 
         val normalizedSeries = priceSeriesByCoin.mapKeys { it.key.trim().lowercase() }
             .mapValues { (_, list) -> list.sortedBy { it.first } }
+        val normalizedQuotes = quotes.mapKeys { it.key.trim().lowercase() }
 
         val holdings = linkedMapOf<String, HoldingState>()
+        val startBaselines = mutableMapOf<String, CoinPeriodBaseline>()
+        val activeCoinIdsInPeriod = linkedSetOf<String>()
         var txCursor = 0
 
         val points = timestamps.mapIndexed { idx, sampleTs ->
+            val isInsidePeriodAfterStart = idx > 0
             while (txCursor < chronological.size && chronological[txCursor].timestamp <= sampleTs) {
-                applyTransaction(chronological[txCursor], holdings)
+                val tx = chronological[txCursor]
+                applyTransaction(
+                    tx = tx,
+                    holdings = holdings,
+                    trackPeriodInflow = isInsidePeriodAfterStart
+                )
+                if (isInsidePeriodAfterStart) {
+                    val cid = tx.coinId.trim().lowercase()
+                    if (cid.isNotEmpty()) activeCoinIdsInPeriod.add(cid)
+                }
                 txCursor++
             }
 
@@ -83,19 +108,33 @@ class PortfolioEvolutionCalculator @Inject constructor() {
 
             holdings.forEach { (coinId, state) ->
                 if (state.quantity > QUANTITY_EPSILON) {
+                    activeCoinIdsInPeriod.add(coinId)
                     val avgBuyPrice = state.costBasis / state.quantity
-                    val priceAtSample = if (idx == timestamps.lastIndex) {
-                        quotes[coinId]?.currentPrice
-                            ?: interpolatePrice(normalizedSeries[coinId], sampleTs)
-                            ?: avgBuyPrice
-                    } else {
-                        interpolatePrice(normalizedSeries[coinId], sampleTs)
-                            ?: quotes[coinId]?.currentPrice
-                            ?: state.lastTxPrice.takeIf { it > 0.0 }
-                            ?: avgBuyPrice
-                    }
-                    portfolioValue += state.quantity * priceAtSample
+                    val priceAtSample = resolvePriceAtSample(
+                        coinId = coinId,
+                        sampleTs = sampleTs,
+                        isLastSample = idx == timestamps.lastIndex,
+                        avgBuyPrice = avgBuyPrice,
+                        lastTxPrice = state.lastTxPrice,
+                        normalizedSeries = normalizedSeries,
+                        normalizedQuotes = normalizedQuotes
+                    )
+                    val equity = state.quantity * priceAtSample
+                    portfolioValue += equity
                     investedCapital += state.costBasis
+
+                    if (idx == 0) {
+                        val unrealized = equity - state.costBasis
+                        startBaselines[coinId] = CoinPeriodBaseline(
+                            equity = equity,
+                            totalNetProfit = unrealized + state.realizedPnL
+                        )
+                    }
+                } else if (idx == 0) {
+                    startBaselines[coinId] = CoinPeriodBaseline(
+                        equity = 0.0,
+                        totalNetProfit = state.realizedPnL
+                    )
                 }
             }
 
@@ -115,6 +154,17 @@ class PortfolioEvolutionCalculator @Inject constructor() {
                 fullDateLabel = fullDateLabel
             )
         }
+
+        val (topGainers, topLosers) = computePeriodMovers(
+            holdings = holdings,
+            activeCoinIdsInPeriod = activeCoinIdsInPeriod,
+            startBaselines = startBaselines,
+            normalizedSeries = normalizedSeries,
+            normalizedQuotes = normalizedQuotes,
+            period = period,
+            nowMillis = nowMillis,
+            locale = locale
+        )
 
         val firstPoint = points.first()
         val lastPoint = points.last()
@@ -155,24 +205,158 @@ class PortfolioEvolutionCalculator @Inject constructor() {
             currentValueFormatted = lastPoint.portfolioValue.formatMoney(locale),
             investedCapitalFormatted = lastPoint.investedCapital.formatMoney(locale),
             periodChangeValueFormatted = periodChangeValue.formatSignedMoney(locale),
-            periodChangePercentageFormatted = periodChangePercentage.formatPercentage(locale)
+            periodChangePercentageFormatted = periodChangePercentage.formatPercentage(locale),
+            topGainers = topGainers,
+            topLosers = topLosers
         )
+    }
+
+    private fun resolvePriceAtSample(
+        coinId: String,
+        sampleTs: Long,
+        isLastSample: Boolean,
+        avgBuyPrice: Double,
+        lastTxPrice: Double,
+        normalizedSeries: Map<String, List<Pair<Long, Double>>>,
+        normalizedQuotes: Map<String, PortfolioMarketQuote>
+    ): Double {
+        return if (isLastSample) {
+            normalizedQuotes[coinId]?.currentPrice
+                ?: interpolatePrice(normalizedSeries[coinId], sampleTs)
+                ?: avgBuyPrice
+        } else {
+            interpolatePrice(normalizedSeries[coinId], sampleTs)
+                ?: normalizedQuotes[coinId]?.currentPrice
+                ?: lastTxPrice.takeIf { it > 0.0 }
+                ?: avgBuyPrice
+        }
+    }
+
+    private fun computePeriodMovers(
+        holdings: Map<String, HoldingState>,
+        activeCoinIdsInPeriod: Set<String>,
+        startBaselines: Map<String, CoinPeriodBaseline>,
+        normalizedSeries: Map<String, List<Pair<Long, Double>>>,
+        normalizedQuotes: Map<String, PortfolioMarketQuote>,
+        period: PortfolioEvolutionPeriod,
+        nowMillis: Long,
+        locale: Locale
+    ): Pair<List<PortfolioPeriodMoverVO>, List<PortfolioPeriodMoverVO>> {
+        val candidateIds = if (period == PortfolioEvolutionPeriod.ALL) {
+            holdings.keys
+        } else {
+            activeCoinIdsInPeriod
+        }
+
+        val movers = candidateIds.mapNotNull { coinId ->
+            val state = holdings[coinId] ?: return@mapNotNull null
+            val quote = normalizedQuotes[coinId]
+
+            val endEquity = if (state.quantity > QUANTITY_EPSILON) {
+                val avgBuyPrice = state.costBasis / state.quantity
+                val endPrice = resolvePriceAtSample(
+                    coinId = coinId,
+                    sampleTs = nowMillis,
+                    isLastSample = true,
+                    avgBuyPrice = avgBuyPrice,
+                    lastTxPrice = state.lastTxPrice,
+                    normalizedSeries = normalizedSeries,
+                    normalizedQuotes = normalizedQuotes
+                )
+                state.quantity * endPrice
+            } else {
+                0.0
+            }
+
+            val endUnrealized = if (state.quantity > QUANTITY_EPSILON) {
+                endEquity - state.costBasis
+            } else {
+                0.0
+            }
+            val endTotalNetProfit = endUnrealized + state.realizedPnL
+
+            val periodPnLValue: Double
+            val capitalBase: Double
+            if (period == PortfolioEvolutionPeriod.ALL) {
+                periodPnLValue = endTotalNetProfit
+                capitalBase = state.totalInflows.takeIf { it > DISPLAY_VALUE_EPSILON }
+                    ?: state.costBasis
+            } else {
+                val baseline = startBaselines[coinId] ?: CoinPeriodBaseline(0.0, 0.0)
+                periodPnLValue = endTotalNetProfit - baseline.totalNetProfit
+                capitalBase = baseline.equity + state.periodInflows
+            }
+
+            if (abs(periodPnLValue) <= DISPLAY_VALUE_EPSILON) return@mapNotNull null
+
+            val periodReturnPercentage = if (capitalBase > DISPLAY_VALUE_EPSILON) {
+                (periodPnLValue / capitalBase) * 100.0
+            } else {
+                0.0
+            }
+
+            val trend = if (periodPnLValue > 0.0) TrendColor.UP else TrendColor.DOWN
+            val resolvedSymbol = (quote?.symbol?.takeIf { it.isNotBlank() } ?: state.symbol)
+                .ifBlank { coinId }
+                .uppercase()
+            val resolvedName = (quote?.name?.takeIf { it.isNotBlank() } ?: state.name)
+                .ifBlank { resolvedSymbol }
+            val resolvedImage = quote?.imageUrl?.takeIf { it.isNotBlank() } ?: state.imageUrl
+
+            PortfolioPeriodMoverVO(
+                coinId = coinId,
+                symbol = resolvedSymbol,
+                name = resolvedName,
+                imageUrl = resolvedImage,
+                periodPnLValue = periodPnLValue,
+                periodReturnPercentage = periodReturnPercentage,
+                periodPnLValueFormatted = periodPnLValue.formatSignedMoney(locale),
+                periodReturnPercentageFormatted = periodReturnPercentage.formatPercentage(locale),
+                trend = trend
+            )
+        }
+
+        val gainers = movers
+            .filter { it.periodPnLValue > DISPLAY_VALUE_EPSILON }
+            .sortedWith(
+                compareByDescending<PortfolioPeriodMoverVO> { it.periodPnLValue }
+                    .thenByDescending { it.periodReturnPercentage }
+            )
+
+        val losers = movers
+            .filter { it.periodPnLValue < -DISPLAY_VALUE_EPSILON }
+            .sortedWith(
+                compareBy<PortfolioPeriodMoverVO> { it.periodPnLValue }
+                    .thenBy { it.periodReturnPercentage }
+            )
+
+        return gainers to losers
     }
 
     private fun applyTransaction(
         tx: PortfolioTransactionRecord,
-        holdings: MutableMap<String, HoldingState>
+        holdings: MutableMap<String, HoldingState>,
+        trackPeriodInflow: Boolean
     ) {
         val coinId = tx.coinId.trim().lowercase()
         if (coinId.isEmpty()) return
         val state = holdings.getOrPut(coinId) { HoldingState() }
+        if (tx.coinSymbol.isNotBlank()) state.symbol = tx.coinSymbol.trim().uppercase()
+        if (tx.coinName.isNotBlank()) state.name = tx.coinName.trim()
+        if (tx.coinImageUrl.isNotBlank()) state.imageUrl = tx.coinImageUrl.trim()
+
         when (tx.type) {
             PortfolioTransactionType.BUY,
             PortfolioTransactionType.TRANSFER_IN -> {
                 val qty = tx.quantity.coerceAtLeast(0.0)
                 val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
+                val cost = qty * unitPrice
                 state.quantity += qty
-                state.costBasis += qty * unitPrice
+                state.costBasis += cost
+                state.totalInflows += cost
+                if (trackPeriodInflow) {
+                    state.periodInflows += cost
+                }
                 if (unitPrice > 0.0) state.lastTxPrice = unitPrice
             }
             PortfolioTransactionType.SELL,
@@ -181,6 +365,9 @@ class PortfolioEvolutionCalculator @Inject constructor() {
                 if (outQty > QUANTITY_EPSILON && state.quantity > QUANTITY_EPSILON) {
                     val avgCost = state.costBasis / state.quantity
                     val refPrice = tx.unitPrice.coerceAtLeast(0.0)
+                    if (tx.type == PortfolioTransactionType.SELL) {
+                        state.realizedPnL += (refPrice - avgCost) * outQty
+                    }
                     state.costBasis = (state.costBasis - avgCost * outQty).coerceAtLeast(0.0)
                     state.quantity -= outQty
                     if (refPrice > 0.0) state.lastTxPrice = refPrice

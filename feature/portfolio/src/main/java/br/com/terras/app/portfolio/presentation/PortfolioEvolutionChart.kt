@@ -2,6 +2,7 @@ package br.com.terras.app.portfolio.presentation
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -9,15 +10,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,9 +49,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +68,7 @@ import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPointVO
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
+import br.com.terras.app.portfolio.domain.model.PortfolioPeriodMoverVO
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -71,6 +82,7 @@ fun PortfolioEvolutionSection(
     isPrivacyMode: Boolean,
     onSelectPeriod: (PortfolioEvolutionPeriod) -> Unit,
     onRetry: () -> Unit,
+    onCoinClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -170,6 +182,11 @@ fun PortfolioEvolutionSection(
                     chart = evolutionState.chart,
                     isPrivacyMode = isPrivacyMode
                 )
+                PortfolioEvolutionMoversSection(
+                    chart = evolutionState.chart,
+                    isPrivacyMode = isPrivacyMode,
+                    onCoinClick = onCoinClick
+                )
             }
         }
     }
@@ -198,6 +215,40 @@ private fun PortfolioEvolutionSkeleton() {
                 .clip(RoundedCornerShape(14.dp))
                 .background(shimmer)
         )
+        Spacer(modifier = Modifier.height(10.dp))
+        repeat(3) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(shimmer)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 96.dp, height = 14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(shimmer)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 76.dp, height = 14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(shimmer)
+                )
+            }
+        }
     }
 }
 
@@ -649,5 +700,235 @@ private fun EvolutionMetricColumn(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private enum class EvolutionMoversTab {
+    GAINERS,
+    LOSERS
+}
+
+@Composable
+private fun PortfolioEvolutionMoversSection(
+    chart: PortfolioEvolutionVO,
+    isPrivacyMode: Boolean,
+    onCoinClick: (String) -> Unit
+) {
+    var selectedTab by remember(chart.period, chart.topGainers.isEmpty(), chart.topLosers.isEmpty()) {
+        mutableStateOf(
+            if (chart.topGainers.isEmpty() && chart.topLosers.isNotEmpty()) {
+                EvolutionMoversTab.LOSERS
+            } else {
+                EvolutionMoversTab.GAINERS
+            }
+        )
+    }
+
+    val periodLabel = chart.period.labelRes?.let { stringResource(it) } ?: chart.period.label
+    val displayedMovers = if (selectedTab == EvolutionMoversTab.GAINERS) {
+        chart.topGainers
+    } else {
+        chart.topLosers
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .testTag("portfolio_evolution_movers_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.portfolio_evolution_movers_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.tertiary
+            ) {
+                Text(
+                    text = periodLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        val selectedTabIndex = EvolutionMoversTab.entries.indexOf(selectedTab).coerceAtLeast(0)
+        TabRow(
+            selectedTabIndex = selectedTabIndex,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.surface,
+            indicator = { tabPositions ->
+                if (selectedTabIndex < tabPositions.size) {
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier = Modifier
+                            .tabIndicatorOffset(tabPositions[selectedTabIndex])
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
+                        height = 3.dp,
+                        color = MaterialTheme.colorScheme.scrim
+                    )
+                }
+            },
+            divider = {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("evolution_movers_tab_bar")
+        ) {
+            EvolutionMoversTab.entries.forEachIndexed { index, tab ->
+                val isSelected = selectedTabIndex == index
+                val (label, testTag) = when (tab) {
+                    EvolutionMoversTab.GAINERS -> {
+                        stringResource(R.string.portfolio_evolution_top_gainers) to
+                            "evolution_movers_gainers_tab"
+                    }
+                    EvolutionMoversTab.LOSERS -> {
+                        stringResource(R.string.portfolio_evolution_top_losers) to
+                            "evolution_movers_losers_tab"
+                    }
+                }
+                Tab(
+                    selected = isSelected,
+                    onClick = { selectedTab = tab },
+                    selectedContentColor = MaterialTheme.colorScheme.surface,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag(testTag),
+                    text = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+
+        if (displayedMovers.isEmpty()) {
+            Text(
+                text = if (selectedTab == EvolutionMoversTab.GAINERS) {
+                    stringResource(R.string.portfolio_evolution_no_gainers)
+                } else {
+                    stringResource(R.string.portfolio_evolution_no_losers)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp)
+                    .testTag("evolution_movers_empty")
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                displayedMovers.forEachIndexed { index, mover ->
+                    EvolutionMoverRow(
+                        mover = mover,
+                        isPrivacyMode = isPrivacyMode,
+                        onClick = { onCoinClick(mover.coinId) }
+                    )
+                    if (index != displayedMovers.lastIndex) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvolutionMoverRow(
+    mover: PortfolioPeriodMoverVO,
+    isPrivacyMode: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 10.dp)
+            .testTag("evolution_mover_${mover.coinId}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CoinAvatar(
+                imageUrl = mover.imageUrl,
+                symbol = mover.symbol,
+                sizeDp = 34
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = mover.symbol,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = mover.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.padding(start = 10.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else mover.periodPnLValueFormatted,
+                style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
+                fontWeight = FontWeight.Bold,
+                color = mover.trend.textColor,
+                maxLines = 1,
+                textAlign = TextAlign.End
+            )
+            Surface(
+                color = mover.trend.color,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = mover.periodReturnPercentageFormatted,
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = mover.trend.onColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
     }
 }

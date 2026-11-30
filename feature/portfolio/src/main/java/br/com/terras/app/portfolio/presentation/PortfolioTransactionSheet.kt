@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -110,6 +111,7 @@ import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
@@ -169,9 +171,10 @@ fun PortfolioTransactionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = navigationBarBottomPadding + 20.dp)
+                .padding(bottom = maxOf(navigationBarBottomPadding, 24.dp))
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -543,18 +546,8 @@ private fun CoinPickerContent(
     Spacer(modifier = Modifier.height(12.dp))
 
     when {
-        pickerState.isLoading && pickerState.displayedCoins.isEmpty() -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.scrim,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+        pickerState.isLoading -> {
+            CoinPickerSkeleton()
         }
         pickerState.errorMessage != null && pickerState.displayedCoins.isEmpty() -> {
             Box(
@@ -601,6 +594,74 @@ private fun CoinPickerContent(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoinPickerSkeleton() {
+    val shimmerBrush = ShimmerEffect()
+    val nameWidthFractions = remember { listOf(0.56f, 0.44f, 0.62f, 0.48f, 0.54f, 0.40f) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 300.dp)
+            .testTag("tx_coin_picker_skeleton")
+    ) {
+        nameWidthFractions.forEachIndexed { index, nameFraction ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(nameFraction)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.22f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 72.dp, height = 14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(shimmerBrush)
+                )
+            }
+            if (index != nameWidthFractions.lastIndex) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
             }
         }
     }
@@ -692,11 +753,15 @@ private fun TransactionFormContent(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxWidth()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         // BUY / SELL / TRANSFER segmented toggle
         Row(
@@ -1143,8 +1208,13 @@ private fun TransactionFormContent(
             }
         }
 
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
         val activeAmountValue = if (isTotalMode) parsedTotal else parsedQty
         val canConfirm = !editorState.isSaving && activeAmountValue > 0.0
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Button(
             onClick = { onIntent(PortfolioIntent.SaveTransaction) },
@@ -1158,7 +1228,8 @@ private fun TransactionFormContent(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .padding(bottom = 12.dp)
+                .height(52.dp)
                 .testTag("tx_save_btn")
         ) {
             if (editorState.isSaving) {

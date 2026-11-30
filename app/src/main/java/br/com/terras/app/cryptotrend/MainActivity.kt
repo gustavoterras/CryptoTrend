@@ -26,6 +26,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +58,8 @@ import br.com.terras.app.cryptotrend.splash.SplashScreen
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.BottomNavItem
 import br.com.terras.app.dsm.ui.component.FloatBottomNavigation
+import br.com.terras.app.dsm.ui.component.FullScreenOverlayHostState
+import br.com.terras.app.dsm.ui.component.LocalFullScreenOverlayHost
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.navigation.Screen
 import dagger.hilt.android.AndroidEntryPoint
@@ -138,23 +141,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    MainScreenView()
+                val fullScreenOverlayHost = remember { FullScreenOverlayHostState() }
 
-                    AnimatedVisibility(
-                        visible = showSplash,
-                        enter = EnterTransition.None,
-                        exit = fadeOut(
-                            animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-                        ) + scaleOut(
-                            targetScale = 1.04f,
-                            animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-                        )
-                    ) {
-                        SplashScreen(
-                            startEntrance = startSplashEntrance,
-                            onSplashFinished = { showSplash = false }
-                        )
+                CompositionLocalProvider(LocalFullScreenOverlayHost provides fullScreenOverlayHost) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        MainScreenView()
+
+                        fullScreenOverlayHost.content?.invoke()
+
+                        AnimatedVisibility(
+                            visible = showSplash,
+                            enter = EnterTransition.None,
+                            exit = fadeOut(
+                                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                            ) + scaleOut(
+                                targetScale = 1.04f,
+                                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                            )
+                        ) {
+                            SplashScreen(
+                                startEntrance = startSplashEntrance,
+                                onSplashFinished = { showSplash = false }
+                            )
+                        }
                     }
                 }
             }

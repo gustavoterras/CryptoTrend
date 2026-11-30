@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import br.com.terras.app.coins.list.domain.CoinsUseCase
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
-import br.com.terras.app.coins.list.domain.model.RwaAssetTypeFilter
 import br.com.terras.app.coins.list.domain.model.RwaDetailVO
 import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.dsm.ui.component.TrendColor
@@ -55,7 +54,6 @@ class CoinsViewModel @Inject constructor(
         data object LoadRwas : CoinsIntent
         data object LoadMoreRwas : CoinsIntent
         data object RefreshRwas : CoinsIntent
-        data class SelectRwaFilter(val filter: RwaAssetTypeFilter) : CoinsIntent
         data class RwaSearchQueryChanged(val query: String) : CoinsIntent
         data class ExecuteRwaSearch(val query: String) : CoinsIntent
         data object ClearRwaSearch : CoinsIntent
@@ -125,10 +123,6 @@ class CoinsViewModel @Inject constructor(
     private val _rwaSearchQuery: MutableStateFlow<String> = MutableStateFlow("")
     val rwaSearchQuery: StateFlow<String> = _rwaSearchQuery.asStateFlow()
 
-    private val _selectedRwaFilter: MutableStateFlow<RwaAssetTypeFilter> =
-        MutableStateFlow(RwaAssetTypeFilter.ALL)
-    val selectedRwaFilter: StateFlow<RwaAssetTypeFilter> = _selectedRwaFilter.asStateFlow()
-
     private val _isRwaRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isRwaRefreshing: StateFlow<Boolean> = _isRwaRefreshing.asStateFlow()
 
@@ -147,7 +141,6 @@ class CoinsViewModel @Inject constructor(
     private var allCoins: List<CoinVO> = emptyList()
     private var allTrendingCoins: List<CoinVO> = emptyList()
     private var allRwas: List<RwaVO> = emptyList()
-    private var loadedRwaFilter: RwaAssetTypeFilter? = null
     private var currentCoinsPage: Int = 1
     private var currentTrendingPage: Int = 1
     private var currentRwaPage: Int = 1
@@ -188,7 +181,6 @@ class CoinsViewModel @Inject constructor(
             is CoinsIntent.LoadRwas -> loadRwasIfNeeded()
             is CoinsIntent.LoadMoreRwas -> loadMoreRwas()
             is CoinsIntent.RefreshRwas -> refreshRwas()
-            is CoinsIntent.SelectRwaFilter -> selectRwaFilter(intent.filter)
             is CoinsIntent.RwaSearchQueryChanged -> onRwaSearchQueryChanged(intent.query)
             is CoinsIntent.ExecuteRwaSearch -> onExecuteRwaSearch(intent.query)
             is CoinsIntent.ClearRwaSearch -> clearRwaSearch()
@@ -738,41 +730,21 @@ class CoinsViewModel @Inject constructor(
     }
 
     private fun loadRwasIfNeeded() {
-        val filter = _selectedRwaFilter.value
-        if (loadedRwaFilter == filter && allRwas.isNotEmpty() && _rwaAssets.value !is RwaState.Error) {
+        if (allRwas.isNotEmpty() && _rwaAssets.value !is RwaState.Error) {
             return
         }
-        fetchRwas(filter)
+        fetchRwas()
     }
 
-    private fun selectRwaFilter(filter: RwaAssetTypeFilter) {
-        if (_selectedRwaFilter.value == filter &&
-            loadedRwaFilter == filter &&
-            allRwas.isNotEmpty() &&
-            _rwaAssets.value !is RwaState.Error
-        ) {
-            return
-        }
-        _selectedRwaFilter.value = filter
-        fetchRwas(filter)
-    }
-
-    private fun fetchRwas(filter: RwaAssetTypeFilter) {
+    private fun fetchRwas() {
         rwaLoadJob?.cancel()
         loadMoreRwasJob?.cancel()
         isLoadingMoreRwas = false
-        if (loadedRwaFilter != filter) {
-            allRwas = emptyList()
-            currentRwaPage = 1
-            hasMoreRwaPages = false
-        }
 
         rwaLoadJob = viewModelScope.launch {
-            val cached = useCase.getCachedRwaMarkets(page = 1, assetType = filter.apiValue).orEmpty()
-            if (_selectedRwaFilter.value != filter) return@launch
+            val cached = useCase.getCachedRwaMarkets(page = 1, assetType = null).orEmpty()
 
             if (cached.isNotEmpty()) {
-                loadedRwaFilter = filter
                 currentRwaPage = 1
                 hasMoreRwaPages = cached.size >= CoinsUseCase.RWA_PAGE_SIZE
                 allRwas = cached.distinctBy { it.id }
@@ -781,15 +753,13 @@ class CoinsViewModel @Inject constructor(
                 _rwaAssets.value = RwaState.Loading
             }
 
-            useCase.getRwaMarkets(page = 1, assetType = filter.apiValue)
+            useCase.getRwaMarkets(page = 1, assetType = null)
                 .onFailure {
-                    if (_selectedRwaFilter.value == filter && allRwas.isEmpty()) {
+                    if (allRwas.isEmpty()) {
                         _rwaAssets.value = RwaState.Error
                     }
                 }
                 .onSuccess { result ->
-                    if (_selectedRwaFilter.value != filter) return@onSuccess
-                    loadedRwaFilter = filter
                     currentRwaPage = 1
                     hasMoreRwaPages = result.size >= CoinsUseCase.RWA_PAGE_SIZE
                     allRwas = result.distinctBy { it.id }
@@ -799,7 +769,6 @@ class CoinsViewModel @Inject constructor(
     }
 
     private fun loadMoreRwas() {
-        val filter = _selectedRwaFilter.value
         if (_rwaSearchQuery.value.isNotBlank() ||
             _isRwaRefreshing.value ||
             isLoadingMoreRwas ||
@@ -820,14 +789,12 @@ class CoinsViewModel @Inject constructor(
 
         loadMoreRwasJob = viewModelScope.launch {
             val nextPage = currentRwaPage + 1
-            useCase.getRwaMarkets(page = nextPage, assetType = filter.apiValue)
+            useCase.getRwaMarkets(page = nextPage, assetType = null)
                 .onFailure {
-                    if (_selectedRwaFilter.value != filter) return@onFailure
                     isLoadingMoreRwas = false
                     emitRwaState()
                 }
                 .onSuccess { nextPageItems ->
-                    if (_selectedRwaFilter.value != filter) return@onSuccess
                     val existingIds = allRwas.asSequence().map { it.id }.toHashSet()
                     val uniqueNewItems = nextPageItems.filterNot { it.id in existingIds }
                     if (uniqueNewItems.isNotEmpty()) {
@@ -844,7 +811,6 @@ class CoinsViewModel @Inject constructor(
 
     private fun refreshRwas() {
         if (_isRwaRefreshing.value) return
-        val filter = _selectedRwaFilter.value
         rwaLoadJob?.cancel()
         loadMoreRwasJob?.cancel()
         isLoadingMoreRwas = false
@@ -856,7 +822,7 @@ class CoinsViewModel @Inject constructor(
                     val rwasDeferred = async {
                         useCase.getRwaMarkets(
                             page = 1,
-                            assetType = filter.apiValue,
+                            assetType = null,
                             forceRefresh = true
                         )
                     }
@@ -868,8 +834,6 @@ class CoinsViewModel @Inject constructor(
                         _globalMarket.value = GlobalMarketState.Success(globalData)
                     }
 
-                    if (_selectedRwaFilter.value != filter) return@coroutineScope
-
                     rwasResult
                         .onFailure {
                             if (allRwas.isEmpty()) {
@@ -877,7 +841,6 @@ class CoinsViewModel @Inject constructor(
                             }
                         }
                         .onSuccess { result ->
-                            loadedRwaFilter = filter
                             currentRwaPage = 1
                             hasMoreRwaPages = result.size >= CoinsUseCase.RWA_PAGE_SIZE
                             allRwas = result.distinctBy { it.id }
@@ -909,7 +872,7 @@ class CoinsViewModel @Inject constructor(
         if (allRwas.isNotEmpty()) {
             emitRwaState()
         } else {
-            fetchRwas(_selectedRwaFilter.value)
+            fetchRwas()
         }
     }
 

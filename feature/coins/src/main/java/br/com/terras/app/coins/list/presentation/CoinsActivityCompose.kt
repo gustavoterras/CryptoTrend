@@ -130,7 +130,6 @@ fun CoinsActivityCompose(
 
     val rwaState by viewModel.rwaAssets.collectAsStateWithLifecycle()
     val rwaSearchQuery by viewModel.rwaSearchQuery.collectAsStateWithLifecycle()
-    val selectedRwaFilter by viewModel.selectedRwaFilter.collectAsStateWithLifecycle()
     val isRwaRefreshing by viewModel.isRwaRefreshing.collectAsStateWithLifecycle()
     val rwaDetailSheetState by viewModel.rwaDetailSheet.collectAsStateWithLifecycle()
 
@@ -366,16 +365,12 @@ fun CoinsActivityCompose(
                 else -> {
                     RwaMarketTabContent(
                         rwaState = rwaState,
-                        selectedFilter = selectedRwaFilter,
                         searchQuery = rwaSearchQuery,
                         isRefreshing = isRwaRefreshing,
                         isSearchOpen = isRwaSearchOpen,
                         sortState = rwaSortState,
                         focusRequester = focusRequester,
                         listState = rwaLazyListState,
-                        onSelectFilter = { filter ->
-                            viewModel.handleIntent(CoinsIntent.SelectRwaFilter(filter))
-                        },
                         onSortClick = { column -> rwaSortState = rwaSortState.toggle(column) },
                         onSearchQueryChange = { query ->
                             viewModel.handleIntent(CoinsIntent.RwaSearchQueryChanged(query))
@@ -406,16 +401,16 @@ fun CoinsActivityCompose(
                 }
             }
         }
-
-        RwaDetailBottomSheet(
-            state = rwaDetailSheetState,
-            onDismiss = { viewModel.handleIntent(CoinsIntent.DismissRwaDetail) },
-            onOpenTokenDetail = { tokenId ->
-                viewModel.handleIntent(CoinsIntent.DismissRwaDetail)
-                onItemClick(tokenId)
-            }
-        )
     }
+
+    RwaDetailBottomSheet(
+        state = rwaDetailSheetState,
+        onDismiss = { viewModel.handleIntent(CoinsIntent.DismissRwaDetail) },
+        onOpenTokenDetail = { tokenId ->
+            viewModel.handleIntent(CoinsIntent.DismissRwaDetail)
+            onItemClick(tokenId)
+        }
+    )
 }
 
 @Composable

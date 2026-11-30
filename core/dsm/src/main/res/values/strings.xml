@@ -232,6 +232,11 @@
     <string name="portfolio_evolution_error">Unable to load portfolio evolution for this period.</string>
     <string name="portfolio_evolution_chart_cd">Portfolio value evolution chart</string>
     <string name="portfolio_evolution_period_all">All</string>
+    <string name="portfolio_evolution_movers_title">Period performance</string>
+    <string name="portfolio_evolution_top_gainers">Top gainers</string>
+    <string name="portfolio_evolution_top_losers">Top losers</string>
+    <string name="portfolio_evolution_no_gainers">No assets with gains in this period.</string>
+    <string name="portfolio_evolution_no_losers">No assets with losses in this period.</string>
 
     <!-- Portfolio Transaction Sheet -->
     <string name="tx_sheet_choose_coin">Select cryptocurrency</string>

@@ -272,5 +272,204 @@ class PortfolioEvolutionCalculatorTest {
         assertEquals(250_000.0, evolution.currentValue, 1e-6)
         assertEquals(50_000.0, evolution.periodChangeValue, 1e-6)
         assertEquals(25.0, evolution.periodChangePercentage, 1e-6)
+        assertEquals(1, evolution.topGainers.size)
+        assertEquals("BTC", evolution.topGainers.first().symbol)
+        assertEquals(50_000.0, evolution.topGainers.first().periodPnLValue, 1e-6)
+        assertTrue(evolution.topLosers.isEmpty())
+    }
+
+    @Test
+    fun `top gainers and top losers consider all portfolio cryptos for selected date filter`() {
+        val dayMs = 86_400_000L
+        val now = 200L * dayMs
+        val sevenDaysAgo = now - 7L * dayMs
+        val thirtyDaysAgo = now - 30L * dayMs
+
+        val transactions = listOf(
+            // BTC: bought 1 @ 100k before 30D; 30D ago=90k, 7D ago=110k, now=125k
+            // 7D PnL = +15k; 30D PnL = +35k
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 100_000.0,
+                timestamp = thirtyDaysAgo - 5L * dayMs
+            ),
+            // ETH: bought 2 @ 10k before 30D; 30D ago=8k, 7D ago=14k, now=11k
+            // 7D PnL = 2 * (11k - 14k) = -6k (loser in 7D); 30D PnL = 2 * (11k - 8k) = +6k (gainer in 30D)
+            PortfolioTransactionRecord(
+                id = 2L,
+                coinId = "ethereum",
+                coinSymbol = "ETH",
+                coinName = "Ethereum",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 2.0,
+                unitPrice = 10_000.0,
+                timestamp = thirtyDaysAgo - 5L * dayMs
+            ),
+            // SOL: bought 10 @ 1k before 30D; 30D ago=1.2k, 7D ago=1.5k, now=1.2k
+            // 7D PnL = -3k (loser in 7D); 30D PnL = 0 (flat in 30D)
+            PortfolioTransactionRecord(
+                id = 3L,
+                coinId = "solana",
+                coinSymbol = "SOL",
+                coinName = "Solana",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 10.0,
+                unitPrice = 1_000.0,
+                timestamp = thirtyDaysAgo - 5L * dayMs
+            ),
+            // ADA: bought 1000 @ 5 and sold all @ 7 twenty days ago (outside 7D, inside 30D) -> +2k realized
+            PortfolioTransactionRecord(
+                id = 4L,
+                coinId = "cardano",
+                coinSymbol = "ADA",
+                coinName = "Cardano",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1_000.0,
+                unitPrice = 5.0,
+                timestamp = thirtyDaysAgo + 2L * dayMs
+            ),
+            PortfolioTransactionRecord(
+                id = 5L,
+                coinId = "cardano",
+                coinSymbol = "ADA",
+                coinName = "Cardano",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.SELL,
+                quantity = 1_000.0,
+                unitPrice = 7.0,
+                timestamp = thirtyDaysAgo + 10L * dayMs
+            )
+        )
+
+        val series = mapOf(
+            "bitcoin" to listOf(
+                thirtyDaysAgo to 90_000.0,
+                sevenDaysAgo to 110_000.0,
+                now to 125_000.0
+            ),
+            "ethereum" to listOf(
+                thirtyDaysAgo to 8_000.0,
+                sevenDaysAgo to 14_000.0,
+                now to 11_000.0
+            ),
+            "solana" to listOf(
+                thirtyDaysAgo to 1_200.0,
+                sevenDaysAgo to 1_500.0,
+                now to 1_200.0
+            )
+        )
+        val quotes = mapOf(
+            "bitcoin" to PortfolioMarketQuote("bitcoin", "BTC", "Bitcoin", "", 125_000.0, 2.0),
+            "ethereum" to PortfolioMarketQuote("ethereum", "ETH", "Ethereum", "", 11_000.0, -3.0),
+            "solana" to PortfolioMarketQuote("solana", "SOL", "Solana", "", 1_200.0, -1.0)
+        )
+
+        val weekEvolution = calculator.calculate(
+            transactions = transactions,
+            priceSeriesByCoin = series,
+            quotes = quotes,
+            period = PortfolioEvolutionPeriod.WEEK,
+            nowMillis = now,
+            sampleCount = 8,
+            locale = ptBrLocale,
+            zoneId = utcZone
+        )
+
+        // 7D: BTC (+15k) is sole gainer; ETH (-6k) then SOL (-3k) are losers; ADA closed prior to 7D
+        assertEquals(listOf("BTC"), weekEvolution.topGainers.map { it.symbol })
+        assertEquals(15_000.0, weekEvolution.topGainers.first().periodPnLValue, 1e-6)
+        assertEquals(TrendColor.UP, weekEvolution.topGainers.first().trend)
+
+        assertEquals(listOf("ETH", "SOL"), weekEvolution.topLosers.map { it.symbol })
+        assertEquals(-6_000.0, weekEvolution.topLosers[0].periodPnLValue, 1e-6)
+        assertEquals(-3_000.0, weekEvolution.topLosers[1].periodPnLValue, 1e-6)
+        assertEquals(TrendColor.DOWN, weekEvolution.topLosers[0].trend)
+
+        val monthEvolution = calculator.calculate(
+            transactions = transactions,
+            priceSeriesByCoin = series,
+            quotes = quotes,
+            period = PortfolioEvolutionPeriod.MONTH,
+            nowMillis = now,
+            sampleCount = 31,
+            locale = ptBrLocale,
+            zoneId = utcZone
+        )
+
+        // 30D: BTC (+35k), ETH (+6k), ADA (+2k realized); SOL is flat (0) so omitted
+        assertEquals(listOf("BTC", "ETH", "ADA"), monthEvolution.topGainers.map { it.symbol })
+        assertEquals(35_000.0, monthEvolution.topGainers[0].periodPnLValue, 1e-6)
+        assertEquals(6_000.0, monthEvolution.topGainers[1].periodPnLValue, 1e-6)
+        assertEquals(2_000.0, monthEvolution.topGainers[2].periodPnLValue, 1e-6)
+        assertTrue(monthEvolution.topLosers.isEmpty())
+    }
+
+    @Test
+    fun `top movers include realized loss from partial sell inside period`() {
+        val dayMs = 86_400_000L
+        val now = 100L * dayMs
+        val periodStart = now - 7L * dayMs
+        val sellTime = periodStart + 3L * dayMs
+
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "solana",
+                coinSymbol = "SOL",
+                coinName = "Solana",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 10.0,
+                unitPrice = 1_000.0,
+                timestamp = periodStart - dayMs
+            ),
+            PortfolioTransactionRecord(
+                id = 2L,
+                coinId = "solana",
+                coinSymbol = "SOL",
+                coinName = "Solana",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.SELL,
+                quantity = 4.0,
+                unitPrice = 900.0,
+                timestamp = sellTime
+            )
+        )
+        val series = mapOf(
+            "solana" to listOf(
+                periodStart to 1_000.0,
+                sellTime to 900.0,
+                now to 800.0
+            )
+        )
+        val quotes = mapOf(
+            "solana" to PortfolioMarketQuote("solana", "SOL", "Solana", "", 800.0, -5.0)
+        )
+
+        val evolution = calculator.calculate(
+            transactions = transactions,
+            priceSeriesByCoin = series,
+            quotes = quotes,
+            period = PortfolioEvolutionPeriod.WEEK,
+            nowMillis = now,
+            sampleCount = 8,
+            locale = ptBrLocale,
+            zoneId = utcZone
+        )
+
+        // Realized loss: 4 * (900 - 1000) = -400; Unrealized loss: 6 * (800 - 1000) = -1,200; Total = -1,600 (-16%)
+        assertTrue(evolution.topGainers.isEmpty())
+        assertEquals(1, evolution.topLosers.size)
+        assertEquals(-1_600.0, evolution.topLosers.first().periodPnLValue, 1e-6)
+        assertEquals(-16.0, evolution.topLosers.first().periodReturnPercentage, 1e-6)
     }
 }

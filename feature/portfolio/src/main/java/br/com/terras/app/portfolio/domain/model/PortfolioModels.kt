@@ -121,6 +121,18 @@ data class PortfolioEvolutionPointVO(
     val fullDateLabel: String
 )
 
+data class PortfolioPeriodMoverVO(
+    val coinId: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String,
+    val periodPnLValue: Double,
+    val periodReturnPercentage: Double,
+    val periodPnLValueFormatted: String,
+    val periodReturnPercentageFormatted: String,
+    val trend: TrendColor
+)
+
 data class PortfolioEvolutionVO(
     val period: PortfolioEvolutionPeriod,
     val points: List<PortfolioEvolutionPointVO>,
@@ -132,7 +144,9 @@ data class PortfolioEvolutionVO(
     val currentValueFormatted: String,
     val investedCapitalFormatted: String,
     val periodChangeValueFormatted: String,
-    val periodChangePercentageFormatted: String
+    val periodChangePercentageFormatted: String,
+    val topGainers: List<PortfolioPeriodMoverVO> = emptyList(),
+    val topLosers: List<PortfolioPeriodMoverVO> = emptyList()
 )
 
 sealed interface PortfolioEvolutionState {

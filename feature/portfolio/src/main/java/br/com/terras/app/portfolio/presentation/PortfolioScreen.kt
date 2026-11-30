@@ -638,12 +638,12 @@ private fun PortfolioSuccessContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.portfolio_allocation_title),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.surface
                             )
@@ -717,7 +717,8 @@ private fun PortfolioSuccessContent(
                         selectedPeriod = state.selectedEvolutionPeriod,
                         isPrivacyMode = isPrivacyMode,
                         onSelectPeriod = { onIntent(PortfolioIntent.SelectEvolutionPeriod(it)) },
-                        onRetry = { onIntent(PortfolioIntent.RetryEvolutionChart) }
+                        onRetry = { onIntent(PortfolioIntent.RetryEvolutionChart) },
+                        onCoinClick = onCoinClick
                     )
                 }
             }
@@ -988,41 +989,41 @@ private fun HoldingRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            CoinAvatar(imageUrl = holding.imageUrl, symbol = holding.symbol, sizeDp = 38)
+            CoinAvatar(imageUrl = holding.imageUrl, symbol = holding.symbol, sizeDp = 36)
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                color = MaterialTheme.colorScheme.surface,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                        ) {
-                            append(holding.symbol)
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp
-                            )
-                        ) {
-                            append(" • ${holding.allocationPercentageFormatted}")
-                        }
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = holding.symbol,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1
+                    )
+                    if (holding.name.isNotBlank() && !holding.name.equals(holding.symbol, ignoreCase = true)) {
+                        Text(
+                            text = holding.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                }
                 val avgPrefix = stringResource(R.string.portfolio_holding_avg_prefix)
                 val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.quantityFormatted
                 val avgPriceDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.averageBuyPriceFormatted
                 Text(
                     text = buildAnnotatedString {
-                        append("$qtyDisplay ${holding.symbol} • $avgPrefix ")
+                        append("$qtyDisplay • $avgPrefix ")
                         withStyle(
                             SpanStyle(
                                 fontFamily = MoneyFontFamily,

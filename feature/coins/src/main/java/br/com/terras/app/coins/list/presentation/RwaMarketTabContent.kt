@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.list.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -10,10 +11,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +30,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,16 +52,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,20 +75,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import br.com.terras.app.coins.list.domain.model.RwaAssetTypeFilter
 import br.com.terras.app.coins.list.domain.model.RwaTokenVO
 import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.RwaDetailSheetState
@@ -91,6 +95,7 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AnimatedSearchClearButton
 import br.com.terras.app.dsm.ui.component.CoinListItemShimmerRow
 import br.com.terras.app.dsm.ui.component.CoinListItemView
+import br.com.terras.app.dsm.ui.component.LocalFullScreenOverlayHost
 import br.com.terras.app.dsm.ui.component.MarketSortBar
 import br.com.terras.app.dsm.ui.component.MarketSortColumn
 import br.com.terras.app.dsm.ui.component.MarketSortState
@@ -114,14 +119,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 internal fun RwaMarketTabContent(
     rwaState: RwaState,
-    selectedFilter: RwaAssetTypeFilter,
     searchQuery: String,
     isRefreshing: Boolean,
     isSearchOpen: Boolean,
     sortState: MarketSortState,
     focusRequester: FocusRequester,
     listState: LazyListState,
-    onSelectFilter: (RwaAssetTypeFilter) -> Unit,
     onSortClick: (MarketSortColumn) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchExecute: () -> Unit,
@@ -153,11 +156,6 @@ internal fun RwaMarketTabContent(
                 onSearchClearOrClose = onSearchClearOrClose
             )
         }
-
-        RwaAssetTypeFilterRow(
-            selectedFilter = selectedFilter,
-            onSelectFilter = onSelectFilter
-        )
 
         MarketSortBar(
             sortState = sortState,
@@ -284,83 +282,6 @@ private fun RwaSearchInputBar(
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
-    }
-}
-
-@Composable
-private fun RwaAssetTypeFilterRow(
-    selectedFilter: RwaAssetTypeFilter,
-    onSelectFilter: (RwaAssetTypeFilter) -> Unit
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .testTag("rwa_filter_row")
-    ) {
-        items(RwaAssetTypeFilter.entries, key = { it.name }) { filter ->
-            val isSelected = filter == selectedFilter
-            val backgroundColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.14f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = tween(180),
-                label = "rwaFilterBg"
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-                animationSpec = tween(180),
-                label = "rwaFilterBorder"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.scrim
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                animationSpec = tween(180),
-                label = "rwaFilterContent"
-            )
-
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Tab) { onSelectFilter(filter) }
-                    .semantics { selected = isSelected }
-                    .testTag("rwa_filter_${filter.name.lowercase()}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(backgroundColor)
-                        .border(
-                            border = BorderStroke(1.dp, borderColor),
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(filter.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = contentColor,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -545,7 +466,6 @@ private fun RwaErrorFallback(onRetry: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalGlideComposeApi::class)
 @Composable
 internal fun RwaDetailBottomSheet(
     state: RwaDetailSheetState,
@@ -554,32 +474,131 @@ internal fun RwaDetailBottomSheet(
 ) {
     if (state is RwaDetailSheetState.Hidden) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val overlayHost = LocalFullScreenOverlayHost.current
+    val currentState by rememberUpdatedState(state)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnOpenTokenDetail by rememberUpdatedState(onOpenTokenDetail)
+
+    if (overlayHost != null) {
+        DisposableEffect(overlayHost) {
+            overlayHost.show {
+                RwaDetailSheetOverlay(
+                    state = currentState,
+                    onDismiss = currentOnDismiss,
+                    onOpenTokenDetail = currentOnOpenTokenDetail
+                )
+            }
+            onDispose {
+                overlayHost.clear()
+            }
+        }
+    } else {
+        RwaDetailSheetOverlay(
+            state = state,
+            onDismiss = onDismiss,
+            onOpenTokenDetail = onOpenTokenDetail
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalGlideComposeApi::class)
+@Composable
+private fun RwaDetailSheetOverlay(
+    state: RwaDetailSheetState,
+    onDismiss: () -> Unit,
+    onOpenTokenDetail: (String) -> Unit
+) {
     val overview = when (state) {
         is RwaDetailSheetState.Loading -> state.preview
         is RwaDetailSheetState.Ready -> state.detail.overview
         is RwaDetailSheetState.Hidden -> return
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.surface,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-        },
-        modifier = Modifier.testTag("rwa_detail_sheet")
-    ) {
-        Column(
+    BackHandler(enabled = true) {
+        onDismiss()
+    }
+
+    val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+    var isVisible by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (isVisible) 0.32f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "rwaSheetScrimAlpha"
+    )
+    val slideOffsetFraction by animateFloatAsState(
+        targetValue = if (isVisible) 0f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "rwaSheetSlide"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
             modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = scrimAlpha))
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { onDismiss() })
+                }
+        )
+
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .widthIn(max = 640.dp)
+                .statusBarsPadding()
+                .graphicsLayer {
+                    translationY = (size.height * slideOffsetFraction) + dragOffsetPx.coerceAtLeast(0f)
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { /* Absorb background taps inside sheet */ }
+                }
+                .testTag("rwa_detail_sheet"),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { delta ->
+                                dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                            },
+                            onDragStopped = { velocity ->
+                                if (dragOffsetPx > dismissThresholdPx || velocity > 900f) {
+                                    onDismiss()
+                                } else {
+                                    dragOffsetPx = 0f
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BottomSheetDefaults.DragHandle(
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp)
+                ) {
             // Header row: Logo + Name/Symbol/Type + Close
             Row(
                 modifier = Modifier
@@ -819,6 +838,8 @@ internal fun RwaDetailBottomSheet(
                     }
                     is RwaDetailSheetState.Hidden -> Unit
                 }
+            }
+        }
             }
         }
     }

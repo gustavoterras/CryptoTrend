@@ -232,6 +232,11 @@
     <string name="portfolio_evolution_error">Não foi possível carregar a evolução no período.</string>
     <string name="portfolio_evolution_chart_cd">Gráfico de evolução patrimonial</string>
     <string name="portfolio_evolution_period_all">Tudo</string>
+    <string name="portfolio_evolution_movers_title">Desempenho no período</string>
+    <string name="portfolio_evolution_top_gainers">Top ganhos</string>
+    <string name="portfolio_evolution_top_losers">Top perdas</string>
+    <string name="portfolio_evolution_no_gainers">Nenhum ativo com ganhos neste período.</string>
+    <string name="portfolio_evolution_no_losers">Nenhum ativo com perdas neste período.</string>
 
     <!-- Portfolio Transaction Sheet -->
     <string name="tx_sheet_choose_coin">Escolher criptomoeda</string>

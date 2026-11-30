@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -194,20 +195,22 @@ internal fun TransactionSuccessStepContent(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 28.dp)
+            .heightIn(min = 420.dp)
+            .padding(vertical = 36.dp, horizontal = 12.dp)
             .testTag("tx_success_step"),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(104.dp)
+                .size(132.dp)
                 .semantics { contentDescription = successIconCd },
             contentAlignment = Alignment.Center
         ) {
             // Concentric pulse wave
             Box(
                 modifier = Modifier
-                    .size(76.dp)
+                    .size(96.dp)
                     .graphicsLayer {
                         scaleX = pulseScale.value
                         scaleY = pulseScale.value
@@ -220,7 +223,7 @@ internal fun TransactionSuccessStepContent(
             // Main spring circle + self-drawing Canvas checkmark
             Box(
                 modifier = Modifier
-                    .size(76.dp)
+                    .size(96.dp)
                     .graphicsLayer {
                         scaleX = badgeScale.value
                         scaleY = badgeScale.value
@@ -234,7 +237,7 @@ internal fun TransactionSuccessStepContent(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(36.dp)) {
+                Canvas(modifier = Modifier.size(46.dp)) {
                     val fullPath = Path().apply {
                         moveTo(size.width * 0.18f, size.height * 0.52f)
                         lineTo(size.width * 0.42f, size.height * 0.76f)
@@ -253,7 +256,7 @@ internal fun TransactionSuccessStepContent(
                         path = animatedPath,
                         color = successAccent,
                         style = Stroke(
-                            width = 4.dp.toPx(),
+                            width = 4.5.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
@@ -262,7 +265,7 @@ internal fun TransactionSuccessStepContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -277,14 +280,14 @@ internal fun TransactionSuccessStepContent(
                 } else {
                     stringResource(R.string.tx_success_title_new)
                 },
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.surface,
                 textAlign = TextAlign.Center
             )
 
             if (summary != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 val typeLabel = when (summary.type) {
                     PortfolioTransactionType.BUY -> stringResource(R.string.tx_type_buy)
@@ -303,18 +306,18 @@ internal fun TransactionSuccessStepContent(
                     CoinAvatar(
                         imageUrl = summary.coinImageUrl,
                         symbol = summary.coinSymbol,
-                        sizeDp = 24
+                        sizeDp = 30
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "${summary.quantity.formatCryptoQuantity()} ${summary.coinSymbol}",
-                        style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
+                        style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface
                     )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 val detailLine = if (summary.totalValue > 0.0) {
                     "$typeLabel • ${summary.totalValue.formatMoney()}"
@@ -323,7 +326,7 @@ internal fun TransactionSuccessStepContent(
                 }
                 Text(
                     text = detailLine,
-                    style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                    style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -331,13 +334,13 @@ internal fun TransactionSuccessStepContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(36.dp))
 
             // Smooth auto-dismiss progress bar
             Canvas(
                 modifier = Modifier
-                    .width(136.dp)
-                    .height(3.dp)
+                    .width(164.dp)
+                    .height(4.dp)
             ) {
                 val radius = size.height / 2f
                 drawRoundRect(
@@ -357,11 +360,11 @@ internal fun TransactionSuccessStepContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = stringResource(R.string.tx_success_closing),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )

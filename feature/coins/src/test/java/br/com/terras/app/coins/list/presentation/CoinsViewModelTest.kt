@@ -4,7 +4,6 @@ import app.cash.turbine.test
 import br.com.terras.app.coins.MainDispatcherRule
 import br.com.terras.app.coins.list.domain.CoinsUseCase
 import br.com.terras.app.coins.list.domain.model.CoinVO
-import br.com.terras.app.coins.list.domain.model.RwaAssetTypeFilter
 import br.com.terras.app.coins.list.domain.model.RwaDetailVO
 import br.com.terras.app.coins.list.domain.model.RwaTokenVO
 import br.com.terras.app.coins.list.domain.model.RwaVO
@@ -415,7 +414,7 @@ class CoinsViewModelTest {
     }
 
     @Test
-    fun `WHEN LoadRwas and SelectRwaFilter intents run THEN loads and switches asset type filter`() = runBlocking {
+    fun `WHEN LoadRwas intent runs THEN loads all RWA markets without filter`() = runBlocking {
         val gold = RwaVO(
             id = "gold",
             symbol = "XAU",
@@ -433,21 +432,16 @@ class CoinsViewModelTest {
             name = "NVIDIA",
             assetType = "stock",
             image = "",
-            rank = "1",
+            rank = "2",
             price = "$135.00",
             priceChangePercentage = "+2.10%",
             trendColor = TrendColor.UP
         )
         coEvery { userCase.getCachedRwaMarkets(any(), any()) } returns null
         coEvery { userCase.getRwaMarkets(page = 1, assetType = null, forceRefresh = false) } returns Result.success(listOf(gold, nvda))
-        coEvery { userCase.getRwaMarkets(page = 1, assetType = "stock", forceRefresh = false) } returns Result.success(listOf(nvda))
 
         viewModel.handleIntent(CoinsIntent.LoadRwas)
         Assert.assertEquals(RwaState.Success(listOf(gold, nvda)), viewModel.rwaAssets.value)
-
-        viewModel.handleIntent(CoinsIntent.SelectRwaFilter(RwaAssetTypeFilter.STOCK))
-        Assert.assertEquals(RwaAssetTypeFilter.STOCK, viewModel.selectedRwaFilter.value)
-        Assert.assertEquals(RwaState.Success(listOf(nvda)), viewModel.rwaAssets.value)
     }
 
     @Test
