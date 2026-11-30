@@ -102,4 +102,15 @@ class AppCheckInitializerTest {
 
         assertEquals(AppCheckProviderMode.NONE, mode)
     }
+
+    @Test
+    fun `recordAppCheckTokenError preserves initial root error when subsequent backoff throws Too many attempts`() {
+        recordAppCheckTokenError("Error returned from API. code: 403 body: App Check failed")
+        recordAppCheckTokenError("Too many attempts.")
+
+        assertEquals(
+            "Error returned from API. code: 403 body: App Check failed",
+            lastAppCheckDiagnostics.firstTokenError
+        )
+    }
 }

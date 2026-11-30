@@ -180,6 +180,7 @@ jobs:
 
       - name: Distribute APK to Firebase App Distribution
         env:
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
           RAW_FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           INPUT_RELEASE_NOTES: ${{ github.event.inputs.release_notes || '' }}
           INPUT_TESTER_GROUPS: ${{ github.event.inputs.tester_groups || '' }}

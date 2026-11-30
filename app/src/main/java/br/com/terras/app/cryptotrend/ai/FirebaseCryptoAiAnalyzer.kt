@@ -42,6 +42,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         val inputs = buildChartInputs(request)
         val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
         return try {
+            preflightAppCheckToken()
             val response = withTimeout(AI_TIMEOUT_MS) {
                 templateModel.generateContent(
                     templateId = CHART_TEMPLATE_ID,
@@ -81,6 +82,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         val inputs = buildPortfolioInputs(request)
         val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
         return try {
+            preflightAppCheckToken()
             val response = withTimeout(AI_TIMEOUT_MS) {
                 templateModel.generateContent(
                     templateId = PORTFOLIO_TEMPLATE_ID,
@@ -225,9 +227,33 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         }
     }
 
+    private suspend fun preflightAppCheckToken() {
+        withTimeoutOrNull(8_000L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                try {
+                    FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                        .addOnSuccessListener {
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                        .addOnFailureListener { ex ->
+                            val msg = ex.localizedMessage ?: ex.javaClass.simpleName
+                            Log.w(TAG, "App Check preflight failed: $msg", ex)
+                            recordAppCheckTokenError(msg)
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                } catch (ex: Exception) {
+                    val msg = ex.localizedMessage ?: ex.javaClass.simpleName
+                    Log.w(TAG, "App Check preflight threw: $msg", ex)
+                    recordAppCheckTokenError(msg)
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
+    }
+
     private suspend fun collectAppCheckDiagnostic(): String {
         val diag = lastAppCheckDiagnostics
-        val tokenError = withTimeoutOrNull(5_000L) {
+        val currentTokenError = withTimeoutOrNull(5_000L) {
             suspendCancellableCoroutine<String?> { cont ->
                 try {
                     FirebaseAppCheck.getInstance().getAppCheckToken(false)
@@ -235,25 +261,30 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
                             if (cont.isActive) cont.resume(null)
                         }
                         .addOnFailureListener { ex ->
-                            if (cont.isActive) {
-                                cont.resume(ex.localizedMessage ?: ex.javaClass.simpleName)
-                            }
+                            val msg = ex.localizedMessage ?: ex.javaClass.simpleName
+                            recordAppCheckTokenError(msg)
+                            if (cont.isActive) cont.resume(msg)
                         }
                 } catch (ex: Exception) {
-                    if (cont.isActive) {
-                        cont.resume(ex.localizedMessage ?: ex.javaClass.simpleName)
-                    }
+                    val msg = ex.localizedMessage ?: ex.javaClass.simpleName
+                    recordAppCheckTokenError(msg)
+                    if (cont.isActive) cont.resume(msg)
                 }
             }
         }
+        val firstError = lastAppCheckDiagnostics.firstTokenError
         return buildString {
             append("provider=").append(diag.providerMode.name)
             append(", siteKey=").append(if (diag.hasRecaptchaSiteKey) "ok" else "missing")
+            append(", debugToken=").append(if (diag.usedInjectedDebugToken) "injected" else "none")
             if (diag.initError != null) {
                 append(", initError=").append(diag.initError)
             }
-            if (!tokenError.isNullOrBlank()) {
-                append(", tokenError=").append(tokenError)
+            if (!firstError.isNullOrBlank()) {
+                append(", rootError=").append(firstError)
+            }
+            if (!currentTokenError.isNullOrBlank() && currentTokenError != firstError) {
+                append(", tokenError=").append(currentTokenError)
             }
         }
     }

@@ -27,12 +27,24 @@ internal data class AppCheckDiagnostics(
     val providerMode: AppCheckProviderMode = AppCheckProviderMode.NONE,
     val hasRecaptchaSiteKey: Boolean = false,
     val usedInjectedDebugToken: Boolean = false,
-    val initError: String? = null
+    val initError: String? = null,
+    val firstTokenError: String? = null
 )
 
 @Volatile
 internal var lastAppCheckDiagnostics: AppCheckDiagnostics = AppCheckDiagnostics()
     private set
+
+internal fun recordAppCheckTokenError(error: String?) {
+    val normalized = error?.trim()?.takeIf { it.isNotBlank() } ?: return
+    val isBackoffMask = normalized.contains("Too many attempts", ignoreCase = true)
+    val current = lastAppCheckDiagnostics
+    if (!isBackoffMask || current.firstTokenError == null) {
+        lastAppCheckDiagnostics = current.copy(
+            firstTokenError = if (isBackoffMask) current.firstTokenError else normalized
+        )
+    }
+}
 
 internal fun resolveAppCheckProviderMode(
     isDebugBuild: Boolean,
