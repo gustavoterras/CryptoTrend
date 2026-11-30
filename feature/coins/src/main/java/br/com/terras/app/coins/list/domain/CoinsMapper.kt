@@ -2,10 +2,15 @@ package br.com.terras.app.coins.list.domain
 
 import br.com.terras.app.coins.list.data.model.CoinsResponse
 import br.com.terras.app.coins.list.data.model.GlobalMarketResponse
+import br.com.terras.app.coins.list.data.model.RwaDetailResponse
+import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.domain.model.FearAndGreedSentiment
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
+import br.com.terras.app.coins.list.domain.model.RwaDetailVO
+import br.com.terras.app.coins.list.domain.model.RwaTokenVO
+import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.common.downsampleSparkline
 import br.com.terras.app.common.formatCompactCount
 import br.com.terras.app.common.formatCompactMoney
@@ -25,6 +30,15 @@ interface CoinsMapper {
         marketCoins: List<CoinsResponse> = emptyList()
     ): List<CoinVO>
     fun toGlobalMarket(response: GlobalMarketResponse): GlobalMarketVO
+    fun toRwas(
+        responses: List<RwaMarketResponse>,
+        page: Int = 1,
+        pageSize: Int = 30
+    ): List<RwaVO> = emptyList()
+    fun toRwaDetail(
+        response: RwaDetailResponse,
+        fallback: RwaVO? = null
+    ): RwaDetailVO = throw UnsupportedOperationException("RWA detail mapping not implemented")
 }
 
 class CoinsMapperImpl @Inject constructor() : CoinsMapper {
@@ -236,6 +250,115 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
         if (raw.isNullOrBlank()) return 0.0
         val cleaned = raw.replace(Regex("[^0-9.]"), "")
         return cleaned.toDoubleOrNull() ?: 0.0
+    }
+
+    override fun toRwas(
+        responses: List<RwaMarketResponse>,
+        page: Int,
+        pageSize: Int
+    ): List<RwaVO> {
+        val rankOffset = ((page.coerceAtLeast(1) - 1) * pageSize).coerceAtLeast(0)
+        return responses
+            .filter { it.id.isNotBlank() }
+            .mapIndexed { index, response ->
+                val data = response.tokenizedMarketData
+                val rawPrice = data?.currentPrice ?: response.flatCurrentPrice ?: 0.0
+                val rawVolume = data?.totalVolume ?: response.flatTotalVolume ?: 0.0
+                val rawMarketCap = data?.marketCap ?: response.flatMarketCap ?: 0.0
+                val change24h = data?.priceChangePercentage24h
+                    ?: data?.priceChangePercentage24hInCurrency
+                    ?: response.flatPriceChangePercentage24h
+                val change7d = data?.priceChangePercentage7d
+                val change30d = data?.priceChangePercentage30d
+
+                RwaVO(
+                    id = response.id,
+                    symbol = response.symbol.uppercase(),
+                    name = response.name,
+                    assetType = response.assetType.trim().lowercase(),
+                    image = response.resolveImageUrl(),
+                    rank = (rankOffset + index + 1).toString(),
+                    price = if (rawPrice > 0.0) rawPrice.formatMoney(Locale.US) else "",
+                    priceChangePercentage = change24h?.formatPercentage().orEmpty(),
+                    trendColor = if (change24h != null) getTrendColor(change24h) else TrendColor.NONE,
+                    volume = rawVolume.takeIf { it > 0.0 }?.formatShortMoney(Locale.US).orEmpty(),
+                    marketCap = rawMarketCap.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US).orEmpty(),
+                    high24h = data?.high24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US).orEmpty(),
+                    low24h = data?.low24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US).orEmpty(),
+                    change7d = change7d?.formatPercentage().orEmpty(),
+                    change7dTrend = if (change7d != null) getTrendColor(change7d) else TrendColor.NONE,
+                    change30d = change30d?.formatPercentage().orEmpty(),
+                    change30dTrend = if (change30d != null) getTrendColor(change30d) else TrendColor.NONE,
+                    rawVolume = rawVolume,
+                    rawPrice = rawPrice,
+                    rawMarketCap = rawMarketCap,
+                    rawPriceChangePercentage = change24h ?: 0.0,
+                    sparklinePrices = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+                )
+            }
+    }
+
+    override fun toRwaDetail(
+        response: RwaDetailResponse,
+        fallback: RwaVO?
+    ): RwaDetailVO {
+        val data = response.tokenizedMarketData
+        val rawPrice = data?.currentPrice ?: fallback?.rawPrice ?: 0.0
+        val rawVolume = data?.totalVolume ?: fallback?.rawVolume ?: 0.0
+        val rawMarketCap = data?.marketCap ?: fallback?.rawMarketCap ?: 0.0
+        val change24h = data?.priceChangePercentage24h
+            ?: data?.priceChangePercentage24hInCurrency
+            ?: fallback?.rawPriceChangePercentage
+        val change7d = data?.priceChangePercentage7d
+        val change30d = data?.priceChangePercentage30d
+
+        val overview = RwaVO(
+            id = response.id.ifBlank { fallback?.id.orEmpty() },
+            symbol = response.symbol.ifBlank { fallback?.symbol.orEmpty() }.uppercase(),
+            name = response.name.ifBlank { fallback?.name.orEmpty() },
+            assetType = response.assetType.ifBlank { fallback?.assetType.orEmpty() }.trim().lowercase(),
+            image = response.resolveImageUrl().ifBlank { fallback?.image.orEmpty() },
+            rank = fallback?.rank.orEmpty(),
+            price = if (rawPrice > 0.0) rawPrice.formatMoney(Locale.US) else fallback?.price.orEmpty(),
+            priceChangePercentage = change24h?.formatPercentage() ?: fallback?.priceChangePercentage.orEmpty(),
+            trendColor = if (change24h != null) getTrendColor(change24h) else (fallback?.trendColor ?: TrendColor.NONE),
+            volume = rawVolume.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US) ?: fallback?.volume.orEmpty(),
+            marketCap = rawMarketCap.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US) ?: fallback?.marketCap.orEmpty(),
+            high24h = data?.high24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US) ?: fallback?.high24h.orEmpty(),
+            low24h = data?.low24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US) ?: fallback?.low24h.orEmpty(),
+            change7d = change7d?.formatPercentage() ?: fallback?.change7d.orEmpty(),
+            change7dTrend = if (change7d != null) getTrendColor(change7d) else (fallback?.change7dTrend ?: TrendColor.NONE),
+            change30d = change30d?.formatPercentage() ?: fallback?.change30d.orEmpty(),
+            change30dTrend = if (change30d != null) getTrendColor(change30d) else (fallback?.change30dTrend ?: TrendColor.NONE),
+            rawVolume = rawVolume,
+            rawPrice = rawPrice,
+            rawMarketCap = rawMarketCap,
+            rawPriceChangePercentage = change24h ?: 0.0,
+            sparklinePrices = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+                .ifEmpty { fallback?.sparklinePrices.orEmpty() }
+        )
+
+        val mappedTokens = response.tokens
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .map { token ->
+                val perpsVol = token.perpsMarketData?.volume24h
+                    ?.takeIf { it > 0.0 }
+                    ?.formatCompactMoney(Locale.US)
+                    .orEmpty()
+                RwaTokenVO(
+                    id = token.id,
+                    symbol = token.symbol.uppercase(),
+                    name = token.name,
+                    issuerName = token.issuerDetails?.name.orEmpty(),
+                    perpsVolume24h = perpsVol
+                )
+            }
+
+        return RwaDetailVO(
+            overview = overview,
+            tokens = mappedTokens
+        )
     }
 
     private fun getTrendColor(priceChangePercentage: Double): TrendColor {

@@ -4,7 +4,7 @@ import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
-import br.com.terras.app.common.toFormatDate
+import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
@@ -74,7 +74,8 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
                 symbol = tx.coinSymbol.trim().uppercase()
             }
             when (tx.type) {
-                PortfolioTransactionType.BUY -> {
+                PortfolioTransactionType.BUY,
+                PortfolioTransactionType.TRANSFER_IN -> {
                     val qty = tx.quantity.coerceAtLeast(0.0)
                     val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
                     quantity += qty
@@ -89,6 +90,18 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
                         realizedPnL += (salePrice - avgCost) * sellQty
                         costBasis = (costBasis - avgCost * sellQty).coerceAtLeast(0.0)
                         quantity -= sellQty
+                        if (quantity <= QUANTITY_EPSILON) {
+                            quantity = 0.0
+                            costBasis = 0.0
+                        }
+                    }
+                }
+                PortfolioTransactionType.TRANSFER_OUT -> {
+                    val outQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(quantity)
+                    if (outQty > QUANTITY_EPSILON && quantity > QUANTITY_EPSILON) {
+                        val avgCost = costBasis / quantity
+                        costBasis = (costBasis - avgCost * outQty).coerceAtLeast(0.0)
+                        quantity -= outQty
                         if (quantity <= QUANTITY_EPSILON) {
                             quantity = 0.0
                             costBasis = 0.0
@@ -112,17 +125,19 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
             else -> 0.0
         }
 
-        val markers = coinTransactions.map { tx ->
-            ChartTradeMarkerVO(
-                transactionId = tx.id,
-                type = tx.type,
-                timestampMillis = tx.timestamp,
-                unitPrice = tx.unitPrice,
-                quantityFormatted = "${tx.quantity.formatCryptoQuantity(locale)} $symbol",
-                unitPriceFormatted = tx.unitPrice.formatAxisMoney(locale),
-                dateFormatted = tx.timestamp.toFormatDate()
-            )
-        }
+        val markers = coinTransactions
+            .filter { it.type == PortfolioTransactionType.BUY || it.type == PortfolioTransactionType.SELL }
+            .map { tx ->
+                ChartTradeMarkerVO(
+                    transactionId = tx.id,
+                    type = tx.type,
+                    timestampMillis = tx.timestamp,
+                    unitPrice = tx.unitPrice,
+                    quantityFormatted = "${tx.quantity.formatCryptoQuantity(locale)} $symbol",
+                    unitPriceFormatted = tx.unitPrice.formatAxisMoney(locale),
+                    dateFormatted = tx.timestamp.toFormatDateTime()
+                )
+            }
 
         return CoinPortfolioInsightVO(
             coinId = normalizedId,

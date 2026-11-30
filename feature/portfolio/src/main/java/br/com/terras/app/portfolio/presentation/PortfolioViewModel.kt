@@ -23,6 +23,7 @@ import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,8 +34,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.abs
 
 @HiltViewModel
 class PortfolioViewModel @Inject constructor(
@@ -67,20 +70,49 @@ class PortfolioViewModel @Inject constructor(
         ) : PortfolioUiState
     }
 
+    enum class TransactionAmountMode {
+        QUANTITY,
+        TOTAL
+    }
+
+    enum class TransactionEditorStep(val stepNumber: Int) {
+        SELECT_COIN(1),
+        AMOUNT_DETAILS(2),
+        SUCCESS(3);
+
+        companion object {
+            const val TOTAL_STEPS = 3
+        }
+    }
+
+    data class SavedTransactionSummary(
+        val coinSymbol: String,
+        val coinName: String,
+        val coinImageUrl: String,
+        val type: PortfolioTransactionType,
+        val quantity: Double,
+        val totalValue: Double,
+        val isEdit: Boolean
+    )
+
     data class TransactionEditorState(
         val isOpen: Boolean = false,
+        val step: TransactionEditorStep = TransactionEditorStep.SELECT_COIN,
         val editingTransactionId: Long? = null,
         val isCoinLocked: Boolean = false,
         val selectedCoin: SelectableCoinVO? = null,
         val type: PortfolioTransactionType = PortfolioTransactionType.BUY,
+        val amountInputMode: TransactionAmountMode = TransactionAmountMode.QUANTITY,
         val quantityInput: String = "",
+        val totalAmountInput: String = "",
         val unitPriceInput: String = "",
         val timestamp: Long = System.currentTimeMillis(),
         val noteInput: String = "",
         val validationError: String? = null,
         val availableSellQuantity: Double = 0.0,
         val isFetchingPrice: Boolean = false,
-        val isSaving: Boolean = false
+        val isSaving: Boolean = false,
+        val savedSummary: SavedTransactionSummary? = null
     )
 
     data class CoinPickerState(
@@ -110,7 +142,10 @@ class PortfolioViewModel @Inject constructor(
         data class SelectEditorCoin(val coin: SelectableCoinVO) : PortfolioIntent
         data object ClearSelectedEditorCoin : PortfolioIntent
         data class UpdateEditorType(val type: PortfolioTransactionType) : PortfolioIntent
+        data object ToggleAmountInputMode : PortfolioIntent
         data class UpdateQuantityInput(val value: String) : PortfolioIntent
+        data class UpdateTotalAmountInput(val value: String) : PortfolioIntent
+        data object ApplyMaxSellQuantity : PortfolioIntent
         data class UpdateUnitPriceInput(val value: String) : PortfolioIntent
         data object UseCurrentMarketPrice : PortfolioIntent
         data class UpdateTimestamp(val timestamp: Long) : PortfolioIntent
@@ -162,6 +197,7 @@ class PortfolioViewModel @Inject constructor(
     private var evolutionJob: Job? = null
     private var pickerSearchJob: Job? = null
     private var portfolioAiJob: Job? = null
+    private var autoDismissSuccessJob: Job? = null
 
     private data class UiMeta(
         val activeTab: PortfolioSubTab,
@@ -355,13 +391,16 @@ class PortfolioViewModel @Inject constructor(
             is PortfolioIntent.OpenEditTransaction -> openEditTransaction(intent.transaction)
             is PortfolioIntent.DismissEditor -> {
                 pickerSearchJob?.cancel()
+                autoDismissSuccessJob?.cancel()
                 _editorState.value = TransactionEditorState()
             }
             is PortfolioIntent.SelectEditorCoin -> onSelectEditorCoin(intent.coin)
             is PortfolioIntent.ClearSelectedEditorCoin -> {
                 _editorState.update {
                     it.copy(
+                        step = TransactionEditorStep.SELECT_COIN,
                         selectedCoin = null,
+                        unitPriceInput = "",
                         validationError = null,
                         availableSellQuantity = 0.0
                     )
@@ -376,10 +415,28 @@ class PortfolioViewModel @Inject constructor(
                 }
                 refreshAvailableSellQuantity()
             }
+            is PortfolioIntent.ToggleAmountInputMode -> toggleAmountInputMode()
             is PortfolioIntent.UpdateQuantityInput -> {
                 _editorState.update {
                     it.copy(
                         quantityInput = intent.value,
+                        validationError = null
+                    )
+                }
+            }
+            is PortfolioIntent.UpdateTotalAmountInput -> {
+                _editorState.update {
+                    it.copy(
+                        totalAmountInput = intent.value,
+                        validationError = null
+                    )
+                }
+            }
+            is PortfolioIntent.ApplyMaxSellQuantity -> {
+                _editorState.update { current ->
+                    current.copy(
+                        amountInputMode = TransactionAmountMode.QUANTITY,
+                        quantityInput = formatInputNumber(current.availableSellQuantity),
                         validationError = null
                     )
                 }
@@ -477,12 +534,21 @@ class PortfolioViewModel @Inject constructor(
         portfolioAiJob?.cancel()
         portfolioAiJob = viewModelScope.launch {
             _aiPortfolioAnalysis.value = AiAnalysisUiState.Loading
-            try {
-                val report = aiAnalyzer.analyzePortfolio(request)
+            val outcome = coroutineScope {
+                val minDisplayJob = launch { delay(MIN_AI_LOADING_DURATION_MS) }
+                val result = try {
+                    Result.success(aiAnalyzer.analyzePortfolio(request))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                minDisplayJob.join()
+                result
+            }
+            outcome.onSuccess { report ->
                 _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            }.onFailure { e ->
                 _aiPortfolioAnalysis.value = AiAnalysisUiState.Error(
                     e.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: if (isPortuguese) {
@@ -500,6 +566,7 @@ class PortfolioViewModel @Inject constructor(
         portfolioAiJob?.cancel()
         quotesJob?.cancel()
         evolutionJob?.cancel()
+        autoDismissSuccessJob?.cancel()
     }
 
     private fun refreshMarketQuotes(coinIds: List<String>, showRefreshingIndicator: Boolean) {
@@ -639,21 +706,30 @@ class PortfolioViewModel @Inject constructor(
         prefilledCoin: SelectableCoinVO?,
         lockCoin: Boolean
     ) {
+        autoDismissSuccessJob?.cancel()
         val currentPrice = prefilledCoin?.currentPrice
             ?: prefilledCoin?.id?.let { _quotes.value[it.lowercase()]?.currentPrice }
         val resolvedCoin = prefilledCoin?.copy(currentPrice = currentPrice)
 
         _editorState.value = TransactionEditorState(
             isOpen = true,
+            step = if (resolvedCoin == null) {
+                TransactionEditorStep.SELECT_COIN
+            } else {
+                TransactionEditorStep.AMOUNT_DETAILS
+            },
             editingTransactionId = null,
             isCoinLocked = lockCoin,
             selectedCoin = resolvedCoin,
             type = PortfolioTransactionType.BUY,
+            amountInputMode = TransactionAmountMode.QUANTITY,
             quantityInput = "",
+            totalAmountInput = "",
             unitPriceInput = currentPrice?.let(::formatInputNumber).orEmpty(),
             timestamp = System.currentTimeMillis(),
             noteInput = "",
-            availableSellQuantity = resolvedCoin?.let { availableQuantityForCoin(it.id, null) } ?: 0.0
+            availableSellQuantity = resolvedCoin?.let { availableQuantityForCoin(it.id, null) } ?: 0.0,
+            savedSummary = null
         )
 
         if (!lockCoin) {
@@ -665,6 +741,7 @@ class PortfolioViewModel @Inject constructor(
     }
 
     private fun openEditTransaction(transaction: PortfolioTransactionVO) {
+        autoDismissSuccessJob?.cancel()
         val quote = _quotes.value[transaction.coinId.lowercase()]
         val selectedCoin = SelectableCoinVO(
             id = transaction.coinId,
@@ -675,19 +752,57 @@ class PortfolioViewModel @Inject constructor(
         )
         _editorState.value = TransactionEditorState(
             isOpen = true,
+            step = TransactionEditorStep.AMOUNT_DETAILS,
             editingTransactionId = transaction.id,
             isCoinLocked = true,
             selectedCoin = selectedCoin,
             type = transaction.type,
+            amountInputMode = TransactionAmountMode.QUANTITY,
             quantityInput = formatInputNumber(transaction.quantity),
+            totalAmountInput = formatTotalInputNumber(transaction.totalValue),
             unitPriceInput = formatInputNumber(transaction.unitPrice),
             timestamp = transaction.timestamp,
             noteInput = transaction.note,
-            availableSellQuantity = availableQuantityForCoin(transaction.coinId, transaction.id)
+            availableSellQuantity = availableQuantityForCoin(transaction.coinId, transaction.id),
+            savedSummary = null
         )
 
         if (quote == null) {
             fetchSelectedCoinPrice(selectedCoin)
+        }
+    }
+
+    private fun toggleAmountInputMode() {
+        _editorState.update { current ->
+            val unitPrice = parseFlexibleDouble(current.unitPriceInput)
+            when (current.amountInputMode) {
+                TransactionAmountMode.QUANTITY -> {
+                    val qty = parseFlexibleDouble(current.quantityInput)
+                    val convertedTotal = if (qty != null && qty > 0.0 && unitPrice != null && unitPrice > 0.0) {
+                        formatTotalInputNumber(qty * unitPrice)
+                    } else {
+                        current.totalAmountInput
+                    }
+                    current.copy(
+                        amountInputMode = TransactionAmountMode.TOTAL,
+                        totalAmountInput = convertedTotal,
+                        validationError = null
+                    )
+                }
+                TransactionAmountMode.TOTAL -> {
+                    val total = parseFlexibleDouble(current.totalAmountInput)
+                    val convertedQty = if (total != null && total > 0.0 && unitPrice != null && unitPrice > 0.0) {
+                        formatCryptoInputNumber(total / unitPrice)
+                    } else {
+                        current.quantityInput
+                    }
+                    current.copy(
+                        amountInputMode = TransactionAmountMode.QUANTITY,
+                        quantityInput = convertedQty,
+                        validationError = null
+                    )
+                }
+            }
         }
     }
 
@@ -696,6 +811,7 @@ class PortfolioViewModel @Inject constructor(
         val updatedCoin = coin.copy(currentPrice = cachedPrice)
         _editorState.update { current ->
             current.copy(
+                step = TransactionEditorStep.AMOUNT_DETAILS,
                 selectedCoin = updatedCoin,
                 unitPriceInput = if (current.unitPriceInput.isBlank() && cachedPrice != null) {
                     formatInputNumber(cachedPrice)
@@ -885,7 +1001,7 @@ class PortfolioViewModel @Inject constructor(
 
     private fun saveTransaction() {
         val state = _editorState.value
-        if (state.isSaving) return
+        if (state.isSaving || state.step == TransactionEditorStep.SUCCESS) return
 
         val coin = state.selectedCoin
         if (coin == null) {
@@ -901,32 +1017,80 @@ class PortfolioViewModel @Inject constructor(
             return
         }
 
-        val quantity = parseFlexibleDouble(state.quantityInput)
-        if (quantity == null || quantity <= 0.0) {
-            _editorState.update {
-                it.copy(
-                    validationError = if (isPortuguese) {
-                        "Informe uma quantidade válida maior que zero."
-                    } else {
-                        "Enter a valid quantity greater than zero."
-                    }
-                )
-            }
-            return
-        }
-
         val unitPrice = parseFlexibleDouble(state.unitPriceInput)
-        if (unitPrice == null || unitPrice <= 0.0) {
-            _editorState.update {
-                it.copy(
-                    validationError = if (isPortuguese) {
-                        "Informe um preço unitário válido maior que zero."
-                    } else {
-                        "Enter a valid unit price greater than zero."
+        val quantity = when (state.amountInputMode) {
+            TransactionAmountMode.QUANTITY -> {
+                val parsedQty = parseFlexibleDouble(state.quantityInput)
+                if (parsedQty == null || parsedQty <= 0.0) {
+                    _editorState.update {
+                        it.copy(
+                            validationError = if (isPortuguese) {
+                                "Informe uma quantidade válida maior que zero."
+                            } else {
+                                "Enter a valid quantity greater than zero."
+                            }
+                        )
                     }
-                )
+                    return
+                }
+                val allowsZeroPrice = state.type.isTransfer
+                val invalidUnitPrice = unitPrice == null ||
+                    if (allowsZeroPrice) unitPrice < 0.0 else unitPrice <= 0.0
+                if (invalidUnitPrice) {
+                    _editorState.update {
+                        it.copy(
+                            validationError = if (isPortuguese) {
+                                "Informe um preço unitário válido maior que zero."
+                            } else {
+                                "Enter a valid unit price greater than zero."
+                            }
+                        )
+                    }
+                    return
+                }
+                parsedQty
             }
-            return
+            TransactionAmountMode.TOTAL -> {
+                val parsedTotal = parseFlexibleDouble(state.totalAmountInput)
+                if (parsedTotal == null || parsedTotal <= 0.0) {
+                    _editorState.update {
+                        it.copy(
+                            validationError = if (isPortuguese) {
+                                "Informe um valor total válido maior que zero."
+                            } else {
+                                "Enter a valid total amount greater than zero."
+                            }
+                        )
+                    }
+                    return
+                }
+                if (unitPrice == null || unitPrice <= 0.0) {
+                    _editorState.update {
+                        it.copy(
+                            validationError = if (isPortuguese) {
+                                "Informe um preço unitário válido maior que zero."
+                            } else {
+                                "Enter a valid unit price greater than zero."
+                            }
+                        )
+                    }
+                    return
+                }
+                val computedQty = parsedTotal / unitPrice
+                if (!computedQty.isFinite() || computedQty <= 0.0) {
+                    _editorState.update {
+                        it.copy(
+                            validationError = if (isPortuguese) {
+                                "Informe uma quantidade válida maior que zero."
+                            } else {
+                                "Enter a valid quantity greater than zero."
+                            }
+                        )
+                    }
+                    return
+                }
+                computedQty
+            }
         }
 
         val candidate = PortfolioTransactionRecord(
@@ -937,7 +1101,7 @@ class PortfolioViewModel @Inject constructor(
             coinImageUrl = coin.imageUrl,
             type = state.type,
             quantity = quantity,
-            unitPrice = unitPrice,
+            unitPrice = unitPrice ?: 0.0,
             timestamp = state.timestamp,
             note = state.noteInput.trim()
         )
@@ -954,17 +1118,21 @@ class PortfolioViewModel @Inject constructor(
             val available = availableQuantityForCoin(coin.id, state.editingTransactionId)
             _editorState.update {
                 it.copy(
-                    validationError = if (state.type == PortfolioTransactionType.SELL) {
-                        if (isPortuguese) {
+                    validationError = when (state.type) {
+                        PortfolioTransactionType.SELL -> if (isPortuguese) {
                             "Saldo insuficiente para venda. Disponível: ${available.formatCryptoQuantity()} ${coin.symbol}."
                         } else {
                             "Insufficient balance to sell. Available: ${available.formatCryptoQuantity()} ${coin.symbol}."
                         }
-                    } else {
-                        if (isPortuguese) {
-                            "A alteração deixaria uma venda posterior sem saldo suficiente."
+                        PortfolioTransactionType.TRANSFER_OUT -> if (isPortuguese) {
+                            "Saldo insuficiente para transferência de saída. Disponível: ${available.formatCryptoQuantity()} ${coin.symbol}."
                         } else {
-                            "This change would leave a later sell without sufficient balance."
+                            "Insufficient balance to transfer out. Available: ${available.formatCryptoQuantity()} ${coin.symbol}."
+                        }
+                        else -> if (isPortuguese) {
+                            "A alteração deixaria uma venda ou saída posterior sem saldo suficiente."
+                        } else {
+                            "This change would leave a later sell or transfer out without sufficient balance."
                         }
                     }
                 )
@@ -980,7 +1148,27 @@ class PortfolioViewModel @Inject constructor(
                 } else {
                     useCase.updateTransaction(candidate)
                 }
-                _editorState.value = TransactionEditorState()
+                _editorState.update {
+                    it.copy(
+                        isSaving = false,
+                        step = TransactionEditorStep.SUCCESS,
+                        validationError = null,
+                        savedSummary = SavedTransactionSummary(
+                            coinSymbol = coin.symbol,
+                            coinName = coin.name,
+                            coinImageUrl = coin.imageUrl,
+                            type = state.type,
+                            quantity = quantity,
+                            totalValue = quantity * (unitPrice ?: 0.0),
+                            isEdit = state.editingTransactionId != null
+                        )
+                    )
+                }
+                autoDismissSuccessJob?.cancel()
+                autoDismissSuccessJob = viewModelScope.launch {
+                    delay(SUCCESS_AUTO_DISMISS_FALLBACK_MS)
+                    _editorState.value = TransactionEditorState()
+                }
             } catch (e: Exception) {
                 _editorState.update {
                     it.copy(
@@ -1009,9 +1197,9 @@ class PortfolioViewModel @Inject constructor(
         if (!isTimelineValid) {
             _pendingDeleteTransaction.value = null
             _deleteErrorMessage.value = if (isPortuguese) {
-                "Não é possível excluir esta compra porque há vendas posteriores de ${pending.coinSymbol} que dependem desse saldo."
+                "Não é possível excluir esta operação porque há vendas ou saídas posteriores de ${pending.coinSymbol} que dependem desse saldo."
             } else {
-                "Cannot delete this buy because later ${pending.coinSymbol} sells depend on this balance."
+                "Cannot delete this transaction because later ${pending.coinSymbol} sells or transfers out depend on this balance."
             }
             return
         }
@@ -1023,6 +1211,10 @@ class PortfolioViewModel @Inject constructor(
     }
 
     companion object {
+        private const val MIN_AI_LOADING_DURATION_MS = 3_000L
+        internal const val SUCCESS_UI_DISPLAY_MS = 3_000L
+        private const val SUCCESS_AUTO_DISMISS_FALLBACK_MS = 3_400L
+
         fun parseFlexibleDouble(raw: String): Double? {
             val cleaned = raw.trim().replace(" ", "")
             if (cleaned.isEmpty()) return null
@@ -1046,7 +1238,25 @@ class PortfolioViewModel @Inject constructor(
         }
 
         fun formatInputNumber(value: Double): String {
+            if (!value.isFinite() || value == 0.0) return "0"
             return BigDecimal.valueOf(value)
+                .stripTrailingZeros()
+                .toPlainString()
+        }
+
+        fun formatCryptoInputNumber(value: Double): String {
+            if (!value.isFinite() || value <= 0.0) return "0"
+            return BigDecimal.valueOf(value)
+                .setScale(8, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString()
+        }
+
+        fun formatTotalInputNumber(value: Double): String {
+            if (!value.isFinite() || value <= 0.0) return "0"
+            val scale = if (abs(value) >= 1.0) 2 else 4
+            return BigDecimal.valueOf(value)
+                .setScale(scale, RoundingMode.HALF_UP)
                 .stripTrailingZeros()
                 .toPlainString()
         }

@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import br.com.terras.app.coins.list.domain.CoinsUseCase
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
+import br.com.terras.app.coins.list.domain.model.RwaAssetTypeFilter
+import br.com.terras.app.coins.list.domain.model.RwaDetailVO
+import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
@@ -49,6 +52,15 @@ class CoinsViewModel @Inject constructor(
         data class ExecuteTrendingSearch(val query: String) : CoinsIntent
         data object ClearTrendingSearch : CoinsIntent
         data object LoadGlobalMarket : CoinsIntent
+        data object LoadRwas : CoinsIntent
+        data object LoadMoreRwas : CoinsIntent
+        data object RefreshRwas : CoinsIntent
+        data class SelectRwaFilter(val filter: RwaAssetTypeFilter) : CoinsIntent
+        data class RwaSearchQueryChanged(val query: String) : CoinsIntent
+        data class ExecuteRwaSearch(val query: String) : CoinsIntent
+        data object ClearRwaSearch : CoinsIntent
+        data class OpenRwaDetail(val rwa: RwaVO) : CoinsIntent
+        data object DismissRwaDetail : CoinsIntent
     }
 
     sealed interface GlobalMarketState {
@@ -67,6 +79,23 @@ class CoinsViewModel @Inject constructor(
         ) : CoinsState
         data object EmptySearch : CoinsState
         data object Error : CoinsState
+    }
+
+    sealed interface RwaState {
+        data object Loading : RwaState
+        data class Success(
+            val rwaList: List<RwaVO>,
+            val isLoadingMore: Boolean = false,
+            val hasMorePages: Boolean = false
+        ) : RwaState
+        data object EmptySearch : RwaState
+        data object Error : RwaState
+    }
+
+    sealed interface RwaDetailSheetState {
+        data object Hidden : RwaDetailSheetState
+        data class Loading(val preview: RwaVO) : RwaDetailSheetState
+        data class Ready(val detail: RwaDetailVO) : RwaDetailSheetState
     }
 
     private val _coins: MutableStateFlow<CoinsState> = MutableStateFlow(CoinsState.Loading)
@@ -90,6 +119,23 @@ class CoinsViewModel @Inject constructor(
     private val _globalMarket: MutableStateFlow<GlobalMarketState> = MutableStateFlow(GlobalMarketState.Loading)
     val globalMarket: StateFlow<GlobalMarketState> = _globalMarket.asStateFlow()
 
+    private val _rwaAssets: MutableStateFlow<RwaState> = MutableStateFlow(RwaState.Loading)
+    val rwaAssets: StateFlow<RwaState> = _rwaAssets.asStateFlow()
+
+    private val _rwaSearchQuery: MutableStateFlow<String> = MutableStateFlow("")
+    val rwaSearchQuery: StateFlow<String> = _rwaSearchQuery.asStateFlow()
+
+    private val _selectedRwaFilter: MutableStateFlow<RwaAssetTypeFilter> =
+        MutableStateFlow(RwaAssetTypeFilter.ALL)
+    val selectedRwaFilter: StateFlow<RwaAssetTypeFilter> = _selectedRwaFilter.asStateFlow()
+
+    private val _isRwaRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isRwaRefreshing: StateFlow<Boolean> = _isRwaRefreshing.asStateFlow()
+
+    private val _rwaDetailSheet: MutableStateFlow<RwaDetailSheetState> =
+        MutableStateFlow(RwaDetailSheetState.Hidden)
+    val rwaDetailSheet: StateFlow<RwaDetailSheetState> = _rwaDetailSheet.asStateFlow()
+
     val favoriteIds: StateFlow<Set<String>> = favoriteLocalRepository.observeFavoriteIds()
         .map { it.toSet() }
         .stateIn(
@@ -100,16 +146,24 @@ class CoinsViewModel @Inject constructor(
 
     private var allCoins: List<CoinVO> = emptyList()
     private var allTrendingCoins: List<CoinVO> = emptyList()
+    private var allRwas: List<RwaVO> = emptyList()
+    private var loadedRwaFilter: RwaAssetTypeFilter? = null
     private var currentCoinsPage: Int = 1
     private var currentTrendingPage: Int = 1
+    private var currentRwaPage: Int = 1
     private var hasMoreCoinsPages: Boolean = false
     private var hasMoreTrendingPages: Boolean = false
+    private var hasMoreRwaPages: Boolean = false
     private var isLoadingMoreCoins: Boolean = false
     private var isLoadingMoreTrending: Boolean = false
+    private var isLoadingMoreRwas: Boolean = false
     private var searchJob: Job? = null
     private var trendingSearchJob: Job? = null
     private var loadMoreCoinsJob: Job? = null
     private var loadMoreTrendingJob: Job? = null
+    private var rwaLoadJob: Job? = null
+    private var loadMoreRwasJob: Job? = null
+    private var rwaDetailJob: Job? = null
 
     init {
         handleIntent(CoinsIntent.LoadCoins)
@@ -131,6 +185,15 @@ class CoinsViewModel @Inject constructor(
             is CoinsIntent.ExecuteTrendingSearch -> onExecuteTrendingSearch(intent.query)
             is CoinsIntent.ClearTrendingSearch -> clearTrendingSearch()
             is CoinsIntent.LoadGlobalMarket -> fetchGlobalMarketData()
+            is CoinsIntent.LoadRwas -> loadRwasIfNeeded()
+            is CoinsIntent.LoadMoreRwas -> loadMoreRwas()
+            is CoinsIntent.RefreshRwas -> refreshRwas()
+            is CoinsIntent.SelectRwaFilter -> selectRwaFilter(intent.filter)
+            is CoinsIntent.RwaSearchQueryChanged -> onRwaSearchQueryChanged(intent.query)
+            is CoinsIntent.ExecuteRwaSearch -> onExecuteRwaSearch(intent.query)
+            is CoinsIntent.ClearRwaSearch -> clearRwaSearch()
+            is CoinsIntent.OpenRwaDetail -> openRwaDetail(intent.rwa)
+            is CoinsIntent.DismissRwaDetail -> dismissRwaDetail()
         }
     }
 
@@ -672,5 +735,230 @@ class CoinsViewModel @Inject constructor(
                 trendColor = TrendColor.NONE
             )
         }
+    }
+
+    private fun loadRwasIfNeeded() {
+        val filter = _selectedRwaFilter.value
+        if (loadedRwaFilter == filter && allRwas.isNotEmpty() && _rwaAssets.value !is RwaState.Error) {
+            return
+        }
+        fetchRwas(filter)
+    }
+
+    private fun selectRwaFilter(filter: RwaAssetTypeFilter) {
+        if (_selectedRwaFilter.value == filter &&
+            loadedRwaFilter == filter &&
+            allRwas.isNotEmpty() &&
+            _rwaAssets.value !is RwaState.Error
+        ) {
+            return
+        }
+        _selectedRwaFilter.value = filter
+        fetchRwas(filter)
+    }
+
+    private fun fetchRwas(filter: RwaAssetTypeFilter) {
+        rwaLoadJob?.cancel()
+        loadMoreRwasJob?.cancel()
+        isLoadingMoreRwas = false
+        if (loadedRwaFilter != filter) {
+            allRwas = emptyList()
+            currentRwaPage = 1
+            hasMoreRwaPages = false
+        }
+
+        rwaLoadJob = viewModelScope.launch {
+            val cached = useCase.getCachedRwaMarkets(page = 1, assetType = filter.apiValue).orEmpty()
+            if (_selectedRwaFilter.value != filter) return@launch
+
+            if (cached.isNotEmpty()) {
+                loadedRwaFilter = filter
+                currentRwaPage = 1
+                hasMoreRwaPages = cached.size >= CoinsUseCase.RWA_PAGE_SIZE
+                allRwas = cached.distinctBy { it.id }
+                emitRwaState()
+            } else if (allRwas.isEmpty()) {
+                _rwaAssets.value = RwaState.Loading
+            }
+
+            useCase.getRwaMarkets(page = 1, assetType = filter.apiValue)
+                .onFailure {
+                    if (_selectedRwaFilter.value == filter && allRwas.isEmpty()) {
+                        _rwaAssets.value = RwaState.Error
+                    }
+                }
+                .onSuccess { result ->
+                    if (_selectedRwaFilter.value != filter) return@onSuccess
+                    loadedRwaFilter = filter
+                    currentRwaPage = 1
+                    hasMoreRwaPages = result.size >= CoinsUseCase.RWA_PAGE_SIZE
+                    allRwas = result.distinctBy { it.id }
+                    emitRwaState()
+                }
+        }
+    }
+
+    private fun loadMoreRwas() {
+        val filter = _selectedRwaFilter.value
+        if (_rwaSearchQuery.value.isNotBlank() ||
+            _isRwaRefreshing.value ||
+            isLoadingMoreRwas ||
+            !hasMoreRwaPages ||
+            _rwaAssets.value !is RwaState.Success
+        ) {
+            return
+        }
+
+        isLoadingMoreRwas = true
+        _rwaAssets.update {
+            RwaState.Success(
+                rwaList = allRwas,
+                isLoadingMore = true,
+                hasMorePages = hasMoreRwaPages
+            )
+        }
+
+        loadMoreRwasJob = viewModelScope.launch {
+            val nextPage = currentRwaPage + 1
+            useCase.getRwaMarkets(page = nextPage, assetType = filter.apiValue)
+                .onFailure {
+                    if (_selectedRwaFilter.value != filter) return@onFailure
+                    isLoadingMoreRwas = false
+                    emitRwaState()
+                }
+                .onSuccess { nextPageItems ->
+                    if (_selectedRwaFilter.value != filter) return@onSuccess
+                    val existingIds = allRwas.asSequence().map { it.id }.toHashSet()
+                    val uniqueNewItems = nextPageItems.filterNot { it.id in existingIds }
+                    if (uniqueNewItems.isNotEmpty()) {
+                        allRwas = allRwas + uniqueNewItems
+                        currentRwaPage = nextPage
+                    }
+                    hasMoreRwaPages = uniqueNewItems.isNotEmpty() &&
+                        nextPageItems.size >= CoinsUseCase.RWA_PAGE_SIZE
+                    isLoadingMoreRwas = false
+                    emitRwaState()
+                }
+        }
+    }
+
+    private fun refreshRwas() {
+        if (_isRwaRefreshing.value) return
+        val filter = _selectedRwaFilter.value
+        rwaLoadJob?.cancel()
+        loadMoreRwasJob?.cancel()
+        isLoadingMoreRwas = false
+        viewModelScope.launch {
+            _isRwaRefreshing.value = true
+            try {
+                refreshCoordinator.triggerRefresh()
+                coroutineScope {
+                    val rwasDeferred = async {
+                        useCase.getRwaMarkets(
+                            page = 1,
+                            assetType = filter.apiValue,
+                            forceRefresh = true
+                        )
+                    }
+                    val globalDeferred = async {
+                        runCatching { useCase.getGlobalMarketData(forceRefresh = true).getOrNull() }.getOrNull()
+                    }
+                    val rwasResult = rwasDeferred.await()
+                    globalDeferred.await()?.let { globalData ->
+                        _globalMarket.value = GlobalMarketState.Success(globalData)
+                    }
+
+                    if (_selectedRwaFilter.value != filter) return@coroutineScope
+
+                    rwasResult
+                        .onFailure {
+                            if (allRwas.isEmpty()) {
+                                _rwaAssets.value = RwaState.Error
+                            }
+                        }
+                        .onSuccess { result ->
+                            loadedRwaFilter = filter
+                            currentRwaPage = 1
+                            hasMoreRwaPages = result.size >= CoinsUseCase.RWA_PAGE_SIZE
+                            allRwas = result.distinctBy { it.id }
+                            emitRwaState()
+                        }
+                }
+            } finally {
+                _isRwaRefreshing.value = false
+            }
+        }
+    }
+
+    private fun onRwaSearchQueryChanged(query: String) {
+        _rwaSearchQuery.value = query
+        if (allRwas.isNotEmpty()) {
+            emitRwaState()
+        }
+    }
+
+    private fun onExecuteRwaSearch(query: String) {
+        _rwaSearchQuery.value = query
+        if (allRwas.isNotEmpty()) {
+            emitRwaState()
+        }
+    }
+
+    private fun clearRwaSearch() {
+        _rwaSearchQuery.value = ""
+        if (allRwas.isNotEmpty()) {
+            emitRwaState()
+        } else {
+            fetchRwas(_selectedRwaFilter.value)
+        }
+    }
+
+    private fun emitRwaState() {
+        val trimmedQuery = _rwaSearchQuery.value.trim()
+        if (trimmedQuery.isEmpty()) {
+            _rwaAssets.value = RwaState.Success(
+                rwaList = allRwas,
+                isLoadingMore = isLoadingMoreRwas,
+                hasMorePages = hasMoreRwaPages
+            )
+            return
+        }
+
+        val matches = allRwas.filter { rwa ->
+            rwa.name.contains(trimmedQuery, ignoreCase = true) ||
+                rwa.symbol.contains(trimmedQuery, ignoreCase = true) ||
+                rwa.id.contains(trimmedQuery, ignoreCase = true) ||
+                rwa.assetType.contains(trimmedQuery, ignoreCase = true)
+        }
+
+        _rwaAssets.value = if (matches.isEmpty()) {
+            RwaState.EmptySearch
+        } else {
+            RwaState.Success(
+                rwaList = matches,
+                isLoadingMore = false,
+                hasMorePages = false
+            )
+        }
+    }
+
+    private fun openRwaDetail(rwa: RwaVO) {
+        rwaDetailJob?.cancel()
+        _rwaDetailSheet.value = RwaDetailSheetState.Loading(preview = rwa)
+        rwaDetailJob = viewModelScope.launch {
+            val detail = useCase.getRwaDetail(rwaId = rwa.id, fallback = rwa)
+                .getOrElse {
+                    RwaDetailVO(
+                        overview = rwa,
+                        tokens = emptyList()
+                    )
+                }
+            _rwaDetailSheet.value = RwaDetailSheetState.Ready(detail = detail)
+        }
+    }
+
+    private fun dismissRwaDetail() {
+        rwaDetailJob?.cancel()
+        _rwaDetailSheet.value = RwaDetailSheetState.Hidden
     }
 }

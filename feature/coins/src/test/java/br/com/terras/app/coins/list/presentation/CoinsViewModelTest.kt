@@ -4,12 +4,18 @@ import app.cash.turbine.test
 import br.com.terras.app.coins.MainDispatcherRule
 import br.com.terras.app.coins.list.domain.CoinsUseCase
 import br.com.terras.app.coins.list.domain.model.CoinVO
+import br.com.terras.app.coins.list.domain.model.RwaAssetTypeFilter
+import br.com.terras.app.coins.list.domain.model.RwaDetailVO
+import br.com.terras.app.coins.list.domain.model.RwaTokenVO
+import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsIntent
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsState.EmptySearch
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsState.Error
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsState.Loading
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsState.Success
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.GlobalMarketState
+import br.com.terras.app.coins.list.presentation.CoinsViewModel.RwaDetailSheetState
+import br.com.terras.app.coins.list.presentation.CoinsViewModel.RwaState
 import br.com.terras.app.coins.mockCoinsVOListStub
 import br.com.terras.app.coins.mockGlobalMarketVOStub
 import br.com.terras.app.dsm.ui.component.TrendColor
@@ -406,5 +412,96 @@ class CoinsViewModelTest {
 
         coVerify(atLeast = 1) { userCase.getGlobalMarketData(forceRefresh = true) }
         Assert.assertEquals(GlobalMarketState.Success(mockGlobalMarketVOStub), viewModel.globalMarket.value)
+    }
+
+    @Test
+    fun `WHEN LoadRwas and SelectRwaFilter intents run THEN loads and switches asset type filter`() = runBlocking {
+        val gold = RwaVO(
+            id = "gold",
+            symbol = "XAU",
+            name = "Gold",
+            assetType = "commodity",
+            image = "",
+            rank = "1",
+            price = "$2,650.00",
+            priceChangePercentage = "+1.20%",
+            trendColor = TrendColor.UP
+        )
+        val nvda = RwaVO(
+            id = "nvidia",
+            symbol = "NVDA",
+            name = "NVIDIA",
+            assetType = "stock",
+            image = "",
+            rank = "1",
+            price = "$135.00",
+            priceChangePercentage = "+2.10%",
+            trendColor = TrendColor.UP
+        )
+        coEvery { userCase.getCachedRwaMarkets(any(), any()) } returns null
+        coEvery { userCase.getRwaMarkets(page = 1, assetType = null, forceRefresh = false) } returns Result.success(listOf(gold, nvda))
+        coEvery { userCase.getRwaMarkets(page = 1, assetType = "stock", forceRefresh = false) } returns Result.success(listOf(nvda))
+
+        viewModel.handleIntent(CoinsIntent.LoadRwas)
+        Assert.assertEquals(RwaState.Success(listOf(gold, nvda)), viewModel.rwaAssets.value)
+
+        viewModel.handleIntent(CoinsIntent.SelectRwaFilter(RwaAssetTypeFilter.STOCK))
+        Assert.assertEquals(RwaAssetTypeFilter.STOCK, viewModel.selectedRwaFilter.value)
+        Assert.assertEquals(RwaState.Success(listOf(nvda)), viewModel.rwaAssets.value)
+    }
+
+    @Test
+    fun `WHEN RwaSearchQueryChanged filters items THEN emits matching items or EmptySearch`() = runBlocking {
+        val gold = RwaVO(
+            id = "gold",
+            symbol = "XAU",
+            name = "Gold",
+            assetType = "commodity",
+            image = "",
+            rank = "1",
+            price = "$2,650.00",
+            priceChangePercentage = "+1.20%",
+            trendColor = TrendColor.UP
+        )
+        coEvery { userCase.getCachedRwaMarkets(any(), any()) } returns null
+        coEvery { userCase.getRwaMarkets(page = 1, assetType = null, forceRefresh = false) } returns Result.success(listOf(gold))
+
+        viewModel.handleIntent(CoinsIntent.LoadRwas)
+        viewModel.handleIntent(CoinsIntent.RwaSearchQueryChanged("xau"))
+        Assert.assertEquals(RwaState.Success(listOf(gold)), viewModel.rwaAssets.value)
+
+        viewModel.handleIntent(CoinsIntent.RwaSearchQueryChanged("not_found"))
+        Assert.assertEquals(RwaState.EmptySearch, viewModel.rwaAssets.value)
+
+        viewModel.handleIntent(CoinsIntent.ClearRwaSearch)
+        Assert.assertEquals(RwaState.Success(listOf(gold)), viewModel.rwaAssets.value)
+    }
+
+    @Test
+    fun `WHEN OpenRwaDetail succeeds and DismissRwaDetail runs THEN emits Ready then Hidden`() = runBlocking {
+        val gold = RwaVO(
+            id = "gold",
+            symbol = "XAU",
+            name = "Gold",
+            assetType = "commodity",
+            image = "",
+            rank = "1",
+            price = "$2,650.00",
+            priceChangePercentage = "+1.20%",
+            trendColor = TrendColor.UP
+        )
+        val detail = RwaDetailVO(
+            overview = gold,
+            tokens = listOf(
+                RwaTokenVO(id = "tether-gold", symbol = "XAUT", name = "Tether Gold", issuerName = "Tether")
+            )
+        )
+        coEvery { userCase.getRwaDetail(rwaId = "gold", fallback = gold) } returns Result.success(detail)
+
+        viewModel.handleIntent(CoinsIntent.OpenRwaDetail(gold))
+        Assert.assertEquals(RwaDetailSheetState.Ready(detail), viewModel.rwaDetailSheet.value)
+
+        viewModel.handleIntent(CoinsIntent.DismissRwaDetail)
+        Assert.assertEquals(RwaDetailSheetState.Hidden, viewModel.rwaDetailSheet.value)
     }
 }

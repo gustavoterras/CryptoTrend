@@ -167,21 +167,23 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         if (coinId.isEmpty()) return
         val state = holdings.getOrPut(coinId) { HoldingState() }
         when (tx.type) {
-            PortfolioTransactionType.BUY -> {
+            PortfolioTransactionType.BUY,
+            PortfolioTransactionType.TRANSFER_IN -> {
                 val qty = tx.quantity.coerceAtLeast(0.0)
                 val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
                 state.quantity += qty
                 state.costBasis += qty * unitPrice
                 if (unitPrice > 0.0) state.lastTxPrice = unitPrice
             }
-            PortfolioTransactionType.SELL -> {
-                val sellQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(state.quantity)
-                if (sellQty > QUANTITY_EPSILON && state.quantity > QUANTITY_EPSILON) {
+            PortfolioTransactionType.SELL,
+            PortfolioTransactionType.TRANSFER_OUT -> {
+                val outQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(state.quantity)
+                if (outQty > QUANTITY_EPSILON && state.quantity > QUANTITY_EPSILON) {
                     val avgCost = state.costBasis / state.quantity
-                    val salePrice = tx.unitPrice.coerceAtLeast(0.0)
-                    state.costBasis = (state.costBasis - avgCost * sellQty).coerceAtLeast(0.0)
-                    state.quantity -= sellQty
-                    if (salePrice > 0.0) state.lastTxPrice = salePrice
+                    val refPrice = tx.unitPrice.coerceAtLeast(0.0)
+                    state.costBasis = (state.costBasis - avgCost * outQty).coerceAtLeast(0.0)
+                    state.quantity -= outQty
+                    if (refPrice > 0.0) state.lastTxPrice = refPrice
                     if (state.quantity <= QUANTITY_EPSILON) {
                         state.quantity = 0.0
                         state.costBasis = 0.0

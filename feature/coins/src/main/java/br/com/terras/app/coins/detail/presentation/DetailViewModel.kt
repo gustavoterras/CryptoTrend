@@ -37,6 +37,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -517,12 +518,21 @@ class DetailViewModel @Inject constructor(
         chartAiJob?.cancel()
         chartAiJob = viewModelScope.launch {
             _aiChartAnalysis.value = AiAnalysisUiState.Loading
-            try {
-                val report = aiAnalyzer.analyzeChart(request)
+            val outcome = coroutineScope {
+                val minDisplayJob = launch { delay(MIN_AI_LOADING_DURATION_MS) }
+                val result = try {
+                    Result.success(aiAnalyzer.analyzeChart(request))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                minDisplayJob.join()
+                result
+            }
+            outcome.onSuccess { report ->
                 _aiChartAnalysis.value = AiAnalysisUiState.Success(report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            }.onFailure { e ->
                 _aiChartAnalysis.value = AiAnalysisUiState.Error(
                     e.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: if (isPortuguese) {
@@ -735,6 +745,7 @@ class DetailViewModel @Inject constructor(
     }
 
     companion object {
+        private const val MIN_AI_LOADING_DURATION_MS = 3_000L
         private const val LIVE_POINT_BUCKET_MS = 5_000L
         private const val MAX_REALTIME_CHART_POINTS = 200
     }

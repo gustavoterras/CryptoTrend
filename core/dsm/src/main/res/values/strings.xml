@@ -28,8 +28,29 @@
 
     <!-- Market List, Tabs & Sort Bar -->
     <string name="tab_favorites">Favorites</string>
-    <string name="tab_crypto">Cryptocurrencies</string>
+    <string name="tab_crypto">Crypto</string>
     <string name="tab_trending">Trendings</string>
+    <string name="tab_rwa">RWA</string>
+
+    <string name="rwa_filter_all">All</string>
+    <string name="rwa_filter_stock">Stocks</string>
+    <string name="rwa_filter_commodity">Commodities</string>
+    <string name="rwa_filter_etf">ETFs</string>
+    <string name="rwa_type_stock">Stock</string>
+    <string name="rwa_type_commodity">Commodity</string>
+    <string name="rwa_type_etf">ETF</string>
+    <string name="rwa_search_placeholder">Search RWAs (e.g. Gold, NVDA)</string>
+    <string name="rwa_empty_for_query">No RWA found for \"%1$s\".</string>
+    <string name="rwa_detail_market_cap">Market Cap</string>
+    <string name="rwa_detail_volume_24h">24h Volume</string>
+    <string name="rwa_detail_high_24h">24h High</string>
+    <string name="rwa_detail_low_24h">24h Low</string>
+    <string name="rwa_detail_change_7d">7d Change</string>
+    <string name="rwa_detail_change_30d">30d Change</string>
+    <string name="rwa_detail_tokens_title">Tokenized assets</string>
+    <string name="rwa_detail_tokens_empty">No onchain tokens listed for this asset.</string>
+    <string name="rwa_detail_issuer_prefix">Issuer: %1$s</string>
+    <string name="rwa_detail_open_token_cd">Open %1$s details</string>
 
     <string name="sort_name">Name</string>
     <string name="sort_vol">Vol</string>
@@ -196,6 +217,8 @@
     <string name="portfolio_new_transaction">New transaction</string>
     <string name="portfolio_tx_type_buy_badge">BUY</string>
     <string name="portfolio_tx_type_sell_badge">SELL</string>
+    <string name="portfolio_tx_type_transfer_in_badge">TRANSFER • IN</string>
+    <string name="portfolio_tx_type_transfer_out_badge">TRANSFER • OUT</string>
     <string name="portfolio_tx_edit_cd">Edit transaction</string>
     <string name="portfolio_tx_delete_cd">Delete transaction</string>
     <string name="portfolio_others_symbol">OTHERS</string>
@@ -224,8 +247,12 @@
     <string name="tx_change_coin">Change</string>
     <string name="tx_type_buy">Buy</string>
     <string name="tx_type_sell">Sell</string>
+    <string name="tx_type_transfer">Transfer</string>
+    <string name="tx_transfer_in">In</string>
+    <string name="tx_transfer_out">Out</string>
     <string name="tx_available_balance">Available balance: %1$s %2$s</string>
     <string name="tx_sell_all">Sell all</string>
+    <string name="tx_transfer_all">Transfer all</string>
     <string name="tx_quantity_label">Quantity (%1$s)</string>
     <string name="tx_quantity_placeholder">e.g. 0.25</string>
     <string name="tx_unit_price_label">Unit price</string>
@@ -233,11 +260,27 @@
     <string name="tx_use_current_price_cd">Fill with current price</string>
     <string name="tx_date_label">Transaction date</string>
     <string name="tx_date_select_cd">Select transaction date</string>
+    <string name="tx_time_label">Time</string>
+    <string name="tx_time_select_cd">Select transaction time</string>
+    <string name="tx_time_picker_title">Select time</string>
     <string name="tx_note_label">Note (optional)</string>
     <string name="tx_note_placeholder">e.g. Recurring buy / Long-term goal</string>
     <string name="tx_total_label">Transaction total</string>
     <string name="tx_save_changes">Save changes</string>
     <string name="tx_confirm_operation">Confirm transaction</string>
+    <string name="tx_mode_quantity_label">Quantity (%1$s)</string>
+    <string name="tx_mode_total_label">Total amount (%1$s)</string>
+    <string name="tx_switch_to_currency">Enter in %1$s</string>
+    <string name="tx_switch_mode_cd">Switch between asset quantity and total value</string>
+    <string name="tx_step_counter">Step %1$d of %2$d</string>
+    <string name="tx_step_select_coin">Asset</string>
+    <string name="tx_step_amount">Amount</string>
+    <string name="tx_step_done">Done</string>
+    <string name="tx_step_back_cd">Back to asset selection</string>
+    <string name="tx_success_title_new">Transaction recorded!</string>
+    <string name="tx_success_title_edit">Changes saved!</string>
+    <string name="tx_success_closing">Closing automatically…</string>
+    <string name="tx_success_icon_cd">Transaction completed successfully</string>
 
     <!-- AI Analysis (Firebase AI Logic) -->
     <string name="ai_badge_gemini">Gemini AI</string>
@@ -249,6 +292,13 @@
     <string name="ai_chart_sheet_title">AI Chart Analysis</string>
     <string name="ai_chart_sheet_subtitle">%1$s (%2$s) • %3$s</string>
     <string name="ai_chart_loading">Analyzing %1$s (%2$s) chart data…</string>
+    <string-array name="ai_chart_loading_phrases">
+        <item>Reading %1$s (%2$s) chart structure...</item>
+        <item>Identifying trend, support, and resistance zones...</item>
+        <item>Analyzing market momentum and pressure...</item>
+        <item>Cross-checking technical signals...</item>
+        <item>Preparing your technical reading...</item>
+    </string-array>
     <string name="ai_chart_bias_bullish">Bullish bias</string>
     <string name="ai_chart_bias_bearish">Bearish bias</string>
     <string name="ai_chart_bias_neutral">Neutral / Consolidation</string>
@@ -262,6 +312,13 @@
     <string name="ai_portfolio_sheet_title">AI Portfolio Analysis</string>
     <string name="ai_portfolio_sheet_subtitle">%1$d active assets • %2$s</string>
     <string name="ai_portfolio_loading">Evaluating holdings, allocation and P&amp;L…</string>
+    <string-array name="ai_portfolio_loading_phrases">
+        <item>Analyzing your portfolio data...</item>
+        <item>Calculating your returns and average cost...</item>
+        <item>Evaluating diversification and risk concentration...</item>
+        <item>Scanning current market conditions...</item>
+        <item>Preparing your personalized report...</item>
+    </string-array>
     <string name="ai_portfolio_health_strong">Strong diversification</string>
     <string name="ai_portfolio_health_balanced">Balanced</string>
     <string name="ai_portfolio_health_concentrated">Concentrated</string>

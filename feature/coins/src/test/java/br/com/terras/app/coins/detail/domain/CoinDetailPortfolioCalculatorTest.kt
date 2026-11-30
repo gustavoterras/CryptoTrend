@@ -156,4 +156,54 @@ class CoinDetailPortfolioCalculatorTest {
         assertTrue(insight.totalPnLFormatted.startsWith("-"))
         assertEquals(2, insight.tradeMarkers.size)
     }
+
+    @Test
+    fun `transfers update position quantity without generating chart trade markers or realized pnl`() {
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 50_000.0,
+                timestamp = 1_700_000_000_000L
+            ),
+            PortfolioTransactionRecord(
+                id = 2L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.TRANSFER_IN,
+                quantity = 1.0,
+                unitPrice = 70_000.0,
+                timestamp = 1_700_100_000_000L
+            ),
+            PortfolioTransactionRecord(
+                id = 3L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.TRANSFER_OUT,
+                quantity = 0.5,
+                unitPrice = 90_000.0,
+                timestamp = 1_700_200_000_000L
+            )
+        )
+
+        val insight = calculator.calculate("bitcoin", transactions, livePrice = 80_000.0, locale = localeUs)
+
+        assertNotNull(insight)
+        insight!!
+        assertTrue(insight.hasOpenPosition)
+        assertFalse(insight.hasRealizedPnL)
+        assertEquals("1.5 BTC", insight.quantityFormatted)
+        // Only the BUY generates a chart marker — transfers never appear on the crypto chart
+        assertEquals(1, insight.tradeMarkers.size)
+        assertEquals(PortfolioTransactionType.BUY, insight.tradeMarkers.first().type)
+    }
 }

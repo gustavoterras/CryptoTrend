@@ -211,4 +211,136 @@ class CoinsMapperImplTest {
             Locale.setDefault(originalLocale)
         }
     }
+
+    @Test
+    fun `WHEN RwaMarketResponse JSON has object or string image THEN decodes and maps USD metrics`() {
+        val json = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            coerceInputValues = true
+        }
+        val payload = """
+            [
+              {
+                "id": "gold",
+                "symbol": "xau",
+                "name": "Gold",
+                "asset_type": "commodity",
+                "image": {
+                  "thumb": "https://img/gold_thumb.png",
+                  "small": "https://img/gold_small.png",
+                  "large": "https://img/gold_large.png"
+                },
+                "tokenized_market_data": {
+                  "current_price": 2650.5,
+                  "market_cap": 1500000000.0,
+                  "total_volume": 85000000.0,
+                  "high_24h": 2670.0,
+                  "low_24h": 2620.0,
+                  "price_change_percentage_24h": 1.45,
+                  "price_change_percentage_7d_in_currency": 3.2,
+                  "price_change_percentage_30d_in_currency": -0.8,
+                  "sparkline_in_7d": { "price": [2600.0, 2630.0, 2650.5] }
+                }
+              },
+              {
+                "id": "nvidia",
+                "symbol": "nvda",
+                "name": "NVIDIA",
+                "asset_type": "stock",
+                "image": "https://img/nvda.png",
+                "current_price": 135.25,
+                "total_volume": 12000000.0,
+                "price_change_percentage_24h": -2.1
+              }
+            ]
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<List<br.com.terras.app.coins.list.data.model.RwaMarketResponse>>(payload)
+        val mapped = mapper.toRwas(decoded, page = 1, pageSize = 30)
+
+        Assert.assertEquals(2, mapped.size)
+        mapped[0].run {
+            Assert.assertEquals("gold", id)
+            Assert.assertEquals("XAU", symbol)
+            Assert.assertEquals("Gold", name)
+            Assert.assertEquals("commodity", assetType)
+            Assert.assertEquals("https://img/gold_large.png", image)
+            Assert.assertEquals("1", rank)
+            Assert.assertEquals(2650.5, rawPrice, 0.001)
+            Assert.assertEquals(85_000_000.0, rawVolume, 0.001)
+            Assert.assertEquals(TrendColor.UP, trendColor)
+            Assert.assertEquals(TrendColor.UP, change7dTrend)
+            Assert.assertEquals(TrendColor.DOWN, change30dTrend)
+            Assert.assertEquals(listOf(2600.0, 2630.0, 2650.5), sparklinePrices)
+        }
+        mapped[1].run {
+            Assert.assertEquals("nvidia", id)
+            Assert.assertEquals("NVDA", symbol)
+            Assert.assertEquals("stock", assetType)
+            Assert.assertEquals("https://img/nvda.png", image)
+            Assert.assertEquals("2", rank)
+            Assert.assertEquals(135.25, rawPrice, 0.001)
+            Assert.assertEquals(TrendColor.DOWN, trendColor)
+        }
+    }
+
+    @Test
+    fun `WHEN toRwaDetail maps response THEN preserves fallback metrics and maps onchain tokens`() {
+        val json = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            coerceInputValues = true
+        }
+        val payload = """
+            {
+              "id": "gold",
+              "symbol": "xau",
+              "name": "Gold",
+              "asset_type": "commodity",
+              "tokens": [
+                {
+                  "id": "tether-gold",
+                  "symbol": "xaut",
+                  "name": "Tether Gold",
+                  "issuer_details": { "id": "tether", "name": "Tether" },
+                  "perps_market_data": { "volume_24h": 25000000.0 }
+                },
+                {
+                  "id": "pax-gold",
+                  "symbol": "paxg",
+                  "name": "PAX Gold",
+                  "issuer_details": { "id": "paxos", "name": "Paxos" }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<br.com.terras.app.coins.list.data.model.RwaDetailResponse>(payload)
+        val fallback = br.com.terras.app.coins.list.domain.model.RwaVO(
+            id = "gold",
+            symbol = "XAU",
+            name = "Gold",
+            assetType = "commodity",
+            image = "https://img/gold.png",
+            rank = "1",
+            price = "$2,650.50",
+            priceChangePercentage = "+1.45%",
+            trendColor = TrendColor.UP,
+            volume = "$85.0M",
+            rawPrice = 2650.5,
+            rawVolume = 85_000_000.0
+        )
+
+        val detail = mapper.toRwaDetail(decoded, fallback = fallback)
+
+        Assert.assertEquals("$2,650.50", detail.overview.price)
+        Assert.assertEquals("https://img/gold.png", detail.overview.image)
+        Assert.assertEquals(2, detail.tokens.size)
+        Assert.assertEquals("tether-gold", detail.tokens[0].id)
+        Assert.assertEquals("XAUT", detail.tokens[0].symbol)
+        Assert.assertEquals("Tether", detail.tokens[0].issuerName)
+        Assert.assertTrue(detail.tokens[0].perpsVolume24h.isNotBlank())
+        Assert.assertEquals("pax-gold", detail.tokens[1].id)
+    }
 }

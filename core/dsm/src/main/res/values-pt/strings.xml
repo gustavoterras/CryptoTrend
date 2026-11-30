@@ -28,8 +28,29 @@
 
     <!-- Market List, Tabs & Sort Bar -->
     <string name="tab_favorites">Favoritos</string>
-    <string name="tab_crypto">Criptomoedas</string>
+    <string name="tab_crypto">Cripto</string>
     <string name="tab_trending">Tendências</string>
+    <string name="tab_rwa">RWA</string>
+
+    <string name="rwa_filter_all">Todos</string>
+    <string name="rwa_filter_stock">Ações</string>
+    <string name="rwa_filter_commodity">Commodities</string>
+    <string name="rwa_filter_etf">ETFs</string>
+    <string name="rwa_type_stock">Ação</string>
+    <string name="rwa_type_commodity">Commodity</string>
+    <string name="rwa_type_etf">ETF</string>
+    <string name="rwa_search_placeholder">Procurar RWAs (ex: Ouro, NVDA)</string>
+    <string name="rwa_empty_for_query">Nenhum ativo RWA encontrado para \"%1$s\".</string>
+    <string name="rwa_detail_market_cap">Cap. de Mercado</string>
+    <string name="rwa_detail_volume_24h">Volume 24h</string>
+    <string name="rwa_detail_high_24h">Máxima 24h</string>
+    <string name="rwa_detail_low_24h">Mínima 24h</string>
+    <string name="rwa_detail_change_7d">Var. 7d</string>
+    <string name="rwa_detail_change_30d">Var. 30d</string>
+    <string name="rwa_detail_tokens_title">Tokens disponíveis</string>
+    <string name="rwa_detail_tokens_empty">Nenhum token on-chain listado para este ativo.</string>
+    <string name="rwa_detail_issuer_prefix">Emissor: %1$s</string>
+    <string name="rwa_detail_open_token_cd">Abrir detalhes de %1$s</string>
 
     <string name="sort_name">Nome</string>
     <string name="sort_vol">Vol</string>
@@ -196,6 +217,8 @@
     <string name="portfolio_new_transaction">Nova operação</string>
     <string name="portfolio_tx_type_buy_badge">COMPRA</string>
     <string name="portfolio_tx_type_sell_badge">VENDA</string>
+    <string name="portfolio_tx_type_transfer_in_badge">TRANSF. ENTRADA</string>
+    <string name="portfolio_tx_type_transfer_out_badge">TRANSF. SAÍDA</string>
     <string name="portfolio_tx_edit_cd">Editar operação</string>
     <string name="portfolio_tx_delete_cd">Excluir operação</string>
     <string name="portfolio_others_symbol">OUTROS</string>
@@ -224,8 +247,12 @@
     <string name="tx_change_coin">Trocar</string>
     <string name="tx_type_buy">Compra</string>
     <string name="tx_type_sell">Venda</string>
+    <string name="tx_type_transfer">Transferência</string>
+    <string name="tx_transfer_in">Entrada</string>
+    <string name="tx_transfer_out">Saída</string>
     <string name="tx_available_balance">Saldo disponível: %1$s %2$s</string>
     <string name="tx_sell_all">Vender tudo</string>
+    <string name="tx_transfer_all">Transferir tudo</string>
     <string name="tx_quantity_label">Quantidade (%1$s)</string>
     <string name="tx_quantity_placeholder">Ex: 0.25</string>
     <string name="tx_unit_price_label">Preço unitário</string>
@@ -233,11 +260,27 @@
     <string name="tx_use_current_price_cd">Atualizar com preço atual</string>
     <string name="tx_date_label">Data da operação</string>
     <string name="tx_date_select_cd">Selecionar data da operação</string>
+    <string name="tx_time_label">Hora</string>
+    <string name="tx_time_select_cd">Selecionar hora da operação</string>
+    <string name="tx_time_picker_title">Selecionar horário</string>
     <string name="tx_note_label">Observação (opcional)</string>
     <string name="tx_note_placeholder">Ex: Compra recorrente / Meta LP</string>
     <string name="tx_total_label">Total da operação</string>
     <string name="tx_save_changes">Salvar alterações</string>
     <string name="tx_confirm_operation">Confirmar operação</string>
+    <string name="tx_mode_quantity_label">Quantidade (%1$s)</string>
+    <string name="tx_mode_total_label">Valor total (%1$s)</string>
+    <string name="tx_switch_to_currency">Digitar em %1$s</string>
+    <string name="tx_switch_mode_cd">Alternar entre quantidade do ativo e valor total</string>
+    <string name="tx_step_counter">Passo %1$d de %2$d</string>
+    <string name="tx_step_select_coin">Ativo</string>
+    <string name="tx_step_amount">Valor</string>
+    <string name="tx_step_done">Sucesso</string>
+    <string name="tx_step_back_cd">Voltar para seleção de ativo</string>
+    <string name="tx_success_title_new">Operação registrada!</string>
+    <string name="tx_success_title_edit">Alterações salvas!</string>
+    <string name="tx_success_closing">Fechando automaticamente…</string>
+    <string name="tx_success_icon_cd">Operação concluída com sucesso</string>
 
     <!-- AI Analysis (Firebase AI Logic) -->
     <string name="ai_badge_gemini">Gemini IA</string>
@@ -249,6 +292,13 @@
     <string name="ai_chart_sheet_title">Análise Gráfica com IA</string>
     <string name="ai_chart_sheet_subtitle">%1$s (%2$s) • %3$s</string>
     <string name="ai_chart_loading">Analisando o gráfico de %1$s (%2$s)…</string>
+    <string-array name="ai_chart_loading_phrases">
+        <item>Lendo o comportamento gráfico de %1$s (%2$s)...</item>
+        <item>Identificando tendências, suportes e resistências...</item>
+        <item>Analisando momentum e pressão do mercado...</item>
+        <item>Cruzando sinais técnicos do período...</item>
+        <item>Preparando sua leitura técnica...</item>
+    </string-array>
     <string name="ai_chart_bias_bullish">Viés de Alta</string>
     <string name="ai_chart_bias_bearish">Viés de Baixa</string>
     <string name="ai_chart_bias_neutral">Neutro / Consolidação</string>
@@ -262,6 +312,13 @@
     <string name="ai_portfolio_sheet_title">Análise do Portfólio com IA</string>
     <string name="ai_portfolio_sheet_subtitle">%1$d ativos ativos • %2$s</string>
     <string name="ai_portfolio_loading">Avaliando ativos, alocação e P&amp;L…</string>
+    <string-array name="ai_portfolio_loading_phrases">
+        <item>Estou analisando os dados do seu portfólio...</item>
+        <item>Calculando seus rendimentos e preço médio...</item>
+        <item>Avaliando diversificação e concentração de risco...</item>
+        <item>Analisando o cenário atual do mercado...</item>
+        <item>Preparando seu relatório personalizado...</item>
+    </string-array>
     <string name="ai_portfolio_health_strong">Boa diversificação</string>
     <string name="ai_portfolio_health_balanced">Equilibrado</string>
     <string name="ai_portfolio_health_concentrated">Concentrado</string>

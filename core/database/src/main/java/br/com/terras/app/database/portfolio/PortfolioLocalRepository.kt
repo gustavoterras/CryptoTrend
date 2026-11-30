@@ -7,7 +7,18 @@ import javax.inject.Singleton
 
 enum class PortfolioTransactionType {
     BUY,
-    SELL;
+    SELL,
+    TRANSFER_IN,
+    TRANSFER_OUT;
+
+    val isTransfer: Boolean
+        get() = this == TRANSFER_IN || this == TRANSFER_OUT
+
+    val isInflow: Boolean
+        get() = this == BUY || this == TRANSFER_IN
+
+    val isOutflow: Boolean
+        get() = this == SELL || this == TRANSFER_OUT
 
     companion object {
         fun fromStorage(raw: String): PortfolioTransactionType =

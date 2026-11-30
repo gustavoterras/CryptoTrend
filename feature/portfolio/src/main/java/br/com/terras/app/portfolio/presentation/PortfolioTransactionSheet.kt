@@ -1,8 +1,21 @@
 package br.com.terras.app.portfolio.presentation
 
+import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +38,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,9 +65,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,35 +79,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.terras.app.common.currentCurrencyCode
+import br.com.terras.app.common.currentCurrencySymbol
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
+import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
-import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.CoinPickerState
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioIntent
+import br.com.terras.app.portfolio.presentation.PortfolioViewModel.TransactionAmountMode
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.TransactionEditorState
+import br.com.terras.app.portfolio.presentation.PortfolioViewModel.TransactionEditorStep
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
+import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,12 +138,26 @@ fun PortfolioTransactionSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigationBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(editorState.step) {
+        if (editorState.step == TransactionEditorStep.SUCCESS) {
+            showDatePicker = false
+            showTimePicker = false
+            keyboardController?.hide()
+            delay(PortfolioViewModel.SUCCESS_UI_DISPLAY_MS)
+            runCatching { sheetState.hide() }
+            onIntent(PortfolioIntent.DismissEditor)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = { onIntent(PortfolioIntent.DismissEditor) },
         sheetState = sheetState,
+        dragHandle = { TransactionStepDragHandle(currentStep = editorState.step) },
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -127,26 +178,109 @@ fun PortfolioTransactionSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            selectedCoin == null -> stringResource(R.string.tx_sheet_choose_coin)
-                            editorState.editingTransactionId != null -> stringResource(R.string.tx_sheet_edit_title)
-                            else -> stringResource(R.string.tx_sheet_new_title)
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                    Text(
-                        text = if (selectedCoin == null) {
-                            stringResource(R.string.tx_sheet_choose_coin_subtitle)
-                        } else {
-                            "${selectedCoin.name} (${selectedCoin.symbol})"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                when (editorState.step) {
+                    TransactionEditorStep.SELECT_COIN -> {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.tx_sheet_choose_coin),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.surface
+                            )
+                            Text(
+                                text = stringResource(R.string.tx_sheet_choose_coin_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    TransactionEditorStep.AMOUNT_DETAILS -> {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!editorState.isCoinLocked) {
+                                IconButton(
+                                    onClick = { onIntent(PortfolioIntent.ClearSelectedEditorCoin) },
+                                    modifier = Modifier.testTag("tx_change_coin_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.tx_step_back_cd),
+                                        tint = MaterialTheme.colorScheme.surface
+                                    )
+                                }
+                            }
+                            if (selectedCoin != null) {
+                                CoinAvatar(
+                                    imageUrl = selectedCoin.imageUrl,
+                                    symbol = selectedCoin.symbol,
+                                    sizeDp = 36
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (editorState.editingTransactionId != null) {
+                                            stringResource(R.string.tx_sheet_edit_title)
+                                        } else {
+                                            stringResource(R.string.tx_sheet_new_title)
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val formattedPrice = selectedCoin.currentPrice?.formatAxisMoney()
+                                    val subtitleText = if (formattedPrice != null) {
+                                        "${selectedCoin.name} (${selectedCoin.symbol}) • $formattedPrice"
+                                    } else {
+                                        "${selectedCoin.name} (${selectedCoin.symbol})"
+                                    }
+                                    val subtitleAnnotated = remember(subtitleText, formattedPrice) {
+                                        buildAnnotatedString {
+                                            append(subtitleText)
+                                            if (formattedPrice != null) {
+                                                val idx = subtitleText.lastIndexOf(formattedPrice)
+                                                if (idx >= 0) {
+                                                    addStyle(
+                                                        SpanStyle(
+                                                            fontFamily = MoneyFontFamily,
+                                                            fontFeatureSettings = "tnum"
+                                                        ),
+                                                        idx,
+                                                        idx + formattedPrice.length
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = subtitleAnnotated,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TransactionEditorStep.SUCCESS -> {
+                        Text(
+                            text = if (editorState.savedSummary?.isEdit == true) {
+                                stringResource(R.string.tx_sheet_edit_title)
+                            } else {
+                                stringResource(R.string.tx_sheet_new_title)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 IconButton(
@@ -161,28 +295,84 @@ fun PortfolioTransactionSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            if (editorState.step == TransactionEditorStep.AMOUNT_DETAILS) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
 
-            if (selectedCoin == null) {
-                CoinPickerContent(
-                    pickerState = pickerState,
-                    onQueryChange = { onIntent(PortfolioIntent.UpdateCoinSearchQuery(it)) },
-                    onSelectCoin = { onIntent(PortfolioIntent.SelectEditorCoin(it)) }
-                )
-            } else {
-                TransactionFormContent(
-                    editorState = editorState,
-                    coin = selectedCoin,
-                    onIntent = onIntent,
-                    onOpenDatePicker = { showDatePicker = true }
-                )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val cachedCoin = remember { mutableStateOf(selectedCoin) }
+            if (selectedCoin != null) {
+                cachedCoin.value = selectedCoin
+            }
+
+            AnimatedContent(
+                targetState = editorState.step,
+                transitionSpec = {
+                    val forward = targetState.stepNumber >= initialState.stepNumber
+                    val enterSlide = slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> if (forward) fullWidth / 4 else -fullWidth / 4 }
+                    ) + fadeIn(tween(240))
+                    val exitSlide = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 4 else fullWidth / 4 }
+                    ) + fadeOut(tween(180))
+                    enterSlide togetherWith exitSlide
+                },
+                label = "TransactionStepContent"
+            ) { step ->
+                when (step) {
+                    TransactionEditorStep.SELECT_COIN -> {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            CoinPickerContent(
+                                pickerState = pickerState,
+                                onQueryChange = { onIntent(PortfolioIntent.UpdateCoinSearchQuery(it)) },
+                                onSelectCoin = { onIntent(PortfolioIntent.SelectEditorCoin(it)) }
+                            )
+                        }
+                    }
+
+                    TransactionEditorStep.AMOUNT_DETAILS -> {
+                        val coin = selectedCoin ?: cachedCoin.value
+                        if (coin != null) {
+                            TransactionFormContent(
+                                editorState = editorState,
+                                coin = coin,
+                                onIntent = onIntent,
+                                onOpenDatePicker = { showDatePicker = true },
+                                onOpenTimePicker = { showTimePicker = true }
+                            )
+                        }
+                    }
+
+                    TransactionEditorStep.SUCCESS -> {
+                        TransactionSuccessStepContent(
+                            summary = editorState.savedSummary,
+                            autoDismissDurationMs = PortfolioViewModel.SUCCESS_UI_DISPLAY_MS
+                        )
+                    }
+                }
             }
         }
     }
 
     if (showDatePicker) {
+        val zoneId = ZoneId.systemDefault()
+        val initialUtcDateMillis = remember(editorState.timestamp) {
+            Instant.ofEpochMilli(editorState.timestamp)
+                .atZone(zoneId)
+                .toLocalDate()
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        }
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = editorState.timestamp
+            initialSelectedDateMillis = initialUtcDateMillis
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
@@ -197,11 +387,11 @@ fun PortfolioTransactionSheet(
                                 .atZone(ZoneOffset.UTC)
                                 .toLocalDate()
                             val currentLocalTime = Instant.ofEpochMilli(editorState.timestamp)
-                                .atZone(java.time.ZoneId.systemDefault())
+                                .atZone(zoneId)
                                 .toLocalTime()
                             val updatedMillis = selectedLocalDate
                                 .atTime(currentLocalTime)
-                                .atZone(java.time.ZoneId.systemDefault())
+                                .atZone(zoneId)
                                 .toInstant()
                                 .toEpochMilli()
                             onIntent(PortfolioIntent.UpdateTimestamp(updatedMillis))
@@ -220,6 +410,82 @@ fun PortfolioTransactionSheet(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+
+    if (showTimePicker) {
+        val zoneId = ZoneId.systemDefault()
+        val currentLocalTime = remember(editorState.timestamp) {
+            Instant.ofEpochMilli(editorState.timestamp)
+                .atZone(zoneId)
+                .toLocalTime()
+        }
+        val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+        val timePickerState = rememberTimePickerState(
+            initialHour = currentLocalTime.hour,
+            initialMinute = currentLocalTime.minute,
+            is24Hour = is24Hour
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            title = {
+                Text(
+                    text = stringResource(R.string.tx_time_picker_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface
+                )
+            },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TimePicker(
+                        state = timePickerState,
+                        colors = TimePickerDefaults.colors(
+                            clockDialColor = MaterialTheme.colorScheme.tertiary,
+                            clockDialSelectedContentColor = Color.White,
+                            clockDialUnselectedContentColor = MaterialTheme.colorScheme.surface,
+                            selectorColor = MaterialTheme.colorScheme.scrim,
+                            periodSelectorBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            periodSelectorSelectedContainerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f),
+                            periodSelectorUnselectedContainerColor = MaterialTheme.colorScheme.tertiary,
+                            periodSelectorSelectedContentColor = MaterialTheme.colorScheme.scrim,
+                            periodSelectorUnselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f),
+                            timeSelectorUnselectedContainerColor = MaterialTheme.colorScheme.tertiary,
+                            timeSelectorSelectedContentColor = MaterialTheme.colorScheme.scrim,
+                            timeSelectorUnselectedContentColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val currentLocalDate = Instant.ofEpochMilli(editorState.timestamp)
+                            .atZone(zoneId)
+                            .toLocalDate()
+                        val updatedMillis = currentLocalDate
+                            .atTime(timePickerState.hour, timePickerState.minute)
+                            .atZone(zoneId)
+                            .toInstant()
+                            .toEpochMilli()
+                        onIntent(PortfolioIntent.UpdateTimestamp(updatedMillis))
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("tx_time_confirm_btn")
+                ) {
+                    Text(stringResource(R.string.action_confirm), color = MaterialTheme.colorScheme.scrim)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
     }
 }
 
@@ -394,7 +660,8 @@ private fun TransactionFormContent(
     editorState: TransactionEditorState,
     coin: SelectableCoinVO,
     onIntent: (PortfolioIntent) -> Unit,
-    onOpenDatePicker: () -> Unit
+    onOpenDatePicker: () -> Unit,
+    onOpenTimePicker: () -> Unit
 ) {
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = MaterialTheme.colorScheme.scrim,
@@ -407,8 +674,22 @@ private fun TransactionFormContent(
     )
 
     val parsedQty = PortfolioViewModel.parseFlexibleDouble(editorState.quantityInput) ?: 0.0
+    val parsedTotal = PortfolioViewModel.parseFlexibleDouble(editorState.totalAmountInput) ?: 0.0
     val parsedPrice = PortfolioViewModel.parseFlexibleDouble(editorState.unitPriceInput) ?: 0.0
-    val estimatedTotal = if (parsedQty > 0.0 && parsedPrice > 0.0) parsedQty * parsedPrice else 0.0
+    val currencySymbol = remember { currentCurrencySymbol() }
+    val currencyCode = remember { currentCurrencyCode() }
+    val isTotalMode = editorState.amountInputMode == TransactionAmountMode.TOTAL
+    val activeInputValue = if (isTotalMode) editorState.totalAmountInput else editorState.quantityInput
+    val heroFocusRequester = remember { FocusRequester() }
+    val heroInteractionSource = remember { MutableInteractionSource() }
+
+    val conversionPreviewText = if (!isTotalMode) {
+        val estimatedTotal = if (parsedQty > 0.0 && parsedPrice > 0.0) parsedQty * parsedPrice else 0.0
+        "≈ ${estimatedTotal.formatMoney()}"
+    } else {
+        val estimatedQty = if (parsedTotal > 0.0 && parsedPrice > 0.0) parsedTotal / parsedPrice else 0.0
+        "≈ ${estimatedQty.formatCryptoQuantity()} ${coin.symbol}"
+    }
 
     Column(
         modifier = Modifier
@@ -416,81 +697,11 @@ private fun TransactionFormContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CoinAvatar(imageUrl = coin.imageUrl, symbol = coin.symbol)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = coin.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.surface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val formattedPrice = coin.currentPrice?.formatAxisMoney()
-                        val subtitleText = formattedPrice?.let {
-                            stringResource(R.string.tx_current_price_label, it)
-                        } ?: coin.symbol
-                        val subtitleAnnotated = remember(subtitleText, formattedPrice) {
-                            buildAnnotatedString {
-                                append(subtitleText)
-                                if (formattedPrice != null) {
-                                    val idx = subtitleText.indexOf(formattedPrice)
-                                    if (idx >= 0) {
-                                        addStyle(
-                                            SpanStyle(
-                                                fontFamily = MoneyFontFamily,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            idx,
-                                            idx + formattedPrice.length
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Text(
-                            text = subtitleAnnotated,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (!editorState.isCoinLocked) {
-                    TextButton(
-                        onClick = { onIntent(PortfolioIntent.ClearSelectedEditorCoin) },
-                        modifier = Modifier.testTag("tx_change_coin_btn")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tx_change_coin),
-                            color = MaterialTheme.colorScheme.scrim,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-        }
 
-        // BUY / SELL segmented toggle
+        // BUY / SELL / TRANSFER segmented toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OperationTypeChip(
                 label = stringResource(R.string.tx_type_buy),
@@ -512,9 +723,60 @@ private fun TransactionFormContent(
                     .weight(1f)
                     .testTag("tx_type_sell")
             )
+            OperationTypeChip(
+                label = stringResource(R.string.tx_type_transfer),
+                selected = editorState.type.isTransfer,
+                selectedContainer = MaterialTheme.colorScheme.scrim,
+                selectedContent = Color.White,
+                onClick = {
+                    val targetType = if (editorState.type.isTransfer) {
+                        editorState.type
+                    } else {
+                        PortfolioTransactionType.TRANSFER_IN
+                    }
+                    onIntent(PortfolioIntent.UpdateEditorType(targetType))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tx_type_transfer")
+            )
         }
 
-        if (editorState.type == PortfolioTransactionType.SELL) {
+        AnimatedVisibility(
+            visible = editorState.type.isTransfer,
+            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TransferSubtypeChip(
+                    label = stringResource(R.string.tx_transfer_in),
+                    selected = editorState.type == PortfolioTransactionType.TRANSFER_IN,
+                    selectedAccent = MaterialTheme.colorScheme.scrim,
+                    onClick = {
+                        onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.TRANSFER_IN))
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tx_transfer_in")
+                )
+                TransferSubtypeChip(
+                    label = stringResource(R.string.tx_transfer_out),
+                    selected = editorState.type == PortfolioTransactionType.TRANSFER_OUT,
+                    selectedAccent = MaterialTheme.colorScheme.scrim,
+                    onClick = {
+                        onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.TRANSFER_OUT))
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tx_transfer_out")
+                )
+            }
+        }
+
+        if (editorState.type.isOutflow) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,18 +793,16 @@ private fun TransactionFormContent(
                 )
                 if (editorState.availableSellQuantity > 0.0) {
                     TextButton(
-                        onClick = {
-                            onIntent(
-                                PortfolioIntent.UpdateQuantityInput(
-                                    PortfolioViewModel.formatInputNumber(editorState.availableSellQuantity)
-                                )
-                            )
-                        },
+                        onClick = { onIntent(PortfolioIntent.ApplyMaxSellQuantity) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.testTag("tx_sell_max_btn")
                     ) {
                         Text(
-                            text = stringResource(R.string.tx_sell_all),
+                            text = if (editorState.type == PortfolioTransactionType.TRANSFER_OUT) {
+                                stringResource(R.string.tx_transfer_all)
+                            } else {
+                                stringResource(R.string.tx_sell_all)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.scrim
@@ -552,22 +812,184 @@ private fun TransactionFormContent(
             }
         }
 
-        OutlinedTextField(
-            value = editorState.quantityInput,
-            onValueChange = { onIntent(PortfolioIntent.UpdateQuantityInput(it)) },
-            label = { Text(stringResource(R.string.tx_quantity_label, coin.symbol)) },
-            placeholder = { Text(stringResource(R.string.tx_quantity_placeholder)) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = fieldColors,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Decimal,
-                imeAction = ImeAction.Next
-            ),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("tx_quantity_input")
-        )
+                .padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = if (isTotalMode) {
+                    stringResource(R.string.tx_mode_total_label, currencyCode)
+                } else {
+                    stringResource(R.string.tx_mode_quantity_label, coin.symbol)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val heroFontSize = when {
+                activeInputValue.length <= 6 -> 38.sp
+                activeInputValue.length <= 9 -> 30.sp
+                else -> 24.sp
+            }
+            val heroTextStyle = TextStyle(
+                fontFamily = MoneyFontFamily,
+                fontSize = heroFontSize,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface,
+                textAlign = TextAlign.Center,
+                fontFeatureSettings = "tnum"
+            )
+
+            val switchModeCd = stringResource(R.string.tx_switch_mode_cd)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 52.dp)
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clickable(
+                            interactionSource = heroInteractionSource,
+                            indication = null,
+                            onClick = { heroFocusRequester.requestFocus() }
+                        ),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isTotalMode) {
+                        Text(
+                            text = currencySymbol,
+                            style = MaterialTheme.typography.titleLarge.asMoneyStyle(),
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeInputValue.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.scrim
+                            },
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier.weight(1f, fill = false),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = activeInputValue.ifEmpty { "0" },
+                            style = heroTextStyle,
+                            color = if (activeInputValue.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            } else {
+                                Color.Transparent
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .clearAndSetSemantics {}
+                        )
+
+                        BasicTextField(
+                            value = activeInputValue,
+                            onValueChange = { updated ->
+                                if (isTotalMode) {
+                                    onIntent(PortfolioIntent.UpdateTotalAmountInput(updated))
+                                } else {
+                                    onIntent(PortfolioIntent.UpdateQuantityInput(updated))
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = heroTextStyle,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.scrim),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Next
+                            ),
+                            modifier = Modifier
+                                .matchParentSize()
+                                .focusRequester(heroFocusRequester)
+                                .testTag(if (isTotalMode) "tx_total_amount_input" else "tx_quantity_input"),
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.Center) {
+                                    innerTextField()
+                                }
+                            }
+                        )
+                    }
+
+                    if (!isTotalMode) {
+                        Text(
+                            text = coin.symbol,
+                            style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeInputValue.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.scrim
+                            },
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onIntent(PortfolioIntent.ToggleAmountInputMode) },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(48.dp)
+                        .testTag("tx_toggle_amount_mode_btn")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
+                            contentDescription = switchModeCd,
+                            tint = MaterialTheme.colorScheme.scrim,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            AnimatedContent(
+                targetState = conversionPreviewText,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                },
+                contentAlignment = Alignment.Center,
+                label = "TransactionHeroConversion",
+                modifier = Modifier.fillMaxWidth()
+            ) { preview ->
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         OutlinedTextField(
             value = editorState.unitPriceInput,
@@ -607,36 +1029,86 @@ private fun TransactionFormContent(
                 .testTag("tx_unit_price_input")
         )
 
-        Box(modifier = Modifier.fillMaxWidth()) {
-            val selectDateCd = stringResource(R.string.tx_date_select_cd)
-            OutlinedTextField(
-                value = editorState.timestamp.toFormatDate(),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(stringResource(R.string.tx_date_label)) },
-                trailingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.DateRange,
-                        contentDescription = selectDateCd,
-                        tint = MaterialTheme.colorScheme.scrim
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = selectDateCd,
-                        onClick = onOpenDatePicker
-                    )
-                    .testTag("tx_date_picker_btn")
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(modifier = Modifier.weight(1.2f)) {
+                val selectDateCd = stringResource(R.string.tx_date_select_cd)
+                OutlinedTextField(
+                    value = editorState.timestamp.toFormatDate(),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tx_date_label),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.DateRange,
+                            contentDescription = selectDateCd,
+                            tint = MaterialTheme.colorScheme.scrim
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = selectDateCd,
+                            onClick = onOpenDatePicker
+                        )
+                        .testTag("tx_date_picker_btn")
+                )
+            }
+
+            Box(modifier = Modifier.weight(0.8f)) {
+                val selectTimeCd = stringResource(R.string.tx_time_select_cd)
+                OutlinedTextField(
+                    value = editorState.timestamp.toChartHour(),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.tx_time_label),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_schedule_24dp),
+                            contentDescription = selectTimeCd,
+                            tint = MaterialTheme.colorScheme.scrim,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = selectTimeCd,
+                            onClick = onOpenTimePicker
+                        )
+                        .testTag("tx_time_picker_btn")
+                )
+            }
         }
 
         OutlinedTextField(
@@ -652,27 +1124,6 @@ private fun TransactionFormContent(
                 .fillMaxWidth()
                 .testTag("tx_note_input")
         )
-
-        if (estimatedTotal > 0.0) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.tx_total_label),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = estimatedTotal.formatMoney(),
-                    style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-            }
-        }
 
         editorState.validationError?.let { errorMsg ->
             Surface(
@@ -692,13 +1143,18 @@ private fun TransactionFormContent(
             }
         }
 
+        val activeAmountValue = if (isTotalMode) parsedTotal else parsedQty
+        val canConfirm = !editorState.isSaving && activeAmountValue > 0.0
+
         Button(
             onClick = { onIntent(PortfolioIntent.SaveTransaction) },
-            enabled = !editorState.isSaving,
+            enabled = canConfirm,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.scrim,
-                contentColor = Color.White
+                contentColor = Color.White,
+                disabledContainerColor = MaterialTheme.colorScheme.tertiary,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -735,6 +1191,8 @@ private fun OperationTypeChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var textSize by remember(label) { mutableStateOf(13.sp) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (selected) selectedContainer else MaterialTheme.colorScheme.tertiary,
@@ -747,12 +1205,60 @@ private fun OperationTypeChip(
             .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.RadioButton, onClick = onClick)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = textSize,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layoutResult ->
+                    if (layoutResult.didOverflowWidth && textSize.value > 10.5f) {
+                        textSize = (textSize.value - 0.5f).sp
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferSubtypeChip(
+    label: String,
+    selected: Boolean,
+    selectedAccent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) selectedAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) selectedAccent else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.RadioButton, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) selectedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

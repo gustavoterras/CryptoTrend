@@ -160,6 +160,9 @@ fun Long.toFormatDate(zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(this).atZone(zoneId).toLocalDateTime()
         .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
+fun Long.toFormatDateTime(zoneId: ZoneId = ZoneId.systemDefault()): String =
+    "${toFormatDate(zoneId)}, ${toChartHour(zoneId)}"
+
 fun Long.toChartAxisTime(spanHours: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
     val pattern = when {
         spanHours <= 48L -> "HH:mm"
@@ -198,3 +201,14 @@ fun currentVsCurrency(locale: Locale = Locale.getDefault()): String =
         "en" -> "usd"
         else -> "brl"
     }
+
+fun currentCurrencySymbol(locale: Locale = Locale.getDefault()): String =
+    (DecimalFormat.getCurrencyInstance(locale) as DecimalFormat)
+        .decimalFormatSymbols
+        .currencySymbol
+
+fun currentCurrencyCode(locale: Locale = Locale.getDefault()): String =
+    (DecimalFormat.getCurrencyInstance(locale) as DecimalFormat)
+        .currency
+        ?.currencyCode
+        ?: if (locale.language == "pt") "BRL" else "USD"

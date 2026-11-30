@@ -226,6 +226,10 @@ fun PortfolioScreenContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            AnimatedAiButton(
+                                onClick = onOpenAiAnalysis,
+                                testTag = "portfolio_ai_analysis_button"
+                            )
                             IconButton(
                                 onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
                                 modifier = Modifier
@@ -251,10 +255,6 @@ fun PortfolioScreenContent(
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
-                            AnimatedAiButton(
-                                onClick = onOpenAiAnalysis,
-                                testTag = "portfolio_ai_analysis_button"
-                            )
                         }
                     }
                 } else {
@@ -654,6 +654,7 @@ private fun PortfolioSuccessContent(
                                 } else {
                                     snapshot.summary.totalValueFormatted
                                 },
+                                totalValueRaw = if (isPrivacyMode) null else snapshot.summary.totalValue,
                                 assetCountLabel = if (snapshot.summary.assetCount == 1) {
                                     stringResource(R.string.portfolio_asset_count_singular)
                                 } else {
@@ -1134,12 +1135,19 @@ private fun TransactionHistoryRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isBuy = transaction.type == PortfolioTransactionType.BUY
-    val typeTrend = if (isBuy) TrendColor.UP else TrendColor.DOWN
-    val typeLabel = if (isBuy) {
-        stringResource(R.string.portfolio_tx_type_buy_badge)
-    } else {
-        stringResource(R.string.portfolio_tx_type_sell_badge)
+    val (typeLabel, typeColor) = when (transaction.type) {
+        PortfolioTransactionType.BUY -> {
+            stringResource(R.string.portfolio_tx_type_buy_badge) to TrendColor.UP.textColor
+        }
+        PortfolioTransactionType.SELL -> {
+            stringResource(R.string.portfolio_tx_type_sell_badge) to TrendColor.DOWN.textColor
+        }
+        PortfolioTransactionType.TRANSFER_IN -> {
+            stringResource(R.string.portfolio_tx_type_transfer_in_badge) to MaterialTheme.colorScheme.scrim
+        }
+        PortfolioTransactionType.TRANSFER_OUT -> {
+            stringResource(R.string.portfolio_tx_type_transfer_out_badge) to MaterialTheme.colorScheme.onSurfaceVariant
+        }
     }
 
     Row(
@@ -1177,7 +1185,9 @@ private fun TransactionHistoryRow(
                         text = typeLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = typeTrend.textColor
+                        color = typeColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.quantityFormatted
@@ -1282,7 +1292,8 @@ private fun buildAllocationSlices(
             valueText = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.currentValueFormatted,
             percentage = holding.allocationPercentage.toFloat(),
             percentageText = holding.allocationPercentageFormatted,
-            color = palette[index % palette.size]
+            color = palette[index % palette.size],
+            rawValue = if (isPrivacyMode) null else holding.currentValue
         )
     }
     if (positiveHoldings.size > maxDirectSlices) {
@@ -1296,7 +1307,8 @@ private fun buildAllocationSlices(
             valueText = if (isPrivacyMode) PRIVACY_MASK_SHORT else restValue.formatMoney(locale),
             percentage = restPct.toFloat(),
             percentageText = String.format(locale, "%.1f%%", restPct),
-            color = palette.last()
+            color = palette.last(),
+            rawValue = if (isPrivacyMode) null else restValue
         )
     }
     return slices

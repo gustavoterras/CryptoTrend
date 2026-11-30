@@ -3,6 +3,8 @@ package br.com.terras.app.coins.list.network
 import br.com.terras.app.coins.list.data.model.AlternativeFngResponse
 import br.com.terras.app.coins.list.data.model.CoinsResponse
 import br.com.terras.app.coins.list.data.model.GlobalMarketResponse
+import br.com.terras.app.coins.list.data.model.RwaDetailResponse
+import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -20,11 +22,14 @@ class ApiServiceCoins(
         private const val COINS_MARKET_DATA_ROUTE = "v3/coins/markets"
         private const val COINS_TRENDING_ROUTE = "v3/search/trending"
         private const val GLOBAL_MARKET_DATA_ROUTE = "v3/global"
+        private const val RWAS_MARKETS_ROUTE = "v3/rwas/markets"
+        private const val RWAS_DETAIL_ROUTE = "v3/rwas"
         private const val FALLBACK_FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=1"
         private const val COINS_MARKET_DATA_PARAMS_KEY = "vs_currency"
         private const val COINS_MARKET_DATA_PARAMS_VALUE_EN = "usd"
         private const val COINS_MARKET_DATA_PARAMS_VALUE_PT = "brl"
         private const val COINS_MARKET_DATA_TOP_LIMIT = 20
+        private const val RWA_MARKET_PAGE_LIMIT = 30
     }
 
     private fun Locale.getCurrencyParamData() = when (this.language) {
@@ -64,5 +69,27 @@ class ApiServiceCoins(
 
     suspend fun getFallbackFearAndGreed(): AlternativeFngResponse = client.get {
         url(FALLBACK_FEAR_GREED_URL)
+    }.body()
+
+    suspend fun getRwaMarkets(
+        page: Int = 1,
+        assetType: String? = null
+    ): List<RwaMarketResponse> = client.get {
+        url("$baseUrl$RWAS_MARKETS_ROUTE")
+        if (!assetType.isNullOrBlank()) {
+            parameter("asset_type", assetType)
+        }
+        parameter("order", "market_cap_desc")
+        parameter("per_page", RWA_MARKET_PAGE_LIMIT)
+        parameter("page", page.coerceAtLeast(1))
+        parameter("sparkline", true)
+        parameter("price_change_percentage", "1h,24h,7d,30d")
+    }.body()
+
+    suspend fun getRwaDetail(rwaId: String): RwaDetailResponse = client.get {
+        url("$baseUrl$RWAS_DETAIL_ROUTE/$rwaId")
+        parameter("tokens", true)
+        parameter("tokenized_market_data", true)
+        parameter("perps_market_data", true)
     }.body()
 }

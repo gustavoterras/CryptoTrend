@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -141,13 +142,10 @@ fun PortfolioEvolutionSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(172.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
-                        .padding(16.dp)
+                        .padding(vertical = 28.dp)
                         .testTag("portfolio_evolution_error"),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.portfolio_evolution_error),
@@ -576,38 +574,49 @@ private fun PortfolioEvolutionMetricsRow(
         TrendColor.FLAT -> MaterialTheme.colorScheme.surface
         else -> chart.trend.textColor
     }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag("portfolio_evolution_metrics_card"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag("portfolio_evolution_metrics_row")
     ) {
-        EvolutionMetricColumn(
-            label = stringResource(R.string.portfolio_evolution_equity),
-            value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.currentValueFormatted,
-            valueColor = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.weight(1f)
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
         )
-        EvolutionMetricColumn(
-            label = stringResource(R.string.portfolio_evolution_invested),
-            value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted,
-            valueColor = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.weight(1f)
-        )
-        EvolutionMetricColumn(
-            label = stringResource(R.string.portfolio_evolution_result),
-            value = if (isPrivacyMode) {
-                "$EVOLUTION_PRIVACY_MASK (${chart.periodChangePercentageFormatted})"
-            } else {
-                chart.periodChangeValueFormatted
-            },
-            valueColor = resultColor,
-            modifier = Modifier.weight(1f),
-            alignment = Alignment.End
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            EvolutionMetricColumn(
+                label = stringResource(R.string.portfolio_evolution_equity),
+                value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.currentValueFormatted,
+                valueColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.weight(1f)
+            )
+            EvolutionMetricColumn(
+                label = stringResource(R.string.portfolio_evolution_invested),
+                value = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted,
+                valueColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.weight(1f)
+            )
+            EvolutionMetricColumn(
+                label = stringResource(R.string.portfolio_evolution_result),
+                value = if (isPrivacyMode) {
+                    "$EVOLUTION_PRIVACY_MASK (${chart.periodChangePercentageFormatted})"
+                } else {
+                    chart.periodChangeValueFormatted
+                },
+                valueColor = resultColor,
+                modifier = Modifier.weight(1f),
+                alignment = Alignment.End
+            )
+        }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
         )
     }
 }

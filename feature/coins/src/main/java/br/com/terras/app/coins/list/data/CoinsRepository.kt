@@ -10,6 +10,8 @@ import br.com.terras.app.database.cache.encodePayload
 import br.com.terras.app.coins.list.data.model.CoinsResponse
 import br.com.terras.app.coins.list.data.model.FearAndGreedIndexResponse
 import br.com.terras.app.coins.list.data.model.GlobalMarketResponse
+import br.com.terras.app.coins.list.data.model.RwaDetailResponse
+import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
 import br.com.terras.app.coins.list.network.ApiServiceCoins
 import javax.inject.Inject
@@ -29,6 +31,14 @@ interface CoinsRepository {
     suspend fun getCachedGlobalMarketData(): GlobalMarketResponse? = null
     suspend fun getGlobalMarketData(forceRefresh: Boolean = false): Result<GlobalMarketResponse> =
         Result.failure(UnsupportedOperationException("Global market data not implemented"))
+    suspend fun getCachedRwaMarkets(page: Int = 1, assetType: String? = null): List<RwaMarketResponse>? = null
+    suspend fun getRwaMarkets(
+        page: Int = 1,
+        assetType: String? = null,
+        forceRefresh: Boolean = false
+    ): Result<List<RwaMarketResponse>> = Result.success(emptyList())
+    suspend fun getRwaDetail(rwaId: String): Result<RwaDetailResponse> =
+        Result.failure(UnsupportedOperationException("RWA detail not implemented"))
 }
 
 class CoinsRepositoryImpl @Inject constructor(
@@ -208,6 +218,65 @@ class CoinsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun getCachedRwaMarkets(
+        page: Int,
+        assetType: String?
+    ): List<RwaMarketResponse>? {
+        val safePage = page.coerceAtLeast(1)
+        val key = rwaMarketKey(safePage, assetType)
+        val snapshot = cacheStore.getSnapshot(key) ?: return null
+        return cacheStore.decodeOrNull<List<RwaMarketResponse>>(snapshot.payloadJson)
+    }
+
+    override suspend fun getRwaMarkets(
+        page: Int,
+        assetType: String?,
+        forceRefresh: Boolean
+    ): Result<List<RwaMarketResponse>> {
+        val safePage = page.coerceAtLeast(1)
+        val normalizedType = assetType?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val key = rwaMarketKey(safePage, normalizedType)
+
+        if (forceRefresh) {
+            return cacheStore.singleFlight("$key:force") {
+                if (safePage == 1) {
+                    cacheStore.invalidateOtherPages(
+                        category = CATEGORY_RWA_MARKET,
+                        currency = normalizedType ?: "all",
+                        keepKey = key
+                    )
+                }
+                fetchAndCacheRwaMarkets(safePage, normalizedType, key, fallbackSnapshot = null)
+            }
+        }
+
+        val snapshot = cacheStore.getSnapshot(key)
+        val cached = snapshot?.let { cacheStore.decodeOrNull<List<RwaMarketResponse>>(it.payloadJson) }
+        if (snapshot != null && cached != null) {
+            val age = cacheStore.currentTimeMillis() - snapshot.fetchedAtMillis
+            if (age <= RWA_LIST_TTL_MILLIS) {
+                return Result.success(cached)
+            }
+            return cacheStore.singleFlight(key) {
+                fetchAndCacheRwaMarkets(safePage, normalizedType, key, fallbackSnapshot = cached)
+            }
+        }
+
+        return cacheStore.singleFlight(key) {
+            fetchAndCacheRwaMarkets(safePage, normalizedType, key, fallbackSnapshot = null)
+        }
+    }
+
+    override suspend fun getRwaDetail(rwaId: String): Result<RwaDetailResponse> {
+        val cleanId = rwaId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("RWA id is blank"))
+        return try {
+            Result.success(api.getRwaDetail(cleanId))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private suspend fun fetchAndCacheCoins(
         page: Int,
         key: String,
@@ -361,6 +430,30 @@ class CoinsRepositoryImpl @Inject constructor(
         }
     }
 
+    private suspend fun fetchAndCacheRwaMarkets(
+        page: Int,
+        assetType: String?,
+        key: String,
+        fallbackSnapshot: List<RwaMarketResponse>?
+    ): Result<List<RwaMarketResponse>> {
+        return try {
+            val response = api.getRwaMarkets(page = page, assetType = assetType)
+            cacheStore.putSnapshot(
+                cacheKey = key,
+                category = CATEGORY_RWA_MARKET,
+                currency = assetType ?: "all",
+                payloadJson = cacheStore.encodePayload(response)
+            )
+            Result.success(response)
+        } catch (e: Exception) {
+            if (fallbackSnapshot != null) {
+                Result.success(fallbackSnapshot)
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
     private fun normalizeIds(ids: List<String>): List<String> =
         ids.asSequence()
             .map { it.trim().lowercase() }
@@ -375,6 +468,11 @@ class CoinsRepositoryImpl @Inject constructor(
     private fun coinsByIdsKey(sortedIds: List<String>, currency: String): String =
         "coins_by_ids:${sortedIds.joinToString(",")}:$currency"
 
+    private fun rwaMarketKey(page: Int, assetType: String?): String {
+        val typeKey = assetType?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "all"
+        return "rwa_market:${typeKey}:page_$page"
+    }
+
     internal companion object {
         private const val TRENDING_CACHE_KEY = "coins_trending:global"
         private const val GLOBAL_MARKET_CACHE_KEY = "global_market:global"
@@ -382,7 +480,9 @@ class CoinsRepositoryImpl @Inject constructor(
         internal const val CATEGORY_COINS_MARKET = "coins_market"
         internal const val CATEGORY_TRENDING = "trending"
         internal const val CATEGORY_GLOBAL_MARKET = "global_market"
+        internal const val CATEGORY_RWA_MARKET = "rwa_market"
         internal const val COINS_LIST_TTL_MILLIS = 10 * 60_000L
+        internal const val RWA_LIST_TTL_MILLIS = 10 * 60_000L
         internal const val PRICE_TTL_MILLIS = 60_000L
         internal const val TRENDING_TTL_MILLIS = 15 * 60_000L
         internal const val GLOBAL_MARKET_TTL_MILLIS = 30 * 60_000L

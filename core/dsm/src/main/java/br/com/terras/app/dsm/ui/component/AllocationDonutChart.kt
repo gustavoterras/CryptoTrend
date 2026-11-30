@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,7 +72,8 @@ data class AllocationSlice(
     val valueText: String,
     val percentage: Float,
     val percentageText: String,
-    val color: Color
+    val color: Color,
+    val rawValue: Double? = null
 )
 
 @Composable
@@ -106,13 +108,13 @@ fun AllocationDonutChart(
     assetCountLabel: String,
     selectedSliceId: String?,
     onSelectSlice: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    totalValueRaw: Double? = null
 ) {
     if (slices.isEmpty()) return
 
-    val sweepProgress = remember(slices.map { "${it.id}_${it.percentage}" }) { Animatable(0f) }
-    LaunchedEffect(slices) {
-        sweepProgress.snapTo(0f)
+    val sweepProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
         sweepProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
@@ -136,23 +138,47 @@ fun AllocationDonutChart(
     val baseStrokeDp = 24.dp
     val selectedStrokeDp = 30.dp
     val animatedStrokeWidths = sliceAngles.map { (slice, _, _) ->
-        val width by animateDpAsState(
-            targetValue = if (slice.id == selectedSliceId) selectedStrokeDp else baseStrokeDp,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
-            label = "donutSliceStroke_${slice.id}"
-        )
-        width
+        key(slice.id) {
+            val width by animateDpAsState(
+                targetValue = if (slice.id == selectedSliceId) selectedStrokeDp else baseStrokeDp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "donutSliceStroke_${slice.id}"
+            )
+            width
+        }
     }
     val animatedAlphas = sliceAngles.map { (slice, _, _) ->
-        val alpha by animateFloatAsState(
-            targetValue = if (selectedSliceId == null || slice.id == selectedSliceId) 1f else 0.42f,
-            animationSpec = tween(durationMillis = 200),
-            label = "donutSliceAlpha_${slice.id}"
-        )
-        alpha
+        key(slice.id) {
+            val alpha by animateFloatAsState(
+                targetValue = if (selectedSliceId == null || slice.id == selectedSliceId) 1f else 0.42f,
+                animationSpec = tween(durationMillis = 200),
+                label = "donutSliceAlpha_${slice.id}"
+            )
+            alpha
+        }
+    }
+    val animatedStartAngles = sliceAngles.map { (slice, startDeg, _) ->
+        key(slice.id) {
+            val angle by animateFloatAsState(
+                targetValue = startDeg,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "donutSliceStart_${slice.id}"
+            )
+            angle
+        }
+    }
+    val animatedSweepAngles = sliceAngles.map { (slice, _, rawSweepDeg) ->
+        key(slice.id) {
+            val angle by animateFloatAsState(
+                targetValue = rawSweepDeg,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "donutSliceSweep_${slice.id}"
+            )
+            angle
+        }
     }
 
     Column(
@@ -212,8 +238,9 @@ fun AllocationDonutChart(
                 val progress = sweepProgress.value
                 val gapDegrees = if (sliceAngles.size > 1) 2.5f else 0f
 
-                sliceAngles.forEachIndexed { index, (slice, startDeg, rawSweepDeg) ->
-                    val animatedSweep = rawSweepDeg * progress
+                sliceAngles.forEachIndexed { index, (slice, _, _) ->
+                    val startDeg = animatedStartAngles[index]
+                    val animatedSweep = animatedSweepAngles[index] * progress
                     val drawnSweep = (animatedSweep - gapDegrees).coerceAtLeast(
                         if (animatedSweep > 0.5f) animatedSweep else 0f
                     )
@@ -237,6 +264,7 @@ fun AllocationDonutChart(
 
             AnimatedContent(
                 targetState = selectedSlice,
+                contentKey = { it?.id },
                 transitionSpec = {
                     (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f)) togetherWith
                         (fadeOut(tween(120)) + scaleOut(targetScale = 0.92f))
@@ -254,18 +282,20 @@ fun AllocationDonutChart(
                             fontWeight = FontWeight.Bold,
                             color = slice.color
                         )
-                        Text(
+                        OdometerText(
                             text = slice.percentageText,
+                            rawValue = slice.percentage.toDouble(),
+                            animateChanges = true,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.surface
                         )
-                        Text(
+                        OdometerText(
                             text = slice.valueText,
+                            rawValue = slice.rawValue,
+                            animateChanges = slice.rawValue != null || slice.valueText.any { it.isDigit() },
                             style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
                     } else {
@@ -274,13 +304,13 @@ fun AllocationDonutChart(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
+                        OdometerText(
                             text = totalValueText,
+                            rawValue = totalValueRaw,
+                            animateChanges = totalValueRaw != null || totalValueText.any { it.isDigit() },
                             style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.surface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
                         Text(
@@ -299,73 +329,79 @@ fun AllocationDonutChart(
             modifier = Modifier.fillMaxWidth()
         ) {
             slices.forEachIndexed { index, slice ->
-                val isSelected = selectedSliceId == slice.id
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f)
-                            } else {
-                                Color.Transparent
+                key(slice.id) {
+                    val isSelected = selectedSliceId == slice.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .background(
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .clickable(role = Role.Button) {
+                                onSelectSlice(if (isSelected) null else slice.id)
                             }
-                        )
-                        .clickable(role = Role.Button) {
-                            onSelectSlice(if (isSelected) null else slice.id)
+                            .padding(vertical = 10.dp, horizontal = 4.dp)
+                            .testTag("allocation_legend_${slice.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(slice.color)
+                            )
+                            Text(
+                                text = slice.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = slice.symbol,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        .padding(vertical = 10.dp, horizontal = 4.dp)
-                        .testTag("allocation_legend_${slice.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(slice.color)
-                        )
-                        Text(
-                            text = slice.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.surface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = slice.symbol,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OdometerText(
+                                text = slice.valueText,
+                                rawValue = slice.rawValue,
+                                animateChanges = slice.rawValue != null || slice.valueText.any { it.isDigit() },
+                                style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OdometerText(
+                                text = slice.percentageText,
+                                rawValue = slice.percentage.toDouble(),
+                                animateChanges = true,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.surface
+                            )
+                        }
+                    }
+                    if (index != slices.lastIndex) {
+                        androidx.compose.material3.HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = slice.valueText,
-                            style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = slice.percentageText,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.surface
-                        )
-                    }
-                }
-                if (index != slices.lastIndex) {
-                    androidx.compose.material3.HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
                 }
             }
         }

@@ -234,4 +234,57 @@ class PortfolioCalculatorTest {
             )
         )
     }
+
+    @Test
+    fun `transfers adjust portfolio balance and prevent over-transferring without realized PnL`() {
+        val transferIn = PortfolioTransactionRecord(
+            id = 1L,
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            type = PortfolioTransactionType.TRANSFER_IN,
+            quantity = 2.0,
+            unitPrice = 100_000.0,
+            timestamp = 1000L
+        )
+        val transferOut = PortfolioTransactionRecord(
+            id = 2L,
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            type = PortfolioTransactionType.TRANSFER_OUT,
+            quantity = 0.5,
+            unitPrice = 150_000.0,
+            timestamp = 2000L
+        )
+        val quotes = mapOf(
+            "bitcoin" to PortfolioMarketQuote(
+                id = "bitcoin",
+                symbol = "BTC",
+                name = "Bitcoin",
+                imageUrl = "",
+                currentPrice = 120_000.0,
+                priceChangePercentage24h = 0.0
+            )
+        )
+
+        val snapshot = calculator.calculate(listOf(transferIn, transferOut), quotes, ptBrLocale)
+        val btc = snapshot.holdings.first()
+        assertEquals(1.5, btc.quantity, 1e-9)
+        assertEquals(150_000.0, btc.investedCost, 1e-6)
+        assertEquals(180_000.0, btc.currentValue, 1e-6)
+        assertEquals(0.0, btc.realizedPnLValue, 1e-6)
+        assertEquals(0.0, snapshot.summary.realizedPnLValue, 1e-6)
+
+        val invalidTransferOut = transferOut.copy(id = 3L, quantity = 2.0, timestamp = 3000L)
+        assertFalse(
+            calculator.availableQuantityBeforeOrWithReplacement(
+                transactions = listOf(transferIn, transferOut),
+                coinId = "bitcoin",
+                candidateTransaction = invalidTransferOut
+            )
+        )
+    }
 }

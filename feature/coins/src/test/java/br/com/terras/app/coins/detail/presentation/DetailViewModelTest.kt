@@ -51,6 +51,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Rule
@@ -595,7 +598,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `WHEN AnalyzeChartWithAi succeeds THEN populates request and emits Success`() = runBlocking {
+    fun `WHEN AnalyzeChartWithAi succeeds THEN populates request and emits Success after 3s minimum`() = runTest {
         val sampleChart = CoinChartDetailVO(
             chartData = listOf(
                 DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
@@ -611,6 +614,11 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
         viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
 
+        advanceTimeBy(2_900L)
+        Assert.assertTrue(viewModel.aiChartAnalysis.value is AiAnalysisUiState.Loading)
+
+        advanceUntilIdle()
+
         val state = viewModel.aiChartAnalysis.value
         Assert.assertTrue(state is AiAnalysisUiState.Success)
         Assert.assertEquals("Bitcoin", aiAnalyzer.lastChartRequest?.coinName)
@@ -619,7 +627,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `WHEN AnalyzeChartWithAi fails THEN propagates authentic Error message`() = runBlocking {
+    fun `WHEN AnalyzeChartWithAi fails THEN propagates authentic Error message after 3s minimum`() = runTest {
         val sampleChart = CoinChartDetailVO(
             chartData = listOf(
                 DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
@@ -633,6 +641,11 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
         viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+
+        advanceTimeBy(2_900L)
+        Assert.assertTrue(viewModel.aiChartAnalysis.value is AiAnalysisUiState.Loading)
+
+        advanceUntilIdle()
 
         val state = viewModel.aiChartAnalysis.value
         Assert.assertTrue(state is AiAnalysisUiState.Error)

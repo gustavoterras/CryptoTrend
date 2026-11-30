@@ -4,7 +4,7 @@ import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
-import br.com.terras.app.common.toFormatDate
+import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
@@ -63,7 +63,8 @@ class PortfolioCalculator @Inject constructor() {
             if (tx.coinImageUrl.isNotBlank()) acc.imageUrl = tx.coinImageUrl.trim()
 
             when (tx.type) {
-                PortfolioTransactionType.BUY -> {
+                PortfolioTransactionType.BUY,
+                PortfolioTransactionType.TRANSFER_IN -> {
                     val qty = tx.quantity.coerceAtLeast(0.0)
                     val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
                     acc.quantity += qty
@@ -77,6 +78,18 @@ class PortfolioCalculator @Inject constructor() {
                         acc.realizedPnL += (salePrice - avgCost) * sellQty
                         acc.costBasis = (acc.costBasis - avgCost * sellQty).coerceAtLeast(0.0)
                         acc.quantity -= sellQty
+                        if (acc.quantity <= QUANTITY_EPSILON) {
+                            acc.quantity = 0.0
+                            acc.costBasis = 0.0
+                        }
+                    }
+                }
+                PortfolioTransactionType.TRANSFER_OUT -> {
+                    val outQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(acc.quantity)
+                    if (outQty > QUANTITY_EPSILON && acc.quantity > QUANTITY_EPSILON) {
+                        val avgCost = acc.costBasis / acc.quantity
+                        acc.costBasis = (acc.costBasis - avgCost * outQty).coerceAtLeast(0.0)
+                        acc.quantity -= outQty
                         if (acc.quantity <= QUANTITY_EPSILON) {
                             acc.quantity = 0.0
                             acc.costBasis = 0.0
@@ -202,7 +215,7 @@ class PortfolioCalculator @Inject constructor() {
                 totalValue = totalTx,
                 timestamp = tx.timestamp,
                 note = tx.note,
-                dateFormatted = tx.timestamp.toFormatDate(),
+                dateFormatted = tx.timestamp.toFormatDateTime(),
                 quantityFormatted = tx.quantity.formatCryptoQuantity(locale),
                 unitPriceFormatted = tx.unitPrice.formatAxisMoney(locale),
                 totalValueFormatted = totalTx.formatMoney(locale)
@@ -265,8 +278,10 @@ class PortfolioCalculator @Inject constructor() {
         var held = 0.0
         updatedList.forEach { tx ->
             when (tx.type) {
-                PortfolioTransactionType.BUY -> held += tx.quantity.coerceAtLeast(0.0)
-                PortfolioTransactionType.SELL -> {
+                PortfolioTransactionType.BUY,
+                PortfolioTransactionType.TRANSFER_IN -> held += tx.quantity.coerceAtLeast(0.0)
+                PortfolioTransactionType.SELL,
+                PortfolioTransactionType.TRANSFER_OUT -> {
                     held -= tx.quantity.coerceAtLeast(0.0)
                     if (held < -QUANTITY_EPSILON) return false
                     if (held <= QUANTITY_EPSILON) held = 0.0

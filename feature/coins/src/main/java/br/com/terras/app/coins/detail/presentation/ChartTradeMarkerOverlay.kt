@@ -154,15 +154,28 @@ private fun resolveLineDatePriceFraction(
     val (dayStart, dayEnd) = localDayBoundsMillis(marker.timestampMillis, zoneId)
     val targetPrice = marker.unitPrice
     val lastIdxFloat = data.lastIndex.toFloat()
+    val minTs = data.first().timestampMillis
+    val maxTs = data.last().timestampMillis
+    val upperBound = maxTs + trailingClockToleranceMillis(minTs, maxTs)
 
     var hasOverlap = false
     var closestFraction = 0f
     var closestDiff = Double.POSITIVE_INFINITY
+    var closestTimeDiff = Long.MAX_VALUE
 
-    fun considerClosest(fraction: Float, price: Double) {
+    var hasCrossing = false
+    var bestCrossingFraction = 0f
+    var bestCrossingTimeDiff = Long.MAX_VALUE
+    var bestCrossingSegSpan = 0L
+
+    fun considerClosest(fraction: Float, timestampMillis: Long, price: Double) {
         val diff = abs(price - targetPrice)
-        if (diff < closestDiff - PRICE_MATCH_EPSILON) {
+        val timeDiff = abs(timestampMillis - marker.timestampMillis)
+        if (diff < closestDiff - PRICE_MATCH_EPSILON ||
+            (abs(diff - closestDiff) <= PRICE_MATCH_EPSILON && timeDiff < closestTimeDiff)
+        ) {
             closestDiff = diff
+            closestTimeDiff = timeDiff
             closestFraction = fraction
         }
     }
@@ -199,19 +212,51 @@ private fun resolveLineDatePriceFraction(
 
         if (targetPrice >= segLow - PRICE_MATCH_EPSILON && targetPrice <= segHigh + PRICE_MATCH_EPSILON) {
             val matchedS = if (abs(priceDelta) <= PRICE_MATCH_EPSILON) {
-                sStart
+                if (segSpan > 0L && marker.timestampMillis in segMinTs..segMaxTs) {
+                    val targetT = ((marker.timestampMillis - tsA).toDouble() / segSpan.toDouble()).coerceIn(tStart, tEnd)
+                    solveHorizontalBezierX(targetT)
+                } else {
+                    sStart
+                }
             } else {
                 val yRatio = ((targetPrice - pA) / priceDelta).coerceIn(0.0, 1.0)
                 solveSmoothstep(yRatio).coerceIn(sStart, sEnd)
             }
             val localX = horizontalBezierX(matchedS).toFloat().coerceIn(0f, 1f)
-            return ((i + localX) / lastIdxFloat).coerceIn(0f, 1f)
+            val fraction = ((i + localX) / lastIdxFloat).coerceIn(0f, 1f)
+            val crossingTs = tsA + (localX.toDouble() * segSpan.toDouble()).toLong()
+            val timeDiff = abs(crossingTs - marker.timestampMillis)
+            if (!hasCrossing || timeDiff < bestCrossingTimeDiff) {
+                hasCrossing = true
+                bestCrossingFraction = fraction
+                bestCrossingTimeDiff = timeDiff
+                bestCrossingSegSpan = abs(segSpan)
+            }
         }
 
-        val startFrac = ((i + horizontalBezierX(sStart).toFloat()) / lastIdxFloat).coerceIn(0f, 1f)
-        val endFrac = ((i + horizontalBezierX(sEnd).toFloat()) / lastIdxFloat).coerceIn(0f, 1f)
-        considerClosest(startFrac, priceAtStart)
-        considerClosest(endFrac, priceAtEnd)
+        val startLocalX = horizontalBezierX(sStart).toFloat()
+        val endLocalX = horizontalBezierX(sEnd).toFloat()
+        val startTs = tsA + (startLocalX.toDouble() * segSpan.toDouble()).toLong()
+        val endTs = tsA + (endLocalX.toDouble() * segSpan.toDouble()).toLong()
+        val startFrac = ((i + startLocalX) / lastIdxFloat).coerceIn(0f, 1f)
+        val endFrac = ((i + endLocalX) / lastIdxFloat).coerceIn(0f, 1f)
+        considerClosest(startFrac, startTs, priceAtStart)
+        considerClosest(endFrac, endTs, priceAtEnd)
+    }
+
+    if (hasCrossing) {
+        if (bestCrossingSegSpan >= 12L * 3_600_000L) {
+            return bestCrossingFraction
+        }
+        val subDailyTolerance = max((bestCrossingSegSpan * 3L) / 2L, 45L * 60L * 1000L)
+        if (bestCrossingTimeDiff <= subDailyTolerance || marker.timestampMillis !in minTs..upperBound) {
+            return bestCrossingFraction
+        }
+        return resolveTimestampLineFraction(data, marker.timestampMillis)
+    }
+
+    if (marker.timestampMillis in minTs..upperBound) {
+        return resolveTimestampLineFraction(data, marker.timestampMillis)
     }
 
     return if (hasOverlap) {
@@ -229,49 +274,55 @@ private fun resolveCandleDatePricePosition(
     val (dayStart, dayEnd) = localDayBoundsMillis(marker.timestampMillis, zoneId)
     val targetPrice = marker.unitPrice
 
+    val exactTimeIndices = mutableListOf<Int>()
     val dayIndices = mutableListOf<Int>()
     for (i in candles.indices) {
         val candle = candles[i]
         val cStart = min(candle.startTimestampMillis, candle.endTimestampMillis)
         val cEnd = max(candle.startTimestampMillis, candle.endTimestampMillis)
+        if (marker.timestampMillis in cStart..cEnd) {
+            exactTimeIndices.add(i)
+        }
         if (cEnd >= dayStart && cStart <= dayEnd) {
             dayIndices.add(i)
-            if (targetPrice >= candle.low - PRICE_MATCH_EPSILON &&
-                targetPrice <= candle.high + PRICE_MATCH_EPSILON
-            ) {
-                return i to 0.5f
-            }
         }
     }
 
-    if (dayIndices.isNotEmpty()) {
-        for (idxPos in 0 until dayIndices.lastIndex) {
-            val prevIdx = dayIndices[idxPos]
-            val nextIdx = dayIndices[idxPos + 1]
-            if (nextIdx == prevIdx + 1) {
-                val prevClose = candles[prevIdx].close
-                val nextOpen = candles[nextIdx].open
-                val gapLow = min(prevClose, nextOpen)
-                val gapHigh = max(prevClose, nextOpen)
-                if (targetPrice >= gapLow - PRICE_MATCH_EPSILON &&
-                    targetPrice <= gapHigh + PRICE_MATCH_EPSILON
-                ) {
-                    return nextIdx to 0.5f
-                }
-            }
+    if (exactTimeIndices.isNotEmpty()) {
+        val priceMatchingIdx = exactTimeIndices.firstOrNull { idx ->
+            val candle = candles[idx]
+            targetPrice >= candle.low - PRICE_MATCH_EPSILON &&
+                targetPrice <= candle.high + PRICE_MATCH_EPSILON
         }
+        if (priceMatchingIdx != null) {
+            return priceMatchingIdx to 0.5f
+        }
+        val halfOpenIdx = exactTimeIndices.firstOrNull { idx ->
+            val candle = candles[idx]
+            val cEnd = max(candle.startTimestampMillis, candle.endTimestampMillis)
+            marker.timestampMillis < cEnd
+        } ?: exactTimeIndices.last()
+        return halfOpenIdx to 0.5f
+    }
 
+    if (dayIndices.isNotEmpty()) {
         var bestIndex = dayIndices.first()
-        var bestDiff = Double.POSITIVE_INFINITY
+        var bestTimeDiff = Long.MAX_VALUE
+        var bestPriceDiff = Double.POSITIVE_INFINITY
         for (i in dayIndices) {
             val candle = candles[i]
-            val diff = when {
+            val cStart = min(candle.startTimestampMillis, candle.endTimestampMillis)
+            val cEnd = max(candle.startTimestampMillis, candle.endTimestampMillis)
+            val centerTs = cStart + (cEnd - cStart) / 2L
+            val timeDiff = abs(centerTs - marker.timestampMillis)
+            val priceDiff = when {
                 targetPrice < candle.low -> candle.low - targetPrice
                 targetPrice > candle.high -> targetPrice - candle.high
                 else -> 0.0
             }
-            if (diff < bestDiff - PRICE_MATCH_EPSILON) {
-                bestDiff = diff
+            if (timeDiff < bestTimeDiff || (timeDiff == bestTimeDiff && priceDiff < bestPriceDiff - PRICE_MATCH_EPSILON)) {
+                bestTimeDiff = timeDiff
+                bestPriceDiff = priceDiff
                 bestIndex = i
             }
         }

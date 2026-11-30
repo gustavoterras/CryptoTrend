@@ -127,49 +127,69 @@ fun CoinsActivityCompose(
     val trendingListState by viewModel.trendingCoins.collectAsState()
     val trendingSearchQuery by viewModel.trendingSearchQuery.collectAsState()
     val isTrendingRefreshing by viewModel.isTrendingRefreshing.collectAsState()
+
+    val rwaState by viewModel.rwaAssets.collectAsStateWithLifecycle()
+    val rwaSearchQuery by viewModel.rwaSearchQuery.collectAsStateWithLifecycle()
+    val selectedRwaFilter by viewModel.selectedRwaFilter.collectAsStateWithLifecycle()
+    val isRwaRefreshing by viewModel.isRwaRefreshing.collectAsStateWithLifecycle()
+    val rwaDetailSheetState by viewModel.rwaDetailSheet.collectAsStateWithLifecycle()
+
     val globalMarketState by viewModel.globalMarket.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var cryptoSortState by remember { mutableStateOf(MarketSortState()) }
     var trendingSortState by remember { mutableStateOf(MarketSortState()) }
+    var rwaSortState by remember { mutableStateOf(MarketSortState()) }
     var isCryptoSearchOpen by rememberSaveable { mutableStateOf(false) }
     var isTrendingSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var isRwaSearchOpen by rememberSaveable { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val cryptoLazyListState = rememberLazyListState()
     val trendingLazyListState = rememberLazyListState()
+    val rwaLazyListState = rememberLazyListState()
     val globalMarketCollapseState = rememberGlobalMarketCollapseState()
     val globalMarketNestedScroll = rememberGlobalMarketNestedScrollConnection(globalMarketCollapseState)
 
     val isCurrentSearchOpen = when (selectedTabIndex) {
         1 -> isCryptoSearchOpen
         2 -> isTrendingSearchOpen
+        3 -> isRwaSearchOpen
         else -> false
     }
 
     BackHandler(enabled = isCurrentSearchOpen) {
-        if (selectedTabIndex == 1) {
-            isCryptoSearchOpen = false
-            keyboardController?.hide()
-            viewModel.handleIntent(CoinsIntent.ClearSearch)
-        } else if (selectedTabIndex == 2) {
-            isTrendingSearchOpen = false
-            keyboardController?.hide()
-            viewModel.handleIntent(CoinsIntent.ClearTrendingSearch)
+        when (selectedTabIndex) {
+            1 -> {
+                isCryptoSearchOpen = false
+                keyboardController?.hide()
+                viewModel.handleIntent(CoinsIntent.ClearSearch)
+            }
+            2 -> {
+                isTrendingSearchOpen = false
+                keyboardController?.hide()
+                viewModel.handleIntent(CoinsIntent.ClearTrendingSearch)
+            }
+            3 -> {
+                isRwaSearchOpen = false
+                keyboardController?.hide()
+                viewModel.handleIntent(CoinsIntent.ClearRwaSearch)
+            }
         }
     }
 
     LaunchedEffect(selectedTabIndex) {
         globalMarketCollapseState.expandSmoothly()
-        if (selectedTabIndex == 2) {
-            viewModel.handleIntent(CoinsIntent.LoadTrendingCoins)
+        when (selectedTabIndex) {
+            2 -> viewModel.handleIntent(CoinsIntent.LoadTrendingCoins)
+            3 -> viewModel.handleIntent(CoinsIntent.LoadRwas)
         }
     }
 
     LaunchedEffect(isCurrentSearchOpen, selectedTabIndex) {
-        if ((selectedTabIndex == 1 || selectedTabIndex == 2) && isCurrentSearchOpen) {
+        if (selectedTabIndex in 1..3 && isCurrentSearchOpen) {
             focusRequester.requestFocus()
         }
     }
@@ -177,7 +197,8 @@ fun CoinsActivityCompose(
     val marketTabs = listOf(
         stringResource(R.string.tab_favorites) to R.drawable.star_24dp,
         stringResource(R.string.tab_crypto) to R.drawable.ic_show_chart_24dp,
-        stringResource(R.string.tab_trending) to R.drawable.ic_trending_up_24dp
+        stringResource(R.string.tab_trending) to R.drawable.ic_trending_up_24dp,
+        stringResource(R.string.tab_rwa) to R.drawable.ic_rwa_24dp
     )
 
     Scaffold(
@@ -186,7 +207,7 @@ fun CoinsActivityCompose(
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = selectedTabIndex == 1 || selectedTabIndex == 2,
+                visible = selectedTabIndex in 1..3,
                 enter = fadeIn(animationSpec = tween(200)) +
                     scaleIn(
                         initialScale = 0.7f,
@@ -201,21 +222,33 @@ fun CoinsActivityCompose(
                 AnimatedSearchFab(
                     isSearchOpen = isCurrentSearchOpen,
                     onClick = {
-                        if (selectedTabIndex == 1) {
-                            if (isCryptoSearchOpen) {
-                                isCryptoSearchOpen = false
-                                keyboardController?.hide()
-                                viewModel.handleIntent(CoinsIntent.ClearSearch)
-                            } else {
-                                isCryptoSearchOpen = true
+                        when (selectedTabIndex) {
+                            1 -> {
+                                if (isCryptoSearchOpen) {
+                                    isCryptoSearchOpen = false
+                                    keyboardController?.hide()
+                                    viewModel.handleIntent(CoinsIntent.ClearSearch)
+                                } else {
+                                    isCryptoSearchOpen = true
+                                }
                             }
-                        } else {
-                            if (isTrendingSearchOpen) {
-                                isTrendingSearchOpen = false
-                                keyboardController?.hide()
-                                viewModel.handleIntent(CoinsIntent.ClearTrendingSearch)
-                            } else {
-                                isTrendingSearchOpen = true
+                            2 -> {
+                                if (isTrendingSearchOpen) {
+                                    isTrendingSearchOpen = false
+                                    keyboardController?.hide()
+                                    viewModel.handleIntent(CoinsIntent.ClearTrendingSearch)
+                                } else {
+                                    isTrendingSearchOpen = true
+                                }
+                            }
+                            3 -> {
+                                if (isRwaSearchOpen) {
+                                    isRwaSearchOpen = false
+                                    keyboardController?.hide()
+                                    viewModel.handleIntent(CoinsIntent.ClearRwaSearch)
+                                } else {
+                                    isRwaSearchOpen = true
+                                }
                             }
                         }
                     },
@@ -293,7 +326,7 @@ fun CoinsActivityCompose(
                             .fillMaxWidth()
                     )
                 }
-                else -> {
+                2 -> {
                     MarketCoinsTabContent(
                         coinsListState = trendingListState,
                         searchQuery = trendingSearchQuery,
@@ -330,8 +363,58 @@ fun CoinsActivityCompose(
                             .fillMaxWidth()
                     )
                 }
+                else -> {
+                    RwaMarketTabContent(
+                        rwaState = rwaState,
+                        selectedFilter = selectedRwaFilter,
+                        searchQuery = rwaSearchQuery,
+                        isRefreshing = isRwaRefreshing,
+                        isSearchOpen = isRwaSearchOpen,
+                        sortState = rwaSortState,
+                        focusRequester = focusRequester,
+                        listState = rwaLazyListState,
+                        onSelectFilter = { filter ->
+                            viewModel.handleIntent(CoinsIntent.SelectRwaFilter(filter))
+                        },
+                        onSortClick = { column -> rwaSortState = rwaSortState.toggle(column) },
+                        onSearchQueryChange = { query ->
+                            viewModel.handleIntent(CoinsIntent.RwaSearchQueryChanged(query))
+                        },
+                        onSearchExecute = {
+                            viewModel.handleIntent(CoinsIntent.ExecuteRwaSearch(rwaSearchQuery))
+                            keyboardController?.hide()
+                        },
+                        onSearchClearOrClose = {
+                            if (rwaSearchQuery.isNotEmpty()) {
+                                viewModel.handleIntent(CoinsIntent.ClearRwaSearch)
+                            } else {
+                                isRwaSearchOpen = false
+                                keyboardController?.hide()
+                                viewModel.handleIntent(CoinsIntent.ClearRwaSearch)
+                            }
+                        },
+                        onRefresh = { viewModel.handleIntent(CoinsIntent.RefreshRwas) },
+                        onRetry = { viewModel.handleIntent(CoinsIntent.LoadRwas) },
+                        onLoadMore = { viewModel.handleIntent(CoinsIntent.LoadMoreRwas) },
+                        onRwaClick = { rwa ->
+                            viewModel.handleIntent(CoinsIntent.OpenRwaDetail(rwa))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
             }
         }
+
+        RwaDetailBottomSheet(
+            state = rwaDetailSheetState,
+            onDismiss = { viewModel.handleIntent(CoinsIntent.DismissRwaDetail) },
+            onOpenTokenDetail = { tokenId ->
+                viewModel.handleIntent(CoinsIntent.DismissRwaDetail)
+                onItemClick(tokenId)
+            }
+        )
     }
 }
 
@@ -602,11 +685,14 @@ private fun MarketTabRow(
                     val tabTag = when (index) {
                         0 -> "markets_tab_favorites"
                         1 -> "markets_tab_crypto"
-                        else -> "markets_tab_trending"
+                        2 -> "markets_tab_trending"
+                        else -> "markets_tab_rwa"
                     }
                     val tabWeight = when (index) {
-                        1 -> 1.32f
-                        else -> 0.84f
+                        0 -> 1.12f
+                        1 -> 0.90f
+                        2 -> 1.16f
+                        else -> 0.82f
                     }
                     Tab(
                         selected = isSelected,
@@ -625,11 +711,11 @@ private fun MarketTabRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 3.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             val iconScale by animateFloatAsState(
-                                targetValue = if (isSelected) 1.18f else 1f,
+                                targetValue = if (isSelected) 1.16f else 1f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessMedium
@@ -637,7 +723,7 @@ private fun MarketTabRow(
                                 label = "marketTabIconScale"
                             )
                             val labelScale by animateFloatAsState(
-                                targetValue = if (isSelected) 1.04f else 1f,
+                                targetValue = if (isSelected) 1.03f else 1f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessMedium
@@ -646,7 +732,7 @@ private fun MarketTabRow(
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier.graphicsLayer {
                                     scaleX = labelScale
                                     scaleY = labelScale
@@ -656,7 +742,7 @@ private fun MarketTabRow(
                                     painter = painterResource(id = iconRes),
                                     contentDescription = null,
                                     modifier = Modifier
-                                        .size(15.dp)
+                                        .size(14.dp)
                                         .graphicsLayer {
                                             scaleX = iconScale
                                             scaleY = iconScale
@@ -665,7 +751,7 @@ private fun MarketTabRow(
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     softWrap = false,

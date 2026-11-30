@@ -22,6 +22,8 @@ import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioIntent
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioSubTab
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioUiState
+import br.com.terras.app.portfolio.presentation.PortfolioViewModel.TransactionAmountMode
+import br.com.terras.app.portfolio.presentation.PortfolioViewModel.TransactionEditorStep
 import br.com.terras.app.search.domain.SearchUseCase
 import br.com.terras.app.search.domain.model.CoinVO
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -333,6 +336,9 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
 
         viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi)
+        advanceTimeBy(2_900L)
+        assertTrue(viewModel.aiPortfolioAnalysis.value is AiAnalysisUiState.Loading)
+
         advanceUntilIdle()
 
         val aiState = viewModel.aiPortfolioAnalysis.value
@@ -432,5 +438,76 @@ class PortfolioViewModelTest {
         val allState = viewModel.uiState.value as PortfolioUiState.Content
         assertEquals(PortfolioEvolutionPeriod.ALL, allState.selectedEvolutionPeriod)
         assertTrue(allState.evolutionState is PortfolioEvolutionState.Ready)
+    }
+
+    @Test
+    fun `toggling amount input mode converts values and saves buy by total spent`() = runTest {
+        advanceUntilIdle()
+
+        viewModel.handleIntent(
+            PortfolioIntent.OpenNewTransaction(
+                prefilledCoin = SelectableCoinVO("bitcoin", "BTC", "Bitcoin", "https://img/btc.png", 400_000.0)
+            )
+        )
+        assertEquals(TransactionAmountMode.QUANTITY, viewModel.editorState.value.amountInputMode)
+
+        // Type quantity 0.5 BTC @ 400,000 -> toggle to TOTAL -> shows 200000
+        viewModel.handleIntent(PortfolioIntent.UpdateQuantityInput("0.5"))
+        viewModel.handleIntent(PortfolioIntent.ToggleAmountInputMode)
+        assertEquals(TransactionAmountMode.TOTAL, viewModel.editorState.value.amountInputMode)
+        assertEquals("200000", viewModel.editorState.value.totalAmountInput)
+
+        // Enter 60,000 total @ 400,000 -> toggle to QUANTITY -> shows 0.15
+        viewModel.handleIntent(PortfolioIntent.UpdateTotalAmountInput("60000"))
+        viewModel.handleIntent(PortfolioIntent.ToggleAmountInputMode)
+        assertEquals(TransactionAmountMode.QUANTITY, viewModel.editorState.value.amountInputMode)
+        assertEquals("0.15", viewModel.editorState.value.quantityInput)
+
+        // Toggle back to TOTAL, enter 100,000, and save directly in TOTAL mode
+        viewModel.handleIntent(PortfolioIntent.ToggleAmountInputMode)
+        viewModel.handleIntent(PortfolioIntent.UpdateTotalAmountInput("100000"))
+        viewModel.handleIntent(PortfolioIntent.SaveTransaction)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as PortfolioUiState.Content
+        assertFalse(viewModel.editorState.value.isOpen)
+        assertEquals(1, state.snapshot.holdings.size)
+        assertEquals(0.25, state.snapshot.holdings.first().quantity, 1e-6)
+        assertEquals(100_000.0, state.snapshot.summary.totalInvested, 1e-6)
+    }
+
+    @Test
+    fun `new transaction progresses through coin selection, amount, animated success, and auto dismiss`() = runTest {
+        advanceUntilIdle()
+
+        // Step 1: Select coin
+        viewModel.handleIntent(PortfolioIntent.OpenNewTransaction())
+        assertTrue(viewModel.editorState.value.isOpen)
+        assertEquals(TransactionEditorStep.SELECT_COIN, viewModel.editorState.value.step)
+
+        // Step 2: Select BTC -> advances to AMOUNT_DETAILS
+        val btc = SelectableCoinVO("bitcoin", "BTC", "Bitcoin", "https://img/btc.png", 400_000.0)
+        viewModel.handleIntent(PortfolioIntent.SelectEditorCoin(btc))
+        assertEquals(TransactionEditorStep.AMOUNT_DETAILS, viewModel.editorState.value.step)
+
+        // Going back returns to Step 1
+        viewModel.handleIntent(PortfolioIntent.ClearSelectedEditorCoin)
+        assertEquals(TransactionEditorStep.SELECT_COIN, viewModel.editorState.value.step)
+
+        // Re-select coin, enter value, save -> Step 3: SUCCESS
+        viewModel.handleIntent(PortfolioIntent.SelectEditorCoin(btc))
+        viewModel.handleIntent(PortfolioIntent.UpdateQuantityInput("0.5"))
+        viewModel.handleIntent(PortfolioIntent.SaveTransaction)
+        advanceTimeBy(500L)
+
+        assertTrue(viewModel.editorState.value.isOpen)
+        assertEquals(TransactionEditorStep.SUCCESS, viewModel.editorState.value.step)
+        assertNotNull(viewModel.editorState.value.savedSummary)
+        assertEquals("BTC", viewModel.editorState.value.savedSummary?.coinSymbol)
+        assertEquals(0.5, viewModel.editorState.value.savedSummary?.quantity ?: 0.0, 1e-6)
+
+        // Auto-dismiss closes the sheet after delay
+        advanceUntilIdle()
+        assertFalse(viewModel.editorState.value.isOpen)
     }
 }
