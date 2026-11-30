@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -217,7 +217,7 @@ private fun RwaSearchInputBar(
         animationSpec = tween(220),
         label = "rwaSearchLeadingTint"
     )
-    val leadingIconScale by animateFloatAsState(
+    val leadingIconScaleState = animateFloatAsState(
         targetValue = if (hasQuery) 1.12f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -254,8 +254,9 @@ private fun RwaSearchInputBar(
                     contentDescription = stringResource(R.string.search_action_cd),
                     tint = leadingIconTint,
                     modifier = Modifier.graphicsLayer {
-                        scaleX = leadingIconScale
-                        scaleY = leadingIconScale
+                        val s = leadingIconScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
                 )
             },
@@ -294,7 +295,7 @@ private fun RwaListLoading() {
             .fillMaxSize()
             .testTag("rwa_list_skeleton")
     ) {
-        items(10) { index ->
+        items(10, contentType = { "rwa_shimmer_row" }) { index ->
             CoinListItemShimmerRow(variantIndex = index)
         }
     }
@@ -332,7 +333,12 @@ private fun RwaListSuccess(
             .fillMaxSize()
             .testTag("rwa_list")
     ) {
-        itemsIndexed(rwaList, key = { index, rwa -> "${rwa.id}_$index" }) { _, rwa ->
+        items(
+            items = rwaList,
+            key = { rwa -> rwa.id },
+            contentType = { "rwa_row" }
+        ) { rwa ->
+            val onClick = remember(onRwaClick, rwa) { { _: String -> onRwaClick(rwa) } }
             CoinListItemView(
                 coinId = rwa.id,
                 coinPosition = rwa.rank,
@@ -347,11 +353,11 @@ private fun RwaListSuccess(
                 quoteCurrency = "USD",
                 rawPrice = rwa.rawPrice,
                 rawPriceChangePercentage = rwa.rawPriceChangePercentage,
-                onItemClick = { onRwaClick(rwa) }
+                onItemClick = onClick
             )
         }
         if (isLoadingMore) {
-            item(key = "rwa_pagination_loader") {
+            item(key = "rwa_pagination_loader", contentType = "pagination_loader") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

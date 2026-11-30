@@ -261,26 +261,6 @@ fun BarChartCompose(
     val maxScrollPx = (totalContentWidthPx - usableSpanPx).coerceAtLeast(0f)
     val currentMaxScrollPx by rememberUpdatedState(maxScrollPx)
 
-    val pulseTransition = rememberInfiniteTransition(label = "latestCandlePulse")
-    val pulseProgress by pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "latestCandlePulseRipple"
-    )
-    val pulseCoreAlpha by pulseTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "latestCandlePulseCore"
-    )
-
     // scrollBackPx = 0f anchors newest candles at chartRight; positive values scroll backward into older candles on the left
     var scrollBackPx by remember(candles) { mutableFloatStateOf(0f) }
 
@@ -362,8 +342,10 @@ fun BarChartCompose(
         }
     }
 
-    val yLabelLayouts = yTickLabels.map { label ->
-        textMeasurer.measure(text = label, style = yAxisTextStyle)
+    val yLabelLayouts = remember(yTickLabels, yAxisTextStyle) {
+        yTickLabels.map { label ->
+            textMeasurer.measure(text = label, style = yAxisTextStyle)
+        }
     }
     val xLabelLayouts = remember(candles, xTickIndices, axisTextStyle) {
         xTickIndices.mapNotNull { index ->
@@ -381,6 +363,11 @@ fun BarChartCompose(
         else null
     }
 
+    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f) }
+    val selectedDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+    val xLabelMaxHeightPx = remember(xLabelLayouts) {
+        xLabelLayouts.maxOfOrNull { it.second.size.height }?.toFloat()
+    }
     val tapThresholdPx = with(density) { 24.dp.toPx() }
 
     BoxWithConstraints(modifier = modifier) {
@@ -453,7 +440,7 @@ fun BarChartCompose(
             }
             val xAxisTopGap = 6.dp.toPx()
             val bottomPadding = 4.dp.toPx()
-            val xLabelHeight = xLabelLayouts.maxOfOrNull { it.second.size.height }?.toFloat() ?: 14.dp.toPx()
+            val xLabelHeight = xLabelMaxHeightPx ?: 14.dp.toPx()
             val reservedXAxisBottom = xAxisTopGap + xLabelHeight + bottomPadding
             val showMinCallout = showHighLowCallouts && minCalloutLayout != null && (overallMax != overallMin || minCandleIndex != maxCandleIndex)
             val bottomCalloutReserve = if (showMinCallout && minCalloutLayout != null) {
@@ -465,21 +452,15 @@ fun BarChartCompose(
             val usableHeight = chartBottom - paddingTop
 
             // 1. Draw full-width horizontal dashed grid lines
-            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
-
+            val gridStrokeWidth = 1.dp.toPx()
             for (i in 0 until gridLineCount) {
                 val y = paddingTop + (usableHeight / (gridLineCount - 1)) * i
-                val path = Path().apply {
-                    moveTo(chartLeftPx, y)
-                    lineTo(chartRight, y)
-                }
-                drawPath(
-                    path = path,
+                drawLine(
                     color = effectiveGridLineColor,
-                    style = Stroke(
-                        width = 1.dp.toPx(),
-                        pathEffect = dashEffect
-                    )
+                    start = Offset(chartLeftPx, y),
+                    end = Offset(chartRight, y),
+                    strokeWidth = gridStrokeWidth,
+                    pathEffect = gridDashEffect
                 )
             }
 
@@ -524,7 +505,7 @@ fun BarChartCompose(
                             start = Offset(centerX, paddingTop),
                             end = Offset(centerX, chartBottom),
                             strokeWidth = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            pathEffect = selectedDashEffect
                         )
                     }
 
@@ -628,36 +609,7 @@ fun BarChartCompose(
                     plotTop = paddingTop
                 )
 
-                if (showLatestPointPulse && candles.isNotEmpty()) {
-                    val lastCandle = candles.last()
-                    val latestX = virtualLeftPx + slotWidth * candles.lastIndex + (slotWidth / 2f)
-                    val latestY = priceToY(lastCandle.close)
-                    val pulseColor = if (lastCandle.isUp) effectiveUpColor else effectiveDownColor
-                    val haloMaxRadius = 9.0.dp.toPx()
-                    val haloMinRadius = 3.2.dp.toPx()
-                    if (latestX in (chartLeftPx - haloMaxRadius)..(chartRight + haloMaxRadius)) {
-                        val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
-                        val currentHaloAlpha = (1f - pulseProgress) * 0.36f
-                        drawCircle(
-                            color = pulseColor.copy(alpha = currentHaloAlpha),
-                            radius = currentHaloRadius,
-                            center = Offset(latestX, latestY),
-                            style = Fill
-                        )
-                        drawCircle(
-                            color = pointFillColor,
-                            radius = 3.8.dp.toPx(),
-                            center = Offset(latestX, latestY),
-                            style = Fill
-                        )
-                        drawCircle(
-                            color = pulseColor.copy(alpha = pulseCoreAlpha),
-                            radius = 2.6.dp.toPx(),
-                            center = Offset(latestX, latestY),
-                            style = Fill
-                        )
-                    }
-                }
+                // Pulse is rendered in lightweight BarChartPulseOverlay below so 60-120fps pulse frames never recompose candles or labels
 
                 val xLabelY = (canvasHeight - reservedXAxisBottom) + xAxisTopGap
                 val minLabelGapPx = 10.dp.toPx()
@@ -711,6 +663,29 @@ fun BarChartCompose(
                     topLeft = Offset(labelX, labelY)
                 )
             }
+        }
+
+        if (showLatestPointPulse && candles.isNotEmpty()) {
+            val lastCandle = candles.last()
+            val showMinCallout = showHighLowCallouts && minCalloutLayout != null && (overallMax != overallMin || minCandleIndex != maxCandleIndex)
+            BarChartPulseOverlay(
+                candlesCount = candles.size,
+                latestClose = lastCandle.close,
+                pulseColor = if (lastCandle.isUp) effectiveUpColor else effectiveDownColor,
+                pointFillColor = pointFillColor,
+                showHighLowCallouts = showHighLowCallouts,
+                maxCalloutHeightPx = maxCalloutLayout?.size?.height?.toFloat() ?: 0f,
+                showMinCallout = showMinCallout,
+                minCalloutHeightPx = minCalloutLayout?.size?.height?.toFloat() ?: 0f,
+                xLabelHeightPx = xLabelMaxHeightPx,
+                rightContentAnchorInsetPx = rightContentAnchorInsetPx,
+                contentScaleFactor = contentScaleFactor,
+                displayMin = displayMin,
+                actualDiff = actualDiff,
+                priceRange = priceRange,
+                scrollBackProvider = { scrollBackPx },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // Floating Info Card positioned on opposite side of the tapped candle's on-screen position
@@ -834,6 +809,106 @@ private fun CandleInfoRow(
             color = valueColor,
             fontSize = 9.5.sp
         )
+    }
+}
+
+@Composable
+private fun BarChartPulseOverlay(
+    candlesCount: Int,
+    latestClose: Double,
+    pulseColor: Color,
+    pointFillColor: Color,
+    showHighLowCallouts: Boolean,
+    maxCalloutHeightPx: Float,
+    showMinCallout: Boolean,
+    minCalloutHeightPx: Float,
+    xLabelHeightPx: Float?,
+    rightContentAnchorInsetPx: Float,
+    contentScaleFactor: Float,
+    displayMin: Double,
+    actualDiff: Double,
+    priceRange: Double,
+    scrollBackProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "latestCandlePulse")
+    val pulseProgressState = pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "latestCandlePulseRipple"
+    )
+    val pulseCoreAlphaState = pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "latestCandlePulseCore"
+    )
+
+    Canvas(modifier = modifier) {
+        val canvasWidth = size.width
+        val canvasHeight = size.height
+        val usableSpan = (canvasWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
+        val virtualWidth = usableSpan * contentScaleFactor
+        val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
+        val effectiveBack = scrollBackProvider().coerceIn(0f, canvasMaxScroll)
+        val virtualLeftPx = (canvasWidth - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
+
+        val dotRadiusPx = 3.5.dp.toPx()
+        val calloutGapPx = 4.dp.toPx()
+        val paddingTop = if (showHighLowCallouts && maxCalloutHeightPx > 0f) {
+            maxCalloutHeightPx + dotRadiusPx + calloutGapPx + 4.dp.toPx()
+        } else {
+            12.dp.toPx()
+        }
+        val xAxisTopGap = 6.dp.toPx()
+        val bottomPadding = 4.dp.toPx()
+        val xLabelHeight = xLabelHeightPx ?: 14.dp.toPx()
+        val reservedXAxisBottom = xAxisTopGap + xLabelHeight + bottomPadding
+        val bottomCalloutReserve = if (showMinCallout && minCalloutHeightPx > 0f) {
+            minCalloutHeightPx + dotRadiusPx + calloutGapPx + 4.dp.toPx()
+        } else {
+            0f
+        }
+        val chartBottom = (canvasHeight - reservedXAxisBottom - bottomCalloutReserve).coerceAtLeast(paddingTop + 1f)
+        val usableHeight = chartBottom - paddingTop
+
+        val slotWidth = virtualWidth / candlesCount
+        val latestX = virtualLeftPx + slotWidth * (candlesCount - 1) + (slotWidth / 2f)
+        val ratio = if (actualDiff <= 0.0) 0.5f else ((latestClose - displayMin) / priceRange).toFloat()
+        val latestY = paddingTop + usableHeight * (1f - ratio)
+
+        val haloMaxRadius = 9.0.dp.toPx()
+        val haloMinRadius = 3.2.dp.toPx()
+        if (latestX in (-haloMaxRadius)..(canvasWidth + haloMaxRadius)) {
+            val pulseProgress = pulseProgressState.value
+            val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
+            val currentHaloAlpha = (1f - pulseProgress) * 0.36f
+            drawCircle(
+                color = pulseColor.copy(alpha = currentHaloAlpha),
+                radius = currentHaloRadius,
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
+            drawCircle(
+                color = pointFillColor,
+                radius = 3.8.dp.toPx(),
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
+            drawCircle(
+                color = pulseColor.copy(alpha = pulseCoreAlphaState.value),
+                radius = 2.6.dp.toPx(),
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
+        }
     }
 }
 

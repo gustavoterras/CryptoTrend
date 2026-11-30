@@ -37,8 +37,14 @@ android {
     }
 
     buildTypes {
+        val ciAppCheckDebugToken = (System.getenv("FIREBASE_APPCHECK_DEBUG_TOKEN") ?: "")
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+
         release {
             isMinifyEnabled = false
+            buildConfigField("String", "CI_APP_CHECK_DEBUG_TOKEN", "\"\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -46,6 +52,7 @@ android {
         }
         debug {
             signingConfig = signingConfigs.getByName("debugConfig")
+            buildConfigField("String", "CI_APP_CHECK_DEBUG_TOKEN", "\"$ciAppCheckDebugToken\"")
         }
     }
 

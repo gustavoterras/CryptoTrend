@@ -29,6 +29,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -128,10 +130,14 @@ fun PortfolioEvolutionSection(
         }
 
         val periods = PortfolioEvolutionPeriod.entries
+        val allPeriodLabel = stringResource(R.string.portfolio_evolution_period_all)
+        val periodLabels = remember(allPeriodLabel) {
+            periods.map { period ->
+                if (period.labelRes != null) allPeriodLabel else period.label
+            }
+        }
         SegmentedControl(
-            items = periods.map { period ->
-                period.labelRes?.let { stringResource(it) } ?: period.label
-            },
+            items = periodLabels,
             defaultSelectedItemIndex = periods.indexOf(selectedPeriod).coerceAtLeast(0),
             equalWidth = true,
             itemHeight = 32.dp,
@@ -260,8 +266,7 @@ private fun PortfolioEvolutionChartContent(
     val points = chart.points
     if (points.size < 2) return
 
-    var scrubbedIndex by remember(chart.period, points.size) { mutableStateOf<Int?>(null) }
-    val activePoint = scrubbedIndex?.let { points.getOrNull(it) }
+    val scrubbedIndexState = remember(chart.period, points.size) { mutableStateOf<Int?>(null) }
 
     val lineColor = when (chart.trend) {
         TrendColor.DOWN -> TrendColor.DOWN.textColor
@@ -272,30 +277,27 @@ private fun PortfolioEvolutionChartContent(
     val pointSurfaceColor = MaterialTheme.colorScheme.background
     val chartCd = stringResource(R.string.portfolio_evolution_chart_cd)
 
+    val minRaw = remember(points) {
+        points.minOf { min(it.portfolioValue, it.investedCapital) }
+    }
+    val maxRaw = remember(points) {
+        points.maxOf { max(it.portfolioValue, it.investedCapital) }
+    }
+    val maxFormatted = remember(maxRaw) { maxRaw.formatShortMoney() }
+    val minFormatted = remember(minRaw) { minRaw.formatShortMoney() }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (activePoint != null) {
-            EvolutionScrubBar(
-                point = activePoint,
-                equityColor = lineColor,
-                isPrivacyMode = isPrivacyMode
-            )
-        } else {
-            EvolutionLegendBar(
-                equityColor = lineColor,
-                investedColor = investedLineColor,
-                investedFormatted = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted
-            )
-        }
-
-        val minRaw = remember(points) {
-            points.minOf { min(it.portfolioValue, it.investedCapital) }
-        }
-        val maxRaw = remember(points) {
-            points.maxOf { max(it.portfolioValue, it.investedCapital) }
-        }
+        EvolutionChartHeaderSlot(
+            points = points,
+            scrubbedIndexState = scrubbedIndexState,
+            equityColor = lineColor,
+            investedColor = investedLineColor,
+            investedFormatted = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else chart.investedCapitalFormatted,
+            isPrivacyMode = isPrivacyMode
+        )
 
         Box(
             modifier = Modifier
@@ -308,9 +310,9 @@ private fun PortfolioEvolutionChartContent(
                             val idx = ((offset.x / size.width.coerceAtLeast(1)) * (points.size - 1))
                                 .roundToInt()
                                 .coerceIn(0, points.lastIndex)
-                            scrubbedIndex = idx
+                            scrubbedIndexState.value = idx
                             tryAwaitRelease()
-                            scrubbedIndex = null
+                            scrubbedIndexState.value = null
                         }
                     )
                 }
@@ -320,142 +322,176 @@ private fun PortfolioEvolutionChartContent(
                             val idx = ((offset.x / size.width.coerceAtLeast(1)) * (points.size - 1))
                                 .roundToInt()
                                 .coerceIn(0, points.lastIndex)
-                            scrubbedIndex = idx
+                            scrubbedIndexState.value = idx
                         },
                         onHorizontalDrag = { change, _ ->
                             val idx = ((change.position.x / size.width.coerceAtLeast(1)) * (points.size - 1))
                                 .roundToInt()
                                 .coerceIn(0, points.lastIndex)
-                            scrubbedIndex = idx
+                            scrubbedIndexState.value = idx
                         },
-                        onDragEnd = { scrubbedIndex = null },
-                        onDragCancel = { scrubbedIndex = null }
+                        onDragEnd = { scrubbedIndexState.value = null },
+                        onDragCancel = { scrubbedIndexState.value = null }
                     )
                 }
                 .testTag("portfolio_evolution_canvas")
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val topPad = 10.dp.toPx()
-                val bottomPad = 10.dp.toPx()
-                val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-                val range = (maxRaw - minRaw).let { diff ->
-                    if (diff < 1e-6) max(maxRaw * 0.1, 1.0) else diff
-                }
-                val paddedMin = (minRaw - range * 0.06).coerceAtLeast(0.0)
-                val paddedMax = maxRaw + range * 0.08
-                val paddedRange = (paddedMax - paddedMin).coerceAtLeast(1.0)
+            // Static chart curves, gradient fill, and grid lines cached per size & dataset so scrub drags
+            // allocate zero Paths/Brushes/PathEffects and only redraw the lightweight focus overlay.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val topPad = 10.dp.toPx()
+                        val bottomPad = 10.dp.toPx()
+                        val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                        val range = (maxRaw - minRaw).let { diff ->
+                            if (diff < 1e-6) max(maxRaw * 0.1, 1.0) else diff
+                        }
+                        val paddedMin = (minRaw - range * 0.06).coerceAtLeast(0.0)
+                        val paddedMax = maxRaw + range * 0.08
+                        val paddedRange = (paddedMax - paddedMin).coerceAtLeast(1.0)
 
-                fun valueToY(value: Double): Float {
-                    val ratio = ((value - paddedMin) / paddedRange).toFloat().coerceIn(0f, 1f)
-                    return topPad + usableHeight * (1f - ratio)
-                }
+                        fun valueToY(value: Double): Float {
+                            val ratio = ((value - paddedMin) / paddedRange).toFloat().coerceIn(0f, 1f)
+                            return topPad + usableHeight * (1f - ratio)
+                        }
 
-                fun indexToX(idx: Int): Float =
-                    (idx.toFloat() / points.lastIndex.toFloat()) * size.width
+                        fun indexToX(idx: Int): Float =
+                            (idx.toFloat() / points.lastIndex.toFloat()) * size.width
 
-                // Subtle horizontal guide lines
-                val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                listOf(0f, 0.5f, 1f).forEach { fraction ->
-                    val y = topPad + usableHeight * fraction
-                    drawLine(
-                        color = gridColor.copy(alpha = 0.55f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 0.8.dp.toPx(),
-                        pathEffect = dashGrid
-                    )
-                }
+                        val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        val investedStroke = Stroke(
+                            width = 1.4.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                            cap = StrokeCap.Round
+                        )
+                        val equityStroke = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        val gridStrokeWidth = 0.8.dp.toPx()
+                        val guideY0 = topPad
+                        val guideY1 = topPad + usableHeight * 0.5f
+                        val guideY2 = topPad + usableHeight
+                        val gridLineColor = gridColor.copy(alpha = 0.55f)
 
-                // Dashed Invested Capital baseline
-                val investedPath = Path().apply {
-                    points.forEachIndexed { idx, p ->
-                        val x = indexToX(idx)
-                        val y = valueToY(p.investedCapital)
-                        if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                        val investedPath = Path().apply {
+                            points.forEachIndexed { idx, p ->
+                                val x = indexToX(idx)
+                                val y = valueToY(p.investedCapital)
+                                if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                            }
+                        }
+
+                        val equityStrokePath = Path().apply {
+                            moveTo(indexToX(0), valueToY(points[0].portfolioValue))
+                            for (i in 0 until points.lastIndex) {
+                                val x1 = indexToX(i)
+                                val y1 = valueToY(points[i].portfolioValue)
+                                val x2 = indexToX(i + 1)
+                                val y2 = valueToY(points[i + 1].portfolioValue)
+                                val midX = (x1 + x2) / 2f
+                                cubicTo(midX, y1, midX, y2, x2, y2)
+                            }
+                        }
+
+                        val fillPath = android.graphics.Path(equityStrokePath.asAndroidPath())
+                            .asComposePath()
+                            .apply {
+                                lineTo(size.width, size.height)
+                                lineTo(0f, size.height)
+                                close()
+                            }
+
+                        val fillBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                lineColor.copy(alpha = 0.24f),
+                                lineColor.copy(alpha = 0.02f),
+                                Color.Transparent
+                            ),
+                            startY = topPad,
+                            endY = size.height
+                        )
+
+                        val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        val crosshairColor = lineColor.copy(alpha = 0.55f)
+                        val crosshairWidth = 1.2.dp.toPx()
+                        val scrubOuterRadius = 5.5.dp.toPx()
+                        val restOuterRadius = 4.dp.toPx()
+                        val scrubInnerRadius = 3.8.dp.toPx()
+                        val restInnerRadius = 2.6.dp.toPx()
+
+                        onDrawBehind {
+                            drawLine(
+                                color = gridLineColor,
+                                start = Offset(0f, guideY0),
+                                end = Offset(size.width, guideY0),
+                                strokeWidth = gridStrokeWidth,
+                                pathEffect = dashGrid
+                            )
+                            drawLine(
+                                color = gridLineColor,
+                                start = Offset(0f, guideY1),
+                                end = Offset(size.width, guideY1),
+                                strokeWidth = gridStrokeWidth,
+                                pathEffect = dashGrid
+                            )
+                            drawLine(
+                                color = gridLineColor,
+                                start = Offset(0f, guideY2),
+                                end = Offset(size.width, guideY2),
+                                strokeWidth = gridStrokeWidth,
+                                pathEffect = dashGrid
+                            )
+
+                            drawPath(
+                                path = investedPath,
+                                color = investedLineColor,
+                                style = investedStroke
+                            )
+                            drawPath(
+                                path = fillPath,
+                                brush = fillBrush
+                            )
+                            drawPath(
+                                path = equityStrokePath,
+                                color = lineColor,
+                                style = equityStroke
+                            )
+
+                            val currentScrubIdx = scrubbedIndexState.value
+                            val focusIdx = currentScrubIdx ?: points.lastIndex
+                            val focusPoint = points[focusIdx]
+                            val focusX = indexToX(focusIdx)
+                            val focusY = valueToY(focusPoint.portfolioValue)
+                            val focusCenter = Offset(focusX, focusY)
+
+                            if (currentScrubIdx != null) {
+                                drawLine(
+                                    color = crosshairColor,
+                                    start = Offset(focusX, 0f),
+                                    end = Offset(focusX, size.height),
+                                    strokeWidth = crosshairWidth,
+                                    pathEffect = crosshairDash
+                                )
+                            }
+
+                            drawCircle(
+                                color = pointSurfaceColor,
+                                radius = if (currentScrubIdx != null) scrubOuterRadius else restOuterRadius,
+                                center = focusCenter,
+                                style = Fill
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = if (currentScrubIdx != null) scrubInnerRadius else restInnerRadius,
+                                center = focusCenter,
+                                style = Fill
+                            )
+                        }
                     }
-                }
-                drawPath(
-                    path = investedPath,
-                    color = investedLineColor,
-                    style = Stroke(
-                        width = 1.4.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
-                        cap = StrokeCap.Round
-                    )
-                )
-
-                // Smooth Equity Bezier curve + vertical gradient fill
-                val equityStrokePath = Path().apply {
-                    moveTo(indexToX(0), valueToY(points[0].portfolioValue))
-                    for (i in 0 until points.lastIndex) {
-                        val x1 = indexToX(i)
-                        val y1 = valueToY(points[i].portfolioValue)
-                        val x2 = indexToX(i + 1)
-                        val y2 = valueToY(points[i + 1].portfolioValue)
-                        val midX = (x1 + x2) / 2f
-                        cubicTo(midX, y1, midX, y2, x2, y2)
-                    }
-                }
-
-                val fillPath = android.graphics.Path(equityStrokePath.asAndroidPath())
-                    .asComposePath()
-                    .apply {
-                        lineTo(size.width, size.height)
-                        lineTo(0f, size.height)
-                        close()
-                    }
-
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            lineColor.copy(alpha = 0.24f),
-                            lineColor.copy(alpha = 0.02f),
-                            Color.Transparent
-                        ),
-                        startY = topPad,
-                        endY = size.height
-                    )
-                )
-
-                drawPath(
-                    path = equityStrokePath,
-                    color = lineColor,
-                    style = Stroke(
-                        width = 2.2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                )
-
-                // Active scrub crosshair or latest endpoint dot
-                val focusIdx = scrubbedIndex ?: points.lastIndex
-                val focusPoint = points[focusIdx]
-                val focusX = indexToX(focusIdx)
-                val focusY = valueToY(focusPoint.portfolioValue)
-
-                if (scrubbedIndex != null) {
-                    drawLine(
-                        color = lineColor.copy(alpha = 0.55f),
-                        start = Offset(focusX, 0f),
-                        end = Offset(focusX, size.height),
-                        strokeWidth = 1.2.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                    )
-                }
-
-                drawCircle(
-                    color = pointSurfaceColor,
-                    radius = if (scrubbedIndex != null) 5.5.dp.toPx() else 4.dp.toPx(),
-                    center = Offset(focusX, focusY),
-                    style = Fill
-                )
-                drawCircle(
-                    color = lineColor,
-                    radius = if (scrubbedIndex != null) 3.8.dp.toPx() else 2.6.dp.toPx(),
-                    center = Offset(focusX, focusY),
-                    style = Fill
-                )
-            }
+            )
 
             if (!isPrivacyMode) {
                 Column(
@@ -465,7 +501,7 @@ private fun PortfolioEvolutionChartContent(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = maxRaw.formatShortMoney(),
+                        text = maxFormatted,
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
@@ -478,7 +514,7 @@ private fun PortfolioEvolutionChartContent(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = minRaw.formatShortMoney(),
+                        text = minFormatted,
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
@@ -512,6 +548,31 @@ private fun PortfolioEvolutionChartContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun EvolutionChartHeaderSlot(
+    points: List<PortfolioEvolutionPointVO>,
+    scrubbedIndexState: State<Int?>,
+    equityColor: Color,
+    investedColor: Color,
+    investedFormatted: String,
+    isPrivacyMode: Boolean
+) {
+    val activePoint = scrubbedIndexState.value?.let { points.getOrNull(it) }
+    if (activePoint != null) {
+        EvolutionScrubBar(
+            point = activePoint,
+            equityColor = equityColor,
+            isPrivacyMode = isPrivacyMode
+        )
+    } else {
+        EvolutionLegendBar(
+            equityColor = equityColor,
+            investedColor = investedColor,
+            investedFormatted = investedFormatted
+        )
     }
 }
 

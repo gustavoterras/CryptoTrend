@@ -103,54 +103,103 @@ import java.util.Locale
 private const val PRIVACY_MASK_LONG = "••••••"
 private const val PRIVACY_MASK_SHORT = "••••"
 
+private val MoneySpanStyle = SpanStyle(
+    fontFamily = MoneyFontFamily,
+    fontFeatureSettings = "tnum"
+)
+
 @Composable
 fun PortfolioActivityCompose(
     viewModel: PortfolioViewModel = hiltViewModel(),
     onCoinClick: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val editorState by viewModel.editorState.collectAsStateWithLifecycle()
-    val pickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
-    val pendingDelete by viewModel.pendingDeleteTransaction.collectAsStateWithLifecycle()
-    val deleteError by viewModel.deleteErrorMessage.collectAsStateWithLifecycle()
-    val aiAnalysisState by viewModel.aiPortfolioAnalysis.collectAsStateWithLifecycle()
     var showAiSheet by remember { mutableStateOf(false) }
 
-    val contentState = uiState as? PortfolioUiState.Content
-
-    PortfolioScreenContent(
-        uiState = uiState,
-        onIntent = viewModel::handleIntent,
-        onCoinClick = onCoinClick,
-        onOpenAiAnalysis = {
+    val onIntent = remember(viewModel) { viewModel::handleIntent }
+    val onOpenAiAnalysis = remember(viewModel) {
+        {
             showAiSheet = true
             viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi)
         }
-    )
-
-    if (showAiSheet && contentState != null) {
-        PortfolioAiAnalysisSheet(
-            assetCount = contentState.snapshot.summary.assetCount,
-            totalBalanceFormatted = if (contentState.isPrivacyMode) {
-                PRIVACY_MASK_LONG
-            } else {
-                contentState.snapshot.summary.totalValueFormatted
-            },
-            state = aiAnalysisState,
-            onRetry = { viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi) },
-            onDismiss = { showAiSheet = false }
-        )
     }
 
+    PortfolioScreenContent(
+        uiState = uiState,
+        onIntent = onIntent,
+        onCoinClick = onCoinClick,
+        onOpenAiAnalysis = onOpenAiAnalysis
+    )
+
+    if (showAiSheet) {
+        val contentState = uiState as? PortfolioUiState.Content
+        if (contentState != null) {
+            PortfolioAiAnalysisHost(
+                viewModel = viewModel,
+                assetCount = contentState.snapshot.summary.assetCount,
+                totalBalanceFormatted = if (contentState.isPrivacyMode) {
+                    PRIVACY_MASK_LONG
+                } else {
+                    contentState.snapshot.summary.totalValueFormatted
+                },
+                onDismiss = { showAiSheet = false }
+            )
+        }
+    }
+
+    PortfolioTransactionSheetHost(
+        viewModel = viewModel,
+        onIntent = onIntent
+    )
+
+    PortfolioDeleteDialogsHost(
+        viewModel = viewModel,
+        onIntent = onIntent
+    )
+}
+
+@Composable
+private fun PortfolioAiAnalysisHost(
+    viewModel: PortfolioViewModel,
+    assetCount: Int,
+    totalBalanceFormatted: String,
+    onDismiss: () -> Unit
+) {
+    val aiAnalysisState by viewModel.aiPortfolioAnalysis.collectAsStateWithLifecycle()
+    PortfolioAiAnalysisSheet(
+        assetCount = assetCount,
+        totalBalanceFormatted = totalBalanceFormatted,
+        state = aiAnalysisState,
+        onRetry = { viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi) },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun PortfolioTransactionSheetHost(
+    viewModel: PortfolioViewModel,
+    onIntent: (PortfolioIntent) -> Unit
+) {
+    val editorState by viewModel.editorState.collectAsStateWithLifecycle()
+    val pickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     PortfolioTransactionSheet(
         editorState = editorState,
         pickerState = pickerState,
-        onIntent = viewModel::handleIntent
+        onIntent = onIntent
     )
+}
+
+@Composable
+private fun PortfolioDeleteDialogsHost(
+    viewModel: PortfolioViewModel,
+    onIntent: (PortfolioIntent) -> Unit
+) {
+    val pendingDelete by viewModel.pendingDeleteTransaction.collectAsStateWithLifecycle()
+    val deleteError by viewModel.deleteErrorMessage.collectAsStateWithLifecycle()
 
     pendingDelete?.let { tx ->
         AlertDialog(
-            onDismissRequest = { viewModel.handleIntent(PortfolioIntent.DismissDeleteDialog) },
+            onDismissRequest = { onIntent(PortfolioIntent.DismissDeleteDialog) },
             containerColor = MaterialTheme.colorScheme.primary,
             titleContentColor = MaterialTheme.colorScheme.surface,
             textContentColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
@@ -173,7 +222,7 @@ fun PortfolioActivityCompose(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { viewModel.handleIntent(PortfolioIntent.ConfirmDeleteTransaction) },
+                    onClick = { onIntent(PortfolioIntent.ConfirmDeleteTransaction) },
                     modifier = Modifier.testTag("portfolio_confirm_delete_btn")
                 ) {
                     Text(
@@ -184,7 +233,7 @@ fun PortfolioActivityCompose(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.handleIntent(PortfolioIntent.DismissDeleteDialog) }) {
+                TextButton(onClick = { onIntent(PortfolioIntent.DismissDeleteDialog) }) {
                     Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -193,7 +242,7 @@ fun PortfolioActivityCompose(
 
     deleteError?.let { msg ->
         AlertDialog(
-            onDismissRequest = { viewModel.handleIntent(PortfolioIntent.ClearDeleteError) },
+            onDismissRequest = { onIntent(PortfolioIntent.ClearDeleteError) },
             containerColor = MaterialTheme.colorScheme.primary,
             titleContentColor = MaterialTheme.colorScheme.surface,
             textContentColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
@@ -202,7 +251,7 @@ fun PortfolioActivityCompose(
             confirmButton = {
                 RippleButton(
                     text = stringResource(R.string.dialog_alert_acknowledge),
-                    onClick = { viewModel.handleIntent(PortfolioIntent.ClearDeleteError) }
+                    onClick = { onIntent(PortfolioIntent.ClearDeleteError) }
                 )
             }
         )
@@ -559,14 +608,14 @@ private fun PortfolioSuccessContent(
         )
     ) {
         if (state.isOfflineFallback) {
-            item(key = "offline_banner") {
+            item(key = "offline_banner", contentType = "offline_banner") {
                 OfflineQuotesBanner(
                     onRetry = { onIntent(PortfolioIntent.Refresh) }
                 )
             }
         }
 
-        item(key = "summary_header") {
+        item(key = "summary_header", contentType = "summary_header") {
             PortfolioSummaryHeader(
                 summary = snapshot.summary,
                 isPrivacyMode = isPrivacyMode
@@ -577,7 +626,7 @@ private fun PortfolioSuccessContent(
             )
         }
 
-        item(key = "subtab_bar") {
+        item(key = "subtab_bar", contentType = "subtab_bar") {
             val selectedIdx = PortfolioSubTab.entries.indexOf(state.activeTab).coerceAtLeast(0)
             TabRow(
                 selectedTabIndex = selectedIdx,
@@ -634,7 +683,7 @@ private fun PortfolioSuccessContent(
         when (state.activeTab) {
             PortfolioSubTab.ASSETS -> {
                 if (allocationSlices.isNotEmpty()) {
-                    item(key = "allocation_section") {
+                    item(key = "allocation_section", contentType = "allocation_section") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -647,6 +696,11 @@ private fun PortfolioSuccessContent(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.surface
                             )
+                            val onSelectSlice = remember(onIntent) {
+                                { sliceId: String? ->
+                                    onIntent(PortfolioIntent.SelectAllocationSlice(sliceId))
+                                }
+                            }
                             AllocationDonutChart(
                                 slices = allocationSlices,
                                 totalValueText = if (isPrivacyMode) {
@@ -661,7 +715,7 @@ private fun PortfolioSuccessContent(
                                     stringResource(R.string.portfolio_asset_count_plural, snapshot.summary.assetCount)
                                 },
                                 selectedSliceId = state.selectedSliceId,
-                                onSelectSlice = { onIntent(PortfolioIntent.SelectAllocationSlice(it)) }
+                                onSelectSlice = onSelectSlice
                             )
                         }
                         HorizontalDivider(
@@ -673,19 +727,22 @@ private fun PortfolioSuccessContent(
                 }
 
                 if (snapshot.holdings.isEmpty()) {
-                    item(key = "no_active_positions") {
+                    item(key = "no_active_positions", contentType = "no_active_positions") {
                         NoActivePositionsSection(
                             onAddOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) }
                         )
                     }
                 } else {
-                    itemsIndexed(snapshot.holdings, key = { _, item -> "holding_${item.coinId}" }) { index, holding ->
-                        HoldingRow(
-                            holding = holding,
-                            isHighlighted = state.selectedSliceId == holding.coinId,
-                            isPrivacyMode = isPrivacyMode,
-                            onOpenDetail = { onCoinClick(holding.coinId) },
-                            onQuickAdd = {
+                    itemsIndexed(
+                        items = snapshot.holdings,
+                        key = { _, item -> "holding_${item.coinId}" },
+                        contentType = { _, _ -> "holding_row" }
+                    ) { index, holding ->
+                        val onOpenDetail = remember(holding.coinId, onCoinClick) {
+                            { onCoinClick(holding.coinId) }
+                        }
+                        val onQuickAdd = remember(holding, onIntent) {
+                            {
                                 onIntent(
                                     PortfolioIntent.OpenNewTransaction(
                                         prefilledCoin = SelectableCoinVO(
@@ -699,6 +756,13 @@ private fun PortfolioSuccessContent(
                                     )
                                 )
                             }
+                        }
+                        HoldingRow(
+                            holding = holding,
+                            isHighlighted = state.selectedSliceId == holding.coinId,
+                            isPrivacyMode = isPrivacyMode,
+                            onOpenDetail = onOpenDetail,
+                            onQuickAdd = onQuickAdd
                         )
                         if (index != snapshot.holdings.lastIndex) {
                             HorizontalDivider(
@@ -711,7 +775,7 @@ private fun PortfolioSuccessContent(
                 }
             }
             PortfolioSubTab.EVOLUTION -> {
-                item(key = "evolution_section") {
+                item(key = "evolution_section", contentType = "evolution_section") {
                     PortfolioEvolutionSection(
                         evolutionState = state.evolutionState,
                         selectedPeriod = state.selectedEvolutionPeriod,
@@ -723,12 +787,22 @@ private fun PortfolioSuccessContent(
                 }
             }
             PortfolioSubTab.HISTORY -> {
-                itemsIndexed(snapshot.transactions, key = { _, tx -> "tx_${tx.id}" }) { index, tx ->
+                itemsIndexed(
+                    items = snapshot.transactions,
+                    key = { _, tx -> "tx_${tx.id}" },
+                    contentType = { _, _ -> "history_row" }
+                ) { index, tx ->
+                    val onEdit = remember(tx, onIntent) {
+                        { onIntent(PortfolioIntent.OpenEditTransaction(tx)) }
+                    }
+                    val onDelete = remember(tx, onIntent) {
+                        { onIntent(PortfolioIntent.RequestDeleteTransaction(tx)) }
+                    }
                     TransactionHistoryRow(
                         transaction = tx,
                         isPrivacyMode = isPrivacyMode,
-                        onEdit = { onIntent(PortfolioIntent.OpenEditTransaction(tx)) },
-                        onDelete = { onIntent(PortfolioIntent.RequestDeleteTransaction(tx)) }
+                        onEdit = onEdit,
+                        onDelete = onDelete
                     )
                     if (index != snapshot.transactions.lastIndex) {
                         HorizontalDivider(
@@ -838,18 +912,16 @@ private fun PortfolioSummaryHeader(
                 } else {
                     summary.change24hValueFormatted
                 }
-                Text(
-                    text = buildAnnotatedString {
+                val change24hAnnotated = remember(change24hMoneyText) {
+                    buildAnnotatedString {
                         append("24h ")
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = MoneyFontFamily,
-                                fontFeatureSettings = "tnum"
-                            )
-                        ) {
+                        withStyle(MoneySpanStyle) {
                             append(change24hMoneyText)
                         }
-                    },
+                    }
+                }
+                Text(
+                    text = change24hAnnotated,
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -1021,18 +1093,16 @@ private fun HoldingRow(
                 val avgPrefix = stringResource(R.string.portfolio_holding_avg_prefix)
                 val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.quantityFormatted
                 val avgPriceDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.averageBuyPriceFormatted
-                Text(
-                    text = buildAnnotatedString {
+                val holdingSubtitle = remember(qtyDisplay, avgPrefix, avgPriceDisplay) {
+                    buildAnnotatedString {
                         append("$qtyDisplay • $avgPrefix ")
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = MoneyFontFamily,
-                                fontFeatureSettings = "tnum"
-                            )
-                        ) {
+                        withStyle(MoneySpanStyle) {
                             append(avgPriceDisplay)
                         }
-                    },
+                    }
+                }
+                Text(
+                    text = holdingSubtitle,
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1060,18 +1130,16 @@ private fun HoldingRow(
                 textAlign = TextAlign.End
             )
             val pnlDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else holding.unrealizedPnLFormatted
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(
-                        SpanStyle(
-                            fontFamily = MoneyFontFamily,
-                            fontFeatureSettings = "tnum"
-                        )
-                    ) {
+            val pnlAnnotated = remember(pnlDisplay, holding.unrealizedPnLPercentageFormatted) {
+                buildAnnotatedString {
+                    withStyle(MoneySpanStyle) {
                         append(pnlDisplay)
                     }
                     append(" (${holding.unrealizedPnLPercentageFormatted})")
-                },
+                }
+            }
+            Text(
+                text = pnlAnnotated,
                 style = MaterialTheme.typography.labelMedium,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1193,18 +1261,16 @@ private fun TransactionHistoryRow(
                 }
                 val qtyDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.quantityFormatted
                 val unitPriceDisplay = if (isPrivacyMode) PRIVACY_MASK_SHORT else transaction.unitPriceFormatted
-                Text(
-                    text = buildAnnotatedString {
+                val txDetailsAnnotated = remember(qtyDisplay, unitPriceDisplay) {
+                    buildAnnotatedString {
                         append("$qtyDisplay × ")
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = MoneyFontFamily,
-                                fontFeatureSettings = "tnum"
-                            )
-                        ) {
+                        withStyle(MoneySpanStyle) {
                             append(unitPriceDisplay)
                         }
-                    },
+                    }
+                }
+                Text(
+                    text = txDetailsAnnotated,
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

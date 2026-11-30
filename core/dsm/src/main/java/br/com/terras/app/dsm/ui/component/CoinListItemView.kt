@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -95,38 +96,24 @@ fun CoinListItemView(
     val titleColor = MaterialTheme.colorScheme.surface
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    var priceFlashColor by remember(coinId) { mutableStateOf<Color?>(null) }
-    var lastObservedPrice by remember(coinId) { mutableStateOf<Double?>(null) }
-
-    LaunchedEffect(rawPrice, animatePriceFlash) {
-        val current = rawPrice
-        val previous = lastObservedPrice
-        if (animatePriceFlash && current != null && current.isFinite()) {
-            if (previous != null && current != previous) {
-                priceFlashColor = if (current > previous) upFlashColor else downFlashColor
-                lastObservedPrice = current
-                delay(750L)
-                priceFlashColor = null
-            } else {
-                lastObservedPrice = current
-            }
-        } else {
-            lastObservedPrice = current
-            priceFlashColor = null
-        }
+    val animatedPriceColor = if (animatePriceFlash) {
+        rememberCoinRowFlashColor(
+            coinId = coinId,
+            rawPrice = rawPrice,
+            upFlashColor = upFlashColor,
+            downFlashColor = downFlashColor,
+            titleColor = titleColor
+        ).value
+    } else {
+        titleColor
     }
-
-    val animatedPriceColor by animateColorAsState(
-        targetValue = priceFlashColor ?: titleColor,
-        animationSpec = tween(durationMillis = if (priceFlashColor != null) 140 else 550),
-        label = "coinRowPriceFlashColor"
-    )
+    val rowClick = remember(onItemClick, coinId) { { onItemClick(coinId) } }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("coin_item_$coinId")
-            .clickable { onItemClick(coinId) }
+            .clickable(onClick = rowClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -150,34 +137,39 @@ fun CoinListItemView(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                val displaySymbol = coinSymbol.ifBlank { coinName }.uppercase()
+                val displaySymbol = remember(coinSymbol, coinName) {
+                    coinSymbol.ifBlank { coinName }.uppercase()
+                }
+                val symbolQuoteAnnotated = remember(displaySymbol, quoteCurrency, titleColor, subtitleColor) {
+                    buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = titleColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        ) {
+                            append(displaySymbol)
+                        }
+                        if (quoteCurrency.isNotBlank()) {
+                            withStyle(
+                                SpanStyle(
+                                    color = subtitleColor,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.5.sp
+                                )
+                            ) {
+                                append(" / $quoteCurrency")
+                            }
+                        }
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                SpanStyle(
-                                    color = titleColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
-                                )
-                            ) {
-                                append(displaySymbol)
-                            }
-                            if (quoteCurrency.isNotBlank()) {
-                                withStyle(
-                                    SpanStyle(
-                                        color = subtitleColor,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 12.5.sp
-                                    )
-                                ) {
-                                    append(" / $quoteCurrency")
-                                }
-                            }
-                        },
+                        text = symbolQuoteAnnotated,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -222,8 +214,8 @@ fun CoinListItemView(
                             )
                         }
                         if (hasVolume) {
-                            Text(
-                                text = buildAnnotatedString {
+                            val volumeAnnotated = remember(coinVolume) {
+                                buildAnnotatedString {
                                     append("Vol ")
                                     withStyle(
                                         SpanStyle(
@@ -233,7 +225,10 @@ fun CoinListItemView(
                                     ) {
                                         append(coinVolume)
                                     }
-                                },
+                                }
+                            }
+                            Text(
+                                text = volumeAnnotated,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Normal,
@@ -359,45 +354,88 @@ private fun TrendChangeBadge(
 }
 
 @Composable
+private fun rememberCoinRowFlashColor(
+    coinId: String,
+    rawPrice: Double?,
+    upFlashColor: Color,
+    downFlashColor: Color,
+    titleColor: Color
+): State<Color> {
+    var priceFlashColor by remember(coinId) { mutableStateOf<Color?>(null) }
+    var lastObservedPrice by remember(coinId) { mutableStateOf<Double?>(null) }
+
+    LaunchedEffect(rawPrice) {
+        val current = rawPrice
+        val previous = lastObservedPrice
+        if (current != null && current.isFinite()) {
+            if (previous != null && current != previous) {
+                priceFlashColor = if (current > previous) upFlashColor else downFlashColor
+                lastObservedPrice = current
+                delay(750L)
+                priceFlashColor = null
+            } else {
+                lastObservedPrice = current
+            }
+        } else {
+            lastObservedPrice = current
+            priceFlashColor = null
+        }
+    }
+
+    return animateColorAsState(
+        targetValue = priceFlashColor ?: titleColor,
+        animationSpec = tween(durationMillis = if (priceFlashColor != null) 140 else 550),
+        label = "coinRowPriceFlashColor"
+    )
+}
+
+@Composable
 private fun TrendDirectionIcon(
     trendColor: TrendColor,
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        when (trendColor) {
-            TrendColor.UP -> {
-                val path = Path().apply {
-                    moveTo(w * 0.5f, h * 0.14f)
-                    lineTo(w * 0.92f, h * 0.84f)
-                    lineTo(w * 0.08f, h * 0.84f)
-                    close()
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            when (trendColor) {
+                TrendColor.UP -> {
+                    val path = Path().apply {
+                        moveTo(w * 0.5f, h * 0.14f)
+                        lineTo(w * 0.92f, h * 0.84f)
+                        lineTo(w * 0.08f, h * 0.84f)
+                        close()
+                    }
+                    onDrawBehind { drawPath(path = path, color = color) }
                 }
-                drawPath(path = path, color = color)
-            }
-            TrendColor.DOWN -> {
-                val path = Path().apply {
-                    moveTo(w * 0.08f, h * 0.16f)
-                    lineTo(w * 0.92f, h * 0.16f)
-                    lineTo(w * 0.5f, h * 0.86f)
-                    close()
+                TrendColor.DOWN -> {
+                    val path = Path().apply {
+                        moveTo(w * 0.08f, h * 0.16f)
+                        lineTo(w * 0.92f, h * 0.16f)
+                        lineTo(w * 0.5f, h * 0.86f)
+                        close()
+                    }
+                    onDrawBehind { drawPath(path = path, color = color) }
                 }
-                drawPath(path = path, color = color)
+                TrendColor.FLAT -> {
+                    val start = Offset(w * 0.12f, h * 0.5f)
+                    val end = Offset(w * 0.88f, h * 0.5f)
+                    val strokePx = 1.6.dp.toPx()
+                    onDrawBehind {
+                        drawLine(
+                            color = color,
+                            start = start,
+                            end = end,
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                TrendColor.NONE -> onDrawBehind {}
             }
-            TrendColor.FLAT -> {
-                drawLine(
-                    color = color,
-                    start = Offset(w * 0.12f, h * 0.5f),
-                    end = Offset(w * 0.88f, h * 0.5f),
-                    strokeWidth = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-            TrendColor.NONE -> Unit
         }
-    }
+    )
 }
 
 @ThemePreviews

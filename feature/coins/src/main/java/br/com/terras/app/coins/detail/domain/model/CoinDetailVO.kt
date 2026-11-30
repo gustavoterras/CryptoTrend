@@ -1,7 +1,9 @@
 package br.com.terras.app.coins.detail.domain.model
 
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.dsm.ui.component.TrendColor
 
+@Immutable
 data class CoinDetailVO(
     val symbol: String,
     val name: String,
@@ -22,12 +24,14 @@ data class CoinDetailVO(
     val tickers: List<CoinDetailTickerVO> = emptyList()
 )
 
+@Immutable
 data class CoinDetailPricePercentageVO(
     val priceChangeTime: String,
     val priceChangeValue: String,
     val trendColor: TrendColor
 )
 
+@Immutable
 data class CoinDetailSentimentVO(
     val upPercentage: Double,
     val downPercentage: Double,
@@ -36,6 +40,7 @@ data class CoinDetailSentimentVO(
     val watchlistUsersLabel: String? = null
 )
 
+@Immutable
 data class CoinDetailPlatformVO(
     val network: String,
     val contractAddress: String,
@@ -55,6 +60,7 @@ enum class CoinDetailLinkType {
     ANNOUNCEMENTS
 }
 
+@Immutable
 data class CoinDetailLinkVO(
     val type: CoinDetailLinkType,
     val url: String,
@@ -68,6 +74,7 @@ enum class TickerTrustLevel {
     UNKNOWN
 }
 
+@Immutable
 data class CoinDetailTickerVO(
     val marketName: String,
     val pairLabel: String,

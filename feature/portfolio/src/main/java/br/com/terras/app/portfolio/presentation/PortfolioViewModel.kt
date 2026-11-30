@@ -1,6 +1,7 @@
 package br.com.terras.app.portfolio.presentation
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.terras.app.common.ai.AiAnalysisUiState
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,9 +57,11 @@ class PortfolioViewModel @Inject constructor(
         HISTORY("Histórico", R.string.portfolio_tab_history)
     }
 
+    @Immutable
     sealed interface PortfolioUiState {
         data object Loading : PortfolioUiState
         data object Empty : PortfolioUiState
+        @Immutable
         data class Content(
             val snapshot: PortfolioSnapshot,
             val activeTab: PortfolioSubTab,
@@ -85,6 +89,7 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
+    @Immutable
     data class SavedTransactionSummary(
         val coinSymbol: String,
         val coinName: String,
@@ -95,6 +100,7 @@ class PortfolioViewModel @Inject constructor(
         val isEdit: Boolean
     )
 
+    @Immutable
     data class TransactionEditorState(
         val isOpen: Boolean = false,
         val step: TransactionEditorStep = TransactionEditorStep.SELECT_COIN,
@@ -115,6 +121,7 @@ class PortfolioViewModel @Inject constructor(
         val savedSummary: SavedTransactionSummary? = null
     )
 
+    @Immutable
     data class CoinPickerState(
         val query: String = "",
         val topCoins: List<SelectableCoinVO> = emptyList(),
@@ -199,6 +206,13 @@ class PortfolioViewModel @Inject constructor(
     private var portfolioAiJob: Job? = null
     private var autoDismissSuccessJob: Job? = null
 
+    private data class StatusMeta(
+        val activeTab: PortfolioSubTab,
+        val selectedSliceId: String?,
+        val isRefreshing: Boolean,
+        val isOfflineFallback: Boolean
+    )
+
     private data class UiMeta(
         val activeTab: PortfolioSubTab,
         val selectedSliceId: String?,
@@ -209,13 +223,24 @@ class PortfolioViewModel @Inject constructor(
         val evolutionState: PortfolioEvolutionState
     )
 
+    private sealed interface SnapshotState {
+        data object Loading : SnapshotState
+        data object Empty : SnapshotState
+        data class Ready(val snapshot: PortfolioSnapshot) : SnapshotState
+    }
+
     private val statusFlow = combine(
         _activeTab,
         _selectedSliceId,
         _isRefreshing,
         _isOfflineFallback
     ) { tab, sliceId, refreshing, offline ->
-        listOf(tab, sliceId, refreshing, offline)
+        StatusMeta(
+            activeTab = tab,
+            selectedSliceId = sliceId,
+            isRefreshing = refreshing,
+            isOfflineFallback = offline
+        )
     }
 
     private val evolutionUiFlow = combine(
@@ -230,31 +255,39 @@ class PortfolioViewModel @Inject constructor(
         statusFlow,
         evolutionUiFlow
     ) { status, evo ->
-        @Suppress("UNCHECKED_CAST")
         UiMeta(
-            activeTab = status[0] as PortfolioSubTab,
-            selectedSliceId = status[1] as String?,
-            isRefreshing = status[2] as Boolean,
-            isOfflineFallback = status[3] as Boolean,
+            activeTab = status.activeTab,
+            selectedSliceId = status.selectedSliceId,
+            isRefreshing = status.isRefreshing,
+            isOfflineFallback = status.isOfflineFallback,
             isPrivacyMode = evo.first,
             selectedEvolutionPeriod = evo.second,
             evolutionState = evo.third
         )
     }
 
-    val uiState: StateFlow<PortfolioUiState> = combine(
+    // Compute the expensive PortfolioSnapshot only when transactions or market quotes actually change,
+    // never on UI-only state changes (sub-tab switches, donut slice taps, privacy toggles, refresh flags, or chart updates).
+    private val snapshotFlow = combine(
         _transactions,
-        _quotes,
+        _quotes
+    ) { transactions, quotes ->
+        when {
+            transactions == null -> SnapshotState.Loading
+            transactions.isEmpty() -> SnapshotState.Empty
+            else -> SnapshotState.Ready(useCase.buildSnapshot(transactions, quotes))
+        }
+    }.distinctUntilChanged()
+
+    val uiState: StateFlow<PortfolioUiState> = combine(
+        snapshotFlow,
         uiMetaFlow
-    ) { transactions, quotes, meta ->
-        if (transactions == null) {
-            PortfolioUiState.Loading
-        } else if (transactions.isEmpty()) {
-            PortfolioUiState.Empty
-        } else {
-            val snapshot = useCase.buildSnapshot(transactions, quotes)
-            PortfolioUiState.Content(
-                snapshot = snapshot,
+    ) { snapshotState, meta ->
+        when (snapshotState) {
+            is SnapshotState.Loading -> PortfolioUiState.Loading
+            is SnapshotState.Empty -> PortfolioUiState.Empty
+            is SnapshotState.Ready -> PortfolioUiState.Content(
+                snapshot = snapshotState.snapshot,
                 activeTab = meta.activeTab,
                 selectedSliceId = meta.selectedSliceId,
                 isRefreshing = meta.isRefreshing,
@@ -577,10 +610,17 @@ class PortfolioViewModel @Inject constructor(
             }
             useCase.getMarketQuotes(coinIds)
                 .onSuccess { fetched ->
-                    _quotes.update { existing -> existing + fetched }
+                    val previousQuotes = _quotes.value
+                    val updatedQuotes = previousQuotes + fetched
+                    val quotesChanged = updatedQuotes != previousQuotes
+                    if (quotesChanged) {
+                        _quotes.value = updatedQuotes
+                    }
                     lastFetchedCoinIds = lastFetchedCoinIds + coinIds.toSet()
                     _isOfflineFallback.value = false
-                    rebuildEvolutionFromCacheIfReady()
+                    if (quotesChanged) {
+                        rebuildEvolutionFromCacheIfReady()
+                    }
                 }
                 .onFailure {
                     _isOfflineFallback.value = true

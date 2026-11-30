@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.detail.domain
 
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
@@ -12,6 +13,7 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.abs
 
+@Immutable
 data class ChartTradeMarkerVO(
     val transactionId: Long,
     val type: PortfolioTransactionType,
@@ -22,6 +24,7 @@ data class ChartTradeMarkerVO(
     val dateFormatted: String
 )
 
+@Immutable
 data class CoinPortfolioInsightVO(
     val coinId: String,
     val symbol: String,

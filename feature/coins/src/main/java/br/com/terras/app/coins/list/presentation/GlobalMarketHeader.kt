@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +79,7 @@ import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
@@ -231,7 +233,7 @@ fun CollapsingGlobalMarketHeader(
             is GlobalMarketState.Loading -> GlobalMarketSideBySideShimmer(modifier = contentModifier)
             is GlobalMarketState.Success -> GlobalMarketSideBySideHeader(
                 data = state.data,
-                isScrollingCollapsed = collapseState.collapseOffsetPx < -8f,
+                collapseState = collapseState,
                 modifier = contentModifier
             )
             is GlobalMarketState.Empty -> Unit
@@ -242,7 +244,7 @@ fun CollapsingGlobalMarketHeader(
 @Composable
 private fun GlobalMarketSideBySideHeader(
     data: GlobalMarketVO,
-    isScrollingCollapsed: Boolean = false,
+    collapseState: GlobalMarketCollapseState? = null,
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
@@ -256,14 +258,53 @@ private fun GlobalMarketSideBySideHeader(
     var headerSize by remember { mutableStateOf(IntSize.Zero) }
     val sectionCenters = remember { mutableStateMapOf<GlobalHeaderSection, Float>() }
 
-    LaunchedEffect(isScrollingCollapsed) {
-        if (isScrollingCollapsed && activeSection != null) {
-            activeSection = null
+    if (collapseState != null) {
+        LaunchedEffect(collapseState) {
+            snapshotFlow { collapseState.collapseOffsetPx < -8f }
+                .distinctUntilChanged()
+                .collect { isScrollingCollapsed ->
+                    if (isScrollingCollapsed && activeSection != null) {
+                        activeSection = null
+                    }
+                }
         }
     }
 
-    val toggleSection: (GlobalHeaderSection) -> Unit = { section ->
-        activeSection = if (activeSection == section) null else section
+    val toggleFearGreed = remember {
+        {
+            activeSection = if (activeSection == GlobalHeaderSection.FEAR_GREED) {
+                null
+            } else {
+                GlobalHeaderSection.FEAR_GREED
+            }
+        }
+    }
+    val toggleAltcoinSeason = remember {
+        {
+            activeSection = if (activeSection == GlobalHeaderSection.ALTCOIN_SEASON) {
+                null
+            } else {
+                GlobalHeaderSection.ALTCOIN_SEASON
+            }
+        }
+    }
+    val toggleMarketCap = remember {
+        {
+            activeSection = if (activeSection == GlobalHeaderSection.MARKET_CAP) {
+                null
+            } else {
+                GlobalHeaderSection.MARKET_CAP
+            }
+        }
+    }
+    val toggleVolume = remember {
+        {
+            activeSection = if (activeSection == GlobalHeaderSection.VOLUME) {
+                null
+            } else {
+                GlobalHeaderSection.VOLUME
+            }
+        }
     }
 
     Box(
@@ -281,7 +322,7 @@ private fun GlobalMarketSideBySideHeader(
                 data = data,
                 isEnglish = isEnglish,
                 isSelected = activeSection == GlobalHeaderSection.FEAR_GREED,
-                onClick = { toggleSection(GlobalHeaderSection.FEAR_GREED) },
+                onClick = toggleFearGreed,
                 modifier = Modifier
                     .weight(0.94f)
                     .onGloballyPositioned { coords ->
@@ -293,7 +334,7 @@ private fun GlobalMarketSideBySideHeader(
             AltcoinSeasonSection(
                 data = data,
                 isSelected = activeSection == GlobalHeaderSection.ALTCOIN_SEASON,
-                onClick = { toggleSection(GlobalHeaderSection.ALTCOIN_SEASON) },
+                onClick = toggleAltcoinSeason,
                 modifier = Modifier
                     .weight(0.94f)
                     .onGloballyPositioned { coords ->
@@ -306,7 +347,7 @@ private fun GlobalMarketSideBySideHeader(
                 data = data,
                 isEnglish = isEnglish,
                 isSelected = activeSection == GlobalHeaderSection.MARKET_CAP,
-                onClick = { toggleSection(GlobalHeaderSection.MARKET_CAP) },
+                onClick = toggleMarketCap,
                 modifier = Modifier
                     .weight(1.22f)
                     .onGloballyPositioned { coords ->
@@ -319,7 +360,7 @@ private fun GlobalMarketSideBySideHeader(
                 data = data,
                 isEnglish = isEnglish,
                 isSelected = activeSection == GlobalHeaderSection.VOLUME,
-                onClick = { toggleSection(GlobalHeaderSection.VOLUME) },
+                onClick = toggleVolume,
                 modifier = Modifier
                     .weight(0.90f)
                     .onGloballyPositioned { coords ->
@@ -463,7 +504,7 @@ private fun AltcoinSeasonSection(
     } else {
         0.5f
     }
-    val animatedRatio by animateFloatAsState(
+    val animatedRatioState = animateFloatAsState(
         targetValue = targetRatio,
         animationSpec = spring(
             dampingRatio = 0.82f,
@@ -514,7 +555,7 @@ private fun AltcoinSeasonSection(
                 } else {
                     val gapPx = 2.5.dp.toPx()
                     val usableWidth = (size.width - gapPx).coerceAtLeast(0f)
-                    val btcWidth = (usableWidth * animatedRatio).coerceAtLeast(barHeight)
+                    val btcWidth = (usableWidth * animatedRatioState.value).coerceAtLeast(barHeight)
                     val altsLeft = btcWidth + gapPx
                     val altsWidth = (size.width - altsLeft).coerceAtLeast(0f)
 
@@ -647,7 +688,7 @@ private fun FearAndGreedGauge(
     val scoreColor = MaterialTheme.colorScheme.surface
 
     val targetFraction = if (hasValue) (value.coerceIn(0, 100) / 100f) else 0f
-    val animatedFraction by animateFloatAsState(
+    val animatedFractionState = animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = spring(
             dampingRatio = 0.82f,
@@ -710,7 +751,7 @@ private fun FearAndGreedGauge(
                 val radius = arcDiameter / 2f
                 val centerX = arcLeft + radius
                 val centerY = arcTop + radius
-                val angleRad = ((180f + animatedFraction * 180f) * PI / 180.0)
+                val angleRad = ((180f + animatedFractionState.value * 180f) * PI / 180.0)
                 val cosA = cos(angleRad).toFloat()
                 val sinA = sin(angleRad).toFloat()
 

@@ -10,6 +10,21 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = true,
             intentDebugToken = "1234-5678-debug-token",
+            buildDebugToken = null,
+            hasPreviouslyInjectedDebugToken = false,
+            hasStoredDebugSecret = false,
+            recaptchaSiteKey = "6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL"
+        )
+
+        assertEquals(AppCheckProviderMode.DEBUG, mode)
+    }
+
+    @Test
+    fun `debug build with CI build debug token selects debug provider`() {
+        val mode = resolveAppCheckProviderMode(
+            isDebugBuild = true,
+            intentDebugToken = null,
+            buildDebugToken = "ci-registered-debug-token",
             hasPreviouslyInjectedDebugToken = false,
             hasStoredDebugSecret = false,
             recaptchaSiteKey = "6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL"
@@ -23,6 +38,7 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = true,
             intentDebugToken = null,
+            buildDebugToken = null,
             hasPreviouslyInjectedDebugToken = true,
             hasStoredDebugSecret = true,
             recaptchaSiteKey = "6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL"
@@ -36,6 +52,7 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = true,
             intentDebugToken = null,
+            buildDebugToken = null,
             hasPreviouslyInjectedDebugToken = false,
             hasStoredDebugSecret = true, // ignores stale SDK-generated random debug secret
             recaptchaSiteKey = "6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL"
@@ -49,6 +66,7 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = true,
             intentDebugToken = null,
+            buildDebugToken = null,
             hasPreviouslyInjectedDebugToken = false,
             hasStoredDebugSecret = false,
             recaptchaSiteKey = null
@@ -62,6 +80,7 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = false,
             intentDebugToken = "ignored-in-release",
+            buildDebugToken = "ignored-in-release",
             hasPreviouslyInjectedDebugToken = true,
             hasStoredDebugSecret = true,
             recaptchaSiteKey = "6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL"
@@ -75,6 +94,7 @@ class AppCheckInitializerTest {
         val mode = resolveAppCheckProviderMode(
             isDebugBuild = false,
             intentDebugToken = null,
+            buildDebugToken = null,
             hasPreviouslyInjectedDebugToken = false,
             hasStoredDebugSecret = false,
             recaptchaSiteKey = ""

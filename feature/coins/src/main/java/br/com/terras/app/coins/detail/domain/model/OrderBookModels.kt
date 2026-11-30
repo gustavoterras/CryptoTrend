@@ -1,5 +1,7 @@
 package br.com.terras.app.coins.detail.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class OrderBookMultiplier(val factor: Int) {
     X1(1),
     X10(10),
@@ -14,11 +16,13 @@ enum class OrderBookMultiplier(val factor: Int) {
     }
 }
 
+@Immutable
 data class OrderBookMultiplierOptionVO(
     val multiplier: OrderBookMultiplier,
     val stepFormatted: String
 )
 
+@Immutable
 data class OrderBookEntryVO(
     val price: Double,
     val priceFormatted: String,
@@ -28,6 +32,7 @@ data class OrderBookEntryVO(
     val depthPercentage: Float
 )
 
+@Immutable
 data class OrderBookSnapshotVO(
     val pairSymbol: String,
     val bids: List<OrderBookEntryVO>,

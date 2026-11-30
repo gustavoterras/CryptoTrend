@@ -12,9 +12,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.TemplateGenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -187,27 +191,70 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         }
     }
 
-    private fun mapFriendlyError(
+    private suspend fun mapFriendlyError(
         e: Exception,
         isPt: Boolean,
         defaultPt: String,
         defaultEn: String
     ): String {
         val msg = e.message.orEmpty()
-        return if (
+        return when {
             msg.contains("high demand", ignoreCase = true) ||
-            msg.contains("ServerException", ignoreCase = true) ||
-            msg.contains("503", ignoreCase = true) ||
-            msg.contains("unavailable", ignoreCase = true) ||
-            msg.contains("overloaded", ignoreCase = true)
-        ) {
-            if (isPt) {
-                "O modelo de IA está experimentando alta demanda no momento. Por favor, tente novamente em alguns instantes."
-            } else {
-                "The AI model is currently experiencing high demand. Please try again in a few moments."
+                msg.contains("ServerException", ignoreCase = true) ||
+                msg.contains("503", ignoreCase = true) ||
+                msg.contains("unavailable", ignoreCase = true) ||
+                msg.contains("overloaded", ignoreCase = true) -> {
+                if (isPt) {
+                    "O modelo de IA está experimentando alta demanda no momento. Por favor, tente novamente em alguns instantes."
+                } else {
+                    "The AI model is currently experiencing high demand. Please try again in a few moments."
+                }
             }
-        } else {
-            e.localizedMessage?.takeIf { it.isNotBlank() } ?: if (isPt) defaultPt else defaultEn
+
+            msg.contains("App Check", ignoreCase = true) -> {
+                val diagnostic = collectAppCheckDiagnostic()
+                Log.e(TAG, "App Check failure diagnostic: $diagnostic")
+                val baseMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: if (isPt) defaultPt else defaultEn
+                "$baseMsg ($diagnostic)"
+            }
+
+            else -> {
+                e.localizedMessage?.takeIf { it.isNotBlank() } ?: if (isPt) defaultPt else defaultEn
+            }
+        }
+    }
+
+    private suspend fun collectAppCheckDiagnostic(): String {
+        val diag = lastAppCheckDiagnostics
+        val tokenError = withTimeoutOrNull(5_000L) {
+            suspendCancellableCoroutine<String?> { cont ->
+                try {
+                    FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                        .addOnSuccessListener {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                        .addOnFailureListener { ex ->
+                            if (cont.isActive) {
+                                cont.resume(ex.localizedMessage ?: ex.javaClass.simpleName)
+                            }
+                        }
+                } catch (ex: Exception) {
+                    if (cont.isActive) {
+                        cont.resume(ex.localizedMessage ?: ex.javaClass.simpleName)
+                    }
+                }
+            }
+        }
+        return buildString {
+            append("provider=").append(diag.providerMode.name)
+            append(", siteKey=").append(if (diag.hasRecaptchaSiteKey) "ok" else "missing")
+            if (diag.initError != null) {
+                append(", initError=").append(diag.initError)
+            }
+            if (!tokenError.isNullOrBlank()) {
+                append(", tokenError=").append(tokenError)
+            }
         }
     }
 

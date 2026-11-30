@@ -185,7 +185,10 @@ private fun OnFavoritesLoading() {
             .fillMaxSize()
             .testTag("favorites_list_skeleton")
     ) {
-        items(8) { index ->
+        items(
+            count = 8,
+            contentType = { "favorite_shimmer_row" }
+        ) { index ->
             CoinListItemShimmerRow(variantIndex = index)
         }
     }
@@ -283,7 +286,8 @@ private fun OnCoinsListSuccess(
     ) {
         items(
             count = coinsList.size,
-            key = { index -> coinsList[index].id }
+            key = { index -> coinsList[index].id },
+            contentType = { "favorite_coin_row" }
         ) { index ->
             coinsList[index].run {
                 CoinListItemView(

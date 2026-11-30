@@ -1,10 +1,12 @@
 package br.com.terras.app.portfolio.domain.model
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 
+@Immutable
 data class PortfolioMarketQuote(
     val id: String,
     val symbol: String,
@@ -14,6 +16,7 @@ data class PortfolioMarketQuote(
     val priceChangePercentage24h: Double
 )
 
+@Immutable
 data class SelectableCoinVO(
     val id: String,
     val symbol: String,
@@ -22,6 +25,7 @@ data class SelectableCoinVO(
     val currentPrice: Double? = null
 )
 
+@Immutable
 data class PortfolioSummaryVO(
     val totalValue: Double,
     val totalInvested: Double,
@@ -46,6 +50,7 @@ data class PortfolioSummaryVO(
     val change24hTrend: TrendColor
 )
 
+@Immutable
 data class PortfolioHoldingVO(
     val coinId: String,
     val symbol: String,
@@ -74,6 +79,7 @@ data class PortfolioHoldingVO(
     val change24hTrend: TrendColor
 )
 
+@Immutable
 data class PortfolioTransactionVO(
     val id: Long,
     val coinId: String,
@@ -92,6 +98,7 @@ data class PortfolioTransactionVO(
     val totalValueFormatted: String
 )
 
+@Immutable
 data class PortfolioSnapshot(
     val summary: PortfolioSummaryVO,
     val holdings: List<PortfolioHoldingVO>,
@@ -112,6 +119,7 @@ enum class PortfolioEvolutionPeriod(
     ALL("Tudo", 365, R.string.portfolio_evolution_period_all)
 }
 
+@Immutable
 data class PortfolioEvolutionPointVO(
     val timestampMillis: Long,
     val portfolioValue: Double,
@@ -121,6 +129,7 @@ data class PortfolioEvolutionPointVO(
     val fullDateLabel: String
 )
 
+@Immutable
 data class PortfolioPeriodMoverVO(
     val coinId: String,
     val symbol: String,
@@ -133,6 +142,7 @@ data class PortfolioPeriodMoverVO(
     val trend: TrendColor
 )
 
+@Immutable
 data class PortfolioEvolutionVO(
     val period: PortfolioEvolutionPeriod,
     val points: List<PortfolioEvolutionPointVO>,
@@ -149,8 +159,10 @@ data class PortfolioEvolutionVO(
     val topLosers: List<PortfolioPeriodMoverVO> = emptyList()
 )
 
+@Immutable
 sealed interface PortfolioEvolutionState {
     data object Loading : PortfolioEvolutionState
+    @Immutable
     data class Ready(val chart: PortfolioEvolutionVO) : PortfolioEvolutionState
     data object Error : PortfolioEvolutionState
 }

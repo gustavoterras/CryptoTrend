@@ -55,11 +55,13 @@ fun OdometerText(
     textAlign: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
-    val effectiveStyle = style.copy(
-        fontFeatureSettings = "tnum",
-        fontSize = if (fontSize != TextUnit.Unspecified) fontSize else style.fontSize,
-        fontWeight = fontWeight ?: style.fontWeight
-    )
+    val effectiveStyle = remember(style, fontSize, fontWeight) {
+        style.copy(
+            fontFeatureSettings = "tnum",
+            fontSize = if (fontSize != TextUnit.Unspecified) fontSize else style.fontSize,
+            fontWeight = fontWeight ?: style.fontWeight
+        )
+    }
 
     if (!animateChanges || text.none { it.isDigit() }) {
         Text(

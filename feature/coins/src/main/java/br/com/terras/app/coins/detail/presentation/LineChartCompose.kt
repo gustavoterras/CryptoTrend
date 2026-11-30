@@ -16,7 +16,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -105,7 +107,6 @@ fun LineChartCompose(
             )
         )
     }
-    val enterProgress = enterAnim.value
 
     val transparentGraphColor = remember(key1 = graphColor) {
         graphColor.copy(alpha = 0.28f)
@@ -186,26 +187,6 @@ fun LineChartCompose(
     val totalContentWidthPx = usableSpanPx * contentScaleFactor
     val maxScrollPx = (totalContentWidthPx - usableSpanPx).coerceAtLeast(0f)
     val currentMaxScrollPx by rememberUpdatedState(maxScrollPx)
-
-    val pulseTransition = rememberInfiniteTransition(label = "latestPointPulse")
-    val pulseProgress by pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "latestPointPulseRipple"
-    )
-    val pulseCoreAlpha by pulseTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "latestPointPulseCore"
-    )
 
     // scrollBackPx = 0f anchors newest prices at chartRight; positive values scroll backward into older history on the left
     var scrollBackPx by remember(data) { mutableFloatStateOf(0f) }
@@ -296,8 +277,10 @@ fun LineChartCompose(
         }
     }
 
-    val yLabelLayouts = yTickLabels.map { label ->
-        textMeasurer.measure(text = label, style = yAxisTextStyle)
+    val yLabelLayouts = remember(yTickLabels, yAxisTextStyle) {
+        yTickLabels.map { label ->
+            textMeasurer.measure(text = label, style = yAxisTextStyle)
+        }
     }
     val xLabelLayouts = remember(data, xTickIndices, axisTextStyle) {
         xTickIndices.mapNotNull { index ->
@@ -323,9 +306,12 @@ fun LineChartCompose(
         else null
     }
 
+    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f) }
+    val dottedDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 20f), 0f) }
     val tapThresholdPx = with(density) { 26.dp.toPx() }
     val scrollModifier = if (maxScrollPx > 0f) {
-        modifier
+        Modifier
+            .fillMaxSize()
             .onSizeChanged { canvasWidthPx = it.width }
             .scrollable(
                 state = scrollableState,
@@ -334,7 +320,9 @@ fun LineChartCompose(
                 flingBehavior = ScrollableDefaults.flingBehavior()
             )
     } else {
-        modifier.onSizeChanged { canvasWidthPx = it.width }
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { canvasWidthPx = it.width }
     }
 
     val canvasModifier = if (tradeMarkers.isNotEmpty() && onMarkerClick != null) {
@@ -358,9 +346,15 @@ fun LineChartCompose(
         scrollModifier
     }
 
-    Canvas(modifier = canvasModifier) {
-        val canvasWidth = size.width
-        val canvasHeight = size.height
+    val xLabelMaxHeightPx = remember(xLabelLayouts) {
+        xLabelLayouts.maxOfOrNull { it.second.size.height }?.toFloat()
+    }
+
+    Box(modifier = modifier) {
+        Canvas(modifier = canvasModifier) {
+            val enterProgress = enterAnim.value
+            val canvasWidth = size.width
+            val canvasHeight = size.height
 
         val chartRight = canvasWidth
         val viewportWidth = chartRight - chartLeftPx
@@ -381,7 +375,7 @@ fun LineChartCompose(
         val xAxisTopGap = 6.dp.toPx()
         val bottomPadding = 4.dp.toPx()
         val xLabelHeight = if (showXLabels) {
-            xLabelLayouts.maxOfOrNull { it.second.size.height }?.toFloat() ?: 14.dp.toPx()
+            xLabelMaxHeightPx ?: 14.dp.toPx()
         } else 0f
         val reservedXAxisBottom = if (showXLabels) xAxisTopGap + xLabelHeight + bottomPadding else bottomPadding
         val bottomCalloutReserve = if (showHighLowCallouts && minCalloutLayout != null && minIndex != maxIndex) {
@@ -396,20 +390,15 @@ fun LineChartCompose(
         val gradientBottom = (canvasHeight - reservedXAxisBottom).coerceAtLeast(plotBottom)
 
         // 1. Draw full-width subtle horizontal dashed grid lines
-        val gridDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
+        val gridStrokePx = 1.dp.toPx()
         for (i in 0 until gridLineCount) {
             val y = paddingTop + (usableHeight / (gridLineCount - 1)) * i
-            val gridPath = Path().apply {
-                moveTo(chartLeftPx, y)
-                lineTo(chartRight, y)
-            }
-            drawPath(
-                path = gridPath,
+            drawLine(
                 color = effectiveGridLineColor,
-                style = Stroke(
-                    width = 1.dp.toPx(),
-                    pathEffect = gridDashEffect
-                )
+                start = Offset(chartLeftPx, y),
+                end = Offset(chartRight, y),
+                strokeWidth = gridStrokePx,
+                pathEffect = gridDashEffect
             )
         }
 
@@ -493,19 +482,13 @@ fun LineChartCompose(
             }
 
             if (showDashedLine && elementsAlpha > 0.02f) {
-                val dottedPath = Path().apply {
-                    moveTo(chartLeftPx, firstY)
-                    lineTo(chartRight, firstY)
-                }
-
-                drawPath(
-                    path = dottedPath,
+                drawLine(
                     color = graphColor.copy(alpha = .8f * elementsAlpha),
-                    style = Stroke(
-                        width = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 20f), 0f)
-                    )
+                    start = Offset(chartLeftPx, firstY),
+                    end = Offset(chartRight, firstY),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = dottedDashEffect
                 )
             }
 
@@ -594,35 +577,6 @@ fun LineChartCompose(
                 )
             }
 
-            if (showLatestPointPulse && data.isNotEmpty() && elementsAlpha > 0.02f) {
-                val latestX = indexToX(data.lastIndex)
-                val latestY = priceToY(data.last().y)
-                val haloMaxRadius = 9.5.dp.toPx()
-                val haloMinRadius = 3.5.dp.toPx()
-                if (latestX in (chartLeftPx - haloMaxRadius)..(chartRight + haloMaxRadius)) {
-                    val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
-                    val currentHaloAlpha = (1f - pulseProgress) * 0.36f * elementsAlpha
-                    drawCircle(
-                        color = graphColor.copy(alpha = currentHaloAlpha),
-                        radius = currentHaloRadius,
-                        center = Offset(latestX, latestY),
-                        style = Fill
-                    )
-                    drawCircle(
-                        color = effectivePointFillColor.copy(alpha = elementsAlpha),
-                        radius = 4.2.dp.toPx(),
-                        center = Offset(latestX, latestY),
-                        style = Fill
-                    )
-                    drawCircle(
-                        color = graphColor.copy(alpha = pulseCoreAlpha * elementsAlpha),
-                        radius = 3.0.dp.toPx(),
-                        center = Offset(latestX, latestY),
-                        style = Fill
-                    )
-                }
-            }
-
             if (showXLabels) {
                 val xLabelY = (canvasHeight - reservedXAxisBottom) + xAxisTopGap
                 val minLabelGapPx = 10.dp.toPx()
@@ -679,6 +633,141 @@ fun LineChartCompose(
                     )
                 }
             }
+        }
+        }
+
+        if (showLatestPointPulse && data.isNotEmpty()) {
+            LineChartPulseOverlay(
+                dataCount = data.size,
+                latestPrice = data.last().y,
+                graphColor = graphColor,
+                pointFillColor = effectivePointFillColor,
+                showHighLowCallouts = showHighLowCallouts,
+                maxCalloutHeightPx = maxCalloutLayout?.size?.height?.toFloat() ?: 0f,
+                minCalloutHeightPx = minCalloutLayout?.size?.height?.toFloat() ?: 0f,
+                hasDistinctMinMax = minIndex != maxIndex,
+                showXLabels = showXLabels,
+                xLabelHeightPx = xLabelMaxHeightPx,
+                rightContentAnchorInsetPx = rightContentAnchorInsetPx,
+                contentScaleFactor = contentScaleFactor,
+                displayMin = displayMin,
+                actualDiff = actualDiff,
+                safeRange = safeRange,
+                enterProgressProvider = { enterAnim.value },
+                scrollBackProvider = { scrollBackPx },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun LineChartPulseOverlay(
+    dataCount: Int,
+    latestPrice: Double,
+    graphColor: Color,
+    pointFillColor: Color,
+    showHighLowCallouts: Boolean,
+    maxCalloutHeightPx: Float,
+    minCalloutHeightPx: Float,
+    hasDistinctMinMax: Boolean,
+    showXLabels: Boolean,
+    xLabelHeightPx: Float?,
+    rightContentAnchorInsetPx: Float,
+    contentScaleFactor: Float,
+    displayMin: Double,
+    actualDiff: Double,
+    safeRange: Double,
+    enterProgressProvider: () -> Float,
+    scrollBackProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "latestPointPulse")
+    val pulseProgressState = pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "latestPointPulseRipple"
+    )
+    val pulseCoreAlphaState = pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "latestPointPulseCore"
+    )
+
+    Canvas(modifier = modifier) {
+        val enterProgress = enterProgressProvider()
+        val elementsAlpha = ((enterProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        if (elementsAlpha <= 0.02f) return@Canvas
+
+        val canvasWidth = size.width
+        val canvasHeight = size.height
+        val usableSpan = (canvasWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
+        val virtualWidth = usableSpan * contentScaleFactor
+        val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
+        val effectiveBack = scrollBackProvider().coerceIn(0f, canvasMaxScroll)
+        val virtualLeftPx = (canvasWidth - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
+
+        val dotRadiusPx = 4.5.dp.toPx()
+        val calloutGapPx = 5.dp.toPx()
+        val paddingTop = if (showHighLowCallouts && maxCalloutHeightPx > 0f) {
+            maxCalloutHeightPx + dotRadiusPx + calloutGapPx + 4.dp.toPx()
+        } else {
+            12.dp.toPx()
+        }
+        val xAxisTopGap = 6.dp.toPx()
+        val bottomPadding = 4.dp.toPx()
+        val xLabelHeight = if (showXLabels) xLabelHeightPx ?: 14.dp.toPx() else 0f
+        val reservedXAxisBottom = if (showXLabels) xAxisTopGap + xLabelHeight + bottomPadding else bottomPadding
+        val bottomCalloutReserve = if (showHighLowCallouts && minCalloutHeightPx > 0f && hasDistinctMinMax) {
+            minCalloutHeightPx + dotRadiusPx + calloutGapPx + 4.dp.toPx()
+        } else {
+            0f
+        }
+        val plotBottom = (canvasHeight - reservedXAxisBottom - bottomCalloutReserve)
+            .coerceAtLeast(paddingTop + 1f)
+        val usableHeight = plotBottom - paddingTop
+
+        val latestX = if (dataCount <= 1) {
+            usableSpan / 2f
+        } else {
+            virtualLeftPx + virtualWidth
+        }
+        val ratio = if (actualDiff <= 0.0) 0.5f else ((latestPrice - displayMin) / safeRange).toFloat()
+        val targetY = paddingTop + usableHeight * (1f - ratio)
+        val latestY = plotBottom - (plotBottom - targetY) * enterProgress
+
+        val haloMaxRadius = 9.5.dp.toPx()
+        val haloMinRadius = 3.5.dp.toPx()
+        if (latestX in (-haloMaxRadius)..(canvasWidth + haloMaxRadius)) {
+            val pulseProgress = pulseProgressState.value
+            val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
+            val currentHaloAlpha = (1f - pulseProgress) * 0.36f * elementsAlpha
+            drawCircle(
+                color = graphColor.copy(alpha = currentHaloAlpha),
+                radius = currentHaloRadius,
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
+            drawCircle(
+                color = pointFillColor.copy(alpha = elementsAlpha),
+                radius = 4.2.dp.toPx(),
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
+            drawCircle(
+                color = graphColor.copy(alpha = pulseCoreAlphaState.value * elementsAlpha),
+                radius = 3.0.dp.toPx(),
+                center = Offset(latestX, latestY),
+                style = Fill
+            )
         }
     }
 }

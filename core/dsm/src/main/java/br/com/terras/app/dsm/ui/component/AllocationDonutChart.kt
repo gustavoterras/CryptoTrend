@@ -32,12 +32,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -62,6 +66,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
 
+@Immutable
 data class AllocationSlice(
     val id: String,
     val symbol: String,
@@ -73,30 +78,28 @@ data class AllocationSlice(
     val rawValue: Double? = null
 )
 
+private val DarkPortfolioChartPalette = listOf(
+    Color(0xFF1ED788),
+    Color(0xFFFBBF24),
+    Color(0xFF38BDF8),
+    Color(0xFFA78BFA),
+    Color(0xFFFB7185),
+    Color(0xFF94A3B8)
+)
+
+private val LightPortfolioChartPalette = listOf(
+    Color(0xFF0D8756),
+    Color(0xFFF59E0B),
+    Color(0xFF0284C7),
+    Color(0xFF7C3AED),
+    Color(0xFFE11D48),
+    Color(0xFF64748B)
+)
+
 @Composable
 @ReadOnlyComposable
-fun portfolioChartPalette(): List<Color> {
-    val isDark = isSystemInDarkTheme()
-    return if (isDark) {
-        listOf(
-            Color(0xFF1ED788),
-            Color(0xFFFBBF24),
-            Color(0xFF38BDF8),
-            Color(0xFFA78BFA),
-            Color(0xFFFB7185),
-            Color(0xFF94A3B8)
-        )
-    } else {
-        listOf(
-            Color(0xFF0D8756),
-            Color(0xFFF59E0B),
-            Color(0xFF0284C7),
-            Color(0xFF7C3AED),
-            Color(0xFFE11D48),
-            Color(0xFF64748B)
-        )
-    }
-}
+fun portfolioChartPalette(): List<Color> =
+    if (isSystemInDarkTheme()) DarkPortfolioChartPalette else LightPortfolioChartPalette
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,8 +122,12 @@ fun AllocationDonutChart(
         )
     }
 
-    val selectedSlice = slices.firstOrNull { it.id == selectedSliceId }
+    val selectedSlice = remember(slices, selectedSliceId) {
+        slices.firstOrNull { it.id == selectedSliceId }
+    }
     val trackColor = MaterialTheme.colorScheme.outlineVariant
+    val latestSelectedSliceId by rememberUpdatedState(selectedSliceId)
+    val latestOnSelectSlice by rememberUpdatedState(onSelectSlice)
 
     val sliceAngles = remember(slices) {
         val totalPct = slices.sumOf { it.percentage.toDouble() }.coerceAtLeast(0.0001)
@@ -135,9 +142,11 @@ fun AllocationDonutChart(
 
     val baseStrokeDp = 26.dp
     val selectedStrokeDp = 33.dp
-    val animatedStrokeWidths = sliceAngles.map { (slice, _, _) ->
+    // Keep State<*> references without dereferencing .value in composition scope so animation frames
+    // invalidate only the Canvas draw phase instead of recomposing the entire chart and legend pills.
+    val animatedStrokeWidthStates: List<State<Dp>> = sliceAngles.map { (slice, _, _) ->
         key(slice.id) {
-            val width by animateDpAsState(
+            animateDpAsState(
                 targetValue = if (slice.id == selectedSliceId) selectedStrokeDp else baseStrokeDp,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -145,37 +154,33 @@ fun AllocationDonutChart(
                 ),
                 label = "donutSliceStroke_${slice.id}"
             )
-            width
         }
     }
-    val animatedAlphas = sliceAngles.map { (slice, _, _) ->
+    val animatedAlphaStates: List<State<Float>> = sliceAngles.map { (slice, _, _) ->
         key(slice.id) {
-            val alpha by animateFloatAsState(
+            animateFloatAsState(
                 targetValue = if (selectedSliceId == null || slice.id == selectedSliceId) 1f else 0.40f,
                 animationSpec = tween(durationMillis = 200),
                 label = "donutSliceAlpha_${slice.id}"
             )
-            alpha
         }
     }
-    val animatedStartAngles = sliceAngles.map { (slice, startDeg, _) ->
+    val animatedStartAngleStates: List<State<Float>> = sliceAngles.map { (slice, startDeg, _) ->
         key(slice.id) {
-            val angle by animateFloatAsState(
+            animateFloatAsState(
                 targetValue = startDeg,
                 animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
                 label = "donutSliceStart_${slice.id}"
             )
-            angle
         }
     }
-    val animatedSweepAngles = sliceAngles.map { (slice, _, rawSweepDeg) ->
+    val animatedSweepAngleStates: List<State<Float>> = sliceAngles.map { (slice, _, rawSweepDeg) ->
         key(slice.id) {
-            val angle by animateFloatAsState(
+            animateFloatAsState(
                 targetValue = rawSweepDeg,
                 animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
                 label = "donutSliceSweep_${slice.id}"
             )
-            angle
         }
     }
 
@@ -189,7 +194,7 @@ fun AllocationDonutChart(
         Box(
             modifier = Modifier
                 .size(248.dp)
-                .pointerInput(sliceAngles, selectedSliceId) {
+                .pointerInput(sliceAngles) {
                     detectTapGestures { tapOffset ->
                         val centerX = size.width / 2f
                         val centerY = size.height / 2f
@@ -198,7 +203,7 @@ fun AllocationDonutChart(
                         val radius = minOf(centerX, centerY)
                         val distance = hypot(dx, dy)
                         if (distance < radius * 0.48f) {
-                            onSelectSlice(null)
+                            latestOnSelectSlice(null)
                             return@detectTapGestures
                         }
                         if (distance <= radius * 1.05f) {
@@ -208,7 +213,7 @@ fun AllocationDonutChart(
                                 fromTopDeg >= start && fromTopDeg <= start + sweep
                             }?.first
                             if (hit != null) {
-                                onSelectSlice(if (selectedSliceId == hit.id) null else hit.id)
+                                latestOnSelectSlice(if (latestSelectedSliceId == hit.id) null else hit.id)
                             }
                         }
                     }
@@ -237,16 +242,17 @@ fun AllocationDonutChart(
                 val progress = sweepProgress.value
                 val gapDegrees = if (sliceAngles.size > 1) 2.4f else 0f
 
-                sliceAngles.forEachIndexed { index, (slice, _, _) ->
-                    val startDeg = animatedStartAngles[index]
-                    val animatedSweep = animatedSweepAngles[index] * progress
+                for (index in sliceAngles.indices) {
+                    val slice = sliceAngles[index].first
+                    val startDeg = animatedStartAngleStates[index].value
+                    val animatedSweep = animatedSweepAngleStates[index].value * progress
                     val drawnSweep = (animatedSweep - gapDegrees).coerceAtLeast(
                         if (animatedSweep > 0.5f) animatedSweep else 0f
                     )
                     if (drawnSweep > 0f) {
-                        val strokeWidthPx = animatedStrokeWidths[index].toPx()
+                        val strokeWidthPx = animatedStrokeWidthStates[index].value.toPx()
                         drawArc(
-                            color = slice.color.copy(alpha = animatedAlphas[index]),
+                            color = slice.color.copy(alpha = animatedAlphaStates[index].value),
                             startAngle = -90f + startDeg + gapDegrees / 2f,
                             sweepAngle = drawnSweep,
                             useCenter = false,
@@ -318,6 +324,9 @@ fun AllocationDonutChart(
             }
         }
 
+        val percentageLabelStyle = MaterialTheme.typography.labelMedium.copy(
+            fontFeatureSettings = "tnum"
+        )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -363,12 +372,12 @@ fun AllocationDonutChart(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            OdometerText(
+                            Text(
                                 text = slice.percentageText,
-                                rawValue = slice.percentage.toDouble(),
-                                animateChanges = true,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = percentageLabelStyle,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.surface
                                 } else {

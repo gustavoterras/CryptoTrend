@@ -16,7 +16,6 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val APP_CHECK_STATE_PREFS = "cryptotrend_app_check_state"
 private const val HAS_INJECTED_DEBUG_TOKEN_KEY = "has_injected_debug_token"
-private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 internal enum class AppCheckProviderMode {
     DEBUG,
@@ -24,15 +23,28 @@ internal enum class AppCheckProviderMode {
     NONE
 }
 
+internal data class AppCheckDiagnostics(
+    val providerMode: AppCheckProviderMode = AppCheckProviderMode.NONE,
+    val hasRecaptchaSiteKey: Boolean = false,
+    val usedInjectedDebugToken: Boolean = false,
+    val initError: String? = null
+)
+
+@Volatile
+internal var lastAppCheckDiagnostics: AppCheckDiagnostics = AppCheckDiagnostics()
+    private set
+
 internal fun resolveAppCheckProviderMode(
     isDebugBuild: Boolean,
     intentDebugToken: String?,
+    buildDebugToken: String?,
     hasPreviouslyInjectedDebugToken: Boolean,
     hasStoredDebugSecret: Boolean,
     recaptchaSiteKey: String?
 ): AppCheckProviderMode {
     val hasValidRecaptchaKey = !recaptchaSiteKey.isNullOrBlank()
     val hasInjectedDebugToken = !intentDebugToken.isNullOrBlank() ||
+        !buildDebugToken.isNullOrBlank() ||
         (hasPreviouslyInjectedDebugToken && hasStoredDebugSecret)
 
     return if (isDebugBuild) {
@@ -52,7 +64,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseApp.initializeApp(context)
         }
 
-        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val firebaseApp = FirebaseApp.getInstance()
+        val persistenceKey = firebaseApp.persistenceKey
         val debugStorePrefs = context.getSharedPreferences(
             "$DEBUG_STORE_PREFIX$persistenceKey",
             Context.MODE_PRIVATE
@@ -63,36 +76,42 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         )
 
         val intentDebugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
-        if (BuildConfig.DEBUG && intentDebugToken != null) {
+        val buildDebugToken = BuildConfig.CI_APP_CHECK_DEBUG_TOKEN.takeIf { it.isNotBlank() }
+        val explicitDebugToken = intentDebugToken ?: buildDebugToken
+
+        if (BuildConfig.DEBUG && explicitDebugToken != null) {
             // Synchronous commit() ensures the debug secret is persisted before
             // DebugAppCheckProviderFactory reads it.
             debugStorePrefs.edit()
-                .putString(DEBUG_SECRET_KEY, intentDebugToken)
+                .putString(DEBUG_SECRET_KEY, explicitDebugToken)
                 .commit()
             statePrefs.edit()
                 .putBoolean(HAS_INJECTED_DEBUG_TOKEN_KEY, true)
                 .commit()
-            Log.d(TAG, "App Check debug secret configured from Intent extra.")
+            Log.d(TAG, "App Check debug secret configured from injected token.")
         }
 
         val hasPreviouslyInjected = statePrefs.getBoolean(HAS_INJECTED_DEBUG_TOKEN_KEY, false)
         val hasStoredSecret = !debugStorePrefs.getString(DEBUG_SECRET_KEY, null).isNullOrBlank()
-        val recaptchaSiteKey = resolveRecaptchaSiteKey(context)
+        // RecaptchaAppCheckProviderFactory reads FirebaseApp.getOptions().getRecaptchaSiteKey()
+        val recaptchaSiteKey = firebaseApp.options.recaptchaSiteKey?.takeIf { it.isNotBlank() }
 
         val providerMode = resolveAppCheckProviderMode(
             isDebugBuild = BuildConfig.DEBUG,
             intentDebugToken = intentDebugToken,
+            buildDebugToken = buildDebugToken,
             hasPreviouslyInjectedDebugToken = hasPreviouslyInjected,
             hasStoredDebugSecret = hasStoredSecret,
             recaptchaSiteKey = recaptchaSiteKey
         )
 
+        val usedInjectedDebug = explicitDebugToken != null || (hasPreviouslyInjected && hasStoredSecret)
         when (providerMode) {
             AppCheckProviderMode.DEBUG -> {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                Log.d(TAG, "DebugAppCheckProviderFactory installed (injected=$usedInjectedDebug).")
             }
 
             AppCheckProviderMode.RECAPTCHA -> {
@@ -103,20 +122,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
 
             AppCheckProviderMode.NONE -> {
-                Log.e(TAG, "recaptcha_site_key string resource is missing or blank; App Check provider not installed.")
+                Log.e(TAG, "recaptcha_site_key is missing in FirebaseOptions; App Check provider not installed.")
             }
         }
+
+        lastAppCheckDiagnostics = AppCheckDiagnostics(
+            providerMode = providerMode,
+            hasRecaptchaSiteKey = recaptchaSiteKey != null,
+            usedInjectedDebugToken = usedInjectedDebug,
+            initError = null
+        )
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        lastAppCheckDiagnostics = AppCheckDiagnostics(
+            providerMode = AppCheckProviderMode.NONE,
+            hasRecaptchaSiteKey = false,
+            usedInjectedDebugToken = false,
+            initError = e.localizedMessage ?: e.javaClass.simpleName
+        )
     }
-}
-
-private fun resolveRecaptchaSiteKey(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        RECAPTCHA_SITE_KEY_RES,
-        "string",
-        context.packageName
-    )
-    if (resId == 0) return null
-    return context.getString(resId).takeIf { it.isNotBlank() }
 }

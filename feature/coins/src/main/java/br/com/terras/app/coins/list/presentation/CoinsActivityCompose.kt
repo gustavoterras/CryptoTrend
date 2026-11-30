@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -25,13 +24,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +47,6 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -76,9 +72,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -120,22 +116,6 @@ fun CoinsActivityCompose(
     favoritesContent: @Composable () -> Unit = {},
     onItemClick: (String) -> Unit
 ) {
-    val coinsListState by viewModel.coins.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
-
-    val trendingListState by viewModel.trendingCoins.collectAsState()
-    val trendingSearchQuery by viewModel.trendingSearchQuery.collectAsState()
-    val isTrendingRefreshing by viewModel.isTrendingRefreshing.collectAsState()
-
-    val rwaState by viewModel.rwaAssets.collectAsStateWithLifecycle()
-    val rwaSearchQuery by viewModel.rwaSearchQuery.collectAsStateWithLifecycle()
-    val isRwaRefreshing by viewModel.isRwaRefreshing.collectAsStateWithLifecycle()
-    val rwaDetailSheetState by viewModel.rwaDetailSheet.collectAsStateWithLifecycle()
-
-    val globalMarketState by viewModel.globalMarket.collectAsStateWithLifecycle()
-    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
-
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var cryptoSortState by remember { mutableStateOf(MarketSortState()) }
     var trendingSortState by remember { mutableStateOf(MarketSortState()) }
@@ -193,12 +173,18 @@ fun CoinsActivityCompose(
         }
     }
 
-    val marketTabs = listOf(
-        stringResource(R.string.tab_favorites) to R.drawable.star_24dp,
-        stringResource(R.string.tab_crypto) to R.drawable.ic_show_chart_24dp,
-        stringResource(R.string.tab_trending) to R.drawable.ic_trending_up_24dp,
-        stringResource(R.string.tab_rwa) to R.drawable.ic_rwa_24dp
-    )
+    val favTabLabel = stringResource(R.string.tab_favorites)
+    val cryptoTabLabel = stringResource(R.string.tab_crypto)
+    val trendingTabLabel = stringResource(R.string.tab_trending)
+    val rwaTabLabel = stringResource(R.string.tab_rwa)
+    val marketTabs = remember(favTabLabel, cryptoTabLabel, trendingTabLabel, rwaTabLabel) {
+        listOf(
+            favTabLabel to R.drawable.star_24dp,
+            cryptoTabLabel to R.drawable.ic_show_chart_24dp,
+            trendingTabLabel to R.drawable.ic_trending_up_24dp,
+            rwaTabLabel to R.drawable.ic_rwa_24dp
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -262,8 +248,8 @@ fun CoinsActivityCompose(
                 .padding(top = innerPadding.calculateTopPadding())
                 .nestedScroll(globalMarketNestedScroll)
         ) {
-            CollapsingGlobalMarketHeader(
-                state = globalMarketState,
+            GlobalMarketHeaderHost(
+                viewModel = viewModel,
                 collapseState = globalMarketCollapseState
             )
 
@@ -289,6 +275,10 @@ fun CoinsActivityCompose(
                     }
                 }
                 1 -> {
+                    val coinsListState by viewModel.coins.collectAsStateWithLifecycle()
+                    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+                    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+                    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
                     MarketCoinsTabContent(
                         coinsListState = coinsListState,
                         searchQuery = searchQuery,
@@ -326,6 +316,10 @@ fun CoinsActivityCompose(
                     )
                 }
                 2 -> {
+                    val trendingListState by viewModel.trendingCoins.collectAsStateWithLifecycle()
+                    val trendingSearchQuery by viewModel.trendingSearchQuery.collectAsStateWithLifecycle()
+                    val isTrendingRefreshing by viewModel.isTrendingRefreshing.collectAsStateWithLifecycle()
+                    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
                     MarketCoinsTabContent(
                         coinsListState = trendingListState,
                         searchQuery = trendingSearchQuery,
@@ -363,6 +357,9 @@ fun CoinsActivityCompose(
                     )
                 }
                 else -> {
+                    val rwaState by viewModel.rwaAssets.collectAsStateWithLifecycle()
+                    val rwaSearchQuery by viewModel.rwaSearchQuery.collectAsStateWithLifecycle()
+                    val isRwaRefreshing by viewModel.isRwaRefreshing.collectAsStateWithLifecycle()
                     RwaMarketTabContent(
                         rwaState = rwaState,
                         searchQuery = rwaSearchQuery,
@@ -403,6 +400,30 @@ fun CoinsActivityCompose(
         }
     }
 
+    RwaDetailSheetHost(
+        viewModel = viewModel,
+        onItemClick = onItemClick
+    )
+}
+
+@Composable
+private fun GlobalMarketHeaderHost(
+    viewModel: CoinsViewModel,
+    collapseState: GlobalMarketCollapseState
+) {
+    val globalMarketState by viewModel.globalMarket.collectAsStateWithLifecycle()
+    CollapsingGlobalMarketHeader(
+        state = globalMarketState,
+        collapseState = collapseState
+    )
+}
+
+@Composable
+private fun RwaDetailSheetHost(
+    viewModel: CoinsViewModel,
+    onItemClick: (String) -> Unit
+) {
+    val rwaDetailSheetState by viewModel.rwaDetailSheet.collectAsStateWithLifecycle()
     RwaDetailBottomSheet(
         state = rwaDetailSheetState,
         onDismiss = { viewModel.handleIntent(CoinsIntent.DismissRwaDetail) },
@@ -456,7 +477,7 @@ private fun MarketCoinsTabContent(
                 animationSpec = tween(220),
                 label = "searchLeadingTint"
             )
-            val leadingIconScale by animateFloatAsState(
+            val leadingIconScaleState = animateFloatAsState(
                 targetValue = if (hasQuery) 1.12f else 1f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -493,8 +514,9 @@ private fun MarketCoinsTabContent(
                             contentDescription = stringResource(R.string.search_action_cd),
                             tint = leadingIconTint,
                             modifier = Modifier.graphicsLayer {
-                                scaleX = leadingIconScale
-                                scaleY = leadingIconScale
+                                val scale = leadingIconScaleState.value
+                                scaleX = scale
+                                scaleY = scale
                             }
                         )
                     },
@@ -576,7 +598,7 @@ private fun OnCoinsListLoading() {
             .fillMaxSize()
             .testTag("coins_list_skeleton")
     ) {
-        items(10) { index ->
+        items(10, contentType = { "coin_shimmer_row" }) { index ->
             CoinListItemShimmerRow(variantIndex = index)
         }
     }
@@ -615,7 +637,7 @@ private fun OnCoinsListSuccess(
         modifier = Modifier.fillMaxSize()
     ) {
         if (isFromSearchApi) {
-            item {
+            item(key = "search_api_results_banner", contentType = "search_banner") {
                 Text(
                     text = stringResource(R.string.search_api_results_banner),
                     style = MaterialTheme.typography.labelMedium,
@@ -624,7 +646,11 @@ private fun OnCoinsListSuccess(
                 )
             }
         }
-        itemsIndexed(coinsList, key = { index, coin -> "${coin.id}_$index" }) { _, coin ->
+        items(
+            items = coinsList,
+            key = { coin -> coin.id },
+            contentType = { "coin_row" }
+        ) { coin ->
             CoinListItemView(
                 coinId = coin.id,
                 coinPosition = coin.marketCapRank,
@@ -641,7 +667,7 @@ private fun OnCoinsListSuccess(
             )
         }
         if (isLoadingMore) {
-            item(key = "coins_pagination_loader") {
+            item(key = "coins_pagination_loader", contentType = "pagination_loader") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -661,7 +687,6 @@ private fun MarketTabRow(
     selectedTabIndex: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val density = LocalDensity.current
     val tabBounds = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
 
     Column(
@@ -709,7 +734,7 @@ private fun MarketTabRow(
                                 .padding(horizontal = 3.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            val iconScale by animateFloatAsState(
+                            val iconScaleState = animateFloatAsState(
                                 targetValue = if (isSelected) 1.16f else 1f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -717,7 +742,7 @@ private fun MarketTabRow(
                                 ),
                                 label = "marketTabIconScale"
                             )
-                            val labelScale by animateFloatAsState(
+                            val labelScaleState = animateFloatAsState(
                                 targetValue = if (isSelected) 1.03f else 1f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -729,8 +754,9 @@ private fun MarketTabRow(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier.graphicsLayer {
-                                    scaleX = labelScale
-                                    scaleY = labelScale
+                                    val s = labelScaleState.value
+                                    scaleX = s
+                                    scaleY = s
                                 }
                             ) {
                                 Icon(
@@ -739,8 +765,9 @@ private fun MarketTabRow(
                                     modifier = Modifier
                                         .size(14.dp)
                                         .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
+                                            val s = iconScaleState.value
+                                            scaleX = s
+                                            scaleY = s
                                         }
                                 )
                                 Text(
@@ -759,16 +786,16 @@ private fun MarketTabRow(
             }
 
             tabBounds[selectedTabIndex]?.let { (targetX, targetWidth) ->
-                val indicatorOffset by animateDpAsState(
-                    targetValue = with(density) { targetX.toDp() },
+                val indicatorOffsetPxState = animateFloatAsState(
+                    targetValue = targetX.toFloat(),
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMediumLow
                     ),
                     label = "marketTabIndicatorOffset"
                 )
-                val indicatorWidth by animateDpAsState(
-                    targetValue = with(density) { targetWidth.toDp() },
+                val indicatorWidthPxState = animateFloatAsState(
+                    targetValue = targetWidth.toFloat(),
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMediumLow
@@ -778,8 +805,18 @@ private fun MarketTabRow(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .offset(x = indicatorOffset)
-                        .width(indicatorWidth)
+                        .layout { measurable, constraints ->
+                            val w = indicatorWidthPxState.value.toInt().coerceAtLeast(0)
+                            val placeable = measurable.measure(
+                                constraints.copy(minWidth = w, maxWidth = w)
+                            )
+                            layout(w, placeable.height) {
+                                placeable.placeRelative(
+                                    indicatorOffsetPxState.value.toInt(),
+                                    0
+                                )
+                            }
+                        }
                         .height(3.dp)
                         .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                         .background(MaterialTheme.colorScheme.scrim)

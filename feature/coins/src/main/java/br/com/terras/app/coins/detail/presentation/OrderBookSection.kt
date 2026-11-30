@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -86,7 +93,7 @@ fun OrderBookSection(
         is OrderBookUiState.Visible -> state.snapshot.pairSymbol
     }
     val expanded = state !is OrderBookUiState.Collapsed
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 200),
         label = "orderBookChevron"
@@ -142,7 +149,7 @@ fun OrderBookSection(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(24.dp)
-                    .rotate(chevronRotation)
+                    .graphicsLayer { rotationZ = chevronRotationState.value }
             )
         }
 
@@ -278,20 +285,23 @@ private fun OrderBookContent(
                     ) {
                         snapshot.availableMultipliers.forEach { option ->
                             val isSelected = option.multiplier == snapshot.selectedMultiplier
+                            val optionLabel = remember(option) {
+                                buildAnnotatedString {
+                                    append("${option.multiplier.label} · ")
+                                    pushStyle(
+                                        SpanStyle(
+                                            fontFamily = MoneyFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        )
+                                    )
+                                    append(option.stepFormatted)
+                                    pop()
+                                }
+                            }
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = buildAnnotatedString {
-                                            append("${option.multiplier.label} · ")
-                                            pushStyle(
-                                                SpanStyle(
-                                                    fontFamily = MoneyFontFamily,
-                                                    fontFeatureSettings = "tnum"
-                                                )
-                                            )
-                                            append(option.stepFormatted)
-                                            pop()
-                                        },
+                                        text = optionLabel,
                                         style = MaterialTheme.typography.labelLarge.merge(
                                             TextStyle(fontFeatureSettings = "tnum")
                                         ),
@@ -335,7 +345,7 @@ private fun OrderBookContent(
         } else {
             0.5f
         }
-        val animatedBidRatio by animateFloatAsState(
+        val animatedBidRatioState = animateFloatAsState(
             targetValue = targetBidRatio,
             animationSpec = tween(durationMillis = 250),
             label = "orderBookBidPressureRatio"
@@ -351,7 +361,7 @@ private fun OrderBookContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             OrderBookPressureHeader(
-                bidRatio = animatedBidRatio,
+                bidRatioState = animatedBidRatioState,
                 bidPct = bidPct,
                 askPct = askPct,
                 bidColor = bidColor,
@@ -438,7 +448,7 @@ private fun OrderBookContent(
 
 @Composable
 private fun OrderBookPressureHeader(
-    bidRatio: Float,
+    bidRatioState: State<Float>,
     bidPct: Int,
     askPct: Int,
     bidColor: Color,
@@ -508,27 +518,32 @@ private fun OrderBookPressureHeader(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        Row(
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(bidRatio.coerceIn(0.05f, 0.95f))
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp, topEnd = 2.dp, bottomEnd = 2.dp))
-                    .background(bidColor)
+            val ratio = bidRatioState.value.coerceIn(0.05f, 0.95f)
+            val gapPx = 2.dp.toPx()
+            val usableWidth = (size.width - gapPx).coerceAtLeast(0f)
+            val bidWidth = usableWidth * ratio
+            val askWidth = (usableWidth - bidWidth).coerceAtLeast(0f)
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+
+            drawRoundRect(
+                color = bidColor,
+                topLeft = Offset.Zero,
+                size = Size(bidWidth, size.height),
+                cornerRadius = radius
             )
-            Box(
-                modifier = Modifier
-                    .weight((1f - bidRatio).coerceIn(0.05f, 0.95f))
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 999.dp, bottomEnd = 999.dp))
-                    .background(askColor)
-            )
+            if (askWidth > 0f) {
+                drawRoundRect(
+                    color = askColor,
+                    topLeft = Offset(bidWidth + gapPx, 0f),
+                    size = Size(askWidth, size.height),
+                    cornerRadius = radius
+                )
+            }
         }
     }
 }
@@ -690,24 +705,36 @@ private fun OrderBookBidRow(
     priceColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val clampedDepth = entry.depthPercentage.coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
     ) {
-        Box(
+        Spacer(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .fillMaxWidth(entry.depthPercentage.coerceIn(0f, 1f))
-                .background(
-                    Brush.horizontalGradient(
+                .fillMaxSize()
+                .drawWithCache {
+                    val barWidth = size.width * clampedDepth
+                    val startX = (size.width - barWidth).coerceAtLeast(0f)
+                    val brush = Brush.horizontalGradient(
                         colors = listOf(
                             priceColor.copy(alpha = 0.06f),
                             priceColor.copy(alpha = 0.22f)
-                        )
+                        ),
+                        startX = startX,
+                        endX = size.width
                     )
-                )
+                    onDrawBehind {
+                        if (barWidth > 0f) {
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset(startX, 0f),
+                                size = Size(barWidth, size.height)
+                            )
+                        }
+                    }
+                }
         )
         Row(
             modifier = Modifier
@@ -749,24 +776,35 @@ private fun OrderBookAskRow(
     priceColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val clampedDepth = entry.depthPercentage.coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
     ) {
-        Box(
+        Spacer(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .fillMaxWidth(entry.depthPercentage.coerceIn(0f, 1f))
-                .background(
-                    Brush.horizontalGradient(
+                .fillMaxSize()
+                .drawWithCache {
+                    val barWidth = size.width * clampedDepth
+                    val brush = Brush.horizontalGradient(
                         colors = listOf(
                             priceColor.copy(alpha = 0.22f),
                             priceColor.copy(alpha = 0.06f)
-                        )
+                        ),
+                        startX = 0f,
+                        endX = barWidth.coerceAtLeast(1f)
                     )
-                )
+                    onDrawBehind {
+                        if (barWidth > 0f) {
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(barWidth, size.height)
+                            )
+                        }
+                    }
+                }
         )
         Row(
             modifier = Modifier

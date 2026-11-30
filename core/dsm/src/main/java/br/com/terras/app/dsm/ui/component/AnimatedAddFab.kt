@@ -60,7 +60,7 @@ fun AnimatedAddFab(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.86f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -141,8 +141,9 @@ fun AnimatedAddFab(
                         .size(48.dp)
                         .minimumInteractiveComponentSize()
                         .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
+                            val s = pressScaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                         .clip(CircleShape)
                         .clickable(

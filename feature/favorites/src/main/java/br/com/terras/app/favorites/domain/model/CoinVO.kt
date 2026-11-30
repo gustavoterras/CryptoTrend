@@ -1,7 +1,9 @@
 package br.com.terras.app.favorites.domain.model
 
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.dsm.ui.component.TrendColor
 
+@Immutable
 data class CoinVO(
     val id: String,
     val symbol: String,

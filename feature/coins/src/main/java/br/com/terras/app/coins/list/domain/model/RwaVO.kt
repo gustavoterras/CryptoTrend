@@ -1,6 +1,7 @@
 package br.com.terras.app.coins.list.domain.model
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.TrendColor
 
@@ -14,6 +15,7 @@ enum class RwaAssetTypeFilter(
     ETF("etf", R.string.rwa_filter_etf)
 }
 
+@Immutable
 data class RwaVO(
     val id: String,
     val symbol: String,
@@ -39,6 +41,7 @@ data class RwaVO(
     val sparklinePrices: List<Double> = emptyList()
 )
 
+@Immutable
 data class RwaTokenVO(
     val id: String,
     val symbol: String,
@@ -47,6 +50,7 @@ data class RwaTokenVO(
     val perpsVolume24h: String = ""
 )
 
+@Immutable
 data class RwaDetailVO(
     val overview: RwaVO,
     val tokens: List<RwaTokenVO>

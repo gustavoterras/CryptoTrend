@@ -79,7 +79,7 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         }
 
         val normalizedSeries = priceSeriesByCoin.mapKeys { it.key.trim().lowercase() }
-            .mapValues { (_, list) -> list.sortedBy { it.first } }
+            .mapValues { (_, list) -> if (isSortedByTimestamp(list)) list else list.sortedBy { it.first } }
         val normalizedQuotes = quotes.mapKeys { it.key.trim().lowercase() }
 
         val holdings = linkedMapOf<String, HoldingState>()
@@ -401,6 +401,13 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         if (span <= 0L) return p0
         val fraction = ((targetTimestamp - t0).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
         return p0 + (p1 - p0) * fraction
+    }
+
+    private fun isSortedByTimestamp(series: List<Pair<Long, Double>>): Boolean {
+        for (i in 1 until series.size) {
+            if (series[i].first < series[i - 1].first) return false
+        }
+        return true
     }
 
     private fun Double.formatSignedMoney(locale: Locale): String = when {

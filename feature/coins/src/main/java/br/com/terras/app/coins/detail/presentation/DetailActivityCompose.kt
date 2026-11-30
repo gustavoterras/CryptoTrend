@@ -57,7 +57,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -95,9 +95,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
@@ -140,10 +142,10 @@ fun DetailActivityCompose(
     viewModel: DetailViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {}
 ) {
-    val coinDetailState by viewModel.detail.collectAsState()
-    val chartDetailState by viewModel.chart.collectAsState()
-    val newsState by viewModel.news.collectAsState()
-    val insightsState by viewModel.insights.collectAsState()
+    val coinDetailState by viewModel.detail.collectAsStateWithLifecycle()
+    val chartDetailState by viewModel.chart.collectAsStateWithLifecycle()
+    val newsState by viewModel.news.collectAsStateWithLifecycle()
+    val insightsState by viewModel.insights.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val portfolioInsight by viewModel.portfolioInsight.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
@@ -151,7 +153,6 @@ fun DetailActivityCompose(
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
     val isRealTimeActive by viewModel.isRealTimeActive.collectAsStateWithLifecycle()
     val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
-    val aiChartAnalysis by viewModel.aiChartAnalysis.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoinName = (coinDetailState as? SuccessDetail)?.coin?.name
 
@@ -234,9 +235,21 @@ fun DetailActivityCompose(
                 onSelectOrderBookMultiplier = { multiplier ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectOrderBookMultiplier(multiplier))
                 },
-                aiChartAnalysisState = aiChartAnalysis,
                 onAnalyzeChartWithAi = { isBarChart ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart))
+                },
+                aiChartSheetContent = { isBarChart, activeTimeframe, onDismiss ->
+                    val aiChartAnalysis by viewModel.aiChartAnalysis.collectAsStateWithLifecycle()
+                    DetailChartAiSheet(
+                        coinName = state.coin.name,
+                        coinSymbol = state.coin.symbol,
+                        timeframeLabel = activeTimeframe,
+                        state = aiChartAnalysis,
+                        onRetry = {
+                            viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart))
+                        },
+                        onDismiss = onDismiss
+                    )
                 },
                 onNavigateToPortfolio = onNavigateToPortfolio
             ) { days ->
@@ -280,6 +293,7 @@ fun OnCoinDetailSuccess(
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
     aiChartAnalysisState: AiAnalysisUiState<AiChartAnalysisReport> = AiAnalysisUiState.Idle,
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
+    aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
     onNavigateToPortfolio: () -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
 ) {
@@ -439,8 +453,7 @@ fun OnCoinDetailSuccess(
     }) { innerPadding ->
         val updatedTimeLabel = remember(lastUpdatedAtMillis, isRealTimeActive) {
             lastUpdatedAtMillis?.let { millis ->
-                val pattern = if (isRealTimeActive) "HH:mm:ss" else "HH:mm"
-                SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+                formatDetailTimestamp(millis = millis, includeSeconds = isRealTimeActive)
             }
         }
         PullToRefreshWrapper(
@@ -1244,16 +1257,34 @@ fun OnCoinDetailSuccess(
                 val days = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
                 DaysOfChart.entries.firstOrNull { it.value == days }?.text ?: "${days}D"
             }
-            DetailChartAiSheet(
-                coinName = state.coin.name,
-                coinSymbol = state.coin.symbol,
-                timeframeLabel = activeTimeframe,
-                state = aiChartAnalysisState,
-                onRetry = { onAnalyzeChartWithAi(isBarChart) },
-                onDismiss = { showAiChartSheet = false }
-            )
+            if (aiChartSheetContent != null) {
+                aiChartSheetContent(isBarChart, activeTimeframe) { showAiChartSheet = false }
+            } else {
+                DetailChartAiSheet(
+                    coinName = state.coin.name,
+                    coinSymbol = state.coin.symbol,
+                    timeframeLabel = activeTimeframe,
+                    state = aiChartAnalysisState,
+                    onRetry = { onAnalyzeChartWithAi(isBarChart) },
+                    onDismiss = { showAiChartSheet = false }
+                )
+            }
         }
     }
+}
+
+private val detailTimeFormatterCache = ConcurrentHashMap<String, DateTimeFormatter>()
+
+private fun formatDetailTimestamp(millis: Long, includeSeconds: Boolean): String {
+    val locale = Locale.getDefault()
+    val pattern = if (includeSeconds) "HH:mm:ss" else "HH:mm"
+    val cacheKey = "$pattern|${locale.toLanguageTag()}"
+    val formatter = detailTimeFormatterCache.getOrPut(cacheKey) {
+        DateTimeFormatter.ofPattern(pattern, locale)
+    }
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
 }
 
 @Composable
@@ -1455,7 +1486,7 @@ private fun LivePulseBadge(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "detailLiveBadgePulse")
-    val coreAlpha by transition.animateFloat(
+    val coreAlphaState = transition.animateFloat(
         initialValue = 0.45f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -1464,7 +1495,7 @@ private fun LivePulseBadge(
         ),
         label = "detailLiveCoreAlpha"
     )
-    val haloAlpha by transition.animateFloat(
+    val haloAlphaState = transition.animateFloat(
         initialValue = 0.55f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
@@ -1493,14 +1524,16 @@ private fun LivePulseBadge(
                 Box(
                     modifier = Modifier
                         .size(10.dp)
+                        .graphicsLayer { alpha = haloAlphaState.value }
                         .clip(CircleShape)
-                        .background(liveColor.copy(alpha = haloAlpha))
+                        .background(liveColor)
                 )
                 Box(
                     modifier = Modifier
                         .size(6.dp)
+                        .graphicsLayer { alpha = coreAlphaState.value }
                         .clip(CircleShape)
-                        .background(liveColor.copy(alpha = coreAlpha))
+                        .background(liveColor)
                 )
             }
             Text(
@@ -1530,23 +1563,8 @@ private fun RealTimePeriodChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "rtChipBlink")
-    val blinkAlpha by transition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "rtChipDotAlpha"
-    )
     val accentColor = MaterialTheme.colorScheme.scrim
     val selectedTextColor = if (accentColor.luminance() > 0.4f) Color(0xFF052E16) else Color.White
-    val dotColor = if (isActive) {
-        selectedTextColor.copy(alpha = blinkAlpha)
-    } else {
-        TrendColor.UP.textColor
-    }
 
     Box(
         modifier = modifier
@@ -1575,12 +1593,32 @@ private fun RealTimePeriodChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
+            if (isActive) {
+                val transition = rememberInfiniteTransition(label = "rtChipBlink")
+                val blinkAlphaState = transition.animateFloat(
+                    initialValue = 0.3f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "rtChipDotAlpha"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .graphicsLayer { alpha = blinkAlphaState.value }
+                        .clip(CircleShape)
+                        .background(selectedTextColor)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(TrendColor.UP.textColor)
+                )
+            }
             Text(
                 text = stringResource(R.string.detail_chart_period_rt),
                 style = MaterialTheme.typography.labelSmall,

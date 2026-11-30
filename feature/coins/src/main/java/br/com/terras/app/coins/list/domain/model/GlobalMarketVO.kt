@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.list.domain.model
 
+import androidx.compose.runtime.Immutable
 import br.com.terras.app.dsm.ui.component.TrendColor
 
 enum class FearAndGreedSentiment {
@@ -10,6 +11,7 @@ enum class FearAndGreedSentiment {
     EXTREME_GREED
 }
 
+@Immutable
 data class GlobalMarketVO(
     val fearAndGreedValue: Int,
     val fearAndGreedSentiment: FearAndGreedSentiment,
