@@ -1,20 +1,20 @@
 package br.com.terras.app.coins.detail.presentation
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,33 +23,51 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
+import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiFollowUpTurn
+import br.com.terras.app.common.ai.AiMarkdownAction
+import br.com.terras.app.common.ai.AiMarkdownParser
 import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AiAnalysisBottomSheet
 import br.com.terras.app.dsm.ui.component.AiAnalysisErrorContent
 import br.com.terras.app.dsm.ui.component.AiAnalysisLoadingContent
-import br.com.terras.app.dsm.ui.component.AiBulletSection
-import br.com.terras.app.dsm.ui.component.AiPriceLevelsCard
+import br.com.terras.app.dsm.ui.component.AiFollowUpSection
+import br.com.terras.app.dsm.ui.component.AiFollowUpTurnUi
+import br.com.terras.app.dsm.ui.component.AiHistoryChipItem
+import br.com.terras.app.dsm.ui.component.AiHistoryChipsRow
+import br.com.terras.app.dsm.ui.component.AiInteractiveMarkdown
+import br.com.terras.app.dsm.ui.component.AiMetaPill
 import br.com.terras.app.dsm.ui.component.AiRefreshButton
 import br.com.terras.app.dsm.ui.component.AiRetryButton
 import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
 import br.com.terras.app.dsm.ui.component.AiStatusBadge
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
+import br.com.terras.app.dsm.ui.component.parseAiInlineStyles
 import br.com.terras.app.dsm.ui.component.rememberAiCursorAlpha
-import br.com.terras.app.dsm.ui.component.rememberSequentialTypewriter
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailChartAiSheet(
     coinName: String,
     coinSymbol: String,
     timeframeLabel: String,
     state: AiAnalysisUiState<AiChartAnalysisReport>,
+    historyEntries: List<AiChartHistoryEntry> = emptyList(),
+    selectedHistoryId: Long? = null,
+    followUpTurns: List<AiFollowUpTurn> = emptyList(),
+    onSelectHistory: (Long) -> Unit = {},
+    onAskFollowUp: (String) -> Unit = {},
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -60,12 +78,48 @@ fun DetailChartAiSheet(
             String.format(Locale.getDefault(), template, upperSymbol, timeframeLabel)
         }
     }
-    var isResultTypingComplete by remember(state) { mutableStateOf(false) }
-    val isWaveActive = when (state) {
+    val isAnsweringFollowUp = remember(followUpTurns) {
+        followUpTurns.any { it.isStreaming }
+    }
+    val isWaveActive = isAnsweringFollowUp || when (state) {
         is AiAnalysisUiState.Idle,
-        is AiAnalysisUiState.Loading -> true
-        is AiAnalysisUiState.Success -> !isResultTypingComplete
+        is AiAnalysisUiState.Loading,
+        is AiAnalysisUiState.Streaming -> true
+        is AiAnalysisUiState.Success,
         is AiAnalysisUiState.Error -> false
+    }
+
+    val scrollState = rememberScrollState()
+    LaunchedEffect(followUpTurns.size) {
+        if (followUpTurns.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    val historyChips = remember(historyEntries) {
+        historyEntries.map { entry ->
+            AiHistoryChipItem(
+                id = entry.id,
+                primaryLabel = "${formatChartHistoryTime(entry.createdAtMillis)} • ${entry.timeframeLabel}",
+                secondaryLabel = entry.priceFormatted
+            )
+        }
+    }
+    var checkedItemKeys by remember(selectedHistoryId) { mutableStateOf(emptySet<String>()) }
+    val followUpUiTurns = remember(followUpTurns) {
+        followUpTurns.map { turn ->
+            AiFollowUpTurnUi(
+                id = turn.id,
+                question = turn.question,
+                answerMarkdown = turn.answerMarkdown,
+                isStreaming = turn.isStreaming,
+                errorMessage = turn.errorMessage
+            )
+        }
+    }
+
+    val displayedTimeframe = remember(historyEntries, selectedHistoryId, timeframeLabel) {
+        historyEntries.firstOrNull { it.id == selectedHistoryId }?.timeframeLabel ?: timeframeLabel
     }
 
     AiAnalysisBottomSheet(
@@ -74,11 +128,12 @@ fun DetailChartAiSheet(
             R.string.ai_chart_sheet_subtitle,
             coinName,
             upperSymbol,
-            timeframeLabel
+            displayedTimeframe
         ),
         onDismiss = onDismiss,
         sheetTestTag = "detail_ai_chart_sheet",
         isWaveActive = isWaveActive,
+        scrollState = scrollState,
         bottomBar = {
             when (state) {
                 is AiAnalysisUiState.Error -> {
@@ -89,22 +144,28 @@ fun DetailChartAiSheet(
                     )
                 }
                 is AiAnalysisUiState.Success -> {
-                    AnimatedVisibility(
-                        visible = isResultTypingComplete,
-                        enter = fadeIn(tween(durationMillis = 480, easing = FastOutSlowInEasing))
-                    ) {
-                        AiRefreshButton(
-                            label = stringResource(R.string.ai_reanalyze),
-                            onClick = onRetry,
-                            testTag = "detail_ai_chart_reanalyze_button",
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                    }
+                    AiRefreshButton(
+                        label = stringResource(R.string.ai_chart_reanalyze_button),
+                        onClick = onRetry,
+                        testTag = "detail_ai_chart_reanalyze_button",
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
                 }
                 else -> Unit
             }
         }
-    ) { isHeaderComplete ->
+    ) { _ ->
+        if (historyChips.isNotEmpty()) {
+            AiHistoryChipsRow(
+                title = stringResource(R.string.ai_chart_history_today, historyChips.size),
+                items = historyChips,
+                selectedId = selectedHistoryId,
+                onSelect = onSelectHistory,
+                testTagPrefix = "detail_ai_chart_history"
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
         AnimatedContent(
             targetState = state,
             contentKey = { target ->
@@ -112,7 +173,8 @@ fun DetailChartAiSheet(
                     is AiAnalysisUiState.Idle,
                     is AiAnalysisUiState.Loading -> "loading"
                     is AiAnalysisUiState.Error -> "error"
-                    is AiAnalysisUiState.Success -> "success"
+                    is AiAnalysisUiState.Streaming,
+                    is AiAnalysisUiState.Success -> "report"
                 }
             },
             transitionSpec = { aiSheetContentTransitionSpec() },
@@ -121,9 +183,7 @@ fun DetailChartAiSheet(
             when (currentState) {
                 is AiAnalysisUiState.Idle,
                 is AiAnalysisUiState.Loading -> {
-                    if (isHeaderComplete) {
-                        AiAnalysisLoadingContent(phrases = loadingPhrases)
-                    }
+                    AiAnalysisLoadingContent(phrases = loadingPhrases)
                 }
                 is AiAnalysisUiState.Error -> {
                     AiAnalysisErrorContent(
@@ -131,101 +191,54 @@ fun DetailChartAiSheet(
                         onRetry = onRetry,
                         retryTestTag = "detail_ai_chart_retry_button",
                         modifier = Modifier.padding(horizontal = 20.dp),
-                        startDelayEnabled = isHeaderComplete,
+                        startDelayEnabled = true,
+                        startDelayMs = 0L,
                         showRetryButton = false
                     )
                 }
+                is AiAnalysisUiState.Streaming,
                 is AiAnalysisUiState.Success -> {
-                    val report = currentState.data
+                    val report = when (currentState) {
+                        is AiAnalysisUiState.Streaming -> currentState.partialData
+                        is AiAnalysisUiState.Success -> currentState.data
+                        else -> return@AnimatedContent
+                    }
+                    val isStreaming = currentState is AiAnalysisUiState.Streaming
+                    val analyzedAtMillis = (currentState as? AiAnalysisUiState.Success)?.analyzedAtMillis
+                    val cursorAlpha = if (isStreaming) rememberAiCursorAlpha() else 0f
+                    val singleColor = MaterialTheme.colorScheme.surface
+                    val isPortuguese = Locale.getDefault().language.equals("pt", ignoreCase = true)
                     val biasLabel = when (report.trendBias) {
                         AiTrendBias.BULLISH -> stringResource(R.string.ai_chart_bias_bullish)
                         AiTrendBias.BEARISH -> stringResource(R.string.ai_chart_bias_bearish)
                         AiTrendBias.NEUTRAL -> stringResource(R.string.ai_chart_bias_neutral)
                     }
+                    val styledHeadline = remember(report.headline) { parseAiInlineStyles(report.headline) }
 
-                    val supportTitle = if (report.supportLevels.isNotEmpty()) {
-                        stringResource(R.string.ai_chart_support_levels)
-                    } else {
-                        ""
-                    }
-                    val resistanceTitle = if (report.resistanceLevels.isNotEmpty()) {
-                        stringResource(R.string.ai_chart_resistance_levels)
-                    } else {
-                        ""
-                    }
-                    val observationsTitle = if (report.keyObservations.isNotEmpty()) {
-                        stringResource(R.string.ai_chart_observations)
-                    } else {
-                        ""
-                    }
-                    val riskNoteTitle = stringResource(R.string.ai_chart_risk_note)
-
-                    val supportTitleIdx = 3
-                    val supportStart = 4
-                    val resistanceTitleIdx = supportStart + report.supportLevels.size
-                    val resistanceStart = resistanceTitleIdx + 1
-                    val observationTitleIdx = resistanceStart + report.resistanceLevels.size
-                    val observationStart = observationTitleIdx + 1
-                    val riskNoteTitleIdx = observationStart + report.keyObservations.size
-                    val riskNoteIndex = riskNoteTitleIdx + 1
-
-                    val segments = remember(
-                        report,
-                        biasLabel,
-                        supportTitle,
-                        resistanceTitle,
-                        observationsTitle,
-                        riskNoteTitle
+                    val suggestedQuestions = remember(
+                        report.suggestedQuestions,
+                        followUpTurns,
+                        upperSymbol,
+                        timeframeLabel,
+                        isPortuguese
                     ) {
-                        buildList {
-                            add(biasLabel)
-                            add(report.headline)
-                            add(report.summary)
-                            add(supportTitle)
-                            addAll(report.supportLevels)
-                            add(resistanceTitle)
-                            addAll(report.resistanceLevels)
-                            add(observationsTitle)
-                            addAll(report.keyObservations)
-                            add(riskNoteTitle)
-                            add(report.riskNote)
+                        val asked = followUpTurns.map { it.question.trim().lowercase(Locale.getDefault()) }.toSet()
+                        val latestTurnQuestions = followUpTurns
+                            .lastOrNull { !it.isStreaming && it.errorMessage == null && it.suggestedQuestions.isNotEmpty() }
+                            ?.suggestedQuestions
+                        val base = latestTurnQuestions
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: report.suggestedQuestions.takeIf { it.isNotEmpty() }
+                            ?: defaultChartFollowUpQuestions(upperSymbol, timeframeLabel, isPortuguese)
+                        base.filter { it.trim().lowercase(Locale.getDefault()) !in asked }.take(3)
+                    }
+
+                    val handleAction: (String, String) -> Unit = { label, url ->
+                        when (val action = AiMarkdownParser.parseActionLink(label, url)) {
+                            is AiMarkdownAction.AskFollowUp -> onAskFollowUp(action.question)
+                            else -> Unit
                         }
                     }
-                    val typewriter = rememberSequentialTypewriter(
-                        key = report,
-                        segments = segments,
-                        charsPerTick = 8,
-                        tickDelayMs = 6L,
-                        startDelayMs = 420L,
-                        enabled = isHeaderComplete,
-                        onCompletedChange = { isResultTypingComplete = it }
-                    )
-                    val cursorAlpha = rememberAiCursorAlpha()
-                    val singleColor = MaterialTheme.colorScheme.surface
-
-                    val visibleSupports = remember(typewriter) {
-                        report.supportLevels.indices
-                            .filter { typewriter.isStarted(supportStart + it) }
-                            .map { typewriter.visibleStyledText(supportStart + it) }
-                    }
-                    val activeSupportIndex = report.supportLevels.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(supportStart + it) }
-
-                    val visibleResistances = remember(typewriter) {
-                        report.resistanceLevels.indices
-                            .filter { typewriter.isStarted(resistanceStart + it) }
-                            .map { typewriter.visibleStyledText(resistanceStart + it) }
-                    }
-                    val activeResistanceIndex = report.resistanceLevels.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(resistanceStart + it) }
-
-                    val visibleObservations = remember(typewriter) {
-                        report.keyObservations.indices
-                            .filter { typewriter.isStarted(observationStart + it) }
-                            .map { typewriter.visibleStyledText(observationStart + it) }
-                    }
-                    val activeObservationIndex = report.keyObservations.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(observationStart + it) }
 
                     Column(
                         modifier = Modifier
@@ -233,23 +246,37 @@ fun DetailChartAiSheet(
                             .heightIn(min = 108.dp)
                             .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.Start,
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        if (isHeaderComplete && typewriter.isStarted(0)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             AiStatusBadge(
-                                label = typewriter.visibleStyledText(0),
+                                label = AnnotatedString(biasLabel),
                                 containerColor = singleColor.copy(alpha = 0.09f),
-                                contentColor = singleColor,
-                                showCursor = typewriter.isActivelyTyping(0),
-                                cursorAlpha = cursorAlpha
+                                contentColor = singleColor
                             )
+                            if (isStreaming) {
+                                AiMetaPill(
+                                    label = stringResource(R.string.ai_streaming_badge),
+                                    highlighted = true
+                                )
+                            } else if (analyzedAtMillis != null) {
+                                AiMetaPill(
+                                    label = stringResource(
+                                        R.string.ai_saved_at_label,
+                                        formatChartHistoryTime(analyzedAtMillis)
+                                    )
+                                )
+                            }
                         }
 
-                        if (typewriter.isStarted(1)) {
+                        if (report.headline.isNotBlank()) {
                             Text(
                                 text = buildTypewriterAnnotatedString(
-                                    text = typewriter.visibleStyledText(1),
-                                    showCursor = typewriter.isActivelyTyping(1),
+                                    text = styledHeadline,
+                                    showCursor = isStreaming && report.markdown.isBlank(),
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
@@ -260,102 +287,68 @@ fun DetailChartAiSheet(
                             )
                         }
 
-                        if (typewriter.isStarted(2)) {
-                            Text(
-                                text = buildTypewriterAnnotatedString(
-                                    text = typewriter.visibleStyledText(2),
-                                    showCursor = typewriter.isActivelyTyping(2),
-                                    cursorColor = singleColor,
-                                    cursorAlpha = cursorAlpha
-                                ),
-                                style = AiSheetTextStyles.normal,
-                                color = singleColor.copy(alpha = 0.88f),
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        if (report.supportLevels.isNotEmpty() && typewriter.isStarted(supportTitleIdx)) {
-                            AiPriceLevelsCard(
-                                title = typewriter.visibleStyledText(supportTitleIdx),
-                                levels = visibleSupports,
-                                accentColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(supportTitleIdx),
-                                activeLevelIndex = activeSupportIndex,
+                        if (report.markdown.isNotBlank()) {
+                            AiInteractiveMarkdown(
+                                markdown = report.markdown,
+                                isStreaming = isStreaming,
                                 cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
-
-                        if (report.resistanceLevels.isNotEmpty() && typewriter.isStarted(resistanceTitleIdx)) {
-                            AiPriceLevelsCard(
-                                title = typewriter.visibleStyledText(resistanceTitleIdx),
-                                levels = visibleResistances,
-                                accentColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(resistanceTitleIdx),
-                                activeLevelIndex = activeResistanceIndex,
-                                cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
-
-                        if (report.keyObservations.isNotEmpty() && typewriter.isStarted(observationTitleIdx)) {
-                            AiBulletSection(
-                                title = typewriter.visibleStyledText(observationTitleIdx),
-                                items = visibleObservations,
-                                bulletColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(observationTitleIdx),
-                                activeItemIndex = activeObservationIndex,
-                                cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
-
-                        if (typewriter.isStarted(riskNoteTitleIdx)) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = singleColor.copy(alpha = 0.06f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalAlignment = Alignment.Start,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = buildTypewriterAnnotatedString(
-                                            text = typewriter.visibleStyledText(riskNoteTitleIdx),
-                                            showCursor = typewriter.isActivelyTyping(riskNoteTitleIdx),
-                                            cursorColor = singleColor,
-                                            cursorAlpha = cursorAlpha
-                                        ),
-                                        style = AiSheetTextStyles.normalBold,
-                                        color = singleColor,
-                                        textAlign = TextAlign.Start,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (typewriter.isStarted(riskNoteIndex)) {
-                                        Text(
-                                            text = buildTypewriterAnnotatedString(
-                                                text = typewriter.visibleStyledText(riskNoteIndex),
-                                                showCursor = typewriter.isActivelyTyping(riskNoteIndex),
-                                                cursorColor = singleColor,
-                                                cursorAlpha = cursorAlpha
-                                            ),
-                                            style = AiSheetTextStyles.normalItalic,
-                                            color = singleColor.copy(alpha = 0.78f),
-                                            textAlign = TextAlign.Start,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                checkedItemKeys = checkedItemKeys,
+                                onToggleChecklistItem = { key ->
+                                    checkedItemKeys = if (key in checkedItemKeys) {
+                                        checkedItemKeys - key
+                                    } else {
+                                        checkedItemKeys + key
                                     }
-                                }
-                            }
+                                },
+                                onActionClick = handleAction
+                            )
+                        }
+
+                        if (!isStreaming) {
+                            AiFollowUpSection(
+                                turns = followUpUiTurns,
+                                suggestedQuestions = suggestedQuestions,
+                                isAnswering = isAnsweringFollowUp,
+                                onAskQuestion = onAskFollowUp,
+                                checkedItemKeys = checkedItemKeys,
+                                onToggleChecklistItem = { key ->
+                                    checkedItemKeys = if (key in checkedItemKeys) {
+                                        checkedItemKeys - key
+                                    } else {
+                                        checkedItemKeys + key
+                                    }
+                                },
+                                onActionClick = handleAction
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun defaultChartFollowUpQuestions(
+    symbol: String,
+    timeframeLabel: String,
+    isPortuguese: Boolean
+): List<String> = if (isPortuguese) {
+    listOf(
+        "O que invalidaria o cenário atual de $symbol no período $timeframeLabel?",
+        "Como o volume e a volatilidade recente afetam os suportes de $symbol?",
+        "Quais níveis de preço merecem mais atenção nas próximas sessões?"
+    )
+} else {
+    listOf(
+        "What would invalidate the current $symbol setup on the $timeframeLabel timeframe?",
+        "How do recent volume and volatility affect $symbol support zones?",
+        "Which key price levels deserve closest watch over the next sessions?"
+    )
+}
+
+private fun formatChartHistoryTime(millis: Long): String {
+    val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
 }

@@ -290,13 +290,11 @@
     <!-- AI Analysis (Firebase AI Logic) -->
     <string name="ai_badge_gemini">Gemini AI</string>
     <string name="ai_error_title">Unable to complete AI analysis</string>
-    <string name="ai_reanalyze">Re-analyze</string>
 
     <string name="ai_chart_trigger_title">Analyze chart with AI</string>
     <string name="ai_chart_trigger_subtitle">Trend reading, support, resistance and momentum</string>
     <string name="ai_chart_sheet_title">AI Chart Analysis</string>
     <string name="ai_chart_sheet_subtitle">%1$s (%2$s) • %3$s</string>
-    <string name="ai_chart_loading">Analyzing %1$s (%2$s) chart data…</string>
     <string-array name="ai_chart_loading_phrases">
         <item>Reading %1$s (%2$s) chart structure...</item>
         <item>Identifying trend, support, and resistance zones...</item>
@@ -307,16 +305,13 @@
     <string name="ai_chart_bias_bullish">Bullish bias</string>
     <string name="ai_chart_bias_bearish">Bearish bias</string>
     <string name="ai_chart_bias_neutral">Neutral / Consolidation</string>
-    <string name="ai_chart_support_levels">Support Zones</string>
-    <string name="ai_chart_resistance_levels">Resistance Zones</string>
-    <string name="ai_chart_observations">Technical Observations</string>
-    <string name="ai_chart_risk_note">Risk Note</string>
+    <string name="ai_chart_history_today">Today\'s history (%1$d)</string>
+    <string name="ai_chart_reanalyze_button">Re-analyze chart</string>
 
     <string name="ai_portfolio_trigger_title">Analyze portfolio with AI</string>
     <string name="ai_portfolio_trigger_subtitle">Diversification, concentration risk and P&amp;L insights</string>
     <string name="ai_portfolio_sheet_title">AI Portfolio Analysis</string>
     <string name="ai_portfolio_sheet_subtitle">%1$d active assets • %2$s</string>
-    <string name="ai_portfolio_loading">Evaluating holdings, allocation and P&amp;L…</string>
     <string-array name="ai_portfolio_loading_phrases">
         <item>Analyzing your portfolio data...</item>
         <item>Calculating your returns and average cost...</item>
@@ -328,7 +323,28 @@
     <string name="ai_portfolio_health_balanced">Balanced</string>
     <string name="ai_portfolio_health_concentrated">Concentrated</string>
     <string name="ai_portfolio_health_high_risk">High concentration risk</string>
-    <string name="ai_portfolio_strengths">Highlights &amp; Strengths</string>
-    <string name="ai_portfolio_risks">Risks &amp; Concentration</string>
-    <string name="ai_portfolio_ideas">Considerations &amp; Next Steps</string>
+    <string name="ai_portfolio_history_title">Analysis history (%1$d)</string>
+    <string name="ai_portfolio_new_analysis">New analysis</string>
+    <string name="ai_streaming_badge">Streaming live…</string>
+    <string name="ai_saved_at_label">Saved at %1$s</string>
+    <string name="ai_portfolio_score_label">Health</string>
+    <string name="ai_portfolio_score_diversification">Diversification</string>
+    <string name="ai_portfolio_score_risk">Risk Control</string>
+    <string name="ai_portfolio_tab_overview">Analysis</string>
+    <string name="ai_portfolio_tab_simulator">Simulator</string>
+    <string name="ai_portfolio_hero_cd">Portfolio AI diagnostic illustration</string>
+    <string name="ai_portfolio_sim_subtitle">Toggle AI rebalance targets to preview your projected allocation and diversification score.</string>
+    <string name="ai_portfolio_sim_current_div">Current</string>
+    <string name="ai_portfolio_sim_projected_div">Projected</string>
+    <string name="ai_portfolio_sim_new_bucket">New diversification</string>
+    <string name="ai_portfolio_sim_toggle_title">Rebalance targets</string>
+    <string name="ai_portfolio_sim_allocation_title">Projected allocation</string>
+    <string name="ai_portfolio_sim_apply_cta">Apply with new transaction</string>
+    <string name="ai_portfolio_sim_no_targets">No rebalance targets detected in this analysis yet.</string>
+    <string name="ai_followup_section_title">Continue analysis</string>
+    <string name="ai_followup_input_placeholder">Ask a follow-up question…</string>
+    <string name="ai_followup_send_cd">Send question</string>
+    <string name="ai_followup_thinking">Analyzing your question…</string>
+    <string name="ai_followup_retry">Retry question</string>
+    <string name="ai_followup_you_label">You</string>
 </resources>

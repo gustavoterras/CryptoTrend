@@ -290,13 +290,11 @@
     <!-- AI Analysis (Firebase AI Logic) -->
     <string name="ai_badge_gemini">Gemini IA</string>
     <string name="ai_error_title">Não foi possível concluir a análise com IA</string>
-    <string name="ai_reanalyze">Analisar novamente</string>
 
     <string name="ai_chart_trigger_title">Analisar gráfico com IA</string>
     <string name="ai_chart_trigger_subtitle">Leitura de tendência, suporte, resistência e momentum</string>
     <string name="ai_chart_sheet_title">Análise Gráfica com IA</string>
     <string name="ai_chart_sheet_subtitle">%1$s (%2$s) • %3$s</string>
-    <string name="ai_chart_loading">Analisando o gráfico de %1$s (%2$s)…</string>
     <string-array name="ai_chart_loading_phrases">
         <item>Lendo o comportamento gráfico de %1$s (%2$s)...</item>
         <item>Identificando tendências, suportes e resistências...</item>
@@ -307,16 +305,13 @@
     <string name="ai_chart_bias_bullish">Viés de Alta</string>
     <string name="ai_chart_bias_bearish">Viés de Baixa</string>
     <string name="ai_chart_bias_neutral">Neutro / Consolidação</string>
-    <string name="ai_chart_support_levels">Zonas de Suporte</string>
-    <string name="ai_chart_resistance_levels">Zonas de Resistência</string>
-    <string name="ai_chart_observations">Observações Técnicas</string>
-    <string name="ai_chart_risk_note">Nota de Risco</string>
+    <string name="ai_chart_history_today">Histórico de hoje (%1$d)</string>
+    <string name="ai_chart_reanalyze_button">Reanalisar gráfico</string>
 
     <string name="ai_portfolio_trigger_title">Analisar portfólio com IA</string>
     <string name="ai_portfolio_trigger_subtitle">Diversificação, risco de concentração e desempenho</string>
     <string name="ai_portfolio_sheet_title">Análise do Portfólio com IA</string>
     <string name="ai_portfolio_sheet_subtitle">%1$d ativos ativos • %2$s</string>
-    <string name="ai_portfolio_loading">Avaliando ativos, alocação e P&amp;L…</string>
     <string-array name="ai_portfolio_loading_phrases">
         <item>Estou analisando os dados do seu portfólio...</item>
         <item>Calculando seus rendimentos e preço médio...</item>
@@ -328,7 +323,28 @@
     <string name="ai_portfolio_health_balanced">Equilibrado</string>
     <string name="ai_portfolio_health_concentrated">Concentrado</string>
     <string name="ai_portfolio_health_high_risk">Alta concentração</string>
-    <string name="ai_portfolio_strengths">Pontos Positivos</string>
-    <string name="ai_portfolio_risks">Riscos e Concentração</string>
-    <string name="ai_portfolio_ideas">Sugestões e Rebalanceamento</string>
+    <string name="ai_portfolio_history_title">Histórico de análises (%1$d)</string>
+    <string name="ai_portfolio_new_analysis">Nova análise</string>
+    <string name="ai_streaming_badge">Gerando em tempo real…</string>
+    <string name="ai_saved_at_label">Salvo às %1$s</string>
+    <string name="ai_portfolio_score_label">Saúde</string>
+    <string name="ai_portfolio_score_diversification">Diversificação</string>
+    <string name="ai_portfolio_score_risk">Controle de Risco</string>
+    <string name="ai_portfolio_tab_overview">Análise</string>
+    <string name="ai_portfolio_tab_simulator">Simulador</string>
+    <string name="ai_portfolio_hero_cd">Ilustração de diagnóstico inteligente do portfólio</string>
+    <string name="ai_portfolio_sim_subtitle">Ative ou desative os ajustes da IA para simular a nova distribuição e o ganho de diversificação.</string>
+    <string name="ai_portfolio_sim_current_div">Atual</string>
+    <string name="ai_portfolio_sim_projected_div">Projetado</string>
+    <string name="ai_portfolio_sim_new_bucket">Nova diversificação</string>
+    <string name="ai_portfolio_sim_toggle_title">Ajustes simulados</string>
+    <string name="ai_portfolio_sim_allocation_title">Alocação projetada</string>
+    <string name="ai_portfolio_sim_apply_cta">Aplicar com nova operação</string>
+    <string name="ai_portfolio_sim_no_targets">Nenhum ajuste percentual de simulação detectado nesta análise.</string>
+    <string name="ai_followup_section_title">Continuar análise</string>
+    <string name="ai_followup_input_placeholder">Faça uma pergunta sobre esta análise…</string>
+    <string name="ai_followup_send_cd">Enviar pergunta</string>
+    <string name="ai_followup_thinking">Analisando sua pergunta…</string>
+    <string name="ai_followup_retry">Tentar novamente</string>
+    <string name="ai_followup_you_label">Você</string>
 </resources>

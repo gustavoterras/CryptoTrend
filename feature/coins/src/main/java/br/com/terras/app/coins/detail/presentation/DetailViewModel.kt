@@ -15,9 +15,14 @@ import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.LivePriceTick
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
@@ -37,7 +42,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +69,7 @@ class DetailViewModel @Inject constructor(
     private val webSocketService: CoinWebSocketService,
     private val orderBookService: CoinbaseOrderBookService,
     private val aiAnalyzer: CryptoAiAnalyzer,
+    private val aiHistoryRepository: AiAnalysisHistoryRepository,
     private val portfolioCalculator: CoinDetailPortfolioCalculator = CoinDetailPortfolioCalculator()
 ) : ViewModel() {
 
@@ -82,7 +87,12 @@ class DetailViewModel @Inject constructor(
         ) : DetailIntent
         data class ToggleOrderBookExpanded(val expanded: Boolean) : DetailIntent
         data class SelectOrderBookMultiplier(val multiplier: OrderBookMultiplier) : DetailIntent
-        data class AnalyzeChartWithAi(val isBarChart: Boolean) : DetailIntent
+        data class AnalyzeChartWithAi(
+            val isBarChart: Boolean,
+            val forceRefresh: Boolean = false
+        ) : DetailIntent
+        data class SelectChartHistory(val historyId: Long) : DetailIntent
+        data class AskChartFollowUp(val question: String) : DetailIntent
         data object ClearChartAiAnalysis : DetailIntent
     }
 
@@ -225,8 +235,31 @@ class DetailViewModel @Inject constructor(
         MutableStateFlow(AiAnalysisUiState.Idle)
     val aiChartAnalysis: StateFlow<AiAnalysisUiState<AiChartAnalysisReport>> = _aiChartAnalysis.asStateFlow()
 
+    val aiChartHistoryToday: StateFlow<List<AiChartHistoryEntry>> = currentCoinId
+        .flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                aiHistoryRepository.observeChartHistoryToday(coinId)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val _selectedChartHistoryId: MutableStateFlow<Long?> = MutableStateFlow(null)
+    val selectedChartHistoryId: StateFlow<Long?> = _selectedChartHistoryId.asStateFlow()
+
+    private val _aiChartFollowUps: MutableStateFlow<List<AiFollowUpTurn>> = MutableStateFlow(emptyList())
+    val aiChartFollowUps: StateFlow<List<AiFollowUpTurn>> = _aiChartFollowUps.asStateFlow()
+
     private var webSocketJob: Job? = null
     private var chartAiJob: Job? = null
+    private var chartFollowUpJob: Job? = null
+    private var lastChartIsBar: Boolean = false
+    private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
 
     fun handleIntent(intent: DetailIntent) {
@@ -234,6 +267,7 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.LoadDetail -> getDetailById(intent.id)
             is DetailIntent.LoadChart -> {
                 stopRealTime()
+                resetChartAiState()
                 getChartById(intent.id, intent.days)
             }
             is DetailIntent.LoadInsights -> getInsightsByCoinId(intent.coinId)
@@ -247,12 +281,22 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.SelectOrderBookMultiplier -> {
                 _orderBookMultiplier.value = intent.multiplier
             }
-            is DetailIntent.AnalyzeChartWithAi -> analyzeChartWithAi(intent.isBarChart)
-            is DetailIntent.ClearChartAiAnalysis -> {
-                chartAiJob?.cancel()
-                _aiChartAnalysis.value = AiAnalysisUiState.Idle
-            }
+            is DetailIntent.AnalyzeChartWithAi -> analyzeChartWithAi(
+                isBarChart = intent.isBarChart,
+                forceRefresh = intent.forceRefresh
+            )
+            is DetailIntent.SelectChartHistory -> selectChartHistory(intent.historyId)
+            is DetailIntent.AskChartFollowUp -> askChartFollowUp(intent.question)
+            is DetailIntent.ClearChartAiAnalysis -> resetChartAiState()
         }
+    }
+
+    private fun resetChartAiState() {
+        chartAiJob?.cancel()
+        chartFollowUpJob?.cancel()
+        _aiChartAnalysis.value = AiAnalysisUiState.Idle
+        _aiChartFollowUps.value = emptyList()
+        _selectedChartHistoryId.value = null
     }
 
     fun consumeRefreshErrorMessage() {
@@ -272,7 +316,10 @@ class DetailViewModel @Inject constructor(
         if (isNewCoin) {
             stopRealTime()
             chartAiJob?.cancel()
+            chartFollowUpJob?.cancel()
             _aiChartAnalysis.value = AiAnalysisUiState.Idle
+            _aiChartFollowUps.value = emptyList()
+            _selectedChartHistoryId.value = null
             _isOrderBookExpanded.value = false
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
@@ -332,6 +379,7 @@ class DetailViewModel @Inject constructor(
         }
 
         webSocketJob?.cancel()
+        resetChartAiState()
         activeRealTimeCoinId = normalizedCoinId
         _isRealTimeActive.value = true
 
@@ -425,42 +473,68 @@ class DetailViewModel @Inject constructor(
         super.onCleared()
         webSocketJob?.cancel()
         chartAiJob?.cancel()
+        chartFollowUpJob?.cancel()
     }
 
-    private fun analyzeChartWithAi(isBarChart: Boolean) {
-        val detailSuccess = _detail.value as? DetailState.SuccessDetail
-        val chartSuccess = _chart.value as? DetailState.SuccessChart
-        val points = chartSuccess?.chart?.chartData.orEmpty()
-        if (detailSuccess == null || points.isEmpty()) {
-            _aiChartAnalysis.value = AiAnalysisUiState.Error(
-                if (isPortuguese) {
-                    "Aguarde o carregamento do gráfico antes de iniciar a análise."
-                } else {
-                    "Wait for the chart data to load before starting analysis."
-                }
+    private fun selectChartHistory(historyId: Long) {
+        chartAiJob?.cancel()
+        chartFollowUpJob?.cancel()
+        _aiChartFollowUps.value = emptyList()
+        val cachedInMemory = aiChartHistoryToday.value.firstOrNull { it.id == historyId }
+        if (cachedInMemory != null) {
+            _selectedChartHistoryId.value = cachedInMemory.id
+            _aiChartAnalysis.value = AiAnalysisUiState.Success(
+                data = cachedInMemory.report,
+                fromCache = true,
+                analyzedAtMillis = cachedInMemory.createdAtMillis
             )
             return
         }
+        val coinId = currentCoinId.value
+        if (coinId.isBlank()) return
+        chartAiJob = viewModelScope.launch {
+            val found = runCatching {
+                aiHistoryRepository.getChartHistoryToday(coinId).firstOrNull { it.id == historyId }
+            }.getOrNull() ?: return@launch
+            _selectedChartHistoryId.value = found.id
+            _aiChartAnalysis.value = AiAnalysisUiState.Success(
+                data = found.report,
+                fromCache = true,
+                analyzedAtMillis = found.createdAtMillis
+            )
+        }
+    }
+
+    private fun buildChartAnalysisRequest(
+        isBarChart: Boolean,
+        followUpQuestion: String? = null,
+        conversationHistory: String? = null
+    ): AiChartAnalysisRequest? {
+        val detailSuccess = _detail.value as? DetailState.SuccessDetail ?: return null
+        val chartSuccess = _chart.value as? DetailState.SuccessChart ?: return null
+        val points = chartSuccess.chart.chartData
+        if (points.isEmpty()) return null
 
         val coin = detailSuccess.coin
+        val coinId = currentCoinId.value.ifBlank { coin.symbol.lowercase(Locale.US) }
         val locale = Locale.getDefault()
         val timeframeLabel = if (_isRealTimeActive.value) {
             if (isPortuguese) "Tempo Real" else "Live"
         } else {
-            DaysOfChart.entries.firstOrNull { it.value == chartSuccess?.days }?.text
-                ?: "${chartSuccess?.days ?: 1}D"
+            DaysOfChart.entries.firstOrNull { it.value == chartSuccess.days }?.text
+                ?: "${chartSuccess.days}D"
         }
         val chartTypeLabel = if (isBarChart) {
-            if (isPortuguese) "Candlestick" else "Candlestick"
+            "Candlestick"
         } else {
             if (isPortuguese) "Linha" else "Line"
         }
 
-        val sampledPoints = sampleChartPoints(points, maxCount = 24)
-        val sampledSummary = sampledPoints.joinToString(separator = "\n") { pt ->
+        val sampledPoints = sampleChartPoints(points, maxCount = MAX_AI_CHART_POINTS)
+        val sampledSummary = sampledPoints.joinToString(separator = " | ") { pt ->
             val label = pt.date.ifBlank { pt.hourLabel }.ifBlank { "-" }
             val priceText = pt.yLabel?.takeIf { it.isNotBlank() } ?: pt.y.formatLivePrice(locale)
-            "$label: $priceText"
+            "$label=$priceText"
         }
 
         val startPrice = points.first().y
@@ -490,8 +564,8 @@ class DetailViewModel @Inject constructor(
             "holding=${p.quantityFormatted} ${p.symbol}, avgBuy=${p.averageBuyPriceFormatted}, currentValue=${p.currentValueFormatted}, totalPnL=${p.totalPnLFormatted} (${p.totalPnLPercentageFormatted})"
         }
 
-        val request = AiChartAnalysisRequest(
-            coinId = currentCoinId.value.ifBlank { coin.symbol.lowercase(Locale.US) },
+        return AiChartAnalysisRequest(
+            coinId = coinId,
             coinName = coin.name,
             coinSymbol = coin.symbol,
             currentPriceFormatted = coin.price,
@@ -512,27 +586,92 @@ class DetailViewModel @Inject constructor(
             sampledPointsSummary = sampledSummary,
             orderBookSummary = orderBookSummary,
             portfolioPositionSummary = positionSummary,
-            languageTag = locale.language
+            languageTag = locale.language,
+            followUpQuestion = followUpQuestion,
+            conversationHistory = conversationHistory
         )
+    }
+
+    private fun analyzeChartWithAi(isBarChart: Boolean, forceRefresh: Boolean = false) {
+        lastChartIsBar = isBarChart
+        val request = buildChartAnalysisRequest(isBarChart = isBarChart)
+        if (request == null) {
+            _aiChartAnalysis.value = AiAnalysisUiState.Error(
+                if (isPortuguese) {
+                    "Aguarde o carregamento do gráfico antes de iniciar a análise."
+                } else {
+                    "Wait for the chart data to load before starting analysis."
+                }
+            )
+            return
+        }
 
         chartAiJob?.cancel()
+        chartFollowUpJob?.cancel()
+        _aiChartFollowUps.value = emptyList()
         chartAiJob = viewModelScope.launch {
-            _aiChartAnalysis.value = AiAnalysisUiState.Loading
-            val outcome = coroutineScope {
-                val minDisplayJob = launch { delay(MIN_AI_LOADING_DURATION_MS) }
-                val result = try {
-                    Result.success(aiAnalyzer.analyzeChart(request))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+            runCatching { aiHistoryRepository.purgeExpiredChartHistory() }
+
+            if (!forceRefresh) {
+                val todayHistory = runCatching {
+                    aiHistoryRepository.getChartHistoryToday(request.coinId)
+                }.getOrDefault(emptyList())
+                val matchingTimeframe = todayHistory.firstOrNull {
+                    it.timeframeLabel.equals(request.timeframeLabel, ignoreCase = true)
                 }
-                minDisplayJob.join()
-                result
+                if (matchingTimeframe != null) {
+                    _selectedChartHistoryId.value = matchingTimeframe.id
+                    _aiChartAnalysis.value = AiAnalysisUiState.Success(
+                        data = matchingTimeframe.report,
+                        fromCache = true,
+                        analyzedAtMillis = matchingTimeframe.createdAtMillis
+                    )
+                    return@launch
+                }
             }
-            outcome.onSuccess { report ->
-                _aiChartAnalysis.value = AiAnalysisUiState.Success(report)
-            }.onFailure { e ->
+
+            _selectedChartHistoryId.value = null
+            _aiChartAnalysis.value = AiAnalysisUiState.Loading
+            try {
+                var finalReport: AiChartAnalysisReport? = null
+                aiAnalyzer.analyzeChartStream(request).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            _aiChartAnalysis.value = AiAnalysisUiState.Streaming(event.partialData)
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalReport = event.data
+                        }
+                    }
+                }
+                val report = finalReport ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível gerar a análise do gráfico."
+                    } else {
+                        "Unable to generate chart analysis."
+                    }
+                )
+                val nowMillis = System.currentTimeMillis()
+                val savedEntry = runCatching {
+                    aiHistoryRepository.saveChartAnalysis(
+                        coinId = request.coinId,
+                        coinSymbol = request.coinSymbol,
+                        timeframeLabel = request.timeframeLabel,
+                        chartTypeLabel = request.chartTypeLabel,
+                        priceFormatted = request.currentPriceFormatted,
+                        report = report,
+                        createdAtMillis = nowMillis
+                    )
+                }.getOrNull()
+                _selectedChartHistoryId.value = savedEntry?.id
+                _aiChartAnalysis.value = AiAnalysisUiState.Success(
+                    data = report,
+                    fromCache = false,
+                    analyzedAtMillis = savedEntry?.createdAtMillis ?: nowMillis
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _aiChartAnalysis.value = AiAnalysisUiState.Error(
                     e.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: if (isPortuguese) {
@@ -542,6 +681,110 @@ class DetailViewModel @Inject constructor(
                         }
                 )
             }
+        }
+    }
+
+    private fun askChartFollowUp(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isEmpty()) return
+        if (_aiChartFollowUps.value.any { it.isStreaming }) return
+        val baseReport = (_aiChartAnalysis.value as? AiAnalysisUiState.Success)?.data ?: return
+
+        val previousCompleted = _aiChartFollowUps.value
+            .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
+        val conversationHistory = buildString {
+            appendLine("[Initial analysis]")
+            appendLine(baseReport.headline)
+            appendLine(baseReport.markdown.take(MAX_HISTORY_REPORT_CHARS))
+            previousCompleted.takeLast(MAX_HISTORY_TURNS).forEach { turn ->
+                appendLine()
+                appendLine("User: ${turn.question}")
+                appendLine("Assistant: ${turn.answerMarkdown.take(MAX_HISTORY_TURN_CHARS)}")
+            }
+        }.trim()
+
+        val request = buildChartAnalysisRequest(
+            isBarChart = lastChartIsBar,
+            followUpQuestion = question,
+            conversationHistory = conversationHistory
+        ) ?: return
+
+        val turnId = "chart_turn_${++nextFollowUpTurnSeq}"
+        val pendingTurn = AiFollowUpTurn(
+            id = turnId,
+            question = question,
+            isStreaming = true
+        )
+        _aiChartFollowUps.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.errorMessage != null && last.question == question) {
+                current.dropLast(1) + pendingTurn
+            } else {
+                current + pendingTurn
+            }
+        }
+
+        chartFollowUpJob?.cancel()
+        chartFollowUpJob = viewModelScope.launch {
+            try {
+                var finalAnswer: AiFollowUpAnswer? = null
+                aiAnalyzer.askChartFollowUpStream(request).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            updateChartFollowUpTurn(turnId) { turn ->
+                                turn.copy(
+                                    answerMarkdown = event.partialData.markdown,
+                                    suggestedQuestions = event.partialData.suggestedQuestions,
+                                    isStreaming = true,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalAnswer = event.data
+                        }
+                    }
+                }
+                val answer = finalAnswer ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível responder sua pergunta agora."
+                    } else {
+                        "Unable to answer your question right now."
+                    }
+                )
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        answerMarkdown = answer.markdown,
+                        suggestedQuestions = answer.suggestedQuestions,
+                        isStreaming = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: if (isPortuguese) {
+                        "Não foi possível responder sua pergunta agora."
+                    } else {
+                        "Unable to answer your question right now."
+                    }
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        isStreaming = false,
+                        errorMessage = message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateChartFollowUpTurn(
+        turnId: String,
+        transform: (AiFollowUpTurn) -> AiFollowUpTurn
+    ) {
+        _aiChartFollowUps.update { list ->
+            list.map { turn -> if (turn.id == turnId) transform(turn) else turn }
         }
     }
 
@@ -745,8 +988,11 @@ class DetailViewModel @Inject constructor(
     }
 
     companion object {
-        private const val MIN_AI_LOADING_DURATION_MS = 3_000L
+        private const val MAX_AI_CHART_POINTS = 12
         private const val LIVE_POINT_BUCKET_MS = 5_000L
         private const val MAX_REALTIME_CHART_POINTS = 200
+        private const val MAX_HISTORY_REPORT_CHARS = 1800
+        private const val MAX_HISTORY_TURN_CHARS = 700
+        private const val MAX_HISTORY_TURNS = 4
     }
 }

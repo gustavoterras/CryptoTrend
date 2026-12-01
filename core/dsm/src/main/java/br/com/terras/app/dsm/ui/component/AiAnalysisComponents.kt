@@ -25,9 +25,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -35,6 +36,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -225,6 +228,7 @@ fun AiAnalysisBottomSheet(
     onDismiss: () -> Unit,
     sheetTestTag: String,
     isWaveActive: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
     bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.(isHeaderComplete: Boolean) -> Unit
 ) {
@@ -245,8 +249,8 @@ fun AiAnalysisBottomSheet(
     val headerTypewriter = rememberSequentialTypewriter(
         key = headerSegments,
         segments = headerSegments,
-        charsPerTick = 4,
-        tickDelayMs = 6L
+        charsPerTick = 8,
+        tickDelayMs = 4L
     )
     val cursorAlpha = rememberAiCursorAlpha()
     val singleColor = MaterialTheme.colorScheme.surface
@@ -265,7 +269,8 @@ fun AiAnalysisBottomSheet(
         Layout(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = minSheetHeight, max = maxSheetHeight),
+                .heightIn(min = minSheetHeight, max = maxSheetHeight)
+                .imePadding(),
             content = {
                 Column(
                     modifier = Modifier
@@ -332,7 +337,7 @@ fun AiAnalysisBottomSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .padding(vertical = 18.dp),
                     horizontalAlignment = Alignment.Start
                 ) {
@@ -372,17 +377,6 @@ fun AiAnalysisBottomSheet(
             }
         }
     }
-}
-
-@Composable
-fun AiAnalysisLoadingContent(
-    statusMessage: String,
-    modifier: Modifier = Modifier
-) {
-    AiAnalysisLoadingContent(
-        phrases = listOf(statusMessage),
-        modifier = modifier
-    )
 }
 
 @Composable
@@ -689,7 +683,7 @@ fun AiAnalysisErrorContent(
     retryTestTag: String,
     modifier: Modifier = Modifier,
     startDelayEnabled: Boolean = true,
-    startDelayMs: Long = 420L,
+    startDelayMs: Long = 0L,
     showRetryButton: Boolean = true
 ) {
     val errorTitle = stringResource(R.string.ai_error_title)
@@ -934,22 +928,19 @@ fun rememberAiCursorAlpha(): Float {
 }
 
 fun <S> AnimatedContentTransitionScope<S>.aiSheetContentTransitionSpec(): ContentTransform {
-    val exitDuration = 580
-    val enterDelay = 340
-    val enterDuration = 780
+    val exitDuration = 160
+    val enterDuration = 220
     val enter = fadeIn(
         animationSpec = tween(
             durationMillis = enterDuration,
-            delayMillis = enterDelay,
             easing = FastOutSlowInEasing
         )
     ) + slideInVertically(
         animationSpec = tween(
             durationMillis = enterDuration,
-            delayMillis = enterDelay,
             easing = FastOutSlowInEasing
         ),
-        initialOffsetY = { it / 12 }
+        initialOffsetY = { it / 16 }
     )
     val exit = fadeOut(
         animationSpec = tween(
@@ -961,7 +952,7 @@ fun <S> AnimatedContentTransitionScope<S>.aiSheetContentTransitionSpec(): Conten
             durationMillis = exitDuration,
             easing = FastOutSlowInEasing
         ),
-        targetOffsetY = { -it / 16 }
+        targetOffsetY = { -it / 20 }
     )
     return (enter togetherWith exit).using(
         SizeTransform(clip = false) { _, _ ->
@@ -1041,129 +1032,6 @@ fun buildTypewriterAnnotatedString(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun AiPriceLevelsCard(
-    title: AnnotatedString,
-    levels: List<AnnotatedString>,
-    accentColor: Color = MaterialTheme.colorScheme.surface,
-    modifier: Modifier = Modifier,
-    isTitleActivelyTyping: Boolean = false,
-    activeLevelIndex: Int = -1,
-    cursorAlpha: Float = 1f,
-    cursorColor: Color = MaterialTheme.colorScheme.surface
-) {
-    if (title.isEmpty() && levels.isEmpty()) return
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = buildTypewriterAnnotatedString(
-                text = title,
-                showCursor = isTitleActivelyTyping,
-                cursorColor = cursorColor,
-                cursorAlpha = cursorAlpha
-            ),
-            style = AiSheetTextStyles.normalBold,
-            color = MaterialTheme.colorScheme.surface,
-            textAlign = TextAlign.Start
-        )
-        if (levels.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                levels.forEachIndexed { index, level ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accentColor.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.24f))
-                    ) {
-                        Text(
-                            text = buildTypewriterAnnotatedString(
-                                text = level,
-                                showCursor = index == activeLevelIndex,
-                                cursorColor = cursorColor,
-                                cursorAlpha = cursorAlpha
-                            ),
-                            style = AiSheetTextStyles.normalBold,
-                            color = accentColor,
-                            textAlign = TextAlign.Start,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AiBulletSection(
-    title: AnnotatedString,
-    items: List<AnnotatedString>,
-    bulletColor: Color = MaterialTheme.colorScheme.surface,
-    modifier: Modifier = Modifier,
-    isTitleActivelyTyping: Boolean = false,
-    activeItemIndex: Int = -1,
-    cursorAlpha: Float = 1f,
-    cursorColor: Color = MaterialTheme.colorScheme.surface
-) {
-    if (title.isEmpty() && items.isEmpty()) return
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = buildTypewriterAnnotatedString(
-                text = title,
-                showCursor = isTitleActivelyTyping,
-                cursorColor = cursorColor,
-                cursorAlpha = cursorAlpha
-            ),
-            style = AiSheetTextStyles.normalBold,
-            color = MaterialTheme.colorScheme.surface,
-            textAlign = TextAlign.Start
-        )
-        items.forEachIndexed { index, bullet ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 8.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(bulletColor)
-                ) {
-                    // Bullet dot
-                }
-                Text(
-                    text = buildTypewriterAnnotatedString(
-                        text = bullet,
-                        showCursor = index == activeItemIndex,
-                        cursorColor = cursorColor,
-                        cursorAlpha = cursorAlpha
-                    ),
-                    style = AiSheetTextStyles.normal,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
 @Composable
 fun AiRefreshButton(
     label: String,
@@ -1194,3 +1062,127 @@ fun AiRefreshButton(
         )
     }
 }
+
+data class AiHistoryChipItem(
+    val id: Long,
+    val primaryLabel: String,
+    val secondaryLabel: String
+)
+
+@Composable
+fun AiHistoryChipsRow(
+    title: String,
+    items: List<AiHistoryChipItem>,
+    selectedId: Long?,
+    onSelect: (Long) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+    val singleColor = MaterialTheme.colorScheme.surface
+    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
+    val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = singleColor.copy(alpha = 0.72f),
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_list")
+        ) {
+            items(items, key = { it.id }) { item ->
+                val isSelected = item.id == selectedId
+                val containerColor = if (isSelected) {
+                    accentContainer.copy(alpha = 0.92f)
+                } else {
+                    singleColor.copy(alpha = 0.06f)
+                }
+                val borderColor = if (isSelected) {
+                    accentContainer
+                } else {
+                    singleColor.copy(alpha = 0.16f)
+                }
+                val primaryTextColor = if (isSelected) onAccentContainer else singleColor
+                val secondaryTextColor = if (isSelected) {
+                    onAccentContainer.copy(alpha = 0.82f)
+                } else {
+                    singleColor.copy(alpha = 0.68f)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = containerColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(item.id) }
+                        .semantics { role = Role.Tab }
+                        .testTag("${testTagPrefix}_chip_${item.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = item.primaryLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryTextColor,
+                            maxLines = 1
+                        )
+                        if (item.secondaryLabel.isNotBlank()) {
+                            Text(
+                                text = item.secondaryLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = secondaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiMetaPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.32f)
+    } else {
+        singleColor.copy(alpha = 0.06f)
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = singleColor.copy(alpha = 0.84f),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            maxLines = 1
+        )
+    }
+}
+

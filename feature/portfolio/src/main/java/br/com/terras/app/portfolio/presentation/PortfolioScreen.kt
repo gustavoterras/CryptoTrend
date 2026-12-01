@@ -120,7 +120,7 @@ fun PortfolioActivityCompose(
     val onOpenAiAnalysis = remember(viewModel) {
         {
             showAiSheet = true
-            viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi)
+            viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
         }
     }
 
@@ -136,11 +136,22 @@ fun PortfolioActivityCompose(
         if (contentState != null) {
             PortfolioAiAnalysisHost(
                 viewModel = viewModel,
+                holdings = contentState.snapshot.holdings,
                 assetCount = contentState.snapshot.summary.assetCount,
                 totalBalanceFormatted = if (contentState.isPrivacyMode) {
                     PRIVACY_MASK_LONG
                 } else {
                     contentState.snapshot.summary.totalValueFormatted
+                },
+                isPrivacyMode = contentState.isPrivacyMode,
+                onOpenCoinDetail = onCoinClick,
+                onOpenTransaction = { coin ->
+                    viewModel.handleIntent(
+                        PortfolioIntent.OpenNewTransaction(
+                            prefilledCoin = coin,
+                            lockCoin = false
+                        )
+                    )
                 },
                 onDismiss = { showAiSheet = false }
             )
@@ -161,16 +172,38 @@ fun PortfolioActivityCompose(
 @Composable
 private fun PortfolioAiAnalysisHost(
     viewModel: PortfolioViewModel,
+    holdings: List<PortfolioHoldingVO>,
     assetCount: Int,
     totalBalanceFormatted: String,
+    isPrivacyMode: Boolean,
+    onOpenCoinDetail: (String) -> Unit,
+    onOpenTransaction: (SelectableCoinVO?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val aiAnalysisState by viewModel.aiPortfolioAnalysis.collectAsStateWithLifecycle()
+    val historyEntries by viewModel.aiPortfolioHistory.collectAsStateWithLifecycle()
+    val selectedHistoryId by viewModel.selectedPortfolioHistoryId.collectAsStateWithLifecycle()
+    val followUpTurns by viewModel.aiPortfolioFollowUps.collectAsStateWithLifecycle()
     PortfolioAiAnalysisSheet(
         assetCount = assetCount,
         totalBalanceFormatted = totalBalanceFormatted,
         state = aiAnalysisState,
-        onRetry = { viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi) },
+        holdings = holdings,
+        historyEntries = historyEntries,
+        selectedHistoryId = selectedHistoryId,
+        followUpTurns = followUpTurns,
+        isPrivacyMode = isPrivacyMode,
+        onSelectHistory = { historyId ->
+            viewModel.handleIntent(PortfolioIntent.SelectPortfolioHistory(historyId))
+        },
+        onAskFollowUp = { question ->
+            viewModel.handleIntent(PortfolioIntent.AskPortfolioFollowUp(question))
+        },
+        onOpenCoinDetail = onOpenCoinDetail,
+        onOpenTransaction = onOpenTransaction,
+        onRetry = {
+            viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = true))
+        },
         onDismiss = onDismiss
     )
 }

@@ -1,11 +1,15 @@
 package br.com.terras.app.portfolio.presentation
 
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiChartHistoryEntry
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioHealth
+import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
@@ -30,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -41,6 +46,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -151,15 +157,15 @@ class PortfolioViewModelTest {
 
     private class FakePortfolioCryptoAiAnalyzer : CryptoAiAnalyzer {
         var lastPortfolioRequest: AiPortfolioAnalysisRequest? = null
+        var portfolioCallCount: Int = 0
         var portfolioResult: Result<AiPortfolioAnalysisReport> = Result.success(
             AiPortfolioAnalysisReport(
                 headline = "Carteira concentrada em BTC",
                 healthRating = AiPortfolioHealth.CONCENTRATED,
-                summary = "100% do capital está alocado em Bitcoin.",
-                strengths = listOf("Lucro não realizado positivo"),
-                risksAndConcentration = listOf("Alta concentração em um único ativo"),
-                actionableIdeas = listOf("Avaliar diversificação gradual"),
-                disclaimer = "Análise educacional."
+                healthScore = 58,
+                diversificationScore = 25,
+                riskScore = 44,
+                markdown = "## Diagnóstico\n100% do capital está alocado em Bitcoin.\n\n[Simular BTC em 60%](app://simulate/BTC/60)"
             )
         )
 
@@ -167,22 +173,82 @@ class PortfolioViewModelTest {
             AiChartAnalysisReport(
                 headline = "Neutro",
                 trendBias = AiTrendBias.NEUTRAL,
-                summary = "Resumo",
-                supportLevels = emptyList(),
-                resistanceLevels = emptyList(),
-                keyObservations = emptyList(),
-                riskNote = "Aviso"
+                markdown = "## Resumo\nMercado lateral."
             )
 
         override suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport {
+            portfolioCallCount++
             lastPortfolioRequest = request
             return portfolioResult.getOrThrow()
         }
+
+        override fun analyzePortfolioStream(
+            request: AiPortfolioAnalysisRequest
+        ): Flow<AiAnalysisStreamEvent<AiPortfolioAnalysisReport>> = flow {
+            portfolioCallCount++
+            lastPortfolioRequest = request
+            emit(AiAnalysisStreamEvent.Completed(portfolioResult.getOrThrow()))
+        }
+    }
+
+    private class FakePortfolioAiHistoryRepository : AiAnalysisHistoryRepository {
+        private val entries = MutableStateFlow<List<AiPortfolioHistoryEntry>>(emptyList())
+        private var nextId = 1L
+
+        override fun currentDayKey(): String = "2026-12-01"
+        override fun observeChartHistoryToday(coinId: String): Flow<List<AiChartHistoryEntry>> =
+            MutableStateFlow(emptyList())
+        override suspend fun getChartHistoryToday(coinId: String): List<AiChartHistoryEntry> = emptyList()
+        override suspend fun purgeExpiredChartHistory() = Unit
+        override suspend fun saveChartAnalysis(
+            coinId: String,
+            coinSymbol: String,
+            timeframeLabel: String,
+            chartTypeLabel: String,
+            priceFormatted: String,
+            report: AiChartAnalysisReport,
+            createdAtMillis: Long
+        ): AiChartHistoryEntry = error("Not used")
+
+        override fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>> = entries
+
+        override suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry> = entries.value
+
+        override suspend fun savePortfolioAnalysis(
+            totalBalanceFormatted: String,
+            totalInvestedFormatted: String,
+            totalPnLFormatted: String,
+            unrealizedPnLPercentFormatted: String,
+            assetCount: Int,
+            transactionCount: Int,
+            report: AiPortfolioAnalysisReport,
+            createdAtMillis: Long
+        ): AiPortfolioHistoryEntry {
+            val entry = AiPortfolioHistoryEntry(
+                id = nextId++,
+                createdAtMillis = createdAtMillis,
+                totalBalanceFormatted = totalBalanceFormatted,
+                totalInvestedFormatted = totalInvestedFormatted,
+                totalPnLFormatted = totalPnLFormatted,
+                unrealizedPnLPercentFormatted = unrealizedPnLPercentFormatted,
+                assetCount = assetCount,
+                transactionCount = transactionCount,
+                report = report
+            )
+            entries.value = listOf(entry) + entries.value
+            return entry
+        }
+
+        override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> =
+            entries.value.take(maxEntries).asReversed().map { e ->
+                "bal=${e.totalBalanceFormatted} | health=${e.report.healthRating.name} | note=${e.report.headline}"
+            }
     }
 
     private lateinit var localRepo: FakePortfolioLocalRepository
     private lateinit var marketRepo: FakePortfolioMarketRepository
     private lateinit var aiAnalyzer: FakePortfolioCryptoAiAnalyzer
+    private lateinit var aiHistoryRepository: FakePortfolioAiHistoryRepository
     private lateinit var preferences: FakePortfolioPreferences
     private lateinit var viewModel: PortfolioViewModel
 
@@ -192,6 +258,7 @@ class PortfolioViewModelTest {
         localRepo = FakePortfolioLocalRepository()
         marketRepo = FakePortfolioMarketRepository()
         aiAnalyzer = FakePortfolioCryptoAiAnalyzer()
+        aiHistoryRepository = FakePortfolioAiHistoryRepository()
         preferences = FakePortfolioPreferences()
         val useCase = PortfolioUseCaseImpl(
             localRepository = localRepo,
@@ -199,7 +266,7 @@ class PortfolioViewModelTest {
             searchUseCase = FakeSearchUseCase(),
             calculator = PortfolioCalculator()
         )
-        viewModel = PortfolioViewModel(useCase, aiAnalyzer, preferences)
+        viewModel = PortfolioViewModel(useCase, aiAnalyzer, aiHistoryRepository, preferences)
     }
 
     @After
@@ -320,7 +387,7 @@ class PortfolioViewModelTest {
     }
 
     @Test
-    fun `analyzing portfolio with AI populates request and emits Success`() = runTest {
+    fun `analyzing portfolio saves permanent history, reuses latest on reopen, and forwards history on refresh`() = runTest {
         localRepo.insertTransaction(
             PortfolioTransactionRecord(
                 coinId = "bitcoin",
@@ -335,16 +402,105 @@ class PortfolioViewModelTest {
         )
         advanceUntilIdle()
 
-        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi)
-        advanceTimeBy(2_900L)
-        assertTrue(viewModel.aiPortfolioAnalysis.value is AiAnalysisUiState.Loading)
-
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
         advanceUntilIdle()
 
-        val aiState = viewModel.aiPortfolioAnalysis.value
-        assertTrue(aiState is AiAnalysisUiState.Success)
+        val firstState = viewModel.aiPortfolioAnalysis.value as AiAnalysisUiState.Success
+        assertFalse(firstState.fromCache)
+        assertEquals(1, aiAnalyzer.portfolioCallCount)
         assertEquals(1, aiAnalyzer.lastPortfolioRequest?.holdings?.size)
         assertEquals("BTC", aiAnalyzer.lastPortfolioRequest?.holdings?.first()?.symbol)
+        assertTrue(aiAnalyzer.lastPortfolioRequest?.historicalAnalysesSummary.orEmpty().isEmpty())
+
+        // Reopening reuses latest saved portfolio analysis immediately without calling AI
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
+        advanceUntilIdle()
+        val cachedState = viewModel.aiPortfolioAnalysis.value as AiAnalysisUiState.Success
+        assertTrue(cachedState.fromCache)
+        assertEquals(1, aiAnalyzer.portfolioCallCount)
+
+        // Forced new analysis forwards saved history to AI for wealth evolution analysis
+        aiAnalyzer.portfolioResult = Result.success(
+            aiAnalyzer.portfolioResult.getOrThrow().copy(
+                headline = "Evolução positiva do patrimônio",
+                markdown = "## Evolução patrimonial\n> Saldo cresceu consistentemente desde a leitura anterior."
+            )
+        )
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = true))
+        advanceUntilIdle()
+
+        val refreshedState = viewModel.aiPortfolioAnalysis.value as AiAnalysisUiState.Success
+        assertFalse(refreshedState.fromCache)
+        assertEquals(2, aiAnalyzer.portfolioCallCount)
+        assertEquals(1, aiAnalyzer.lastPortfolioRequest?.historicalAnalysesSummary?.size)
+        assertTrue(
+            refreshedState.data.markdown.contains("Saldo cresceu consistentemente desde a leitura anterior.")
+        )
+
+        // Selecting older history entry restores it immediately
+        val history = aiHistoryRepository.getPortfolioHistory()
+        assertEquals(2, history.size)
+        val olderId = history.last().id
+        viewModel.handleIntent(PortfolioIntent.SelectPortfolioHistory(olderId))
+        advanceUntilIdle()
+        val selectedState = viewModel.aiPortfolioAnalysis.value as AiAnalysisUiState.Success
+        assertEquals("Carteira concentrada em BTC", selectedState.data.headline)
+        assertEquals(olderId, viewModel.selectedPortfolioHistoryId.value)
+    }
+
+    @Test
+    fun `asking portfolio follow-up appends turn, retries errored turn cleanly, and clears on history switch`() = runTest {
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 0.5,
+                unitPrice = 300_000.0,
+                timestamp = 1000L
+            )
+        )
+        advanceUntilIdle()
+
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = true))
+        advanceUntilIdle()
+
+        // First follow-up fails
+        aiAnalyzer.portfolioResult = Result.failure(IllegalStateException("Temporary overload"))
+        viewModel.handleIntent(PortfolioIntent.AskPortfolioFollowUp("Como reduzir risco em BTC?"))
+        advanceUntilIdle()
+
+        val failedTurns = viewModel.aiPortfolioFollowUps.value
+        assertEquals(1, failedTurns.size)
+        assertEquals("Temporary overload", failedTurns[0].errorMessage)
+        assertFalse(failedTurns[0].isStreaming)
+
+        // Retrying same question replaces errored turn instead of duplicating
+        aiAnalyzer.portfolioResult = Result.success(
+            AiPortfolioAnalysisReport(
+                headline = "Follow-up",
+                healthRating = AiPortfolioHealth.CONCENTRATED,
+                markdown = "Direcione novos aportes para ETH e reserve 10% em caixa.",
+                suggestedQuestions = listOf("Quanto aportar por mês?")
+            )
+        )
+        viewModel.handleIntent(PortfolioIntent.AskPortfolioFollowUp("Como reduzir risco em BTC?"))
+        advanceUntilIdle()
+
+        val recoveredTurns = viewModel.aiPortfolioFollowUps.value
+        assertEquals(1, recoveredTurns.size)
+        assertNull(recoveredTurns[0].errorMessage)
+        assertFalse(recoveredTurns[0].isStreaming)
+        assertTrue(recoveredTurns[0].answerMarkdown.contains("Direcione novos aportes"))
+        assertEquals(listOf("Quanto aportar por mês?"), recoveredTurns[0].suggestedQuestions)
+        assertEquals("Como reduzir risco em BTC?", aiAnalyzer.lastPortfolioRequest?.followUpQuestion)
+        assertTrue(aiAnalyzer.lastPortfolioRequest?.conversationHistory.orEmpty().contains("Carteira concentrada em BTC"))
+
+        // Clearing analysis resets follow-ups
+        viewModel.handleIntent(PortfolioIntent.ClearPortfolioAiAnalysis)
+        assertTrue(viewModel.aiPortfolioFollowUps.value.isEmpty())
     }
 
     @Test
@@ -364,7 +520,7 @@ class PortfolioViewModelTest {
         )
         advanceUntilIdle()
 
-        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi)
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
         advanceUntilIdle()
 
         val aiState = viewModel.aiPortfolioAnalysis.value

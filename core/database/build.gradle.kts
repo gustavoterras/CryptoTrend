@@ -25,6 +25,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.serialization)
     implementation(libs.dagger.hilt.core)

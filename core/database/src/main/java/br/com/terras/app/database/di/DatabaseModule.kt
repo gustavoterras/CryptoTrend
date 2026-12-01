@@ -45,6 +45,55 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_chart_analysis_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `coinId` TEXT NOT NULL,
+                    `coinSymbol` TEXT NOT NULL,
+                    `timeframeLabel` TEXT NOT NULL,
+                    `chartTypeLabel` TEXT NOT NULL,
+                    `priceFormatted` TEXT NOT NULL,
+                    `dayKey` TEXT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `reportJson` TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_chart_analysis_history_coinId_dayKey` ON `ai_chart_analysis_history` (`coinId`, `dayKey`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_chart_analysis_history_dayKey` ON `ai_chart_analysis_history` (`dayKey`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_chart_analysis_history_createdAtMillis` ON `ai_chart_analysis_history` (`createdAtMillis`)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_portfolio_analysis_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `totalBalanceFormatted` TEXT NOT NULL,
+                    `totalInvestedFormatted` TEXT NOT NULL,
+                    `totalPnLFormatted` TEXT NOT NULL,
+                    `unrealizedPnLPercentFormatted` TEXT NOT NULL,
+                    `assetCount` INTEGER NOT NULL,
+                    `transactionCount` INTEGER NOT NULL,
+                    `healthRating` TEXT NOT NULL,
+                    `headline` TEXT NOT NULL,
+                    `reportJson` TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_portfolio_analysis_history_createdAtMillis` ON `ai_portfolio_analysis_history` (`createdAtMillis`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -55,7 +104,7 @@ object DatabaseModule {
             CryptoTrendDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_3_4)
             .fallbackToDestructiveMigration()
             .build()
     }

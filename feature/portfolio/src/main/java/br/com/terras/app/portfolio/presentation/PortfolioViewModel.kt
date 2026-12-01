@@ -4,9 +4,14 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
+import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
+import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiPortfolioHoldingInput
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.common.formatCryptoQuantity
@@ -14,6 +19,7 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.portfolio.data.PortfolioPreferences
+import br.com.terras.app.portfolio.domain.PortfolioAiInsightsEnricher
 import br.com.terras.app.portfolio.domain.PortfolioUseCase
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
@@ -45,6 +51,7 @@ import kotlin.math.abs
 class PortfolioViewModel @Inject constructor(
     private val useCase: PortfolioUseCase,
     private val aiAnalyzer: CryptoAiAnalyzer,
+    private val aiHistoryRepository: AiAnalysisHistoryRepository,
     private val preferences: PortfolioPreferences
 ) : ViewModel() {
 
@@ -163,7 +170,9 @@ class PortfolioViewModel @Inject constructor(
         data object DismissDeleteDialog : PortfolioIntent
         data object ConfirmDeleteTransaction : PortfolioIntent
         data object ClearDeleteError : PortfolioIntent
-        data object AnalyzePortfolioWithAi : PortfolioIntent
+        data class AnalyzePortfolioWithAi(val forceRefresh: Boolean = false) : PortfolioIntent
+        data class SelectPortfolioHistory(val historyId: Long) : PortfolioIntent
+        data class AskPortfolioFollowUp(val question: String) : PortfolioIntent
         data object ClearPortfolioAiAnalysis : PortfolioIntent
     }
 
@@ -195,6 +204,20 @@ class PortfolioViewModel @Inject constructor(
     val aiPortfolioAnalysis: StateFlow<AiAnalysisUiState<AiPortfolioAnalysisReport>> =
         _aiPortfolioAnalysis.asStateFlow()
 
+    val aiPortfolioHistory: StateFlow<List<AiPortfolioHistoryEntry>> =
+        aiHistoryRepository.observePortfolioHistory()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+
+    private val _selectedPortfolioHistoryId = MutableStateFlow<Long?>(null)
+    val selectedPortfolioHistoryId: StateFlow<Long?> = _selectedPortfolioHistoryId.asStateFlow()
+
+    private val _aiPortfolioFollowUps = MutableStateFlow<List<AiFollowUpTurn>>(emptyList())
+    val aiPortfolioFollowUps: StateFlow<List<AiFollowUpTurn>> = _aiPortfolioFollowUps.asStateFlow()
+
     private val isPortuguese: Boolean
         get() = Locale.getDefault().language.equals("pt", ignoreCase = true)
 
@@ -204,6 +227,8 @@ class PortfolioViewModel @Inject constructor(
     private var evolutionJob: Job? = null
     private var pickerSearchJob: Job? = null
     private var portfolioAiJob: Job? = null
+    private var portfolioFollowUpJob: Job? = null
+    private var nextFollowUpTurnSeq: Int = 0
     private var autoDismissSuccessJob: Job? = null
 
     private data class StatusMeta(
@@ -509,32 +534,56 @@ class PortfolioViewModel @Inject constructor(
             is PortfolioIntent.ClearDeleteError -> {
                 _deleteErrorMessage.value = null
             }
-            is PortfolioIntent.AnalyzePortfolioWithAi -> analyzePortfolioWithAi()
+            is PortfolioIntent.AnalyzePortfolioWithAi -> analyzePortfolioWithAi(intent.forceRefresh)
+            is PortfolioIntent.SelectPortfolioHistory -> selectPortfolioHistory(intent.historyId)
+            is PortfolioIntent.AskPortfolioFollowUp -> askPortfolioFollowUp(intent.question)
             is PortfolioIntent.ClearPortfolioAiAnalysis -> {
                 portfolioAiJob?.cancel()
+                portfolioFollowUpJob?.cancel()
                 _aiPortfolioAnalysis.value = AiAnalysisUiState.Idle
+                _aiPortfolioFollowUps.value = emptyList()
+                _selectedPortfolioHistoryId.value = null
             }
         }
     }
 
-    private fun analyzePortfolioWithAi() {
-        val content = uiState.value as? PortfolioUiState.Content
-        if (content == null) {
-            _aiPortfolioAnalysis.value = AiAnalysisUiState.Error(
-                if (isPortuguese) {
-                    "Registre pelo menos uma operação para analisar o portfólio."
-                } else {
-                    "Record at least one transaction to analyze your portfolio."
-                }
+    private fun selectPortfolioHistory(historyId: Long) {
+        portfolioAiJob?.cancel()
+        portfolioFollowUpJob?.cancel()
+        _aiPortfolioFollowUps.value = emptyList()
+        val cachedInMemory = aiPortfolioHistory.value.firstOrNull { it.id == historyId }
+        if (cachedInMemory != null) {
+            _selectedPortfolioHistoryId.value = cachedInMemory.id
+            _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
+                data = cachedInMemory.report,
+                fromCache = true,
+                analyzedAtMillis = cachedInMemory.createdAtMillis
             )
             return
         }
+        portfolioAiJob = viewModelScope.launch {
+            val found = runCatching {
+                aiHistoryRepository.getPortfolioHistory().firstOrNull { it.id == historyId }
+            }.getOrNull() ?: return@launch
+            _selectedPortfolioHistoryId.value = found.id
+            _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
+                data = found.report,
+                fromCache = true,
+                analyzedAtMillis = found.createdAtMillis
+            )
+        }
+    }
 
+    private fun buildPortfolioAnalysisRequest(
+        content: PortfolioUiState.Content,
+        historicalSummaries: List<String>,
+        followUpQuestion: String? = null,
+        conversationHistory: String? = null
+    ): AiPortfolioAnalysisRequest {
         val snapshot = content.snapshot
         val summary = snapshot.summary
         val locale = Locale.getDefault()
-
-        val request = AiPortfolioAnalysisRequest(
+        return AiPortfolioAnalysisRequest(
             totalBalanceFormatted = summary.totalValueFormatted,
             totalInvestedFormatted = summary.totalInvestedFormatted,
             totalPnLFormatted = summary.totalPnLFormatted,
@@ -558,30 +607,106 @@ class PortfolioViewModel @Inject constructor(
                     change24hPercentFormatted = h.change24hFormatted
                 )
             },
-            recentTransactionsSummary = snapshot.transactions.take(10).map { tx ->
-                "${tx.dateFormatted} | ${tx.type.name} ${tx.quantityFormatted} ${tx.coinSymbol} @ ${tx.unitPriceFormatted} (total ${tx.totalValueFormatted})"
+            recentTransactionsSummary = snapshot.transactions.take(MAX_RECENT_PORTFOLIO_TRANSACTIONS).map { tx ->
+                "${tx.dateFormatted} | ${tx.type.name} ${tx.quantityFormatted} ${tx.coinSymbol} @ ${tx.unitPriceFormatted} (${tx.totalValueFormatted})"
             },
-            languageTag = locale.language
+            historicalAnalysesSummary = historicalSummaries,
+            topHoldingConcentrationPercent = PortfolioAiInsightsEnricher.topHoldingConcentrationPercent(snapshot.holdings),
+            diversificationHhiScore = PortfolioAiInsightsEnricher.computeDiversificationIndexFromHoldings(snapshot.holdings),
+            languageTag = locale.language,
+            followUpQuestion = followUpQuestion,
+            conversationHistory = conversationHistory
         )
+    }
+
+    private fun analyzePortfolioWithAi(forceRefresh: Boolean = false) {
+        val content = uiState.value as? PortfolioUiState.Content
+        if (content == null) {
+            _aiPortfolioAnalysis.value = AiAnalysisUiState.Error(
+                if (isPortuguese) {
+                    "Registre pelo menos uma operação para analisar o portfólio."
+                } else {
+                    "Record at least one transaction to analyze your portfolio."
+                }
+            )
+            return
+        }
+
+        val snapshot = content.snapshot
+        val summary = snapshot.summary
 
         portfolioAiJob?.cancel()
+        portfolioFollowUpJob?.cancel()
+        _aiPortfolioFollowUps.value = emptyList()
         portfolioAiJob = viewModelScope.launch {
-            _aiPortfolioAnalysis.value = AiAnalysisUiState.Loading
-            val outcome = coroutineScope {
-                val minDisplayJob = launch { delay(MIN_AI_LOADING_DURATION_MS) }
-                val result = try {
-                    Result.success(aiAnalyzer.analyzePortfolio(request))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+            if (!forceRefresh) {
+                val existingHistory = runCatching {
+                    aiHistoryRepository.getPortfolioHistory()
+                }.getOrDefault(emptyList())
+                if (existingHistory.isNotEmpty()) {
+                    val latest = existingHistory.first()
+                    _selectedPortfolioHistoryId.value = latest.id
+                    _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
+                        data = latest.report,
+                        fromCache = true,
+                        analyzedAtMillis = latest.createdAtMillis
+                    )
+                    return@launch
                 }
-                minDisplayJob.join()
-                result
             }
-            outcome.onSuccess { report ->
-                _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(report)
-            }.onFailure { e ->
+
+            val historicalSummaries = runCatching {
+                aiHistoryRepository.buildPortfolioHistoricalSummary(maxEntries = MAX_HISTORICAL_PORTFOLIO_ANALYSES)
+            }.getOrDefault(emptyList())
+
+            val request = buildPortfolioAnalysisRequest(
+                content = content,
+                historicalSummaries = historicalSummaries
+            )
+
+            _selectedPortfolioHistoryId.value = null
+            _aiPortfolioAnalysis.value = AiAnalysisUiState.Loading
+            try {
+                var finalReport: AiPortfolioAnalysisReport? = null
+                aiAnalyzer.analyzePortfolioStream(request).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            _aiPortfolioAnalysis.value = AiAnalysisUiState.Streaming(event.partialData)
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalReport = event.data
+                        }
+                    }
+                }
+                val report = finalReport ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível analisar o portfólio no momento."
+                    } else {
+                        "Unable to analyze your portfolio right now."
+                    }
+                )
+                val nowMillis = System.currentTimeMillis()
+                val savedEntry = runCatching {
+                    aiHistoryRepository.savePortfolioAnalysis(
+                        totalBalanceFormatted = summary.totalValueFormatted,
+                        totalInvestedFormatted = summary.totalInvestedFormatted,
+                        totalPnLFormatted = summary.totalPnLFormatted,
+                        unrealizedPnLPercentFormatted = summary.unrealizedPnLPercentageFormatted,
+                        assetCount = summary.assetCount,
+                        transactionCount = snapshot.transactions.size,
+                        report = report,
+                        createdAtMillis = nowMillis
+                    )
+                }.getOrNull()
+                _selectedPortfolioHistoryId.value = savedEntry?.id
+                _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
+                    data = report,
+                    fromCache = false,
+                    analyzedAtMillis = savedEntry?.createdAtMillis ?: nowMillis
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _aiPortfolioAnalysis.value = AiAnalysisUiState.Error(
                     e.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: if (isPortuguese) {
@@ -594,9 +719,118 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
+    private fun askPortfolioFollowUp(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isEmpty()) return
+        if (_aiPortfolioFollowUps.value.any { it.isStreaming }) return
+        val content = uiState.value as? PortfolioUiState.Content ?: return
+        val baseReport = (_aiPortfolioAnalysis.value as? AiAnalysisUiState.Success)?.data ?: return
+
+        val previousCompleted = _aiPortfolioFollowUps.value
+            .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
+        val conversationHistory = buildString {
+            appendLine("[Initial analysis]")
+            appendLine(baseReport.headline)
+            appendLine(baseReport.markdown.take(MAX_HISTORY_REPORT_CHARS))
+            previousCompleted.takeLast(MAX_HISTORY_TURNS).forEach { turn ->
+                appendLine()
+                appendLine("User: ${turn.question}")
+                appendLine("Assistant: ${turn.answerMarkdown.take(MAX_HISTORY_TURN_CHARS)}")
+            }
+        }.trim()
+
+        val turnId = "portfolio_turn_${++nextFollowUpTurnSeq}"
+        val pendingTurn = AiFollowUpTurn(
+            id = turnId,
+            question = question,
+            isStreaming = true
+        )
+        _aiPortfolioFollowUps.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.errorMessage != null && last.question == question) {
+                current.dropLast(1) + pendingTurn
+            } else {
+                current + pendingTurn
+            }
+        }
+
+        portfolioFollowUpJob?.cancel()
+        portfolioFollowUpJob = viewModelScope.launch {
+            try {
+                val historicalSummaries = runCatching {
+                    aiHistoryRepository.buildPortfolioHistoricalSummary(maxEntries = MAX_HISTORICAL_PORTFOLIO_ANALYSES)
+                }.getOrDefault(emptyList())
+                val request = buildPortfolioAnalysisRequest(
+                    content = content,
+                    historicalSummaries = historicalSummaries,
+                    followUpQuestion = question,
+                    conversationHistory = conversationHistory
+                )
+                var finalAnswer: AiFollowUpAnswer? = null
+                aiAnalyzer.askPortfolioFollowUpStream(request).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            updatePortfolioFollowUpTurn(turnId) { turn ->
+                                turn.copy(
+                                    answerMarkdown = event.partialData.markdown,
+                                    suggestedQuestions = event.partialData.suggestedQuestions,
+                                    isStreaming = true,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalAnswer = event.data
+                        }
+                    }
+                }
+                val answer = finalAnswer ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível responder sua pergunta agora."
+                    } else {
+                        "Unable to answer your question right now."
+                    }
+                )
+                updatePortfolioFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        answerMarkdown = answer.markdown,
+                        suggestedQuestions = answer.suggestedQuestions,
+                        isStreaming = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: if (isPortuguese) {
+                        "Não foi possível responder sua pergunta agora."
+                    } else {
+                        "Unable to answer your question right now."
+                    }
+                updatePortfolioFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        isStreaming = false,
+                        errorMessage = message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updatePortfolioFollowUpTurn(
+        turnId: String,
+        transform: (AiFollowUpTurn) -> AiFollowUpTurn
+    ) {
+        _aiPortfolioFollowUps.update { list ->
+            list.map { turn -> if (turn.id == turnId) transform(turn) else turn }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         portfolioAiJob?.cancel()
+        portfolioFollowUpJob?.cancel()
         quotesJob?.cancel()
         evolutionJob?.cancel()
         autoDismissSuccessJob?.cancel()
@@ -1251,7 +1485,11 @@ class PortfolioViewModel @Inject constructor(
     }
 
     companion object {
-        private const val MIN_AI_LOADING_DURATION_MS = 3_000L
+        private const val MAX_RECENT_PORTFOLIO_TRANSACTIONS = 6
+        private const val MAX_HISTORICAL_PORTFOLIO_ANALYSES = 6
+        private const val MAX_HISTORY_REPORT_CHARS = 1800
+        private const val MAX_HISTORY_TURN_CHARS = 700
+        private const val MAX_HISTORY_TURNS = 4
         internal const val SUCCESS_UI_DISPLAY_MS = 3_000L
         private const val SUCCESS_AUTO_DISMISS_FALLBACK_MS = 3_400L
 

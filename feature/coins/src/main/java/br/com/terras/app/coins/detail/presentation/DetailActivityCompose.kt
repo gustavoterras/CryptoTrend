@@ -236,17 +236,43 @@ fun DetailActivityCompose(
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectOrderBookMultiplier(multiplier))
                 },
                 onAnalyzeChartWithAi = { isBarChart ->
-                    viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart))
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.AnalyzeChartWithAi(
+                            isBarChart = isBarChart,
+                            forceRefresh = false
+                        )
+                    )
                 },
                 aiChartSheetContent = { isBarChart, activeTimeframe, onDismiss ->
                     val aiChartAnalysis by viewModel.aiChartAnalysis.collectAsStateWithLifecycle()
+                    val aiChartHistory by viewModel.aiChartHistoryToday.collectAsStateWithLifecycle()
+                    val selectedHistoryId by viewModel.selectedChartHistoryId.collectAsStateWithLifecycle()
+                    val followUpTurns by viewModel.aiChartFollowUps.collectAsStateWithLifecycle()
                     DetailChartAiSheet(
                         coinName = state.coin.name,
                         coinSymbol = state.coin.symbol,
                         timeframeLabel = activeTimeframe,
                         state = aiChartAnalysis,
+                        historyEntries = aiChartHistory,
+                        selectedHistoryId = selectedHistoryId,
+                        followUpTurns = followUpTurns,
+                        onSelectHistory = { historyId ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.SelectChartHistory(historyId)
+                            )
+                        },
+                        onAskFollowUp = { question ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.AskChartFollowUp(question)
+                            )
+                        },
                         onRetry = {
-                            viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart))
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.AnalyzeChartWithAi(
+                                    isBarChart = isBarChart,
+                                    forceRefresh = true
+                                )
+                            )
                         },
                         onDismiss = onDismiss
                     )

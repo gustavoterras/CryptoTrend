@@ -1,20 +1,16 @@
 package br.com.terras.app.portfolio.presentation
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,40 +19,98 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.common.ai.AiAnalysisUiState
+import br.com.terras.app.common.ai.AiFollowUpTurn
+import br.com.terras.app.common.ai.AiMarkdownAction
+import br.com.terras.app.common.ai.AiMarkdownParser
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioHealth
+import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AiAnalysisBottomSheet
 import br.com.terras.app.dsm.ui.component.AiAnalysisErrorContent
 import br.com.terras.app.dsm.ui.component.AiAnalysisLoadingContent
-import br.com.terras.app.dsm.ui.component.AiBulletSection
+import br.com.terras.app.dsm.ui.component.AiFollowUpSection
+import br.com.terras.app.dsm.ui.component.AiFollowUpTurnUi
+import br.com.terras.app.dsm.ui.component.AiHistoryChipItem
+import br.com.terras.app.dsm.ui.component.AiHistoryChipsRow
+import br.com.terras.app.dsm.ui.component.AiInteractiveMarkdown
 import br.com.terras.app.dsm.ui.component.AiRefreshButton
 import br.com.terras.app.dsm.ui.component.AiRetryButton
-import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
-import br.com.terras.app.dsm.ui.component.AiStatusBadge
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
-import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.rememberAiCursorAlpha
-import br.com.terras.app.dsm.ui.component.rememberSequentialTypewriter
+import br.com.terras.app.portfolio.domain.PortfolioAiInsightsEnricher
+import br.com.terras.app.portfolio.domain.model.PortfolioHoldingVO
+import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun PortfolioAiAnalysisSheet(
     assetCount: Int,
     totalBalanceFormatted: String,
     state: AiAnalysisUiState<AiPortfolioAnalysisReport>,
+    holdings: List<PortfolioHoldingVO> = emptyList(),
+    historyEntries: List<AiPortfolioHistoryEntry> = emptyList(),
+    selectedHistoryId: Long? = null,
+    followUpTurns: List<AiFollowUpTurn> = emptyList(),
+    isPrivacyMode: Boolean = false,
+    onSelectHistory: (Long) -> Unit = {},
+    onAskFollowUp: (String) -> Unit = {},
+    onOpenCoinDetail: (String) -> Unit = {},
+    onOpenTransaction: (SelectableCoinVO?) -> Unit = {},
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val loadingPhrases = stringArrayResource(R.array.ai_portfolio_loading_phrases).toList()
-    var isResultTypingComplete by remember(state) { mutableStateOf(false) }
-    val isWaveActive = when (state) {
+    val isAnsweringFollowUp = remember(followUpTurns) {
+        followUpTurns.any { it.isStreaming }
+    }
+    val isWaveActive = isAnsweringFollowUp || when (state) {
         is AiAnalysisUiState.Idle,
-        is AiAnalysisUiState.Loading -> true
-        is AiAnalysisUiState.Success -> !isResultTypingComplete
+        is AiAnalysisUiState.Loading,
+        is AiAnalysisUiState.Streaming -> true
+        is AiAnalysisUiState.Success,
         is AiAnalysisUiState.Error -> false
+    }
+
+    val scrollState = rememberScrollState()
+    LaunchedEffect(followUpTurns.size) {
+        if (followUpTurns.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    val historyChips = remember(historyEntries, isPrivacyMode) {
+        historyEntries.map { entry ->
+            AiHistoryChipItem(
+                id = entry.id,
+                primaryLabel = formatPortfolioHistoryDate(entry.createdAtMillis),
+                secondaryLabel = if (isPrivacyMode) "••••••" else entry.totalBalanceFormatted
+            )
+        }
+    }
+
+    var selectedTab by remember(selectedHistoryId) { mutableStateOf(PortfolioAiTab.ANALYSIS) }
+    var checkedItemKeys by remember(selectedHistoryId) { mutableStateOf(emptySet<String>()) }
+    var enabledSimTargetKeys by remember(selectedHistoryId) { mutableStateOf<Set<String>?>(null) }
+
+    val holdingsBySymbol = remember(holdings) {
+        holdings.associateBy { it.symbol.trim().uppercase(Locale.US) }
+    }
+    val followUpUiTurns = remember(followUpTurns) {
+        followUpTurns.map { turn ->
+            AiFollowUpTurnUi(
+                id = turn.id,
+                question = turn.question,
+                answerMarkdown = turn.answerMarkdown,
+                isStreaming = turn.isStreaming,
+                errorMessage = turn.errorMessage
+            )
+        }
     }
 
     AiAnalysisBottomSheet(
@@ -69,6 +123,7 @@ fun PortfolioAiAnalysisSheet(
         onDismiss = onDismiss,
         sheetTestTag = "portfolio_ai_sheet",
         isWaveActive = isWaveActive,
+        scrollState = scrollState,
         bottomBar = {
             when (state) {
                 is AiAnalysisUiState.Error -> {
@@ -79,22 +134,28 @@ fun PortfolioAiAnalysisSheet(
                     )
                 }
                 is AiAnalysisUiState.Success -> {
-                    AnimatedVisibility(
-                        visible = isResultTypingComplete,
-                        enter = fadeIn(tween(durationMillis = 480, easing = FastOutSlowInEasing))
-                    ) {
-                        AiRefreshButton(
-                            label = stringResource(R.string.ai_reanalyze),
-                            onClick = onRetry,
-                            testTag = "portfolio_ai_reanalyze_button",
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                    }
+                    AiRefreshButton(
+                        label = stringResource(R.string.ai_portfolio_new_analysis),
+                        onClick = onRetry,
+                        testTag = "portfolio_ai_reanalyze_button",
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
                 }
                 else -> Unit
             }
         }
-    ) { isHeaderComplete ->
+    ) { _ ->
+        if (historyChips.isNotEmpty()) {
+            AiHistoryChipsRow(
+                title = stringResource(R.string.ai_portfolio_history_title, historyChips.size),
+                items = historyChips,
+                selectedId = selectedHistoryId,
+                onSelect = onSelectHistory,
+                testTagPrefix = "portfolio_ai_history"
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
         AnimatedContent(
             targetState = state,
             contentKey = { target ->
@@ -102,7 +163,8 @@ fun PortfolioAiAnalysisSheet(
                     is AiAnalysisUiState.Idle,
                     is AiAnalysisUiState.Loading -> "loading"
                     is AiAnalysisUiState.Error -> "error"
-                    is AiAnalysisUiState.Success -> "success"
+                    is AiAnalysisUiState.Streaming,
+                    is AiAnalysisUiState.Success -> "report"
                 }
             },
             transitionSpec = { aiSheetContentTransitionSpec() },
@@ -111,9 +173,7 @@ fun PortfolioAiAnalysisSheet(
             when (currentState) {
                 is AiAnalysisUiState.Idle,
                 is AiAnalysisUiState.Loading -> {
-                    if (isHeaderComplete) {
-                        AiAnalysisLoadingContent(phrases = loadingPhrases)
-                    }
+                    AiAnalysisLoadingContent(phrases = loadingPhrases)
                 }
                 is AiAnalysisUiState.Error -> {
                     AiAnalysisErrorContent(
@@ -121,12 +181,116 @@ fun PortfolioAiAnalysisSheet(
                         onRetry = onRetry,
                         retryTestTag = "portfolio_ai_retry_button",
                         modifier = Modifier.padding(horizontal = 20.dp),
-                        startDelayEnabled = isHeaderComplete,
+                        startDelayEnabled = true,
+                        startDelayMs = 0L,
                         showRetryButton = false
                     )
                 }
+                is AiAnalysisUiState.Streaming,
                 is AiAnalysisUiState.Success -> {
-                    val report = currentState.data
+                    val report = when (currentState) {
+                        is AiAnalysisUiState.Streaming -> currentState.partialData
+                        is AiAnalysisUiState.Success -> currentState.data
+                        else -> return@AnimatedContent
+                    }
+                    val isStreaming = currentState is AiAnalysisUiState.Streaming
+                    val isPortuguese = Locale.getDefault().language.equals("pt", ignoreCase = true)
+                    val displayScores = remember(report, holdings) {
+                        PortfolioAiInsightsEnricher.resolveDisplayScores(report, holdings)
+                    }
+                    val combinedMarkdownForSim = remember(report.markdown, followUpTurns) {
+                        buildString {
+                            append(report.markdown)
+                            followUpTurns.forEach { turn ->
+                                if (turn.answerMarkdown.isNotBlank()) {
+                                    append('\n')
+                                    append(turn.answerMarkdown)
+                                }
+                            }
+                        }
+                    }
+                    val simTargets = remember(combinedMarkdownForSim, holdings, isPortuguese) {
+                        PortfolioAiInsightsEnricher.extractSimulationTargets(
+                            markdown = combinedMarkdownForSim,
+                            holdings = holdings,
+                            isPortuguese = isPortuguese
+                        )
+                    }
+                    val resolvedEnabledKeys = enabledSimTargetKeys ?: remember(simTargets) {
+                        simTargets.map { it.targetKey }.toSet()
+                    }
+                    val activeSimUrls = remember(simTargets, resolvedEnabledKeys) {
+                        simTargets
+                            .filter { it.targetKey in resolvedEnabledKeys }
+                            .map { "app://simulate/${it.symbol}/${it.targetPercent.toInt()}" }
+                            .toSet()
+                    }
+
+                    val suggestedQuestions = remember(
+                        report.suggestedQuestions,
+                        followUpTurns,
+                        holdings,
+                        isPortuguese
+                    ) {
+                        val asked = followUpTurns.map { it.question.trim().lowercase(Locale.getDefault()) }.toSet()
+                        val latestTurnQuestions = followUpTurns
+                            .lastOrNull { !it.isStreaming && it.errorMessage == null && it.suggestedQuestions.isNotEmpty() }
+                            ?.suggestedQuestions
+                        val base = latestTurnQuestions
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: report.suggestedQuestions.takeIf { it.isNotEmpty() }
+                            ?: defaultPortfolioFollowUpQuestions(holdings, isPortuguese)
+                        base.filter { it.trim().lowercase(Locale.getDefault()) !in asked }.take(3)
+                    }
+
+                    val handleAction: (String, String) -> Unit = { label, url ->
+                        when (val action = AiMarkdownParser.parseActionLink(label, url)) {
+                            is AiMarkdownAction.OpenChart -> {
+                                val holding = holdingsBySymbol[action.symbol]
+                                if (holding != null) {
+                                    onDismiss()
+                                    onOpenCoinDetail(holding.coinId)
+                                }
+                            }
+                            is AiMarkdownAction.OpenTrade -> {
+                                val holding = action.symbol?.let { holdingsBySymbol[it] }
+                                val prefilled = holding?.let {
+                                    SelectableCoinVO(
+                                        id = it.coinId,
+                                        symbol = it.symbol,
+                                        name = it.name,
+                                        imageUrl = it.imageUrl,
+                                        currentPrice = it.currentPrice
+                                    )
+                                }
+                                onDismiss()
+                                onOpenTransaction(prefilled)
+                            }
+                            is AiMarkdownAction.SimulateRebalance -> {
+                                enabledSimTargetKeys = setOf(action.targetKey)
+                                selectedTab = PortfolioAiTab.SIMULATOR
+                            }
+                            is AiMarkdownAction.AskFollowUp -> {
+                                onAskFollowUp(action.question)
+                            }
+                            null -> Unit
+                        }
+                    }
+
+                    val avatarSlot: @Composable (String) -> Unit = { symbol ->
+                        val holding = holdingsBySymbol[symbol.uppercase(Locale.US)]
+                        CoinAvatar(
+                            imageUrl = holding?.imageUrl.orEmpty(),
+                            symbol = symbol,
+                            sizeDp = 20
+                        )
+                    }
+
+                    val analyzedAtMillis = (currentState as? AiAnalysisUiState.Success)?.analyzedAtMillis
+                    val savedLabel = analyzedAtMillis?.let {
+                        stringResource(R.string.ai_saved_at_label, formatPortfolioHistoryDate(it))
+                    }
+                    val cursorAlpha = if (isStreaming) rememberAiCursorAlpha() else 0f
                     val healthLabel = when (report.healthRating) {
                         AiPortfolioHealth.STRONG ->
                             stringResource(R.string.ai_portfolio_health_strong)
@@ -138,86 +302,6 @@ fun PortfolioAiAnalysisSheet(
                             stringResource(R.string.ai_portfolio_health_high_risk)
                     }
 
-                    val strengthsTitle = if (report.strengths.isNotEmpty()) {
-                        stringResource(R.string.ai_portfolio_strengths)
-                    } else {
-                        ""
-                    }
-                    val risksTitle = if (report.risksAndConcentration.isNotEmpty()) {
-                        stringResource(R.string.ai_portfolio_risks)
-                    } else {
-                        ""
-                    }
-                    val ideasTitle = if (report.actionableIdeas.isNotEmpty()) {
-                        stringResource(R.string.ai_portfolio_ideas)
-                    } else {
-                        ""
-                    }
-
-                    val strengthTitleIdx = 3
-                    val strengthStart = 4
-                    val riskTitleIdx = strengthStart + report.strengths.size
-                    val riskStart = riskTitleIdx + 1
-                    val ideaTitleIdx = riskStart + report.risksAndConcentration.size
-                    val ideaStart = ideaTitleIdx + 1
-                    val disclaimerIndex = ideaStart + report.actionableIdeas.size
-
-                    val segments = remember(
-                        report,
-                        healthLabel,
-                        strengthsTitle,
-                        risksTitle,
-                        ideasTitle
-                    ) {
-                        buildList {
-                            add(healthLabel)
-                            add(report.headline)
-                            add(report.summary)
-                            add(strengthsTitle)
-                            addAll(report.strengths)
-                            add(risksTitle)
-                            addAll(report.risksAndConcentration)
-                            add(ideasTitle)
-                            addAll(report.actionableIdeas)
-                            add(report.disclaimer)
-                        }
-                    }
-                    val typewriter = rememberSequentialTypewriter(
-                        key = report,
-                        segments = segments,
-                        charsPerTick = 8,
-                        tickDelayMs = 6L,
-                        startDelayMs = 420L,
-                        enabled = isHeaderComplete,
-                        onCompletedChange = { isResultTypingComplete = it }
-                    )
-                    val cursorAlpha = rememberAiCursorAlpha()
-                    val singleColor = MaterialTheme.colorScheme.surface
-
-                    val visibleStrengths = remember(typewriter) {
-                        report.strengths.indices
-                            .filter { typewriter.isStarted(strengthStart + it) }
-                            .map { typewriter.visibleStyledText(strengthStart + it) }
-                    }
-                    val activeStrengthIndex = report.strengths.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(strengthStart + it) }
-
-                    val visibleRisks = remember(typewriter) {
-                        report.risksAndConcentration.indices
-                            .filter { typewriter.isStarted(riskStart + it) }
-                            .map { typewriter.visibleStyledText(riskStart + it) }
-                    }
-                    val activeRiskIndex = report.risksAndConcentration.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(riskStart + it) }
-
-                    val visibleIdeas = remember(typewriter) {
-                        report.actionableIdeas.indices
-                            .filter { typewriter.isStarted(ideaStart + it) }
-                            .map { typewriter.visibleStyledText(ideaStart + it) }
-                    }
-                    val activeIdeaIndex = report.actionableIdeas.indices
-                        .indexOfFirst { typewriter.isActivelyTyping(ideaStart + it) }
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -226,101 +310,88 @@ fun PortfolioAiAnalysisSheet(
                         horizontalAlignment = Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        if (isHeaderComplete && typewriter.isStarted(0)) {
-                            AiStatusBadge(
-                                label = typewriter.visibleStyledText(0),
-                                containerColor = singleColor.copy(alpha = 0.09f),
-                                contentColor = singleColor,
-                                showCursor = typewriter.isActivelyTyping(0),
-                                cursorAlpha = cursorAlpha
+                        PortfolioAiHeroCard(
+                            headline = report.headline,
+                            scores = displayScores,
+                            healthLabel = healthLabel,
+                            isStreaming = isStreaming,
+                            savedDateLabel = savedLabel,
+                            showHeadlineCursor = isStreaming && report.markdown.isBlank(),
+                            cursorAlpha = cursorAlpha
+                        )
+
+                        if (!isStreaming && holdings.isNotEmpty()) {
+                            PortfolioAiModeTabs(
+                                selectedTab = selectedTab,
+                                simulatorCount = simTargets.size,
+                                onSelectTab = { selectedTab = it }
                             )
                         }
 
-                        if (typewriter.isStarted(1)) {
-                            Text(
-                                text = buildTypewriterAnnotatedString(
-                                    text = typewriter.visibleStyledText(1),
-                                    showCursor = typewriter.isActivelyTyping(1),
-                                    cursorColor = singleColor,
-                                    cursorAlpha = cursorAlpha
-                                ),
-                                style = AiSheetTextStyles.titleBold,
-                                color = singleColor,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        val effectiveTab = if (isStreaming || holdings.isEmpty()) {
+                            PortfolioAiTab.ANALYSIS
+                        } else {
+                            selectedTab
                         }
 
-                        if (typewriter.isStarted(2)) {
-                            Text(
-                                text = buildTypewriterAnnotatedString(
-                                    text = typewriter.visibleStyledText(2),
-                                    showCursor = typewriter.isActivelyTyping(2),
-                                    cursorColor = singleColor,
-                                    cursorAlpha = cursorAlpha
-                                ),
-                                style = AiSheetTextStyles.normal,
-                                color = singleColor.copy(alpha = 0.88f),
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        when (effectiveTab) {
+                            PortfolioAiTab.ANALYSIS -> {
+                                if (report.markdown.isNotBlank()) {
+                                    AiInteractiveMarkdown(
+                                        markdown = report.markdown,
+                                        isStreaming = isStreaming,
+                                        cursorAlpha = cursorAlpha,
+                                        checkedItemKeys = checkedItemKeys,
+                                        onToggleChecklistItem = { key ->
+                                            checkedItemKeys = if (key in checkedItemKeys) {
+                                                checkedItemKeys - key
+                                            } else {
+                                                checkedItemKeys + key
+                                            }
+                                        },
+                                        activeActionUrls = activeSimUrls,
+                                        onActionClick = handleAction,
+                                        coinAvatarSlot = avatarSlot
+                                    )
+                                }
 
-                        if (report.strengths.isNotEmpty() && typewriter.isStarted(strengthTitleIdx)) {
-                            AiBulletSection(
-                                title = typewriter.visibleStyledText(strengthTitleIdx),
-                                items = visibleStrengths,
-                                bulletColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(strengthTitleIdx),
-                                activeItemIndex = activeStrengthIndex,
-                                cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
+                                if (!isStreaming) {
+                                    AiFollowUpSection(
+                                        turns = followUpUiTurns,
+                                        suggestedQuestions = suggestedQuestions,
+                                        isAnswering = isAnsweringFollowUp,
+                                        onAskQuestion = onAskFollowUp,
+                                        checkedItemKeys = checkedItemKeys,
+                                        onToggleChecklistItem = { key ->
+                                            checkedItemKeys = if (key in checkedItemKeys) {
+                                                checkedItemKeys - key
+                                            } else {
+                                                checkedItemKeys + key
+                                            }
+                                        },
+                                        activeActionUrls = activeSimUrls,
+                                        onActionClick = handleAction,
+                                        coinAvatarSlot = avatarSlot
+                                    )
+                                }
+                            }
 
-                        if (report.risksAndConcentration.isNotEmpty() && typewriter.isStarted(riskTitleIdx)) {
-                            AiBulletSection(
-                                title = typewriter.visibleStyledText(riskTitleIdx),
-                                items = visibleRisks,
-                                bulletColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(riskTitleIdx),
-                                activeItemIndex = activeRiskIndex,
-                                cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
-
-                        if (report.actionableIdeas.isNotEmpty() && typewriter.isStarted(ideaTitleIdx)) {
-                            AiBulletSection(
-                                title = typewriter.visibleStyledText(ideaTitleIdx),
-                                items = visibleIdeas,
-                                bulletColor = singleColor,
-                                isTitleActivelyTyping = typewriter.isActivelyTyping(ideaTitleIdx),
-                                activeItemIndex = activeIdeaIndex,
-                                cursorAlpha = cursorAlpha,
-                                cursorColor = singleColor
-                            )
-                        }
-
-                        if (typewriter.isStarted(disclaimerIndex)) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = singleColor.copy(alpha = 0.06f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = buildTypewriterAnnotatedString(
-                                        text = typewriter.visibleStyledText(disclaimerIndex),
-                                        showCursor = typewriter.isActivelyTyping(disclaimerIndex),
-                                        cursorColor = singleColor,
-                                        cursorAlpha = cursorAlpha
-                                    ),
-                                    style = AiSheetTextStyles.normalItalic,
-                                    color = singleColor.copy(alpha = 0.78f),
-                                    textAlign = TextAlign.Start,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                            PortfolioAiTab.SIMULATOR -> {
+                                PortfolioAiSimulatorSection(
+                                    targets = simTargets,
+                                    enabledTargetKeys = resolvedEnabledKeys,
+                                    onToggleTarget = { key ->
+                                        enabledSimTargetKeys = if (key in resolvedEnabledKeys) {
+                                            resolvedEnabledKeys - key
+                                        } else {
+                                            resolvedEnabledKeys + key
+                                        }
+                                    },
+                                    holdings = holdings,
+                                    onApplyTransaction = { coin ->
+                                        onDismiss()
+                                        onOpenTransaction(coin)
+                                    }
                                 )
                             }
                         }
@@ -329,4 +400,39 @@ fun PortfolioAiAnalysisSheet(
             }
         }
     }
+}
+
+private fun defaultPortfolioFollowUpQuestions(
+    holdings: List<PortfolioHoldingVO>,
+    isPortuguese: Boolean
+): List<String> {
+    val topSymbol = holdings.maxByOrNull { it.allocationPercentage }?.symbol?.uppercase(Locale.US)
+    return if (isPortuguese) {
+        buildList {
+            if (topSymbol != null) {
+                add("Como reduzir a concentração em $topSymbol de forma gradual?")
+            } else {
+                add("Como montar uma alocação equilibrada a partir de agora?")
+            }
+            add("Onde faria mais sentido direcionar o próximo aporte mensal?")
+            add("Qual o maior risco da minha carteira se o mercado cair 20%?")
+        }
+    } else {
+        buildList {
+            if (topSymbol != null) {
+                add("How can I reduce concentration in $topSymbol gradually?")
+            } else {
+                add("How should I structure a balanced allocation from here?")
+            }
+            add("Where would my next monthly contribution improve balance the most?")
+            add("What is my portfolio's biggest risk in a 20% market drawdown?")
+        }
+    }
+}
+
+private fun formatPortfolioHistoryDate(millis: Long): String {
+    val formatter = DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.getDefault())
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
 }

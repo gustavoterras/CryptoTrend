@@ -1,12 +1,13 @@
 package br.com.terras.app.cryptotrend.ai
 
 import android.util.Log
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiMarkdownParser
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
-import br.com.terras.app.common.ai.AiPortfolioHealth
-import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import com.google.firebase.Firebase
 import com.google.firebase.ai.TemplateGenerativeModel
@@ -15,20 +16,20 @@ import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 
 private const val TAG = "FirebaseCryptoAi"
 private const val CHART_TEMPLATE_ID = "chart-analysis-v1"
 private const val PORTFOLIO_TEMPLATE_ID = "portfolio-analysis-v1"
-private const val AI_TIMEOUT_MS = 120_000L
+private const val AI_TIMEOUT_MS = 60_000L
 
 @Singleton
 @OptIn(PublicPreviewAPI::class)
@@ -42,25 +43,27 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         val inputs = buildChartInputs(request)
         val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
         return try {
-            preflightAppCheckToken()
             val response = withTimeout(AI_TIMEOUT_MS) {
                 templateModel.generateContent(
                     templateId = CHART_TEMPLATE_ID,
                     inputs = inputs
                 )
             }
-            val jsonText = response.text?.takeIf { it.isNotBlank() }
+            val rawText = response.text?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException(
                     if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
                 )
-            parseChartReport(jsonText, isPt)
+            AiMarkdownParser.parseChartMarkdown(rawText, isPortuguese = isPt, isStreaming = false)
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Chart AI analysis timed out", e)
             throw IllegalStateException(
                 if (isPt) {
-                    "A análise do gráfico expirou após 120 segundos. Tente novamente."
+                    "A análise do gráfico expirou após 60 segundos. Tente novamente."
                 } else {
-                    "Chart analysis timed out after 120 seconds. Please try again."
+                    "Chart analysis timed out after 60 seconds. Please try again."
                 },
                 e
             )
@@ -78,29 +81,97 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         }
     }
 
+    override fun analyzeChartStream(
+        request: AiChartAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiChartAnalysisReport>> = flow {
+        val inputs = buildChartInputs(request)
+        val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
+        val buffer = StringBuilder()
+        var lastEmittedPartial: AiChartAnalysisReport? = null
+
+        try {
+            withTimeout(AI_TIMEOUT_MS) {
+                templateModel.generateContentStream(
+                    templateId = CHART_TEMPLATE_ID,
+                    inputs = inputs
+                ).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        val partial = AiMarkdownParser.parseChartMarkdown(
+                            raw = buffer.toString(),
+                            isPortuguese = isPt,
+                            isStreaming = true
+                        )
+                        if (partial != null && partial != lastEmittedPartial) {
+                            lastEmittedPartial = partial
+                            emit(AiAnalysisStreamEvent.Partial(partial))
+                        }
+                    }
+                }
+            }
+
+            val fullText = buffer.toString().takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
+            val finalReport = AiMarkdownParser.parseChartMarkdown(
+                raw = fullText,
+                isPortuguese = isPt,
+                isStreaming = false
+            ) ?: throw IllegalStateException(
+                if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+            )
+            emit(AiAnalysisStreamEvent.Completed(finalReport))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Chart AI streaming timed out", e)
+            throw IllegalStateException(
+                if (isPt) {
+                    "A análise do gráfico expirou após 60 segundos. Tente novamente."
+                } else {
+                    "Chart analysis timed out after 60 seconds. Please try again."
+                },
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Chart AI streaming failed", e)
+            val friendlyMsg = mapFriendlyError(
+                e = e,
+                isPt = isPt,
+                defaultPt = "Falha ao gerar análise gráfica.",
+                defaultEn = "Failed to generate chart analysis."
+            )
+            throw IllegalStateException(friendlyMsg, e)
+        }
+    }
+
     override suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport {
         val inputs = buildPortfolioInputs(request)
         val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
         return try {
-            preflightAppCheckToken()
             val response = withTimeout(AI_TIMEOUT_MS) {
                 templateModel.generateContent(
                     templateId = PORTFOLIO_TEMPLATE_ID,
                     inputs = inputs
                 )
             }
-            val jsonText = response.text?.takeIf { it.isNotBlank() }
+            val rawText = response.text?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException(
                     if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
                 )
-            parsePortfolioReport(jsonText, isPt)
+            AiMarkdownParser.parsePortfolioMarkdown(rawText, isPortuguese = isPt, isStreaming = false)
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Portfolio AI analysis timed out", e)
             throw IllegalStateException(
                 if (isPt) {
-                    "A análise do portfólio expirou após 120 segundos. Tente novamente."
+                    "A análise do portfólio expirou após 60 segundos. Tente novamente."
                 } else {
-                    "Portfolio analysis timed out after 120 seconds. Please try again."
+                    "Portfolio analysis timed out after 60 seconds. Please try again."
                 },
                 e
             )
@@ -113,6 +184,158 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
                 isPt = isPt,
                 defaultPt = "Falha ao gerar análise do portfólio.",
                 defaultEn = "Failed to generate portfolio analysis."
+            )
+            throw IllegalStateException(friendlyMsg, e)
+        }
+    }
+
+    override fun analyzePortfolioStream(
+        request: AiPortfolioAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiPortfolioAnalysisReport>> = flow {
+        val inputs = buildPortfolioInputs(request)
+        val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
+        val buffer = StringBuilder()
+        var lastEmittedPartial: AiPortfolioAnalysisReport? = null
+
+        try {
+            withTimeout(AI_TIMEOUT_MS) {
+                templateModel.generateContentStream(
+                    templateId = PORTFOLIO_TEMPLATE_ID,
+                    inputs = inputs
+                ).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        val partial = AiMarkdownParser.parsePortfolioMarkdown(
+                            raw = buffer.toString(),
+                            isPortuguese = isPt,
+                            isStreaming = true
+                        )
+                        if (partial != null && partial != lastEmittedPartial) {
+                            lastEmittedPartial = partial
+                            emit(AiAnalysisStreamEvent.Partial(partial))
+                        }
+                    }
+                }
+            }
+
+            val fullText = buffer.toString().takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
+            val finalReport = AiMarkdownParser.parsePortfolioMarkdown(
+                raw = fullText,
+                isPortuguese = isPt,
+                isStreaming = false
+            ) ?: throw IllegalStateException(
+                if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+            )
+            emit(AiAnalysisStreamEvent.Completed(finalReport))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Portfolio AI streaming timed out", e)
+            throw IllegalStateException(
+                if (isPt) {
+                    "A análise do portfólio expirou após 60 segundos. Tente novamente."
+                } else {
+                    "Portfolio analysis timed out after 60 seconds. Please try again."
+                },
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Portfolio AI streaming failed", e)
+            val friendlyMsg = mapFriendlyError(
+                e = e,
+                isPt = isPt,
+                defaultPt = "Falha ao gerar análise do portfólio.",
+                defaultEn = "Failed to generate portfolio analysis."
+            )
+            throw IllegalStateException(friendlyMsg, e)
+        }
+    }
+
+    override fun askChartFollowUpStream(
+        request: AiChartAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = streamFollowUp(
+        templateId = CHART_TEMPLATE_ID,
+        inputs = buildChartInputs(request),
+        isPt = request.languageTag.startsWith("pt", ignoreCase = true),
+        defaultPt = "Não foi possível responder sua pergunta sobre o gráfico.",
+        defaultEn = "Unable to answer your chart follow-up question."
+    )
+
+    override fun askPortfolioFollowUpStream(
+        request: AiPortfolioAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = streamFollowUp(
+        templateId = PORTFOLIO_TEMPLATE_ID,
+        inputs = buildPortfolioInputs(request),
+        isPt = request.languageTag.startsWith("pt", ignoreCase = true),
+        defaultPt = "Não foi possível responder sua pergunta sobre o portfólio.",
+        defaultEn = "Unable to answer your portfolio follow-up question."
+    )
+
+    private fun streamFollowUp(
+        templateId: String,
+        inputs: Map<String, Any>,
+        isPt: Boolean,
+        defaultPt: String,
+        defaultEn: String
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = flow {
+        val buffer = StringBuilder()
+        var lastEmittedPartial: AiFollowUpAnswer? = null
+
+        try {
+            withTimeout(AI_TIMEOUT_MS) {
+                templateModel.generateContentStream(
+                    templateId = templateId,
+                    inputs = inputs
+                ).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        val partial = AiMarkdownParser.parseFollowUpMarkdown(
+                            raw = buffer.toString(),
+                            isStreaming = true
+                        )
+                        if (partial != null && partial != lastEmittedPartial) {
+                            lastEmittedPartial = partial
+                            emit(AiAnalysisStreamEvent.Partial(partial))
+                        }
+                    }
+                }
+            }
+
+            val fullText = buffer.toString().takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
+            val finalAnswer = AiMarkdownParser.parseFollowUpMarkdown(
+                raw = fullText,
+                isStreaming = false
+            ) ?: throw IllegalStateException(
+                if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+            )
+            emit(AiAnalysisStreamEvent.Completed(finalAnswer))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI follow-up streaming timed out ($templateId)", e)
+            throw IllegalStateException(
+                if (isPt) {
+                    "A resposta expirou após 60 segundos. Tente novamente."
+                } else {
+                    "Follow-up timed out after 60 seconds. Please try again."
+                },
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI follow-up streaming failed ($templateId)", e)
+            val friendlyMsg = mapFriendlyError(
+                e = e,
+                isPt = isPt,
+                defaultPt = defaultPt,
+                defaultEn = defaultEn
             )
             throw IllegalStateException(friendlyMsg, e)
         }
@@ -153,6 +376,12 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             request.portfolioPositionSummary?.takeIf { it.isNotBlank() }?.let {
                 put("portfolioPositionSummary", it)
             }
+            request.followUpQuestion?.takeIf { it.isNotBlank() }?.let {
+                put("followUpQuestion", it)
+            }
+            request.conversationHistory?.takeIf { it.isNotBlank() }?.let {
+                put("conversationHistory", it)
+            }
         }
     }
 
@@ -165,9 +394,9 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         } else {
             request.holdings.joinToString(separator = "\n") { h ->
                 val allocStr = String.format(Locale.US, "%.1f%%", h.allocationPercent)
-                "- ${h.name} (${h.symbol}): allocation=$allocStr, currentValue=${h.currentValueFormatted}, " +
-                    "invested=${h.investedFormatted}, avgBuy=${h.averageBuyPriceFormatted}, " +
-                    "currentPrice=${h.currentPriceFormatted}, unrealizedPnL=${h.unrealizedPnLFormatted} (${h.unrealizedPnLPercentFormatted}), " +
+                "- ${h.symbol} (${h.name}): $allocStr | val=${h.currentValueFormatted} | " +
+                    "inv=${h.investedFormatted} | avg=${h.averageBuyPriceFormatted} | " +
+                    "now=${h.currentPriceFormatted} | pnl=${h.unrealizedPnLFormatted} (${h.unrealizedPnLPercentFormatted}) | " +
                     "24h=${h.change24hPercentFormatted}"
             }
         }
@@ -183,12 +412,29 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             put("assetCount", request.assetCount)
             put("transactionCount", request.transactionCount)
             put("isOfflineFallback", request.isOfflineFallback)
+            put(
+                "topHoldingConcentrationPercent",
+                String.format(Locale.US, "%.1f%%", request.topHoldingConcentrationPercent)
+            )
+            put("diversificationIndex", request.diversificationHhiScore)
             put("holdingsText", holdingsText)
             if (request.recentTransactionsSummary.isNotEmpty()) {
                 put(
                     "recentTransactionsText",
                     request.recentTransactionsSummary.joinToString(separator = "\n") { "- $it" }
                 )
+            }
+            if (request.historicalAnalysesSummary.isNotEmpty()) {
+                put(
+                    "historicalAnalysesText",
+                    request.historicalAnalysesSummary.joinToString(separator = "\n") { "- $it" }
+                )
+            }
+            request.followUpQuestion?.takeIf { it.isNotBlank() }?.let {
+                put("followUpQuestion", it)
+            }
+            request.conversationHistory?.takeIf { it.isNotBlank() }?.let {
+                put("conversationHistory", it)
             }
         }
     }
@@ -227,30 +473,6 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         }
     }
 
-    private suspend fun preflightAppCheckToken() {
-        withTimeoutOrNull(8_000L) {
-            suspendCancellableCoroutine<Unit> { cont ->
-                try {
-                    FirebaseAppCheck.getInstance().getAppCheckToken(false)
-                        .addOnSuccessListener {
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                        .addOnFailureListener { ex ->
-                            val msg = ex.localizedMessage ?: ex.javaClass.simpleName
-                            Log.w(TAG, "App Check preflight failed: $msg", ex)
-                            recordAppCheckTokenError(msg)
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                } catch (ex: Exception) {
-                    val msg = ex.localizedMessage ?: ex.javaClass.simpleName
-                    Log.w(TAG, "App Check preflight threw: $msg", ex)
-                    recordAppCheckTokenError(msg)
-                    if (cont.isActive) cont.resume(Unit)
-                }
-            }
-        }
-    }
-
     private suspend fun collectAppCheckDiagnostic(): String {
         val diag = lastAppCheckDiagnostics
         val currentTokenError = withTimeoutOrNull(5_000L) {
@@ -285,62 +507,6 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             }
             if (!currentTokenError.isNullOrBlank() && currentTokenError != firstError) {
                 append(", tokenError=").append(currentTokenError)
-            }
-        }
-    }
-
-    private fun parseChartReport(jsonText: String, isPt: Boolean): AiChartAnalysisReport {
-        val obj = JSONObject(jsonText)
-        return AiChartAnalysisReport(
-            headline = obj.optString("headline").ifBlank {
-                if (isPt) "Leitura técnica do gráfico" else "Technical chart overview"
-            },
-            trendBias = AiTrendBias.fromRaw(obj.optString("trendBias")),
-            summary = obj.optString("summary").ifBlank {
-                if (isPt) "Sem resumo disponível." else "No summary available."
-            },
-            supportLevels = obj.optJSONArray("supportLevels").toStringList(),
-            resistanceLevels = obj.optJSONArray("resistanceLevels").toStringList(),
-            keyObservations = obj.optJSONArray("keyObservations").toStringList(),
-            riskNote = obj.optString("riskNote").ifBlank {
-                if (isPt) {
-                    "Análise informativa baseada nos dados exibidos; não constitui recomendação financeira."
-                } else {
-                    "Informational analysis based on displayed data; not financial advice."
-                }
-            }
-        )
-    }
-
-    private fun parsePortfolioReport(jsonText: String, isPt: Boolean): AiPortfolioAnalysisReport {
-        val obj = JSONObject(jsonText)
-        return AiPortfolioAnalysisReport(
-            headline = obj.optString("headline").ifBlank {
-                if (isPt) "Diagnóstico do portfólio" else "Portfolio diagnosis"
-            },
-            healthRating = AiPortfolioHealth.fromRaw(obj.optString("healthRating")),
-            summary = obj.optString("summary").ifBlank {
-                if (isPt) "Sem resumo disponível." else "No summary available."
-            },
-            strengths = obj.optJSONArray("strengths").toStringList(),
-            risksAndConcentration = obj.optJSONArray("risksAndConcentration").toStringList(),
-            actionableIdeas = obj.optJSONArray("actionableIdeas").toStringList(),
-            disclaimer = obj.optString("disclaimer").ifBlank {
-                if (isPt) {
-                    "Análise educacional gerada por IA; não substitui aconselhamento financeiro profissional."
-                } else {
-                    "AI-generated educational analysis; does not constitute professional financial advice."
-                }
-            }
-        )
-    }
-
-    private fun JSONArray?.toStringList(): List<String> {
-        if (this == null) return emptyList()
-        return buildList(length()) {
-            for (i in 0 until length()) {
-                val value = optString(i).trim()
-                if (value.isNotEmpty()) add(value)
             }
         }
     }

@@ -25,12 +25,16 @@ import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.S
 import br.com.terras.app.coins.mockCoinChartDetailVOStub
 import br.com.terras.app.coins.mockCoinDetailVOStub
 import br.com.terras.app.coins.mockCoinInsightVOStub
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiChartHistoryEntry
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioHealth
+import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.common.formatLivePrice
@@ -49,9 +53,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert
@@ -139,33 +144,101 @@ private class FakeCoinbaseOrderBookService : CoinbaseOrderBookService {
 
 private class FakeDetailCryptoAiAnalyzer : CryptoAiAnalyzer {
     var lastChartRequest: AiChartAnalysisRequest? = null
+    var chartCallCount: Int = 0
+    var partialReport: AiChartAnalysisReport? = null
     var chartResult: Result<AiChartAnalysisReport> = Result.success(
         AiChartAnalysisReport(
             headline = "Estrutura de alta",
             trendBias = AiTrendBias.BULLISH,
-            summary = "Preço consolidando acima do suporte imediato.",
-            supportLevels = listOf("$480.00"),
-            resistanceLevels = listOf("$520.00"),
-            keyObservations = listOf("Tendência compradora no período"),
-            riskNote = "Apenas informativo."
+            markdown = "## Resumo\nPreço consolidando acima do suporte imediato em `$480.00`."
         )
     )
 
     override suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport {
+        chartCallCount++
         lastChartRequest = request
         return chartResult.getOrThrow()
+    }
+
+    override fun analyzeChartStream(
+        request: AiChartAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiChartAnalysisReport>> = flow {
+        chartCallCount++
+        lastChartRequest = request
+        partialReport?.let { emit(AiAnalysisStreamEvent.Partial(it)) }
+        emit(AiAnalysisStreamEvent.Completed(chartResult.getOrThrow()))
     }
 
     override suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport =
         AiPortfolioAnalysisReport(
             headline = "Equilibrado",
             healthRating = AiPortfolioHealth.BALANCED,
-            summary = "Resumo",
-            strengths = emptyList(),
-            risksAndConcentration = emptyList(),
-            actionableIdeas = emptyList(),
-            disclaimer = "Aviso"
+            markdown = "## Resumo\nCarteira equilibrada."
         )
+}
+
+private class FakeDetailAiHistoryRepository : AiAnalysisHistoryRepository {
+    var dayKey: String = "2026-12-01"
+    private val chartEntries = MutableStateFlow<List<AiChartHistoryEntry>>(emptyList())
+    private var nextId = 1L
+
+    override fun currentDayKey(): String = dayKey
+
+    override fun observeChartHistoryToday(coinId: String): Flow<List<AiChartHistoryEntry>> =
+        chartEntries.map { list ->
+            list.filter { it.coinId == coinId.lowercase() && it.dayKey == dayKey }
+                .sortedByDescending { it.createdAtMillis }
+        }
+
+    override suspend fun getChartHistoryToday(coinId: String): List<AiChartHistoryEntry> =
+        chartEntries.value.filter { it.coinId == coinId.lowercase() && it.dayKey == dayKey }
+            .sortedByDescending { it.createdAtMillis }
+
+    override suspend fun purgeExpiredChartHistory() {
+        chartEntries.value = chartEntries.value.filter { it.dayKey == dayKey }
+    }
+
+    override suspend fun saveChartAnalysis(
+        coinId: String,
+        coinSymbol: String,
+        timeframeLabel: String,
+        chartTypeLabel: String,
+        priceFormatted: String,
+        report: AiChartAnalysisReport,
+        createdAtMillis: Long
+    ): AiChartHistoryEntry {
+        val entry = AiChartHistoryEntry(
+            id = nextId++,
+            coinId = coinId.lowercase(),
+            coinSymbol = coinSymbol.uppercase(),
+            timeframeLabel = timeframeLabel,
+            chartTypeLabel = chartTypeLabel,
+            priceFormatted = priceFormatted,
+            createdAtMillis = createdAtMillis,
+            dayKey = dayKey,
+            report = report
+        )
+        chartEntries.value = listOf(entry) + chartEntries.value
+        return entry
+    }
+
+    override fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>> =
+        MutableStateFlow(emptyList())
+
+    override suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry> = emptyList()
+
+    override suspend fun savePortfolioAnalysis(
+        totalBalanceFormatted: String,
+        totalInvestedFormatted: String,
+        totalPnLFormatted: String,
+        unrealizedPnLPercentFormatted: String,
+        assetCount: Int,
+        transactionCount: Int,
+        report: AiPortfolioAnalysisReport,
+        createdAtMillis: Long
+    ): AiPortfolioHistoryEntry = error("Not used in DetailViewModelTest")
+
+    override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> = emptyList()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -177,6 +250,7 @@ class DetailViewModelTest {
     private lateinit var webSocketService: FakeCoinWebSocketService
     private lateinit var orderBookService: FakeCoinbaseOrderBookService
     private lateinit var aiAnalyzer: FakeDetailCryptoAiAnalyzer
+    private lateinit var aiHistoryRepository: FakeDetailAiHistoryRepository
 
     private lateinit var viewModel: DetailViewModel
 
@@ -190,6 +264,7 @@ class DetailViewModelTest {
         webSocketService = FakeCoinWebSocketService()
         orderBookService = FakeCoinbaseOrderBookService()
         aiAnalyzer = FakeDetailCryptoAiAnalyzer()
+        aiHistoryRepository = FakeDetailAiHistoryRepository()
         coEvery { feedsUseCase.getFeeds(any()) } returns Result.success(emptyList())
         viewModel = DetailViewModel(
             useCase = userCase,
@@ -199,6 +274,7 @@ class DetailViewModelTest {
             webSocketService = webSocketService,
             orderBookService = orderBookService,
             aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository,
             portfolioCalculator = CoinDetailPortfolioCalculator()
         )
     }
@@ -598,7 +674,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `WHEN AnalyzeChartWithAi succeeds THEN populates request and emits Success after 3s minimum`() = runTest {
+    fun `WHEN AnalyzeChartWithAi succeeds THEN emits Success immediately, saves to today history, and reuses cache on reopen`() = runTest {
         val sampleChart = CoinChartDetailVO(
             chartData = listOf(
                 DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
@@ -613,21 +689,48 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
         viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
-
-        advanceTimeBy(2_900L)
-        Assert.assertTrue(viewModel.aiChartAnalysis.value is AiAnalysisUiState.Loading)
-
         advanceUntilIdle()
 
-        val state = viewModel.aiChartAnalysis.value
-        Assert.assertTrue(state is AiAnalysisUiState.Success)
+        val firstState = viewModel.aiChartAnalysis.value
+        Assert.assertTrue(firstState is AiAnalysisUiState.Success)
+        Assert.assertFalse((firstState as AiAnalysisUiState.Success).fromCache)
+        Assert.assertEquals(1, aiAnalyzer.chartCallCount)
         Assert.assertEquals("Bitcoin", aiAnalyzer.lastChartRequest?.coinName)
         Assert.assertEquals("7D", aiAnalyzer.lastChartRequest?.timeframeLabel)
         Assert.assertEquals(2, aiAnalyzer.lastChartRequest?.chartPointsCount)
+
+        // Reopening within the same day reuses saved cache with 0 extra AI calls
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false, forceRefresh = false))
+        advanceUntilIdle()
+        val cachedState = viewModel.aiChartAnalysis.value
+        Assert.assertTrue(cachedState is AiAnalysisUiState.Success)
+        Assert.assertTrue((cachedState as AiAnalysisUiState.Success).fromCache)
+        Assert.assertEquals(1, aiAnalyzer.chartCallCount)
+
+        // Explicit re-analysis calls AI again and appends to today's history
+        aiAnalyzer.chartResult = Result.success(
+            aiAnalyzer.chartResult.getOrThrow().copy(headline = "Nova leitura atualizada")
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false, forceRefresh = true))
+        advanceUntilIdle()
+        val refreshedState = viewModel.aiChartAnalysis.value as AiAnalysisUiState.Success
+        Assert.assertFalse(refreshedState.fromCache)
+        Assert.assertEquals("Nova leitura atualizada", refreshedState.data.headline)
+        Assert.assertEquals(2, aiAnalyzer.chartCallCount)
+
+        // Selecting an older history item displays it immediately
+        val todayHistory = aiHistoryRepository.getChartHistoryToday("bitcoin")
+        Assert.assertEquals(2, todayHistory.size)
+        val oldestId = todayHistory.last().id
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartHistory(oldestId))
+        advanceUntilIdle()
+        val selectedState = viewModel.aiChartAnalysis.value as AiAnalysisUiState.Success
+        Assert.assertEquals("Estrutura de alta", selectedState.data.headline)
+        Assert.assertEquals(oldestId, viewModel.selectedChartHistoryId.value)
     }
 
     @Test
-    fun `WHEN AnalyzeChartWithAi fails THEN propagates authentic Error message after 3s minimum`() = runTest {
+    fun `WHEN AnalyzeChartWithAi fails THEN propagates authentic Error message immediately`() = runTest {
         val sampleChart = CoinChartDetailVO(
             chartData = listOf(
                 DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
@@ -641,14 +744,100 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
         viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
-
-        advanceTimeBy(2_900L)
-        Assert.assertTrue(viewModel.aiChartAnalysis.value is AiAnalysisUiState.Loading)
-
         advanceUntilIdle()
 
         val state = viewModel.aiChartAnalysis.value
         Assert.assertTrue(state is AiAnalysisUiState.Error)
         Assert.assertEquals("App Check attestation failed", (state as AiAnalysisUiState.Error).message)
+    }
+
+    @Test
+    fun `WHEN AskChartFollowUp succeeds THEN appends turn with conversation history and clears on re-analysis`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
+                DataPoint("May 22", 500.0, "10:00", "$500.00", timestampMillis = 1_700_086_400_000L)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "btc", price = "$500.00", rawPrice = 500.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", 7) } returns Result.success(sampleChart)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
+        advanceUntilIdle()
+
+        viewModel.handleIntent(
+            DetailViewModel.DetailIntent.AskChartFollowUp("O que invalida esse suporte?")
+        )
+        advanceUntilIdle()
+
+        val turns = viewModel.aiChartFollowUps.value
+        Assert.assertEquals(1, turns.size)
+        Assert.assertEquals("O que invalida esse suporte?", turns[0].question)
+        Assert.assertFalse(turns[0].isStreaming)
+        Assert.assertNull(turns[0].errorMessage)
+        Assert.assertTrue(turns[0].answerMarkdown.isNotBlank())
+        Assert.assertEquals("O que invalida esse suporte?", aiAnalyzer.lastChartRequest?.followUpQuestion)
+        Assert.assertTrue(aiAnalyzer.lastChartRequest?.conversationHistory.orEmpty().contains("Estrutura de alta"))
+
+        // Re-analyzing resets previous follow-up turns
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false, forceRefresh = true))
+        advanceUntilIdle()
+        Assert.assertTrue(viewModel.aiChartFollowUps.value.isEmpty())
+    }
+
+    @Test
+    fun `WHEN switching to a different chart timeframe THEN AnalyzeChartWithAi runs a new analysis instead of opening another timeframe history`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
+                DataPoint("May 22", 500.0, "10:00", "$500.00", timestampMillis = 1_700_086_400_000L)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "btc", price = "$500.00", rawPrice = 500.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", 7) } returns Result.success(sampleChart)
+        coEvery { userCase.getChartDetailById("bitcoin", 30) } returns Result.success(sampleChart)
+
+        // 1. Analyze 7D -> calls AI once and saves 7D history
+        aiAnalyzer.chartResult = Result.success(
+            aiAnalyzer.chartResult.getOrThrow().copy(headline = "Leitura 7D")
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
+        advanceUntilIdle()
+
+        Assert.assertEquals(1, aiAnalyzer.chartCallCount)
+        Assert.assertEquals("7D", aiAnalyzer.lastChartRequest?.timeframeLabel)
+        Assert.assertEquals("Leitura 7D", (viewModel.aiChartAnalysis.value as AiAnalysisUiState.Success).data.headline)
+
+        // 2. Switch to 30D -> must NOT reuse 7D history; must trigger a new AI analysis for 30D
+        aiAnalyzer.chartResult = Result.success(
+            aiAnalyzer.chartResult.getOrThrow().copy(headline = "Leitura 30D")
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 30))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
+        advanceUntilIdle()
+
+        val state30d = viewModel.aiChartAnalysis.value as AiAnalysisUiState.Success
+        Assert.assertFalse(state30d.fromCache)
+        Assert.assertEquals("Leitura 30D", state30d.data.headline)
+        Assert.assertEquals(2, aiAnalyzer.chartCallCount)
+        Assert.assertEquals("30D", aiAnalyzer.lastChartRequest?.timeframeLabel)
+
+        // 3. Switch back to 7D -> reuses existing 7D history for the same coin with 0 extra AI calls
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
+        advanceUntilIdle()
+
+        val cached7d = viewModel.aiChartAnalysis.value as AiAnalysisUiState.Success
+        Assert.assertTrue(cached7d.fromCache)
+        Assert.assertEquals("Leitura 7D", cached7d.data.headline)
+        Assert.assertEquals(2, aiAnalyzer.chartCallCount)
     }
 }
