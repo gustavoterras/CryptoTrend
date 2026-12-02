@@ -206,7 +206,8 @@ class AiAnalysisHistoryRepositoryTest {
             headline = "BTC em alta",
             trendBias = AiTrendBias.BULLISH,
             markdown = "## Leitura\nTendência positiva.",
-            suggestedQuestions = chartQuestions
+            suggestedQuestions = chartQuestions,
+            dayTradePrompt = "Pretende fazer um day trade com BTC (7D)?"
         )
         repo.saveChartAnalysis("bitcoin", "BTC", "7D", "Linha", "$95k", chartReport, createdAtMillis = 5_000L)
 
@@ -231,6 +232,7 @@ class AiAnalysisHistoryRepositoryTest {
 
         val savedChart = repo.getChartHistoryToday("bitcoin").single()
         assertEquals(chartQuestions, savedChart.report.suggestedQuestions)
+        assertEquals("Pretende fazer um day trade com BTC (7D)?", savedChart.report.dayTradePrompt)
 
         val savedPortfolio = repo.getPortfolioHistory().single()
         assertEquals(portfolioQuestions, savedPortfolio.report.suggestedQuestions)

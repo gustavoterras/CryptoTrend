@@ -84,11 +84,43 @@ sealed interface AiMarkdownAction {
         val question: String,
         override val label: String
     ) : AiMarkdownAction
+
+    data class StartDayTrade(
+        override val label: String
+    ) : AiMarkdownAction
 }
+
+enum class AiDayTradeVerdict {
+    PASS,
+    WAIT,
+    BLOCK;
+
+    companion object {
+        fun fromRaw(raw: String): AiDayTradeVerdict = when (raw.trim().uppercase()) {
+            "PASS", "APROVADO", "APROVADA", "APPROVED", "OK" -> PASS
+            "BLOCK", "BLOQUEADO", "BLOQUEADA", "BLOCKED", "REJECT", "REJECTED", "RECUSADO" -> BLOCK
+            else -> WAIT
+        }
+    }
+}
+
+enum class AiDayTradeRiskMode {
+    PERCENT,
+    FIXED_AMOUNT
+}
+
+data class AiGroundingSource(
+    val title: String,
+    val uri: String,
+    val domain: String? = null
+)
 
 data class AiFollowUpAnswer(
     val markdown: String,
-    val suggestedQuestions: List<String> = emptyList()
+    val suggestedQuestions: List<String> = emptyList(),
+    val dayTradeVerdict: AiDayTradeVerdict? = null,
+    val groundingSources: List<AiGroundingSource> = emptyList(),
+    val searchQueries: List<String> = emptyList()
 )
 
 data class AiFollowUpTurn(
@@ -96,6 +128,9 @@ data class AiFollowUpTurn(
     val question: String,
     val answerMarkdown: String = "",
     val suggestedQuestions: List<String> = emptyList(),
+    val dayTradeVerdict: AiDayTradeVerdict? = null,
+    val groundingSources: List<AiGroundingSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
     val isStreaming: Boolean = false,
     val errorMessage: String? = null
 )
@@ -131,7 +166,20 @@ data class AiChartAnalysisReport(
     val headline: String,
     val trendBias: AiTrendBias,
     val markdown: String,
-    val suggestedQuestions: List<String> = emptyList()
+    val suggestedQuestions: List<String> = emptyList(),
+    val dayTradePrompt: String? = null
+)
+
+data class AiDayTradeAnalysisRequest(
+    val chartRequest: AiChartAnalysisRequest,
+    val capitalAmount: Double,
+    val capitalFormatted: String,
+    val maxRiskAmount: Double,
+    val maxRiskFormatted: String,
+    val maxRiskPercentFormatted: String,
+    val currencyCode: String,
+    val tradeDirection: String,
+    val recentNewsSummary: List<String> = emptyList()
 )
 
 data class AiPortfolioHoldingInput(
@@ -240,6 +288,20 @@ interface CryptoAiAnalyzer {
                 AiFollowUpAnswer(
                     markdown = report.markdown,
                     suggestedQuestions = report.suggestedQuestions
+                )
+            )
+        )
+    }
+
+    fun analyzeDayTradeStream(
+        request: AiDayTradeAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = flow {
+        val fallbackReport = analyzeChart(request.chartRequest)
+        emit(
+            AiAnalysisStreamEvent.Completed(
+                AiFollowUpAnswer(
+                    markdown = fallbackReport.markdown,
+                    suggestedQuestions = fallbackReport.suggestedQuestions
                 )
             )
         )

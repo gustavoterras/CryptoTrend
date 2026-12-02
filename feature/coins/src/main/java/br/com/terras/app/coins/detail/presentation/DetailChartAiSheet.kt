@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiDayTradeVerdict
 import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.AiMarkdownAction
 import br.com.terras.app.common.ai.AiMarkdownParser
@@ -37,8 +38,10 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AiAnalysisBottomSheet
 import br.com.terras.app.dsm.ui.component.AiAnalysisErrorContent
 import br.com.terras.app.dsm.ui.component.AiAnalysisLoadingContent
+import br.com.terras.app.dsm.ui.component.AiDayTradeVerdictUi
 import br.com.terras.app.dsm.ui.component.AiFollowUpSection
 import br.com.terras.app.dsm.ui.component.AiFollowUpTurnUi
+import br.com.terras.app.dsm.ui.component.AiGroundingSourceUi
 import br.com.terras.app.dsm.ui.component.AiHistoryChipItem
 import br.com.terras.app.dsm.ui.component.AiHistoryChipsRow
 import br.com.terras.app.dsm.ui.component.AiInteractiveMarkdown
@@ -47,6 +50,8 @@ import br.com.terras.app.dsm.ui.component.AiRefreshButton
 import br.com.terras.app.dsm.ui.component.AiRetryButton
 import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
 import br.com.terras.app.dsm.ui.component.AiStatusBadge
+import br.com.terras.app.dsm.ui.component.DayTradeParamsCard
+import br.com.terras.app.dsm.ui.component.DayTradeSetupUiState
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.parseAiInlineStyles
@@ -66,8 +71,16 @@ fun DetailChartAiSheet(
     historyEntries: List<AiChartHistoryEntry> = emptyList(),
     selectedHistoryId: Long? = null,
     followUpTurns: List<AiFollowUpTurn> = emptyList(),
+    dayTradeSetupState: DayTradeSetupUiState = DayTradeSetupUiState(),
     onSelectHistory: (Long) -> Unit = {},
     onAskFollowUp: (String) -> Unit = {},
+    onOpenDayTradeSetup: () -> Unit = {},
+    onDismissDayTradeSetup: () -> Unit = {},
+    onDayTradeCapitalChange: (String) -> Unit = {},
+    onDayTradeRiskChange: (String) -> Unit = {},
+    onSelectDayTradeRiskMode: (Boolean) -> Unit = {},
+    onSelectDayTradeDirection: (Boolean) -> Unit = {},
+    onSubmitDayTrade: () -> Unit = {},
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -90,8 +103,8 @@ fun DetailChartAiSheet(
     }
 
     val scrollState = rememberScrollState()
-    LaunchedEffect(followUpTurns.size) {
-        if (followUpTurns.isNotEmpty()) {
+    LaunchedEffect(followUpTurns.size, dayTradeSetupState.isVisible) {
+        if (followUpTurns.isNotEmpty() || dayTradeSetupState.isVisible) {
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -112,6 +125,19 @@ fun DetailChartAiSheet(
                 id = turn.id,
                 question = turn.question,
                 answerMarkdown = turn.answerMarkdown,
+                dayTradeVerdict = when (turn.dayTradeVerdict) {
+                    AiDayTradeVerdict.PASS -> AiDayTradeVerdictUi.PASS
+                    AiDayTradeVerdict.WAIT -> AiDayTradeVerdictUi.WAIT
+                    AiDayTradeVerdict.BLOCK -> AiDayTradeVerdictUi.BLOCK
+                    null -> null
+                },
+                groundingSources = turn.groundingSources.map { src ->
+                    AiGroundingSourceUi(
+                        title = src.title,
+                        uri = src.uri,
+                        domain = src.domain
+                    )
+                },
                 isStreaming = turn.isStreaming,
                 errorMessage = turn.errorMessage
             )
@@ -236,6 +262,7 @@ fun DetailChartAiSheet(
                     val handleAction: (String, String) -> Unit = { label, url ->
                         when (val action = AiMarkdownParser.parseActionLink(label, url)) {
                             is AiMarkdownAction.AskFollowUp -> onAskFollowUp(action.question)
+                            is AiMarkdownAction.StartDayTrade -> onOpenDayTradeSetup()
                             else -> Unit
                         }
                     }
@@ -305,11 +332,41 @@ fun DetailChartAiSheet(
                         }
 
                         if (!isStreaming) {
+                            val hasCompletedDayTrade = remember(followUpTurns) {
+                                followUpTurns.any {
+                                    it.dayTradeVerdict != null && !it.isStreaming && it.errorMessage == null
+                                }
+                            }
+                            val resolvedDayTradePrompt = when {
+                                dayTradeSetupState.isVisible -> null
+                                hasCompletedDayTrade -> stringResource(R.string.ai_daytrade_reconfigure_prompt)
+                                !report.dayTradePrompt.isNullOrBlank() -> report.dayTradePrompt
+                                else -> stringResource(
+                                    R.string.ai_chart_daytrade_default_prompt,
+                                    upperSymbol,
+                                    displayedTimeframe
+                                )
+                            }
+
                             AiFollowUpSection(
                                 turns = followUpUiTurns,
                                 suggestedQuestions = suggestedQuestions,
                                 isAnswering = isAnsweringFollowUp,
                                 onAskQuestion = onAskFollowUp,
+                                dayTradePrompt = resolvedDayTradePrompt,
+                                onTriggerDayTrade = onOpenDayTradeSetup,
+                                dayTradeSetupContent = {
+                                    DayTradeParamsCard(
+                                        state = dayTradeSetupState,
+                                        isSubmitting = isAnsweringFollowUp,
+                                        onCapitalChange = onDayTradeCapitalChange,
+                                        onRiskChange = onDayTradeRiskChange,
+                                        onSelectRiskMode = onSelectDayTradeRiskMode,
+                                        onSelectDirection = onSelectDayTradeDirection,
+                                        onSubmit = onSubmitDayTrade,
+                                        onDismiss = onDismissDayTradeSetup
+                                    )
+                                },
                                 checkedItemKeys = checkedItemKeys,
                                 onToggleChecklistItem = { key ->
                                     checkedItemKeys = if (key in checkedItemKeys) {

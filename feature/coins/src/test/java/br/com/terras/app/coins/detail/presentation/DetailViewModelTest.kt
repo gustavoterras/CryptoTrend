@@ -31,6 +31,10 @@ import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
 import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
+import br.com.terras.app.common.ai.AiDayTradeVerdict
+import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioHealth
@@ -150,7 +154,26 @@ private class FakeDetailCryptoAiAnalyzer : CryptoAiAnalyzer {
         AiChartAnalysisReport(
             headline = "Estrutura de alta",
             trendBias = AiTrendBias.BULLISH,
-            markdown = "## Resumo\nPreço consolidando acima do suporte imediato em `$480.00`."
+            markdown = "## Resumo\nPreço consolidando acima do suporte imediato em `$480.00`.",
+            dayTradePrompt = "Pretende fazer um day trade com BTC agora?"
+        )
+    )
+
+    var lastDayTradeRequest: AiDayTradeAnalysisRequest? = null
+    var dayTradeCallCount: Int = 0
+    var dayTradeResult: Result<AiFollowUpAnswer> = Result.success(
+        AiFollowUpAnswer(
+            markdown = "## Plano de Day Trade\n- Entrada: `\$500.00`\n- Stop-Loss: `\$490.00`",
+            suggestedQuestions = listOf("Onde proteger o lucro?"),
+            dayTradeVerdict = AiDayTradeVerdict.PASS,
+            groundingSources = listOf(
+                AiGroundingSource(
+                    title = "Bitcoin News",
+                    uri = "https://example.com/btc",
+                    domain = "example.com"
+                )
+            ),
+            searchQueries = listOf("Bitcoin news today")
         )
     )
 
@@ -167,6 +190,14 @@ private class FakeDetailCryptoAiAnalyzer : CryptoAiAnalyzer {
         lastChartRequest = request
         partialReport?.let { emit(AiAnalysisStreamEvent.Partial(it)) }
         emit(AiAnalysisStreamEvent.Completed(chartResult.getOrThrow()))
+    }
+
+    override fun analyzeDayTradeStream(
+        request: AiDayTradeAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = flow {
+        dayTradeCallCount++
+        lastDayTradeRequest = request
+        emit(AiAnalysisStreamEvent.Completed(dayTradeResult.getOrThrow()))
     }
 
     override suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport =
@@ -839,5 +870,109 @@ class DetailViewModelTest {
         Assert.assertTrue(cached7d.fromCache)
         Assert.assertEquals("Leitura 7D", cached7d.data.headline)
         Assert.assertEquals(2, aiAnalyzer.chartCallCount)
+    }
+
+    @Test
+    fun `WHEN Day Trade setup inputs change THEN validates capital, risk limits, and loss preview`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
+                DataPoint("May 22", 500.0, "10:00", "$500.00", timestampMillis = 1_700_086_400_000L)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(mockCoinDetailVOStub)
+        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.success(sampleChart)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+        advanceUntilIdle()
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.OpenDayTradeSetup)
+        Assert.assertTrue(viewModel.dayTradeSetupState.value.isVisible)
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.canSubmit)
+
+        // Capital = 0 -> invalid
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeCapital("0"))
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.canSubmit)
+        Assert.assertNotNull(viewModel.dayTradeSetupState.value.validationError)
+
+        // Valid capital + 2% risk -> canSubmit = true and preview populated
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeCapital("2000"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeRisk("2"))
+        Assert.assertTrue(viewModel.dayTradeSetupState.value.canSubmit)
+        Assert.assertNull(viewModel.dayTradeSetupState.value.validationError)
+        Assert.assertNotNull(viewModel.dayTradeSetupState.value.estimatedLossText)
+
+        // Switching to fixed mode converts 2% of 2000 -> 40; exceeding capital fails validation
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SelectDayTradeRiskMode(isPercent = false))
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.isPercentRiskMode)
+        Assert.assertEquals("40", viewModel.dayTradeSetupState.value.riskInput)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeRisk("2500"))
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.canSubmit)
+        Assert.assertNotNull(viewModel.dayTradeSetupState.value.validationError)
+    }
+
+    @Test
+    fun `WHEN SubmitDayTradeAnalysis runs THEN sends budget, risk, news feed to Day Trade model and propagates verdict and sources`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
+                DataPoint("May 22", 500.0, "10:00", "$500.00", timestampMillis = 1_700_086_400_000L)
+            )
+        )
+        val newsList = listOf(
+            ArticleVO(
+                author = "Desk",
+                title = "Bitcoin ETF inflows accelerate ahead of Fed minutes",
+                description = "Institutional demand supports intraday breakout.",
+                url = "https://news.example.com/etf",
+                urlToImage = "",
+                publishedAt = "2026-12-01T14:00:00Z",
+                content = ""
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "btc", price = "$500.00", rawPrice = 500.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.success(sampleChart)
+        coEvery { userCase.getChartDetailById("bitcoin", 7) } returns Result.success(sampleChart)
+        coEvery { feedsUseCase.getFeeds("Bitcoin") } returns Result.success(newsList)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadNews("Bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+        advanceUntilIdle()
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.OpenDayTradeSetup)
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SelectDayTradeDirection(isLong = false))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeCapital("1000"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeRisk("2"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SubmitDayTradeAnalysis)
+        advanceUntilIdle()
+
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.isVisible)
+        Assert.assertEquals(1, aiAnalyzer.dayTradeCallCount)
+        val dtRequest = aiAnalyzer.lastDayTradeRequest
+        Assert.assertNotNull(dtRequest)
+        Assert.assertEquals(1000.0, dtRequest!!.capitalAmount, 0.001)
+        Assert.assertEquals(20.0, dtRequest.maxRiskAmount, 0.001)
+        Assert.assertTrue(dtRequest.tradeDirection.contains("Short"))
+        Assert.assertTrue(dtRequest.recentNewsSummary.any { it.contains("Bitcoin ETF inflows") })
+
+        val turns = viewModel.aiChartFollowUps.value
+        Assert.assertEquals(1, turns.size)
+        Assert.assertEquals(AiDayTradeVerdict.PASS, turns[0].dayTradeVerdict)
+        Assert.assertEquals(1, turns[0].groundingSources.size)
+        Assert.assertEquals("example.com", turns[0].groundingSources[0].domain)
+        Assert.assertFalse(turns[0].isStreaming)
+        Assert.assertNull(turns[0].errorMessage)
+
+        // Switching timeframe clears Day Trade setup and follow-ups
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
+        Assert.assertTrue(viewModel.aiChartFollowUps.value.isEmpty())
+        Assert.assertFalse(viewModel.dayTradeSetupState.value.isVisible)
     }
 }

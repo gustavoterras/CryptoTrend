@@ -347,4 +347,29 @@
     <string name="ai_followup_thinking">Analyzing your question…</string>
     <string name="ai_followup_retry">Retry question</string>
     <string name="ai_followup_you_label">You</string>
+
+    <string name="ai_chart_daytrade_default_prompt">Do you plan to day trade %1$s (%2$s)?</string>
+    <string name="ai_daytrade_reconfigure_prompt">Recalculate Day Trade plan with new parameters</string>
+    <string name="ai_daytrade_badge_label">Day Trade</string>
+    <string name="ai_daytrade_setup_title">Day Trade Budget &amp; Risk</string>
+    <string name="ai_daytrade_setup_subtitle">Enter your capital and max acceptable loss before running the specialized Day Trade model.</string>
+    <string name="ai_daytrade_direction_label">Direction</string>
+    <string name="ai_daytrade_direction_long">Buy (Long)</string>
+    <string name="ai_daytrade_direction_short">Sell (Short)</string>
+    <string name="ai_daytrade_capital_label">Capital / Budget (%1$s)</string>
+    <string name="ai_daytrade_capital_placeholder">e.g. 1000.00</string>
+    <string name="ai_daytrade_risk_label">Max risk per trade</string>
+    <string name="ai_daytrade_risk_mode_percent">% of capital</string>
+    <string name="ai_daytrade_risk_mode_fixed">Fixed (%1$s)</string>
+    <string name="ai_daytrade_risk_placeholder_percent">e.g. 1.5</string>
+    <string name="ai_daytrade_risk_placeholder_fixed">e.g. 50.00</string>
+    <string name="ai_daytrade_estimated_loss">Max allowed loss: %1$s (%2$s)</string>
+    <string name="ai_daytrade_submit_cta">Evaluate Day Trade Setup</string>
+    <string name="ai_daytrade_close_cd">Close Day Trade setup</string>
+    <string name="ai_daytrade_verdict_pass">APPROVED • PASS</string>
+    <string name="ai_daytrade_verdict_wait">WAIT • HOLD</string>
+    <string name="ai_daytrade_verdict_block">BLOCKED • RISK</string>
+    <string name="ai_daytrade_sources_title">Web sources (Google Search)</string>
+    <string name="ai_daytrade_open_source_cd">Open source: %1$s</string>
+    <string name="ai_daytrade_turn_question">Day Trade (%1$s) • Capital %2$s • Max risk %3$s (%4$s)</string>
 </resources>

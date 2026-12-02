@@ -347,4 +347,29 @@
     <string name="ai_followup_thinking">Analisando sua pergunta…</string>
     <string name="ai_followup_retry">Tentar novamente</string>
     <string name="ai_followup_you_label">Você</string>
+
+    <string name="ai_chart_daytrade_default_prompt">Pretende fazer um day trade com %1$s (%2$s) agora?</string>
+    <string name="ai_daytrade_reconfigure_prompt">Recalcular plano de Day Trade com novos parâmetros</string>
+    <string name="ai_daytrade_badge_label">Day Trade</string>
+    <string name="ai_daytrade_setup_title">Orçamento e Risco • Day Trade</string>
+    <string name="ai_daytrade_setup_subtitle">Informe seu capital e a perda máxima aceita antes de acionar o modelo de Day Trade.</string>
+    <string name="ai_daytrade_direction_label">Direção</string>
+    <string name="ai_daytrade_direction_long">Compra (Long)</string>
+    <string name="ai_daytrade_direction_short">Venda (Short)</string>
+    <string name="ai_daytrade_capital_label">Capital / Orçamento (%1$s)</string>
+    <string name="ai_daytrade_capital_placeholder">Ex: 1000.00</string>
+    <string name="ai_daytrade_risk_label">Risco máximo por trade</string>
+    <string name="ai_daytrade_risk_mode_percent">% do capital</string>
+    <string name="ai_daytrade_risk_mode_fixed">Valor fixo (%1$s)</string>
+    <string name="ai_daytrade_risk_placeholder_percent">Ex: 1.5</string>
+    <string name="ai_daytrade_risk_placeholder_fixed">Ex: 50.00</string>
+    <string name="ai_daytrade_estimated_loss">Perda máxima permitida: %1$s (%2$s)</string>
+    <string name="ai_daytrade_submit_cta">Avaliar Setup de Day Trade</string>
+    <string name="ai_daytrade_close_cd">Fechar configuração de Day Trade</string>
+    <string name="ai_daytrade_verdict_pass">APROVADO • PASS</string>
+    <string name="ai_daytrade_verdict_wait">AGUARDAR • WAIT</string>
+    <string name="ai_daytrade_verdict_block">BLOQUEADO • BLOCK</string>
+    <string name="ai_daytrade_sources_title">Fontes da web (Google Search)</string>
+    <string name="ai_daytrade_open_source_cd">Abrir fonte: %1$s</string>
+    <string name="ai_daytrade_turn_question">Day Trade (%1$s) • Capital %2$s • Risco máx. %3$s (%4$s)</string>
 </resources>

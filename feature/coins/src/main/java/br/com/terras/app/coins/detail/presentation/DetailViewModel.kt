@@ -21,14 +21,17 @@ import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
 import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiFollowUpAnswer
 import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
+import br.com.terras.app.dsm.ui.component.DayTradeSetupUiState
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
@@ -93,6 +96,13 @@ class DetailViewModel @Inject constructor(
         ) : DetailIntent
         data class SelectChartHistory(val historyId: Long) : DetailIntent
         data class AskChartFollowUp(val question: String) : DetailIntent
+        data object OpenDayTradeSetup : DetailIntent
+        data object DismissDayTradeSetup : DetailIntent
+        data class UpdateDayTradeCapital(val input: String) : DetailIntent
+        data class UpdateDayTradeRisk(val input: String) : DetailIntent
+        data class SelectDayTradeRiskMode(val isPercent: Boolean) : DetailIntent
+        data class SelectDayTradeDirection(val isLong: Boolean) : DetailIntent
+        data object SubmitDayTradeAnalysis : DetailIntent
         data object ClearChartAiAnalysis : DetailIntent
     }
 
@@ -255,12 +265,17 @@ class DetailViewModel @Inject constructor(
     private val _aiChartFollowUps: MutableStateFlow<List<AiFollowUpTurn>> = MutableStateFlow(emptyList())
     val aiChartFollowUps: StateFlow<List<AiFollowUpTurn>> = _aiChartFollowUps.asStateFlow()
 
+    private val _dayTradeSetupState: MutableStateFlow<DayTradeSetupUiState> =
+        MutableStateFlow(defaultDayTradeSetupState())
+    val dayTradeSetupState: StateFlow<DayTradeSetupUiState> = _dayTradeSetupState.asStateFlow()
+
     private var webSocketJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
     private var lastChartIsBar: Boolean = false
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
+    private var lastDayTradeTurnRequest: Pair<String, AiDayTradeAnalysisRequest>? = null
 
     fun handleIntent(intent: DetailIntent) {
         when (intent) {
@@ -287,6 +302,13 @@ class DetailViewModel @Inject constructor(
             )
             is DetailIntent.SelectChartHistory -> selectChartHistory(intent.historyId)
             is DetailIntent.AskChartFollowUp -> askChartFollowUp(intent.question)
+            is DetailIntent.OpenDayTradeSetup -> openDayTradeSetup()
+            is DetailIntent.DismissDayTradeSetup -> dismissDayTradeSetup()
+            is DetailIntent.UpdateDayTradeCapital -> updateDayTradeCapital(intent.input)
+            is DetailIntent.UpdateDayTradeRisk -> updateDayTradeRisk(intent.input)
+            is DetailIntent.SelectDayTradeRiskMode -> selectDayTradeRiskMode(intent.isPercent)
+            is DetailIntent.SelectDayTradeDirection -> selectDayTradeDirection(intent.isLong)
+            is DetailIntent.SubmitDayTradeAnalysis -> submitDayTradeAnalysis()
             is DetailIntent.ClearChartAiAnalysis -> resetChartAiState()
         }
     }
@@ -297,6 +319,8 @@ class DetailViewModel @Inject constructor(
         _aiChartAnalysis.value = AiAnalysisUiState.Idle
         _aiChartFollowUps.value = emptyList()
         _selectedChartHistoryId.value = null
+        lastDayTradeTurnRequest = null
+        _dayTradeSetupState.value = defaultDayTradeSetupState()
     }
 
     fun consumeRefreshErrorMessage() {
@@ -320,6 +344,8 @@ class DetailViewModel @Inject constructor(
             _aiChartAnalysis.value = AiAnalysisUiState.Idle
             _aiChartFollowUps.value = emptyList()
             _selectedChartHistoryId.value = null
+            lastDayTradeTurnRequest = null
+            _dayTradeSetupState.value = defaultDayTradeSetupState()
             _isOrderBookExpanded.value = false
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
@@ -480,6 +506,8 @@ class DetailViewModel @Inject constructor(
         chartAiJob?.cancel()
         chartFollowUpJob?.cancel()
         _aiChartFollowUps.value = emptyList()
+        lastDayTradeTurnRequest = null
+        _dayTradeSetupState.update { it.copy(isVisible = false) }
         val cachedInMemory = aiChartHistoryToday.value.firstOrNull { it.id == historyId }
         if (cachedInMemory != null) {
             _selectedChartHistoryId.value = cachedInMemory.id
@@ -609,6 +637,8 @@ class DetailViewModel @Inject constructor(
         chartAiJob?.cancel()
         chartFollowUpJob?.cancel()
         _aiChartFollowUps.value = emptyList()
+        lastDayTradeTurnRequest = null
+        _dayTradeSetupState.update { it.copy(isVisible = false) }
         chartAiJob = viewModelScope.launch {
             runCatching { aiHistoryRepository.purgeExpiredChartHistory() }
 
@@ -684,15 +714,10 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    private fun askChartFollowUp(rawQuestion: String) {
-        val question = rawQuestion.trim()
-        if (question.isEmpty()) return
-        if (_aiChartFollowUps.value.any { it.isStreaming }) return
-        val baseReport = (_aiChartAnalysis.value as? AiAnalysisUiState.Success)?.data ?: return
-
+    private fun buildChartConversationHistory(baseReport: AiChartAnalysisReport): String {
         val previousCompleted = _aiChartFollowUps.value
             .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
-        val conversationHistory = buildString {
+        return buildString {
             appendLine("[Initial analysis]")
             appendLine(baseReport.headline)
             appendLine(baseReport.markdown.take(MAX_HISTORY_REPORT_CHARS))
@@ -702,6 +727,21 @@ class DetailViewModel @Inject constructor(
                 appendLine("Assistant: ${turn.answerMarkdown.take(MAX_HISTORY_TURN_CHARS)}")
             }
         }.trim()
+    }
+
+    private fun askChartFollowUp(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isEmpty()) return
+        if (_aiChartFollowUps.value.any { it.isStreaming }) return
+
+        val retryDayTrade = lastDayTradeTurnRequest
+        if (retryDayTrade != null && retryDayTrade.first == question) {
+            executeDayTradeStream(question, retryDayTrade.second)
+            return
+        }
+
+        val baseReport = (_aiChartAnalysis.value as? AiAnalysisUiState.Success)?.data ?: return
+        val conversationHistory = buildChartConversationHistory(baseReport)
 
         val request = buildChartAnalysisRequest(
             isBarChart = lastChartIsBar,
@@ -777,6 +817,364 @@ class DetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun openDayTradeSetup() {
+        if (_aiChartFollowUps.value.any { it.isStreaming }) return
+        if (_aiChartAnalysis.value !is AiAnalysisUiState.Success) return
+        _dayTradeSetupState.update { current ->
+            recomputeDayTradeSetupState(
+                current.copy(
+                    isVisible = true,
+                    riskInput = current.riskInput.ifBlank {
+                        if (current.isPercentRiskMode) DEFAULT_DAY_TRADE_RISK_PERCENT else ""
+                    }
+                )
+            )
+        }
+    }
+
+    private fun dismissDayTradeSetup() {
+        _dayTradeSetupState.update { it.copy(isVisible = false) }
+    }
+
+    private fun updateDayTradeCapital(input: String) {
+        _dayTradeSetupState.update { current ->
+            recomputeDayTradeSetupState(current.copy(capitalInput = input))
+        }
+    }
+
+    private fun updateDayTradeRisk(input: String) {
+        _dayTradeSetupState.update { current ->
+            recomputeDayTradeSetupState(current.copy(riskInput = input))
+        }
+    }
+
+    private fun selectDayTradeRiskMode(isPercent: Boolean) {
+        _dayTradeSetupState.update { current ->
+            if (current.isPercentRiskMode == isPercent) return@update current
+            val capital = current.capitalInput.replace(',', '.').toDoubleOrNull()
+            val oldRisk = current.riskInput.replace(',', '.').toDoubleOrNull()
+            val convertedInput = when {
+                isPercent && capital != null && capital > 0.0 && oldRisk != null && oldRisk > 0.0 && oldRisk <= capital -> {
+                    formatPlainInputDecimal((oldRisk / capital) * 100.0)
+                }
+                !isPercent && capital != null && capital > 0.0 && oldRisk != null && oldRisk > 0.0 && oldRisk <= 100.0 -> {
+                    formatPlainInputDecimal(capital * (oldRisk / 100.0))
+                }
+                isPercent -> DEFAULT_DAY_TRADE_RISK_PERCENT
+                else -> ""
+            }
+            recomputeDayTradeSetupState(
+                current.copy(
+                    isPercentRiskMode = isPercent,
+                    riskInput = convertedInput
+                )
+            )
+        }
+    }
+
+    private fun selectDayTradeDirection(isLong: Boolean) {
+        _dayTradeSetupState.update { current ->
+            recomputeDayTradeSetupState(current.copy(isLongDirection = isLong))
+        }
+    }
+
+    private fun submitDayTradeAnalysis() {
+        if (_aiChartFollowUps.value.any { it.isStreaming }) return
+        val evaluated = recomputeDayTradeSetupState(_dayTradeSetupState.value)
+        _dayTradeSetupState.value = evaluated
+        if (!evaluated.canSubmit) return
+
+        val baseReport = (_aiChartAnalysis.value as? AiAnalysisUiState.Success)?.data ?: return
+        val capital = evaluated.capitalInput.replace(',', '.').toDoubleOrNull() ?: return
+        val riskValue = evaluated.riskInput.replace(',', '.').toDoubleOrNull() ?: return
+        val maxRiskAmount = if (evaluated.isPercentRiskMode) {
+            capital * (riskValue / 100.0)
+        } else {
+            riskValue
+        }
+        val riskPercent = if (evaluated.isPercentRiskMode) {
+            riskValue
+        } else {
+            (riskValue / capital) * 100.0
+        }
+
+        val locale = Locale.getDefault()
+        val pt = isPortuguese
+        val capitalFormatted = capital.formatMoney(locale)
+        val maxRiskFormatted = maxRiskAmount.formatMoney(locale)
+        val maxRiskPercentFormatted = formatPercentDisplay(riskPercent, locale)
+        val currencyCode = if (pt) "BRL" else "USD"
+        val tradeDirection = if (evaluated.isLongDirection) {
+            if (pt) "Compra (Long)" else "Buy (Long)"
+        } else {
+            if (pt) "Venda (Short)" else "Sell (Short)"
+        }
+        val turnQuestion = if (pt) {
+            "Day Trade ($tradeDirection) • Capital $capitalFormatted • Risco máx. $maxRiskFormatted ($maxRiskPercentFormatted)"
+        } else {
+            "Day Trade ($tradeDirection) • Capital $capitalFormatted • Max risk $maxRiskFormatted ($maxRiskPercentFormatted)"
+        }
+
+        val chartRequest = buildChartAnalysisRequest(
+            isBarChart = lastChartIsBar,
+            followUpQuestion = turnQuestion,
+            conversationHistory = buildChartConversationHistory(baseReport)
+        ) ?: return
+
+        _dayTradeSetupState.update { it.copy(isVisible = false) }
+
+        val request = AiDayTradeAnalysisRequest(
+            chartRequest = chartRequest,
+            capitalAmount = capital,
+            capitalFormatted = capitalFormatted,
+            maxRiskAmount = maxRiskAmount,
+            maxRiskFormatted = maxRiskFormatted,
+            maxRiskPercentFormatted = maxRiskPercentFormatted,
+            currencyCode = currencyCode,
+            tradeDirection = tradeDirection
+        )
+        executeDayTradeStream(turnQuestion = turnQuestion, baseRequest = request)
+    }
+
+    private fun executeDayTradeStream(
+        turnQuestion: String,
+        baseRequest: AiDayTradeAnalysisRequest
+    ) {
+        val turnId = "chart_turn_${++nextFollowUpTurnSeq}"
+        val pendingTurn = AiFollowUpTurn(
+            id = turnId,
+            question = turnQuestion,
+            isStreaming = true
+        )
+        _aiChartFollowUps.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.errorMessage != null && last.question == turnQuestion) {
+                current.dropLast(1) + pendingTurn
+            } else {
+                current + pendingTurn
+            }
+        }
+
+        lastDayTradeTurnRequest = turnQuestion to baseRequest
+        chartFollowUpJob?.cancel()
+        chartFollowUpJob = viewModelScope.launch {
+            try {
+                val recentNewsSummary = resolveRecentNewsSummary(baseRequest.chartRequest)
+                val enrichedRequest = baseRequest.copy(recentNewsSummary = recentNewsSummary)
+                lastDayTradeTurnRequest = turnQuestion to enrichedRequest
+
+                var finalAnswer: AiFollowUpAnswer? = null
+                aiAnalyzer.analyzeDayTradeStream(enrichedRequest).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            updateChartFollowUpTurn(turnId) { turn ->
+                                turn.copy(
+                                    answerMarkdown = event.partialData.markdown,
+                                    suggestedQuestions = event.partialData.suggestedQuestions,
+                                    dayTradeVerdict = event.partialData.dayTradeVerdict,
+                                    groundingSources = event.partialData.groundingSources,
+                                    searchQueries = event.partialData.searchQueries,
+                                    isStreaming = true,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalAnswer = event.data
+                        }
+                    }
+                }
+                val answer = finalAnswer ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível gerar o plano de Day Trade agora."
+                    } else {
+                        "Unable to generate the Day Trade plan right now."
+                    }
+                )
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        answerMarkdown = answer.markdown,
+                        suggestedQuestions = answer.suggestedQuestions,
+                        dayTradeVerdict = answer.dayTradeVerdict,
+                        groundingSources = answer.groundingSources,
+                        searchQueries = answer.searchQueries,
+                        isStreaming = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: if (isPortuguese) {
+                        "Não foi possível gerar o plano de Day Trade agora."
+                    } else {
+                        "Unable to generate the Day Trade plan right now."
+                    }
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        isStreaming = false,
+                        errorMessage = message
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveRecentNewsSummary(chartRequest: AiChartAnalysisRequest): List<String> {
+        var articles = (_news.value as? DetailState.SuccessNews)?.articles.orEmpty()
+        if (articles.isEmpty()) {
+            val query = chartRequest.coinName
+                .ifBlank { currentCoinName }
+                .ifBlank { chartRequest.coinSymbol }
+            if (query.isNotBlank()) {
+                val fetched = runCatching { feedsUseCase.getFeeds(query).getOrNull() }.getOrNull().orEmpty()
+                if (fetched.isNotEmpty()) {
+                    articles = fetched
+                    _news.value = DetailState.SuccessNews(fetched)
+                }
+            }
+        }
+        return articles.take(MAX_DAY_TRADE_NEWS).mapNotNull { article ->
+            val title = article.title.trim()
+            if (title.isEmpty()) return@mapNotNull null
+            val date = article.publishedAt.trim().take(16)
+            val desc = article.description.trim().replace("\n", " ").take(140)
+            buildString {
+                if (date.isNotEmpty()) append("[$date] ")
+                append(title)
+                if (desc.isNotEmpty()) append(" — $desc")
+            }
+        }
+    }
+
+    private fun defaultDayTradeSetupState(): DayTradeSetupUiState = recomputeDayTradeSetupState(
+        DayTradeSetupUiState(
+            isVisible = false,
+            capitalInput = "",
+            isPercentRiskMode = true,
+            riskInput = DEFAULT_DAY_TRADE_RISK_PERCENT,
+            isLongDirection = true,
+            currencyCode = if (isPortuguese) "BRL" else "USD"
+        )
+    )
+
+    private fun recomputeDayTradeSetupState(state: DayTradeSetupUiState): DayTradeSetupUiState {
+        val locale = Locale.getDefault()
+        val pt = isPortuguese
+        val currencyCode = if (pt) "BRL" else "USD"
+        val capital = state.capitalInput.replace(',', '.').toDoubleOrNull()
+        val riskValue = state.riskInput.replace(',', '.').toDoubleOrNull()
+
+        if (state.capitalInput.isBlank()) {
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = null,
+                validationError = null,
+                canSubmit = false
+            )
+        }
+        if (capital == null || !capital.isFinite() || capital <= 0.0) {
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = null,
+                validationError = if (pt) {
+                    "Informe um capital maior que zero."
+                } else {
+                    "Enter a capital amount greater than zero."
+                },
+                canSubmit = false
+            )
+        }
+        if (state.riskInput.isBlank()) {
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = null,
+                validationError = null,
+                canSubmit = false
+            )
+        }
+        if (riskValue == null || !riskValue.isFinite() || riskValue <= 0.0) {
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = null,
+                validationError = if (pt) {
+                    "Informe um limite de risco maior que zero."
+                } else {
+                    "Enter a max risk limit greater than zero."
+                },
+                canSubmit = false
+            )
+        }
+
+        if (state.isPercentRiskMode) {
+            if (riskValue > 100.0) {
+                return state.copy(
+                    currencyCode = currencyCode,
+                    estimatedLossText = null,
+                    validationError = if (pt) {
+                        "O risco percentual deve ser de até 100%."
+                    } else {
+                        "Percentage risk must be 100% or less."
+                    },
+                    canSubmit = false
+                )
+            }
+            val maxRiskAmount = capital * (riskValue / 100.0)
+            val lossFormatted = maxRiskAmount.formatMoney(locale)
+            val pctFormatted = formatPercentDisplay(riskValue, locale)
+            val preview = if (pt) {
+                "Perda máxima permitida: $lossFormatted ($pctFormatted)"
+            } else {
+                "Max allowed loss: $lossFormatted ($pctFormatted)"
+            }
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = preview,
+                validationError = null,
+                canSubmit = true
+            )
+        } else {
+            if (riskValue > capital) {
+                return state.copy(
+                    currencyCode = currencyCode,
+                    estimatedLossText = null,
+                    validationError = if (pt) {
+                        "O risco máximo não pode superar o capital informado."
+                    } else {
+                        "Max risk cannot exceed your capital."
+                    },
+                    canSubmit = false
+                )
+            }
+            val pct = (riskValue / capital) * 100.0
+            val lossFormatted = riskValue.formatMoney(locale)
+            val pctFormatted = formatPercentDisplay(pct, locale)
+            val preview = if (pt) {
+                "Perda máxima permitida: $lossFormatted ($pctFormatted)"
+            } else {
+                "Max allowed loss: $lossFormatted ($pctFormatted)"
+            }
+            return state.copy(
+                currencyCode = currencyCode,
+                estimatedLossText = preview,
+                validationError = null,
+                canSubmit = true
+            )
+        }
+    }
+
+    private fun formatPercentDisplay(value: Double, locale: Locale): String {
+        val raw = String.format(locale, "%.2f", value)
+        val trimmed = raw.trimEnd('0').trimEnd('.', ',')
+        return "$trimmed%"
+    }
+
+    private fun formatPlainInputDecimal(value: Double): String {
+        val raw = String.format(Locale.US, "%.2f", value)
+        return raw.trimEnd('0').trimEnd('.')
     }
 
     private fun updateChartFollowUpTurn(
@@ -994,5 +1392,7 @@ class DetailViewModel @Inject constructor(
         private const val MAX_HISTORY_REPORT_CHARS = 1800
         private const val MAX_HISTORY_TURN_CHARS = 700
         private const val MAX_HISTORY_TURNS = 4
+        private const val MAX_DAY_TRADE_NEWS = 5
+        private const val DEFAULT_DAY_TRADE_RISK_PERCENT = "1.5"
     }
 }

@@ -273,6 +273,7 @@ fun PortfolioAiAnalysisSheet(
                             is AiMarkdownAction.AskFollowUp -> {
                                 onAskFollowUp(action.question)
                             }
+                            is AiMarkdownAction.StartDayTrade,
                             null -> Unit
                         }
                     }

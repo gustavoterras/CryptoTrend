@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,11 +59,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
 
+enum class AiDayTradeVerdictUi {
+    PASS,
+    WAIT,
+    BLOCK
+}
+
+@Immutable
+data class AiGroundingSourceUi(
+    val title: String,
+    val uri: String,
+    val domain: String? = null
+)
+
 @Immutable
 data class AiFollowUpTurnUi(
     val id: String,
     val question: String,
     val answerMarkdown: String = "",
+    val dayTradeVerdict: AiDayTradeVerdictUi? = null,
+    val groundingSources: List<AiGroundingSourceUi> = emptyList(),
     val isStreaming: Boolean = false,
     val errorMessage: String? = null
 )
@@ -76,6 +94,9 @@ fun AiFollowUpSection(
     isAnswering: Boolean,
     onAskQuestion: (String) -> Unit,
     modifier: Modifier = Modifier,
+    dayTradePrompt: String? = null,
+    onTriggerDayTrade: (() -> Unit)? = null,
+    dayTradeSetupContent: (@Composable () -> Unit)? = null,
     checkedItemKeys: Set<String> = emptySet(),
     onToggleChecklistItem: (String) -> Unit = {},
     activeActionUrls: Set<String> = emptySet(),
@@ -150,11 +171,68 @@ fun AiFollowUpSection(
             )
         }
 
-        if (suggestedQuestions.isNotEmpty()) {
+        val hasDayTradeAction = !dayTradePrompt.isNullOrBlank() && onTriggerDayTrade != null
+        if (hasDayTradeAction || suggestedQuestions.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (hasDayTradeAction) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accentContainer.copy(alpha = if (isAnswering) 0.10f else 0.24f),
+                        border = BorderStroke(
+                            1.dp,
+                            accentContainer.copy(alpha = if (isAnswering) 0.22f else 0.72f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !isAnswering) {
+                                keyboardController?.hide()
+                                onTriggerDayTrade?.invoke()
+                            }
+                            .semantics { role = Role.Button }
+                            .testTag("ai_followup_daytrade_suggestion")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accentContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ai_daytrade_badge_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = onAccentContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = dayTradePrompt.orEmpty(),
+                                style = AiSheetTextStyles.normalBold,
+                                color = singleColor.copy(alpha = if (isAnswering) 0.45f else 0.96f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = singleColor.copy(alpha = if (isAnswering) 0.3f else 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
                 suggestedQuestions.forEachIndexed { idx, question ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -201,6 +279,8 @@ fun AiFollowUpSection(
                 }
             }
         }
+
+        dayTradeSetupContent?.invoke()
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -408,6 +488,13 @@ private fun AiFollowUpTurnBlock(
             }
 
             turn.answerMarkdown.isNotBlank() -> {
+                if (turn.dayTradeVerdict != null) {
+                    DayTradeVerdictPill(
+                        verdict = turn.dayTradeVerdict,
+                        modifier = Modifier.testTag("ai_daytrade_verdict_${turn.dayTradeVerdict.name.lowercase()}")
+                    )
+                }
+
                 val prefixedKeys = remember(checkedItemKeys, turn.id) {
                     checkedItemKeys.mapNotNull { key ->
                         val prefix = "${turn.id}_"
@@ -426,6 +513,115 @@ private fun AiFollowUpTurnBlock(
                     onActionClick = onActionClick,
                     coinAvatarSlot = coinAvatarSlot
                 )
+
+                if (!turn.isStreaming && turn.groundingSources.isNotEmpty()) {
+                    GroundingSourcesBlock(sources = turn.groundingSources)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayTradeVerdictPill(
+    verdict: AiDayTradeVerdictUi,
+    modifier: Modifier = Modifier
+) {
+    val (containerColor, contentColor, labelRes) = when (verdict) {
+        AiDayTradeVerdictUi.PASS -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            R.string.ai_daytrade_verdict_pass
+        )
+        AiDayTradeVerdictUi.WAIT -> Triple(
+            MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.22f),
+            MaterialTheme.colorScheme.inversePrimary,
+            R.string.ai_daytrade_verdict_wait
+        )
+        AiDayTradeVerdictUi.BLOCK -> Triple(
+            MaterialTheme.colorScheme.error.copy(alpha = 0.18f),
+            MaterialTheme.colorScheme.error,
+            R.string.ai_daytrade_verdict_block
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = stringResource(labelRes),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroundingSourcesBlock(
+    sources: List<AiGroundingSourceUi>,
+    modifier: Modifier = Modifier
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    val uriHandler = LocalUriHandler.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("ai_daytrade_grounding_sources"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.ai_daytrade_sources_title),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = singleColor.copy(alpha = 0.72f)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sources.take(5).forEachIndexed { idx, source ->
+                val openCd = stringResource(R.string.ai_daytrade_open_source_cd, source.title)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = singleColor.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, singleColor.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            runCatching { uriHandler.openUri(source.uri) }
+                        }
+                        .semantics { role = Role.Button }
+                        .testTag("ai_grounding_source_$idx")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = source.domain ?: source.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = singleColor.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = openCd,
+                            tint = singleColor.copy(alpha = 0.65f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }

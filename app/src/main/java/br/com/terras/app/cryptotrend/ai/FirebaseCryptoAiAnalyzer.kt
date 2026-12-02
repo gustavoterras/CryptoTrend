@@ -4,7 +4,9 @@ import android.util.Log
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiMarkdownParser
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
@@ -29,6 +31,7 @@ import kotlin.coroutines.resume
 private const val TAG = "FirebaseCryptoAi"
 private const val CHART_TEMPLATE_ID = "chart-analysis-v1"
 private const val PORTFOLIO_TEMPLATE_ID = "portfolio-analysis-v1"
+private const val DAY_TRADE_TEMPLATE_ID = "day-trade-analysis-v1"
 private const val AI_TIMEOUT_MS = 60_000L
 
 @Singleton
@@ -275,6 +278,97 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
         defaultEn = "Unable to answer your portfolio follow-up question."
     )
 
+    override fun analyzeDayTradeStream(
+        request: AiDayTradeAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiFollowUpAnswer>> = flow {
+        val inputs = buildDayTradeInputs(request)
+        val isPt = request.chartRequest.languageTag.startsWith("pt", ignoreCase = true)
+        val buffer = StringBuilder()
+        val sources = mutableListOf<AiGroundingSource>()
+        val searchQueries = LinkedHashSet<String>()
+        var lastEmittedPartial: AiFollowUpAnswer? = null
+
+        try {
+            withTimeout(AI_TIMEOUT_MS) {
+                templateModel.generateContentStream(
+                    templateId = DAY_TRADE_TEMPLATE_ID,
+                    inputs = inputs
+                ).collect { chunk ->
+                    val metadata = chunk.candidates.firstOrNull()?.groundingMetadata
+                    metadata?.groundingChunks.orEmpty().forEach { gc ->
+                        val web = gc.web
+                        val uri = web?.uri?.trim().orEmpty()
+                        if (uri.isNotEmpty() && sources.none { it.uri == uri }) {
+                            sources += AiGroundingSource(
+                                title = web?.title?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: web?.domain?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: uri,
+                                uri = uri,
+                                domain = web?.domain?.trim()?.takeIf { it.isNotEmpty() }
+                            )
+                        }
+                    }
+                    metadata?.webSearchQueries.orEmpty().forEach { query ->
+                        val cleanQuery = query.trim()
+                        if (cleanQuery.isNotEmpty()) {
+                            searchQueries.add(cleanQuery)
+                        }
+                    }
+
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        val partial = AiMarkdownParser.parseDayTradeMarkdown(
+                            raw = buffer.toString(),
+                            groundingSources = sources.toList(),
+                            searchQueries = searchQueries.toList(),
+                            isStreaming = true
+                        )
+                        if (partial != null && partial != lastEmittedPartial) {
+                            lastEmittedPartial = partial
+                            emit(AiAnalysisStreamEvent.Partial(partial))
+                        }
+                    }
+                }
+            }
+
+            val fullText = buffer.toString().takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException(
+                    if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+                )
+            val finalAnswer = AiMarkdownParser.parseDayTradeMarkdown(
+                raw = fullText,
+                groundingSources = sources.toList(),
+                searchQueries = searchQueries.toList(),
+                isStreaming = false
+            ) ?: throw IllegalStateException(
+                if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
+            )
+            emit(AiAnalysisStreamEvent.Completed(finalAnswer))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Day trade AI streaming timed out", e)
+            throw IllegalStateException(
+                if (isPt) {
+                    "A análise de Day Trade expirou após 60 segundos. Tente novamente."
+                } else {
+                    "Day trade analysis timed out after 60 seconds. Please try again."
+                },
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Day trade AI streaming failed", e)
+            val friendlyMsg = mapFriendlyError(
+                e = e,
+                isPt = isPt,
+                defaultPt = "Não foi possível gerar o plano de Day Trade.",
+                defaultEn = "Unable to generate the Day Trade plan."
+            )
+            throw IllegalStateException(friendlyMsg, e)
+        }
+    }
+
     private fun streamFollowUp(
         templateId: String,
         inputs: Map<String, Any>,
@@ -382,6 +476,25 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             request.conversationHistory?.takeIf { it.isNotBlank() }?.let {
                 put("conversationHistory", it)
             }
+        }
+    }
+
+    internal fun buildDayTradeInputs(request: AiDayTradeAnalysisRequest): Map<String, Any> {
+        val newsText = if (request.recentNewsSummary.isEmpty()) {
+            "No recent app feed headlines available for this asset; use Google Search for latest news."
+        } else {
+            request.recentNewsSummary.joinToString(separator = "\n") { "- $it" }
+        }
+        return buildMap {
+            putAll(buildChartInputs(request.chartRequest))
+            put("capitalFormatted", request.capitalFormatted)
+            put("capitalAmount", request.capitalAmount)
+            put("maxRiskFormatted", request.maxRiskFormatted)
+            put("maxRiskPercentFormatted", request.maxRiskPercentFormatted)
+            put("maxRiskAmount", request.maxRiskAmount)
+            put("currencyCode", request.currencyCode)
+            put("tradeDirection", request.tradeDirection)
+            put("recentNewsText", newsText)
         }
     }
 

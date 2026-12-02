@@ -16,6 +16,7 @@ object AiMarkdownParser {
 
     private val actionLinkRegex = Regex("""\[([^\]]+)]\((app://[^)\s]+)\)""")
     private val askLinkRegex = Regex("""\[([^\]]+)]\((app://(?:ask|followup|question|perguntar)(?:/[^)\s]*)?)\)""", RegexOption.IGNORE_CASE)
+    private val dayTradeLinkRegex = Regex("""\[([^\]]+)]\((app://(?:daytrade|day-trade|day_trade)(?:/[^)\s]*)?)\)""", RegexOption.IGNORE_CASE)
     private val inlineMetricRegex = Regex(
         """(?i)(healthScore|health_score|sa[uú]de|diversificationScore|diversification_score|diversifica[cç][aã]o|riskScore|risk_score|risco|controle de risco)\s*[:=]\s*(\d{1,3})"""
     )
@@ -51,12 +52,13 @@ object AiMarkdownParser {
         }
 
         val withoutH1 = stripLeadingH1IfMatches(body, headline).ifBlank { body }
-        val (displayMarkdown, suggestedQuestions) = extractSuggestedQuestions(withoutH1)
+        val prompts = extractSuggestedPrompts(withoutH1)
         return AiChartAnalysisReport(
             headline = headline,
             trendBias = trendBias,
-            markdown = displayMarkdown.ifBlank { withoutH1 },
-            suggestedQuestions = suggestedQuestions
+            markdown = prompts.cleanedMarkdown.ifBlank { withoutH1 },
+            suggestedQuestions = prompts.suggestedQuestions,
+            dayTradePrompt = prompts.dayTradePrompt
         )
     }
 
@@ -144,30 +146,88 @@ object AiMarkdownParser {
         )
     }
 
+    fun parseDayTradeMarkdown(
+        raw: String,
+        groundingSources: List<AiGroundingSource> = emptyList(),
+        searchQueries: List<String> = emptyList(),
+        isStreaming: Boolean = false
+    ): AiFollowUpAnswer? {
+        val cleaned = stripOuterCodeFence(raw)
+        val extracted = extractFrontmatter(cleaned)
+        if (extracted.isIncompleteFrontmatter) return null
+
+        val body = extracted.body.trimStart('\r', '\n')
+        if (isStreaming && body.isBlank()) return null
+
+        val verdictRaw = extracted.meta["verdict"]
+            ?: extracted.meta["riskverdict"]
+            ?: extracted.meta["risk_verdict"]
+            ?: extracted.meta["decision"]
+            ?: extracted.meta["veredito"]
+        val verdict = when {
+            !verdictRaw.isNullOrBlank() -> AiDayTradeVerdict.fromRaw(verdictRaw)
+            !isStreaming -> inferDayTradeVerdict(body)
+            else -> null
+        }
+
+        val prompts = extractSuggestedPrompts(body)
+        val resolvedMarkdown = prompts.cleanedMarkdown.trim()
+        if (isStreaming && resolvedMarkdown.isBlank() && prompts.suggestedQuestions.isEmpty()) return null
+        return AiFollowUpAnswer(
+            markdown = resolvedMarkdown,
+            suggestedQuestions = prompts.suggestedQuestions,
+            dayTradeVerdict = verdict,
+            groundingSources = groundingSources,
+            searchQueries = searchQueries
+        )
+    }
+
+    data class ExtractedPrompts(
+        val cleanedMarkdown: String,
+        val suggestedQuestions: List<String>,
+        val dayTradePrompt: String? = null
+    )
+
     fun extractSuggestedQuestions(markdown: String): Pair<String, List<String>> {
+        val extracted = extractSuggestedPrompts(markdown)
+        return extracted.cleanedMarkdown to extracted.suggestedQuestions
+    }
+
+    fun extractSuggestedPrompts(markdown: String): ExtractedPrompts {
         val normalized = markdown.replace("\r\n", "\n")
-        if (!askLinkRegex.containsMatchIn(normalized)) {
-            return normalized to emptyList()
+        val hasAsk = askLinkRegex.containsMatchIn(normalized)
+        val hasDayTrade = dayTradeLinkRegex.containsMatchIn(normalized)
+        if (!hasAsk && !hasDayTrade) {
+            return ExtractedPrompts(normalized, emptyList(), null)
         }
 
         val questions = LinkedHashSet<String>()
+        var dayTradePrompt: String? = null
         val originalLines = normalized.lines()
         val keptLines = mutableListOf<String>()
         var removedAnyLine = false
 
         for (line in originalLines) {
-            val matches = askLinkRegex.findAll(line).toList()
-            if (matches.isEmpty()) {
+            val askMatches = askLinkRegex.findAll(line).toList()
+            val dtMatches = dayTradeLinkRegex.findAll(line).toList()
+            if (askMatches.isEmpty() && dtMatches.isEmpty()) {
                 keptLines.add(line)
                 continue
             }
-            matches.forEach { match ->
+            dtMatches.forEach { match ->
+                val label = cleanInlineMarkers(match.groupValues[1])
+                if (label.length >= 4 && dayTradePrompt == null) {
+                    dayTradePrompt = label
+                }
+            }
+            askMatches.forEach { match ->
                 val label = cleanInlineMarkers(match.groupValues[1])
                 if (label.length >= 4 && questions.size < MAX_SUGGESTED_QUESTIONS) {
                     questions.add(label)
                 }
             }
-            val remaining = askLinkRegex.replace(line, "")
+            var remaining = askLinkRegex.replace(line, "")
+            remaining = dayTradeLinkRegex.replace(remaining, "")
                 .replace(Regex("""^\s*(?:[-*•]|\d+[.)])\s*"""), "")
                 .replace("|", "")
                 .replace("•", "")
@@ -196,7 +256,11 @@ object AiMarkdownParser {
         }
 
         val cleanedMarkdown = keptLines.joinToString("\n").trimEnd()
-        return cleanedMarkdown to questions.toList()
+        return ExtractedPrompts(
+            cleanedMarkdown = cleanedMarkdown,
+            suggestedQuestions = questions.toList(),
+            dayTradePrompt = dayTradePrompt
+        )
     }
 
     fun parseActionLink(label: String, url: String): AiMarkdownAction? {
@@ -233,6 +297,10 @@ object AiMarkdownParser {
             "ask", "followup", "question", "perguntar" -> {
                 val question = label.trim().takeIf { it.isNotEmpty() } ?: return null
                 AiMarkdownAction.AskFollowUp(question = question, label = question)
+            }
+            "daytrade", "day-trade", "day_trade" -> {
+                val promptLabel = label.trim().takeIf { it.isNotEmpty() } ?: return null
+                AiMarkdownAction.StartDayTrade(label = promptLabel)
             }
             else -> null
         }
@@ -369,6 +437,16 @@ object AiMarkdownParser {
             sample.contains("forte") || sample.contains("saudável") || sample.contains("strong") ->
                 AiPortfolioHealth.STRONG
             else -> AiPortfolioHealth.BALANCED
+        }
+    }
+
+    private fun inferDayTradeVerdict(body: String): AiDayTradeVerdict? {
+        val sample = body.uppercase(Locale.getDefault())
+        return when {
+            sample.contains("BLOQUEAD") || sample.contains("BLOCK") -> AiDayTradeVerdict.BLOCK
+            sample.contains("APROVAD") || sample.contains("PASS") -> AiDayTradeVerdict.PASS
+            sample.contains("AGUARDAR") || sample.contains("WAIT") -> AiDayTradeVerdict.WAIT
+            else -> null
         }
     }
 }

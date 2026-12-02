@@ -248,6 +248,7 @@ fun DetailActivityCompose(
                     val aiChartHistory by viewModel.aiChartHistoryToday.collectAsStateWithLifecycle()
                     val selectedHistoryId by viewModel.selectedChartHistoryId.collectAsStateWithLifecycle()
                     val followUpTurns by viewModel.aiChartFollowUps.collectAsStateWithLifecycle()
+                    val dayTradeSetupState by viewModel.dayTradeSetupState.collectAsStateWithLifecycle()
                     DetailChartAiSheet(
                         coinName = state.coin.name,
                         coinSymbol = state.coin.symbol,
@@ -256,6 +257,7 @@ fun DetailActivityCompose(
                         historyEntries = aiChartHistory,
                         selectedHistoryId = selectedHistoryId,
                         followUpTurns = followUpTurns,
+                        dayTradeSetupState = dayTradeSetupState,
                         onSelectHistory = { historyId ->
                             viewModel.handleIntent(
                                 DetailViewModel.DetailIntent.SelectChartHistory(historyId)
@@ -265,6 +267,35 @@ fun DetailActivityCompose(
                             viewModel.handleIntent(
                                 DetailViewModel.DetailIntent.AskChartFollowUp(question)
                             )
+                        },
+                        onOpenDayTradeSetup = {
+                            viewModel.handleIntent(DetailViewModel.DetailIntent.OpenDayTradeSetup)
+                        },
+                        onDismissDayTradeSetup = {
+                            viewModel.handleIntent(DetailViewModel.DetailIntent.DismissDayTradeSetup)
+                        },
+                        onDayTradeCapitalChange = { input ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.UpdateDayTradeCapital(input)
+                            )
+                        },
+                        onDayTradeRiskChange = { input ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.UpdateDayTradeRisk(input)
+                            )
+                        },
+                        onSelectDayTradeRiskMode = { isPercent ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.SelectDayTradeRiskMode(isPercent)
+                            )
+                        },
+                        onSelectDayTradeDirection = { isLong ->
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.SelectDayTradeDirection(isLong)
+                            )
+                        },
+                        onSubmitDayTrade = {
+                            viewModel.handleIntent(DetailViewModel.DetailIntent.SubmitDayTradeAnalysis)
                         },
                         onRetry = {
                             viewModel.handleIntent(

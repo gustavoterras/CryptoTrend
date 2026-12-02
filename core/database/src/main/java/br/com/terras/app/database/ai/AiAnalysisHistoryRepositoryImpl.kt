@@ -183,6 +183,9 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
                     report.suggestedQuestions.forEach { add(JsonPrimitive(it)) }
                 }
             }
+            report.dayTradePrompt?.takeIf { it.isNotBlank() }?.let {
+                put("dayTradePrompt", it)
+            }
         }
         return obj.toString()
     }
@@ -195,7 +198,8 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
                 headline = obj.stringOrEmpty("headline"),
                 trendBias = AiTrendBias.fromRaw(obj.stringOrEmpty("trendBias")),
                 markdown = markdown,
-                suggestedQuestions = obj.stringList("suggestedQuestions")
+                suggestedQuestions = obj.stringList("suggestedQuestions"),
+                dayTradePrompt = obj.optionalString("dayTradePrompt")
             )
         }.getOrNull()
     }
