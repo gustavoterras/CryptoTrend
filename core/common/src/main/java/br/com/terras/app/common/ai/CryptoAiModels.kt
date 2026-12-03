@@ -234,7 +234,8 @@ data class AiChartHistoryEntry(
     val priceFormatted: String,
     val createdAtMillis: Long,
     val dayKey: String,
-    val report: AiChartAnalysisReport
+    val report: AiChartAnalysisReport,
+    val followUpTurns: List<AiFollowUpTurn> = emptyList()
 )
 
 data class AiPortfolioHistoryEntry(
@@ -246,7 +247,8 @@ data class AiPortfolioHistoryEntry(
     val unrealizedPnLPercentFormatted: String,
     val assetCount: Int,
     val transactionCount: Int,
-    val report: AiPortfolioAnalysisReport
+    val report: AiPortfolioAnalysisReport,
+    val followUpTurns: List<AiFollowUpTurn> = emptyList()
 )
 
 interface CryptoAiAnalyzer {
@@ -323,6 +325,11 @@ interface AiAnalysisHistoryRepository {
         createdAtMillis: Long = System.currentTimeMillis()
     ): AiChartHistoryEntry
 
+    suspend fun updateChartFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    )
+
     fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>>
     suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry>
     suspend fun savePortfolioAnalysis(
@@ -335,6 +342,11 @@ interface AiAnalysisHistoryRepository {
         report: AiPortfolioAnalysisReport,
         createdAtMillis: Long = System.currentTimeMillis()
     ): AiPortfolioHistoryEntry
+
+    suspend fun updatePortfolioFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    )
 
     suspend fun buildPortfolioHistoricalSummary(maxEntries: Int = 6): List<String>
 }

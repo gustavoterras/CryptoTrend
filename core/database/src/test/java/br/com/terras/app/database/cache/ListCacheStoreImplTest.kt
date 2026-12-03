@@ -36,6 +36,11 @@ private class FakeListCacheDao : ListCacheDao {
         deleteOlderThanCutoff = cutoffMillis
         entries.entries.removeAll { (_, value) -> value.fetchedAtMillis < cutoffMillis }
     }
+
+    override suspend fun getCoinIconEntries(): List<ListCacheEntity> =
+        entries.values
+            .filter { it.category in setOf("coins_market", "trending", "rwa_market") }
+            .sortedByDescending { it.fetchedAtMillis }
 }
 
 class ListCacheStoreImplTest {

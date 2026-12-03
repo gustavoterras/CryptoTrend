@@ -54,6 +54,7 @@ fun PortfolioAiAnalysisSheet(
     totalBalanceFormatted: String,
     state: AiAnalysisUiState<AiPortfolioAnalysisReport>,
     holdings: List<PortfolioHoldingVO> = emptyList(),
+    coinIconsBySymbol: Map<String, String> = emptyMap(),
     historyEntries: List<AiPortfolioHistoryEntry> = emptyList(),
     selectedHistoryId: Long? = null,
     followUpTurns: List<AiFollowUpTurn> = emptyList(),
@@ -78,9 +79,17 @@ fun PortfolioAiAnalysisSheet(
     }
 
     val scrollState = rememberScrollState()
-    LaunchedEffect(followUpTurns.size) {
-        if (followUpTurns.isNotEmpty()) {
+    var lastScrollHistoryId by remember { mutableStateOf(selectedHistoryId) }
+    var lastScrollTurnCount by remember { mutableStateOf(followUpTurns.size) }
+    LaunchedEffect(selectedHistoryId, followUpTurns.size) {
+        val historyChanged = selectedHistoryId != lastScrollHistoryId
+        val turnAdded = !historyChanged && followUpTurns.size > lastScrollTurnCount
+        lastScrollHistoryId = selectedHistoryId
+        lastScrollTurnCount = followUpTurns.size
+        if (turnAdded) {
             scrollState.animateScrollTo(scrollState.maxValue)
+        } else if (historyChanged) {
+            scrollState.scrollTo(0)
         }
     }
 
@@ -279,10 +288,13 @@ fun PortfolioAiAnalysisSheet(
                     }
 
                     val avatarSlot: @Composable (String) -> Unit = { symbol ->
-                        val holding = holdingsBySymbol[symbol.uppercase(Locale.US)]
+                        val normalized = symbol.trim().uppercase(Locale.US)
+                        val holding = holdingsBySymbol[normalized]
+                        val resolvedImageUrl = holding?.imageUrl?.takeIf { it.isNotBlank() }
+                            ?: coinIconsBySymbol[normalized].orEmpty()
                         CoinAvatar(
-                            imageUrl = holding?.imageUrl.orEmpty(),
-                            symbol = symbol,
+                            imageUrl = resolvedImageUrl,
+                            symbol = normalized,
                             sizeDp = 20
                         )
                     }
@@ -318,7 +330,8 @@ fun PortfolioAiAnalysisSheet(
                             isStreaming = isStreaming,
                             savedDateLabel = savedLabel,
                             showHeadlineCursor = isStreaming && report.markdown.isBlank(),
-                            cursorAlpha = cursorAlpha
+                            cursorAlpha = cursorAlpha,
+                            coinAvatarSlot = avatarSlot
                         )
 
                         if (!isStreaming && holdings.isNotEmpty()) {
@@ -389,6 +402,7 @@ fun PortfolioAiAnalysisSheet(
                                         }
                                     },
                                     holdings = holdings,
+                                    coinIconsBySymbol = coinIconsBySymbol,
                                     onApplyTransaction = { coin ->
                                         onDismiss()
                                         onOpenTransaction(coin)

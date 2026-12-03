@@ -3,6 +3,9 @@ package br.com.terras.app.database.ai
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiDayTradeVerdict
+import br.com.terras.app.common.ai.AiFollowUpTurn
+import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioHealth
 import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
@@ -12,6 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -99,7 +103,21 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             priceFormatted = entity.priceFormatted,
             createdAtMillis = entity.createdAtMillis,
             dayKey = entity.dayKey,
-            report = report
+            report = report,
+            followUpTurns = emptyList()
+        )
+    }
+
+    override suspend fun updateChartFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    ) {
+        val existing = dao.getChartAnalysisById(historyId) ?: return
+        val report = decodeChartReport(existing.reportJson) ?: return
+        val completedTurns = sanitizePersistableFollowUps(followUpTurns)
+        dao.updateChartReportJson(
+            id = historyId,
+            reportJson = encodeChartReport(report, completedTurns)
         )
     }
 
@@ -145,7 +163,21 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             unrealizedPnLPercentFormatted = entity.unrealizedPnLPercentFormatted,
             assetCount = entity.assetCount,
             transactionCount = entity.transactionCount,
-            report = report
+            report = report,
+            followUpTurns = emptyList()
+        )
+    }
+
+    override suspend fun updatePortfolioFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    ) {
+        val existing = dao.getPortfolioAnalysisById(historyId) ?: return
+        val report = decodePortfolioReport(existing.reportJson) ?: return
+        val completedTurns = sanitizePersistableFollowUps(followUpTurns)
+        dao.updatePortfolioReportJson(
+            id = historyId,
+            reportJson = encodePortfolioReport(report, completedTurns)
         )
     }
 
@@ -173,7 +205,10 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
         }
     }
 
-    internal fun encodeChartReport(report: AiChartAnalysisReport): String {
+    internal fun encodeChartReport(
+        report: AiChartAnalysisReport,
+        followUpTurns: List<AiFollowUpTurn> = emptyList()
+    ): String {
         val obj = buildJsonObject {
             put("headline", report.headline)
             put("trendBias", report.trendBias.name)
@@ -186,6 +221,7 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             report.dayTradePrompt?.takeIf { it.isNotBlank() }?.let {
                 put("dayTradePrompt", it)
             }
+            putFollowUpTurns(followUpTurns)
         }
         return obj.toString()
     }
@@ -193,18 +229,25 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
     internal fun decodeChartReport(raw: String): AiChartAnalysisReport? {
         return runCatching {
             val obj = json.parseToJsonElement(raw).jsonObject
-            val markdown = obj.optionalString("markdown") ?: legacyChartJsonToMarkdown(obj)
-            AiChartAnalysisReport(
-                headline = obj.stringOrEmpty("headline"),
-                trendBias = AiTrendBias.fromRaw(obj.stringOrEmpty("trendBias")),
-                markdown = markdown,
-                suggestedQuestions = obj.stringList("suggestedQuestions"),
-                dayTradePrompt = obj.optionalString("dayTradePrompt")
-            )
+            decodeChartReportFromObject(obj)
         }.getOrNull()
     }
 
-    internal fun encodePortfolioReport(report: AiPortfolioAnalysisReport): String {
+    private fun decodeChartReportFromObject(obj: JsonObject): AiChartAnalysisReport {
+        val markdown = obj.optionalString("markdown") ?: legacyChartJsonToMarkdown(obj)
+        return AiChartAnalysisReport(
+            headline = obj.stringOrEmpty("headline"),
+            trendBias = AiTrendBias.fromRaw(obj.stringOrEmpty("trendBias")),
+            markdown = markdown,
+            suggestedQuestions = obj.stringList("suggestedQuestions"),
+            dayTradePrompt = obj.optionalString("dayTradePrompt")
+        )
+    }
+
+    internal fun encodePortfolioReport(
+        report: AiPortfolioAnalysisReport,
+        followUpTurns: List<AiFollowUpTurn> = emptyList()
+    ): String {
         val obj = buildJsonObject {
             put("headline", report.headline)
             put("healthRating", report.healthRating.name)
@@ -217,6 +260,7 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
                     report.suggestedQuestions.forEach { add(JsonPrimitive(it)) }
                 }
             }
+            putFollowUpTurns(followUpTurns)
         }
         return obj.toString()
     }
@@ -224,17 +268,108 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
     internal fun decodePortfolioReport(raw: String): AiPortfolioAnalysisReport? {
         return runCatching {
             val obj = json.parseToJsonElement(raw).jsonObject
-            val markdown = obj.optionalString("markdown") ?: legacyPortfolioJsonToMarkdown(obj)
-            AiPortfolioAnalysisReport(
-                headline = obj.stringOrEmpty("headline"),
-                healthRating = AiPortfolioHealth.fromRaw(obj.stringOrEmpty("healthRating")),
-                healthScore = obj.optionalInt("healthScore")?.coerceIn(0, 100),
-                diversificationScore = obj.optionalInt("diversificationScore")?.coerceIn(0, 100),
-                riskScore = obj.optionalInt("riskScore")?.coerceIn(0, 100),
-                markdown = markdown,
-                suggestedQuestions = obj.stringList("suggestedQuestions")
-            )
+            decodePortfolioReportFromObject(obj)
         }.getOrNull()
+    }
+
+    private fun decodePortfolioReportFromObject(obj: JsonObject): AiPortfolioAnalysisReport {
+        val markdown = obj.optionalString("markdown") ?: legacyPortfolioJsonToMarkdown(obj)
+        return AiPortfolioAnalysisReport(
+            headline = obj.stringOrEmpty("headline"),
+            healthRating = AiPortfolioHealth.fromRaw(obj.stringOrEmpty("healthRating")),
+            healthScore = obj.optionalInt("healthScore")?.coerceIn(0, 100),
+            diversificationScore = obj.optionalInt("diversificationScore")?.coerceIn(0, 100),
+            riskScore = obj.optionalInt("riskScore")?.coerceIn(0, 100),
+            markdown = markdown,
+            suggestedQuestions = obj.stringList("suggestedQuestions")
+        )
+    }
+
+    private fun sanitizePersistableFollowUps(turns: List<AiFollowUpTurn>): List<AiFollowUpTurn> =
+        turns.filter { turn ->
+            !turn.isStreaming &&
+                turn.errorMessage == null &&
+                turn.question.isNotBlank() &&
+                turn.answerMarkdown.isNotBlank()
+        }.map { turn ->
+            turn.copy(isStreaming = false, errorMessage = null)
+        }
+
+    private fun JsonObjectBuilder.putFollowUpTurns(turns: List<AiFollowUpTurn>) {
+        val sanitized = sanitizePersistableFollowUps(turns)
+        if (sanitized.isEmpty()) return
+        putJsonArray("followUpTurns") {
+            sanitized.forEach { turn ->
+                add(
+                    buildJsonObject {
+                        put("id", turn.id)
+                        put("question", turn.question)
+                        put("answerMarkdown", turn.answerMarkdown)
+                        if (turn.suggestedQuestions.isNotEmpty()) {
+                            putJsonArray("suggestedQuestions") {
+                                turn.suggestedQuestions.forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                        turn.dayTradeVerdict?.let { verdict ->
+                            put("dayTradeVerdict", verdict.name)
+                        }
+                        if (turn.groundingSources.isNotEmpty()) {
+                            putJsonArray("groundingSources") {
+                                turn.groundingSources.forEach { source ->
+                                    add(
+                                        buildJsonObject {
+                                            put("title", source.title)
+                                            put("uri", source.uri)
+                                            source.domain?.takeIf { it.isNotBlank() }?.let {
+                                                put("domain", it)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (turn.searchQueries.isNotEmpty()) {
+                            putJsonArray("searchQueries") {
+                                turn.searchQueries.forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun decodeFollowUpTurns(obj: JsonObject): List<AiFollowUpTurn> {
+        val arr = obj["followUpTurns"] as? JsonArray ?: return emptyList()
+        return arr.mapIndexedNotNull { index, element ->
+            val turnObj = element as? JsonObject ?: return@mapIndexedNotNull null
+            val question = turnObj.optionalString("question") ?: return@mapIndexedNotNull null
+            val answerMarkdown = turnObj.optionalString("answerMarkdown") ?: return@mapIndexedNotNull null
+            val id = turnObj.optionalString("id") ?: "saved_turn_${index + 1}"
+            val verdict = turnObj.optionalString("dayTradeVerdict")?.let { AiDayTradeVerdict.fromRaw(it) }
+            val groundingSources = (turnObj["groundingSources"] as? JsonArray)
+                ?.mapNotNull { sourceEl ->
+                    val srcObj = sourceEl as? JsonObject ?: return@mapNotNull null
+                    val title = srcObj.optionalString("title") ?: return@mapNotNull null
+                    val uri = srcObj.optionalString("uri") ?: return@mapNotNull null
+                    AiGroundingSource(
+                        title = title,
+                        uri = uri,
+                        domain = srcObj.optionalString("domain")
+                    )
+                }.orEmpty()
+            AiFollowUpTurn(
+                id = id,
+                question = question,
+                answerMarkdown = answerMarkdown,
+                suggestedQuestions = turnObj.stringList("suggestedQuestions"),
+                dayTradeVerdict = verdict,
+                groundingSources = groundingSources,
+                searchQueries = turnObj.stringList("searchQueries"),
+                isStreaming = false,
+                errorMessage = null
+            )
+        }
     }
 
     private fun legacyChartJsonToMarkdown(obj: JsonObject): String = buildString {
@@ -299,7 +434,9 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
     }.trim()
 
     private fun AiChartAnalysisHistoryEntity.toDomainOrNull(): AiChartHistoryEntry? {
-        val decoded = decodeChartReport(reportJson) ?: return null
+        val obj = runCatching { json.parseToJsonElement(reportJson).jsonObject }.getOrNull() ?: return null
+        val decoded = runCatching { decodeChartReportFromObject(obj) }.getOrNull() ?: return null
+        val turns = decodeFollowUpTurns(obj)
         return AiChartHistoryEntry(
             id = id,
             coinId = coinId,
@@ -309,12 +446,15 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             priceFormatted = priceFormatted,
             createdAtMillis = createdAtMillis,
             dayKey = dayKey,
-            report = decoded
+            report = decoded,
+            followUpTurns = turns
         )
     }
 
     private fun AiPortfolioAnalysisHistoryEntity.toDomainOrNull(): AiPortfolioHistoryEntry? {
-        val decoded = decodePortfolioReport(reportJson) ?: return null
+        val obj = runCatching { json.parseToJsonElement(reportJson).jsonObject }.getOrNull() ?: return null
+        val decoded = runCatching { decodePortfolioReportFromObject(obj) }.getOrNull() ?: return null
+        val turns = decodeFollowUpTurns(obj)
         return AiPortfolioHistoryEntry(
             id = id,
             createdAtMillis = createdAtMillis,
@@ -324,7 +464,8 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             unrealizedPnLPercentFormatted = unrealizedPnLPercentFormatted,
             assetCount = assetCount,
             transactionCount = transactionCount,
-            report = decoded
+            report = decoded,
+            followUpTurns = turns
         )
     }
 

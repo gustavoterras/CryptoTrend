@@ -184,11 +184,13 @@ private fun PortfolioAiAnalysisHost(
     val historyEntries by viewModel.aiPortfolioHistory.collectAsStateWithLifecycle()
     val selectedHistoryId by viewModel.selectedPortfolioHistoryId.collectAsStateWithLifecycle()
     val followUpTurns by viewModel.aiPortfolioFollowUps.collectAsStateWithLifecycle()
+    val coinIconsBySymbol by viewModel.coinIconsBySymbol.collectAsStateWithLifecycle()
     PortfolioAiAnalysisSheet(
         assetCount = assetCount,
         totalBalanceFormatted = totalBalanceFormatted,
         state = aiAnalysisState,
         holdings = holdings,
+        coinIconsBySymbol = coinIconsBySymbol,
         historyEntries = historyEntries,
         selectedHistoryId = selectedHistoryId,
         followUpTurns = followUpTurns,

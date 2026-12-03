@@ -16,6 +16,8 @@ import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.LivePriceTick
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.database.cache.LocalCoinIconRepository
+import br.com.terras.app.database.cache.NoOpLocalCoinIconRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
@@ -73,7 +75,8 @@ class DetailViewModel @Inject constructor(
     private val orderBookService: CoinbaseOrderBookService,
     private val aiAnalyzer: CryptoAiAnalyzer,
     private val aiHistoryRepository: AiAnalysisHistoryRepository,
-    private val portfolioCalculator: CoinDetailPortfolioCalculator = CoinDetailPortfolioCalculator()
+    private val portfolioCalculator: CoinDetailPortfolioCalculator = CoinDetailPortfolioCalculator(),
+    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -269,6 +272,18 @@ class DetailViewModel @Inject constructor(
         MutableStateFlow(defaultDayTradeSetupState())
     val dayTradeSetupState: StateFlow<DayTradeSetupUiState> = _dayTradeSetupState.asStateFlow()
 
+    private val _coinIconsBySymbol: MutableStateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+    val coinIconsBySymbol: StateFlow<Map<String, String>> = _coinIconsBySymbol.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val cached = runCatching { localCoinIconRepository.getCachedIconsBySymbol() }.getOrDefault(emptyMap())
+            if (cached.isNotEmpty()) {
+                _coinIconsBySymbol.update { current -> cached + current }
+            }
+        }
+    }
+
     private var webSocketJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
@@ -360,6 +375,9 @@ class DetailViewModel @Inject constructor(
                     currentCoinName = result.name
                     currentCoinSymbol = result.symbol
                     val cleanSymbol = result.symbol.trim().uppercase(Locale.US)
+                    if (cleanSymbol.isNotEmpty() && result.image.isNotBlank()) {
+                        _coinIconsBySymbol.update { it + (cleanSymbol to result.image) }
+                    }
                     val pairAvailable = resolveOrderBookPairAvailability(cleanSymbol)
                     _orderBookPairAvailability.value = cleanSymbol to pairAvailable
                     _lastUpdatedAtMillis.value = System.currentTimeMillis()
@@ -511,6 +529,7 @@ class DetailViewModel @Inject constructor(
         val cachedInMemory = aiChartHistoryToday.value.firstOrNull { it.id == historyId }
         if (cachedInMemory != null) {
             _selectedChartHistoryId.value = cachedInMemory.id
+            restoreChartFollowUps(cachedInMemory.followUpTurns)
             _aiChartAnalysis.value = AiAnalysisUiState.Success(
                 data = cachedInMemory.report,
                 fromCache = true,
@@ -525,6 +544,7 @@ class DetailViewModel @Inject constructor(
                 aiHistoryRepository.getChartHistoryToday(coinId).firstOrNull { it.id == historyId }
             }.getOrNull() ?: return@launch
             _selectedChartHistoryId.value = found.id
+            restoreChartFollowUps(found.followUpTurns)
             _aiChartAnalysis.value = AiAnalysisUiState.Success(
                 data = found.report,
                 fromCache = true,
@@ -651,6 +671,7 @@ class DetailViewModel @Inject constructor(
                 }
                 if (matchingTimeframe != null) {
                     _selectedChartHistoryId.value = matchingTimeframe.id
+                    restoreChartFollowUps(matchingTimeframe.followUpTurns)
                     _aiChartAnalysis.value = AiAnalysisUiState.Success(
                         data = matchingTimeframe.report,
                         fromCache = true,
@@ -764,6 +785,7 @@ class DetailViewModel @Inject constructor(
             }
         }
 
+        val targetHistoryId = _selectedChartHistoryId.value
         chartFollowUpJob?.cancel()
         chartFollowUpJob = viewModelScope.launch {
             try {
@@ -800,6 +822,7 @@ class DetailViewModel @Inject constructor(
                         errorMessage = null
                     )
                 }
+                persistChartFollowUpsIfBound(targetHistoryId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -957,6 +980,7 @@ class DetailViewModel @Inject constructor(
             }
         }
 
+        val targetHistoryId = _selectedChartHistoryId.value
         lastDayTradeTurnRequest = turnQuestion to baseRequest
         chartFollowUpJob?.cancel()
         chartFollowUpJob = viewModelScope.launch {
@@ -1004,6 +1028,7 @@ class DetailViewModel @Inject constructor(
                         errorMessage = null
                     )
                 }
+                persistChartFollowUpsIfBound(targetHistoryId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1020,6 +1045,23 @@ class DetailViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    private fun restoreChartFollowUps(turns: List<AiFollowUpTurn>) {
+        val maxExistingSeq = turns.maxOfOrNull { turn ->
+            turn.id.substringAfterLast('_').toIntOrNull() ?: 0
+        } ?: 0
+        nextFollowUpTurnSeq = maxOf(nextFollowUpTurnSeq, maxExistingSeq, turns.size)
+        _aiChartFollowUps.value = turns
+    }
+
+    private suspend fun persistChartFollowUpsIfBound(historyId: Long?) {
+        if (historyId == null || _selectedChartHistoryId.value != historyId) return
+        val completedTurns = _aiChartFollowUps.value
+            .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
+        runCatching {
+            aiHistoryRepository.updateChartFollowUps(historyId, completedTurns)
         }
     }
 

@@ -23,4 +23,12 @@ interface PortfolioTransactionDao {
 
     @Query("DELETE FROM portfolio_transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT coinSymbol, coinImageUrl FROM portfolio_transactions WHERE TRIM(coinImageUrl) != ''")
+    suspend fun getSavedCoinIcons(): List<CoinSymbolIconRow>
 }
+
+data class CoinSymbolIconRow(
+    val coinSymbol: String,
+    val coinImageUrl: String
+)

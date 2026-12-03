@@ -39,6 +39,11 @@ class PortfolioLocalRepositoryImplTest {
         override suspend fun deleteById(id: Long) {
             items.value = items.value.filterNot { it.id == id }
         }
+
+        override suspend fun getSavedCoinIcons(): List<CoinSymbolIconRow> =
+            items.value
+                .filter { it.coinImageUrl.isNotBlank() }
+                .map { CoinSymbolIconRow(coinSymbol = it.coinSymbol, coinImageUrl = it.coinImageUrl) }
     }
 
     @Test

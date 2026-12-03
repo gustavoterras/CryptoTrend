@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -47,6 +49,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -81,6 +85,7 @@ private sealed interface MarkdownBlock {
 
 private val mdLinkRegex = Regex("""\[([^\]]+)]\((app://[^)\s]+)\)""")
 private val mdImageRegex = Regex("""^!\[([^\]]*)]\(([^)\s]+)\)$""")
+private val mdInlineCoinImageRegex = Regex("""!\[([^\]]*)]\(coin://([^)\s]+)\)""", RegexOption.IGNORE_CASE)
 private val mdOrderedRegex = Regex("""^(\d+)[.)]\s+(.+)$""")
 private val mdChecklistRegex = Regex("""^[-*]\s+\[([ xX])]\s+(.+)$""")
 private val mdBulletRegex = Regex("""^[-*•]\s+(.+)$""")
@@ -112,6 +117,10 @@ fun AiInteractiveMarkdown(
     coinAvatarSlot: (@Composable (symbol: String) -> Unit)? = null
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val coinInlineContent = rememberCoinInlineContent(
+        markdown = markdown,
+        coinAvatarSlot = coinAvatarSlot
+    )
     val singleColor = MaterialTheme.colorScheme.surface
     val accentContainer = MaterialTheme.colorScheme.secondaryContainer
     val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
@@ -154,6 +163,7 @@ fun AiInteractiveMarkdown(
                             cursorColor = singleColor,
                             cursorAlpha = cursorAlpha
                         ),
+                        inlineContent = coinInlineContent,
                         style = headingStyle,
                         color = singleColor,
                         textAlign = TextAlign.Start,
@@ -175,6 +185,7 @@ fun AiInteractiveMarkdown(
                                 cursorColor = singleColor,
                                 cursorAlpha = cursorAlpha
                             ),
+                            inlineContent = coinInlineContent,
                             style = AiSheetTextStyles.normal,
                             color = singleColor.copy(alpha = 0.88f),
                             textAlign = TextAlign.Start,
@@ -218,6 +229,7 @@ fun AiInteractiveMarkdown(
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
+                                inlineContent = coinInlineContent,
                                 style = AiSheetTextStyles.normal,
                                 color = singleColor.copy(alpha = 0.88f),
                                 textAlign = TextAlign.Start,
@@ -272,6 +284,7 @@ fun AiInteractiveMarkdown(
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
+                                inlineContent = coinInlineContent,
                                 style = AiSheetTextStyles.normal,
                                 color = singleColor.copy(alpha = 0.88f),
                                 textAlign = TextAlign.Start,
@@ -352,6 +365,7 @@ fun AiInteractiveMarkdown(
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
+                                inlineContent = coinInlineContent,
                                 style = AiSheetTextStyles.normal.copy(
                                     textDecoration = if (isChecked) {
                                         TextDecoration.LineThrough
@@ -404,6 +418,7 @@ fun AiInteractiveMarkdown(
                                         cursorColor = singleColor,
                                         cursorAlpha = cursorAlpha
                                     ),
+                                    inlineContent = coinInlineContent,
                                     style = AiSheetTextStyles.normal,
                                     color = singleColor.copy(alpha = 0.9f),
                                     modifier = Modifier.weight(1f)
@@ -442,7 +457,8 @@ fun AiInteractiveMarkdown(
                     MarkdownTableBlock(
                         headers = block.headers,
                         rows = block.rows,
-                        codeBg = codeBg
+                        codeBg = codeBg,
+                        inlineContent = coinInlineContent
                     )
                 }
 
@@ -537,8 +553,12 @@ private fun MarkdownActionButtonsRow(
                             tint = contentColor,
                             modifier = Modifier.size(16.dp)
                         )
-                    } else if (symbol != null && coinAvatarSlot != null && !isTrade) {
-                        coinAvatarSlot(symbol)
+                    } else if (symbol != null && !isTrade) {
+                        if (coinAvatarSlot != null) {
+                            coinAvatarSlot(symbol)
+                        } else {
+                            DefaultCoinTickerBadge(symbol = symbol, sizeDp = 18)
+                        }
                     } else if (isTrade) {
                         Icon(
                             imageVector = Icons.Filled.Add,
@@ -646,7 +666,7 @@ private fun MarkdownMediaBlock(
 
         cleanUri.startsWith("coin://", ignoreCase = true) -> {
             val symbol = cleanUri.substring(7).trim().uppercase(Locale.US)
-            if (symbol.isNotEmpty() && coinAvatarSlot != null) {
+            if (symbol.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = singleColor.copy(alpha = 0.06f),
@@ -658,7 +678,11 @@ private fun MarkdownMediaBlock(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        coinAvatarSlot(symbol)
+                        if (coinAvatarSlot != null) {
+                            coinAvatarSlot(symbol)
+                        } else {
+                            DefaultCoinTickerBadge(symbol = symbol, sizeDp = 22)
+                        }
                         Text(
                             text = alt.ifBlank { symbol },
                             style = AiSheetTextStyles.normalBold,
@@ -672,10 +696,72 @@ private fun MarkdownMediaBlock(
 }
 
 @Composable
+fun rememberCoinInlineContent(
+    markdown: String,
+    coinAvatarSlot: (@Composable (symbol: String) -> Unit)?
+): Map<String, InlineTextContent> {
+    val symbols = remember(markdown) {
+        mdInlineCoinImageRegex.findAll(markdown)
+            .mapNotNull { match ->
+                match.groupValues[2].trim().uppercase(Locale.US).takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+            .toList()
+    }
+    if (symbols.isEmpty()) return emptyMap()
+    return symbols.associate { symbol ->
+        "coin_$symbol" to InlineTextContent(
+            placeholder = Placeholder(
+                width = 24.sp,
+                height = 22.sp,
+                placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+            )
+        ) {
+            Box(
+                modifier = Modifier.padding(end = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coinAvatarSlot != null) {
+                    coinAvatarSlot(symbol)
+                } else {
+                    DefaultCoinTickerBadge(symbol = symbol, sizeDp = 18)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultCoinTickerBadge(
+    symbol: String,
+    sizeDp: Int = 20
+) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = symbol.take(3).ifBlank { "?" },
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = (sizeDp * 0.42f).sp,
+                lineHeight = (sizeDp * 0.5f).sp
+            ),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun MarkdownTableBlock(
     headers: List<String>,
     rows: List<List<String>>,
-    codeBg: Color
+    codeBg: Color,
+    inlineContent: Map<String, InlineTextContent> = emptyMap()
 ) {
     val singleColor = MaterialTheme.colorScheme.surface
     val accentContainer = MaterialTheme.colorScheme.secondaryContainer
@@ -701,6 +787,7 @@ private fun MarkdownTableBlock(
                 headers.forEach { header ->
                     Text(
                         text = parseRichInlineMarkdown(header, codeBg, singleColor),
+                        inlineContent = inlineContent,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = singleColor,
@@ -725,6 +812,7 @@ private fun MarkdownTableBlock(
                         val cell = row.getOrNull(colIdx).orEmpty()
                         Text(
                             text = parseRichInlineMarkdown(cell, codeBg, singleColor),
+                            inlineContent = inlineContent,
                             style = AiSheetTextStyles.normal.copy(fontSize = 13.sp, lineHeight = 18.sp),
                             color = singleColor.copy(alpha = 0.88f),
                             modifier = Modifier.widthIn(min = 84.dp, max = 180.dp)
@@ -921,15 +1009,44 @@ private fun splitTableRow(line: String): List<String> {
     return trimmed.split('|').map { it.trim() }
 }
 
-private fun parseRichInlineMarkdown(
+fun parseRichInlineMarkdown(
     raw: String,
     codeBackground: Color,
     codeTextColor: Color
 ): AnnotatedString = buildAnnotatedString {
+    appendRichInline(raw, codeBackground, codeTextColor)
+}
+
+private fun AnnotatedString.Builder.appendRichInline(
+    raw: String,
+    codeBackground: Color,
+    codeTextColor: Color
+) {
     var i = 0
     val n = raw.length
     while (i < n) {
+        val inlineCoinMatch = if (raw[i] == '!') mdInlineCoinImageRegex.matchAt(raw, i) else null
         when {
+            inlineCoinMatch != null -> {
+                val altText = inlineCoinMatch.groupValues[1].trim()
+                val sym = inlineCoinMatch.groupValues[2].trim().uppercase(Locale.US)
+                if (sym.isNotEmpty()) {
+                    appendInlineContent("coin_$sym", altText.ifBlank { sym })
+                    val nextIdx = inlineCoinMatch.range.last + 1
+                    val remaining = if (nextIdx < n) raw.substring(nextIdx) else ""
+                    val remainingClean = remaining.trimStart('*', '`', ' ', '\t')
+                    val duplicatesAlt = altText.isNotBlank() &&
+                        remainingClean.startsWith(altText, ignoreCase = true)
+                    if (altText.isNotBlank() && !duplicatesAlt) {
+                        append(" ")
+                        append(altText)
+                    }
+                    i = nextIdx
+                } else {
+                    append(raw[i])
+                    i++
+                }
+            }
             raw[i] == '`' -> {
                 val close = raw.indexOf('`', i + 1)
                 if (close > i + 1) {
@@ -955,7 +1072,7 @@ private fun parseRichInlineMarkdown(
                 val close = raw.indexOf("**", i + 2)
                 if (close > i + 2) {
                     withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                        append(raw.substring(i + 2, close))
+                        appendRichInline(raw.substring(i + 2, close), codeBackground, codeTextColor)
                     }
                     i = close + 2
                 } else {
@@ -967,7 +1084,7 @@ private fun parseRichInlineMarkdown(
                 val close = raw.indexOf("~~", i + 2)
                 if (close > i + 2) {
                     withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                        append(raw.substring(i + 2, close))
+                        appendRichInline(raw.substring(i + 2, close), codeBackground, codeTextColor)
                     }
                     i = close + 2
                 } else {
@@ -979,7 +1096,7 @@ private fun parseRichInlineMarkdown(
                 val close = raw.indexOf('*', i + 1)
                 if (close > i + 1 && !raw[close - 1].isWhitespace()) {
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                        append(raw.substring(i + 1, close))
+                        appendRichInline(raw.substring(i + 1, close), codeBackground, codeTextColor)
                     }
                     i = close + 1
                 } else {
@@ -996,7 +1113,7 @@ private fun parseRichInlineMarkdown(
                     (close + 1 == n || !raw[close + 1].isLetterOrDigit())
                 if (validBoundary) {
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                        append(raw.substring(i + 1, close))
+                        appendRichInline(raw.substring(i + 1, close), codeBackground, codeTextColor)
                     }
                     i = close + 1
                 } else {

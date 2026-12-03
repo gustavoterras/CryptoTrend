@@ -36,6 +36,12 @@ interface AiAnalysisHistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChartAnalysis(entity: AiChartAnalysisHistoryEntity): Long
 
+    @Query("SELECT * FROM ai_chart_analysis_history WHERE id = :id LIMIT 1")
+    suspend fun getChartAnalysisById(id: Long): AiChartAnalysisHistoryEntity?
+
+    @Query("UPDATE ai_chart_analysis_history SET reportJson = :reportJson WHERE id = :id")
+    suspend fun updateChartReportJson(id: Long, reportJson: String)
+
     @Query("DELETE FROM ai_chart_analysis_history WHERE dayKey != :currentDayKey")
     suspend fun deleteChartHistoryNotForDay(currentDayKey: String)
 
@@ -57,4 +63,10 @@ interface AiAnalysisHistoryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPortfolioAnalysis(entity: AiPortfolioAnalysisHistoryEntity): Long
+
+    @Query("SELECT * FROM ai_portfolio_analysis_history WHERE id = :id LIMIT 1")
+    suspend fun getPortfolioAnalysisById(id: Long): AiPortfolioAnalysisHistoryEntity?
+
+    @Query("UPDATE ai_portfolio_analysis_history SET reportJson = :reportJson WHERE id = :id")
+    suspend fun updatePortfolioReportJson(id: Long, reportJson: String)
 }

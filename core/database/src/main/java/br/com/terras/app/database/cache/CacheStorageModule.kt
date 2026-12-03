@@ -18,6 +18,12 @@ abstract class CacheStorageModule {
         impl: ListCacheStoreImpl
     ): ListCacheStore
 
+    @Binds
+    @Singleton
+    abstract fun bindLocalCoinIconRepository(
+        impl: LocalCoinIconRepositoryImpl
+    ): LocalCoinIconRepository
+
     companion object {
         @Provides
         fun provideListCacheDao(

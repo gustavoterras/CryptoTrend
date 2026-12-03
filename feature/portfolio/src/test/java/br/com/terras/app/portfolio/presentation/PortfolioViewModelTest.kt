@@ -6,6 +6,7 @@ import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartAnalysisRequest
 import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioHealth
@@ -210,6 +211,11 @@ class PortfolioViewModelTest {
             createdAtMillis: Long
         ): AiChartHistoryEntry = error("Not used")
 
+        override suspend fun updateChartFollowUps(
+            historyId: Long,
+            followUpTurns: List<AiFollowUpTurn>
+        ) = Unit
+
         override fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>> = entries
 
         override suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry> = entries.value
@@ -237,6 +243,15 @@ class PortfolioViewModelTest {
             )
             entries.value = listOf(entry) + entries.value
             return entry
+        }
+
+        override suspend fun updatePortfolioFollowUps(
+            historyId: Long,
+            followUpTurns: List<AiFollowUpTurn>
+        ) {
+            entries.value = entries.value.map { entry ->
+                if (entry.id == historyId) entry.copy(followUpTurns = followUpTurns) else entry
+            }
         }
 
         override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> =
@@ -571,9 +586,9 @@ class PortfolioViewModelTest {
         advanceUntilIdle()
 
         val initialState = viewModel.uiState.value as PortfolioUiState.Content
-        assertEquals(PortfolioEvolutionPeriod.WEEK, initialState.selectedEvolutionPeriod)
+        assertEquals(PortfolioEvolutionPeriod.DAY, initialState.selectedEvolutionPeriod)
         assertTrue(initialState.evolutionState is PortfolioEvolutionState.Ready)
-        val fetchesAfterWeek = marketRepo.chartFetchCount
+        val fetchesAfterDay = marketRepo.chartFetchCount
 
         viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.MONTH))
         advanceUntilIdle()
@@ -581,10 +596,10 @@ class PortfolioViewModelTest {
         assertEquals(PortfolioEvolutionPeriod.MONTH, monthState.selectedEvolutionPeriod)
         assertTrue(monthState.evolutionState is PortfolioEvolutionState.Ready)
         val fetchesAfterMonth = marketRepo.chartFetchCount
-        assertEquals(fetchesAfterWeek + 1, fetchesAfterMonth)
+        assertEquals(fetchesAfterDay + 1, fetchesAfterMonth)
 
-        // Switching back to cached WEEK period should reuse cache without refetching
-        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.WEEK))
+        // Switching back to cached DAY period should reuse cache without refetching
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.DAY))
         advanceUntilIdle()
         assertEquals(fetchesAfterMonth, marketRepo.chartFetchCount)
 
@@ -665,5 +680,58 @@ class PortfolioViewModelTest {
         // Auto-dismiss closes the sheet after delay
         advanceUntilIdle()
         assertFalse(viewModel.editorState.value.isOpen)
+    }
+
+    @Test
+    fun `portfolio AI follow-ups persist in history and restore on reopen or history selection`() = runTest {
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 250_000.0,
+                timestamp = 1000L
+            )
+        )
+        advanceUntilIdle()
+
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
+        advanceUntilIdle()
+        val firstHistoryId = viewModel.selectedPortfolioHistoryId.value
+        assertNotNull(firstHistoryId)
+
+        viewModel.handleIntent(PortfolioIntent.AskPortfolioFollowUp("Como diversificar melhor?"))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.aiPortfolioFollowUps.value.size)
+
+        // Dismiss sheet and reopen from cached history
+        viewModel.handleIntent(PortfolioIntent.ClearPortfolioAiAnalysis)
+        assertTrue(viewModel.aiPortfolioFollowUps.value.isEmpty())
+
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.aiPortfolioFollowUps.value.size)
+        assertEquals("Como diversificar melhor?", viewModel.aiPortfolioFollowUps.value[0].question)
+
+        // Create a second analysis and switch back to the first one
+        viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = true))
+        advanceUntilIdle()
+        assertTrue(viewModel.aiPortfolioFollowUps.value.isEmpty())
+
+        viewModel.handleIntent(PortfolioIntent.SelectPortfolioHistory(firstHistoryId!!))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.aiPortfolioFollowUps.value.size)
+        assertEquals("Como diversificar melhor?", viewModel.aiPortfolioFollowUps.value[0].question)
+
+        // Asking another question on restored entry appends without ID collision
+        viewModel.handleIntent(PortfolioIntent.AskPortfolioFollowUp("Qual percentual para ETH?"))
+        advanceUntilIdle()
+        assertEquals(2, viewModel.aiPortfolioFollowUps.value.size)
+        assertEquals(2, viewModel.aiPortfolioFollowUps.value.map { it.id }.toSet().size)
+        val persistedEntry = aiHistoryRepository.getPortfolioHistory().first { it.id == firstHistoryId }
+        assertEquals(2, persistedEntry.followUpTurns.size)
     }
 }

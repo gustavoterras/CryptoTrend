@@ -5,6 +5,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.database.cache.LocalCoinIconRepository
+import br.com.terras.app.database.cache.NoOpLocalCoinIconRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiFollowUpAnswer
@@ -52,7 +54,8 @@ class PortfolioViewModel @Inject constructor(
     private val useCase: PortfolioUseCase,
     private val aiAnalyzer: CryptoAiAnalyzer,
     private val aiHistoryRepository: AiAnalysisHistoryRepository,
-    private val preferences: PortfolioPreferences
+    private val preferences: PortfolioPreferences,
+    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository
 ) : ViewModel() {
 
     enum class PortfolioSubTab(
@@ -76,7 +79,7 @@ class PortfolioViewModel @Inject constructor(
             val isRefreshing: Boolean,
             val isOfflineFallback: Boolean,
             val isPrivacyMode: Boolean = false,
-            val selectedEvolutionPeriod: PortfolioEvolutionPeriod = PortfolioEvolutionPeriod.WEEK,
+            val selectedEvolutionPeriod: PortfolioEvolutionPeriod = PortfolioEvolutionPeriod.DAY,
             val evolutionState: PortfolioEvolutionState = PortfolioEvolutionState.Loading
         ) : PortfolioUiState
     }
@@ -183,7 +186,7 @@ class PortfolioViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     private val _isOfflineFallback = MutableStateFlow(false)
     private val _isPrivacyMode = MutableStateFlow(preferences.isPrivacyModeEnabled())
-    private val _selectedEvolutionPeriod = MutableStateFlow(PortfolioEvolutionPeriod.WEEK)
+    private val _selectedEvolutionPeriod = MutableStateFlow(PortfolioEvolutionPeriod.DAY)
     private val _evolutionState = MutableStateFlow<PortfolioEvolutionState>(PortfolioEvolutionState.Loading)
 
     private val _editorState = MutableStateFlow(TransactionEditorState())
@@ -217,6 +220,9 @@ class PortfolioViewModel @Inject constructor(
 
     private val _aiPortfolioFollowUps = MutableStateFlow<List<AiFollowUpTurn>>(emptyList())
     val aiPortfolioFollowUps: StateFlow<List<AiFollowUpTurn>> = _aiPortfolioFollowUps.asStateFlow()
+
+    private val _coinIconsBySymbol = MutableStateFlow<Map<String, String>>(emptyMap())
+    val coinIconsBySymbol: StateFlow<Map<String, String>> = _coinIconsBySymbol.asStateFlow()
 
     private val isPortuguese: Boolean
         get() = Locale.getDefault().language.equals("pt", ignoreCase = true)
@@ -330,6 +336,12 @@ class PortfolioViewModel @Inject constructor(
 
     init {
         observeLocalTransactions()
+        viewModelScope.launch {
+            val cached = runCatching { localCoinIconRepository.getCachedIconsBySymbol() }.getOrDefault(emptyMap())
+            if (cached.isNotEmpty()) {
+                _coinIconsBySymbol.update { current -> cached + current }
+            }
+        }
     }
 
     private fun observeLocalTransactions() {
@@ -554,6 +566,7 @@ class PortfolioViewModel @Inject constructor(
         val cachedInMemory = aiPortfolioHistory.value.firstOrNull { it.id == historyId }
         if (cachedInMemory != null) {
             _selectedPortfolioHistoryId.value = cachedInMemory.id
+            restorePortfolioFollowUps(cachedInMemory.followUpTurns)
             _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
                 data = cachedInMemory.report,
                 fromCache = true,
@@ -566,6 +579,7 @@ class PortfolioViewModel @Inject constructor(
                 aiHistoryRepository.getPortfolioHistory().firstOrNull { it.id == historyId }
             }.getOrNull() ?: return@launch
             _selectedPortfolioHistoryId.value = found.id
+            restorePortfolioFollowUps(found.followUpTurns)
             _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
                 data = found.report,
                 fromCache = true,
@@ -646,6 +660,7 @@ class PortfolioViewModel @Inject constructor(
                 if (existingHistory.isNotEmpty()) {
                     val latest = existingHistory.first()
                     _selectedPortfolioHistoryId.value = latest.id
+                    restorePortfolioFollowUps(latest.followUpTurns)
                     _aiPortfolioAnalysis.value = AiAnalysisUiState.Success(
                         data = latest.report,
                         fromCache = true,
@@ -754,6 +769,7 @@ class PortfolioViewModel @Inject constructor(
             }
         }
 
+        val targetHistoryId = _selectedPortfolioHistoryId.value
         portfolioFollowUpJob?.cancel()
         portfolioFollowUpJob = viewModelScope.launch {
             try {
@@ -799,6 +815,7 @@ class PortfolioViewModel @Inject constructor(
                         errorMessage = null
                     )
                 }
+                persistPortfolioFollowUpsIfBound(targetHistoryId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -815,6 +832,23 @@ class PortfolioViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    private fun restorePortfolioFollowUps(turns: List<AiFollowUpTurn>) {
+        val maxExistingSeq = turns.maxOfOrNull { turn ->
+            turn.id.substringAfterLast('_').toIntOrNull() ?: 0
+        } ?: 0
+        nextFollowUpTurnSeq = maxOf(nextFollowUpTurnSeq, maxExistingSeq, turns.size)
+        _aiPortfolioFollowUps.value = turns
+    }
+
+    private suspend fun persistPortfolioFollowUpsIfBound(historyId: Long?) {
+        if (historyId == null || _selectedPortfolioHistoryId.value != historyId) return
+        val completedTurns = _aiPortfolioFollowUps.value
+            .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
+        runCatching {
+            aiHistoryRepository.updatePortfolioFollowUps(historyId, completedTurns)
         }
     }
 
@@ -844,6 +878,18 @@ class PortfolioViewModel @Inject constructor(
             }
             useCase.getMarketQuotes(coinIds)
                 .onSuccess { fetched ->
+                    if (fetched.isNotEmpty()) {
+                        val fetchedIcons = fetched.values
+                            .mapNotNull { quote ->
+                                val sym = quote.symbol.trim().uppercase(Locale.US)
+                                val url = quote.imageUrl.trim()
+                                if (sym.isNotEmpty() && url.isNotEmpty()) sym to url else null
+                            }
+                            .toMap()
+                        if (fetchedIcons.isNotEmpty()) {
+                            _coinIconsBySymbol.update { it + fetchedIcons }
+                        }
+                    }
                     val previousQuotes = _quotes.value
                     val updatedQuotes = previousQuotes + fetched
                     val quotesChanged = updatedQuotes != previousQuotes

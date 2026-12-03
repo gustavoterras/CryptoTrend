@@ -249,11 +249,14 @@ fun DetailActivityCompose(
                     val selectedHistoryId by viewModel.selectedChartHistoryId.collectAsStateWithLifecycle()
                     val followUpTurns by viewModel.aiChartFollowUps.collectAsStateWithLifecycle()
                     val dayTradeSetupState by viewModel.dayTradeSetupState.collectAsStateWithLifecycle()
+                    val coinIconsBySymbol by viewModel.coinIconsBySymbol.collectAsStateWithLifecycle()
                     DetailChartAiSheet(
                         coinName = state.coin.name,
                         coinSymbol = state.coin.symbol,
                         timeframeLabel = activeTimeframe,
                         state = aiChartAnalysis,
+                        coinImageUrl = state.coin.image,
+                        coinIconsBySymbol = coinIconsBySymbol,
                         historyEntries = aiChartHistory,
                         selectedHistoryId = selectedHistoryId,
                         followUpTurns = followUpTurns,
@@ -1322,6 +1325,7 @@ fun OnCoinDetailSuccess(
                     coinSymbol = state.coin.symbol,
                     timeframeLabel = activeTimeframe,
                     state = aiChartAnalysisState,
+                    coinImageUrl = state.coin.image,
                     onRetry = { onAnalyzeChartWithAi(isBarChart) },
                     onDismiss = { showAiChartSheet = false }
                 )

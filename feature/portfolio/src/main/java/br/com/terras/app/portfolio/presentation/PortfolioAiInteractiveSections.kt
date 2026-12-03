@@ -63,7 +63,8 @@ import br.com.terras.app.dsm.ui.component.AiMetaPill
 import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
 import br.com.terras.app.dsm.ui.component.AiStatusBadge
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
-import br.com.terras.app.dsm.ui.component.parseAiInlineStyles
+import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
+import br.com.terras.app.dsm.ui.component.rememberCoinInlineContent
 import br.com.terras.app.portfolio.domain.PortfolioAiInsightsEnricher
 import br.com.terras.app.portfolio.domain.PortfolioDisplayScores
 import br.com.terras.app.portfolio.domain.model.PortfolioHoldingVO
@@ -86,7 +87,8 @@ internal fun PortfolioAiHeroCard(
     savedDateLabel: String?,
     showHeadlineCursor: Boolean,
     cursorAlpha: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coinAvatarSlot: (@Composable (symbol: String) -> Unit)? = null
 ) {
     val singleColor = MaterialTheme.colorScheme.surface
     val bgColor = MaterialTheme.colorScheme.background
@@ -159,7 +161,14 @@ internal fun PortfolioAiHeroCard(
                         }
 
                         if (headline.isNotBlank()) {
-                            val styledHeadline = remember(headline) { parseAiInlineStyles(headline) }
+                            val headlineInlineContent = rememberCoinInlineContent(
+                                markdown = headline,
+                                coinAvatarSlot = coinAvatarSlot
+                            )
+                            val codeBg = singleColor.copy(alpha = 0.11f)
+                            val styledHeadline = remember(headline, codeBg, singleColor) {
+                                parseRichInlineMarkdown(headline, codeBg, singleColor)
+                            }
                             Text(
                                 text = buildTypewriterAnnotatedString(
                                     text = styledHeadline,
@@ -167,6 +176,7 @@ internal fun PortfolioAiHeroCard(
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
+                                inlineContent = headlineInlineContent,
                                 style = AiSheetTextStyles.titleBold,
                                 color = singleColor,
                                 modifier = Modifier.fillMaxWidth()
@@ -390,7 +400,8 @@ internal fun PortfolioAiSimulatorSection(
     onToggleTarget: (String) -> Unit,
     holdings: List<PortfolioHoldingVO>,
     onApplyTransaction: (SelectableCoinVO?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coinIconsBySymbol: Map<String, String> = emptyMap()
 ) {
     val singleColor = MaterialTheme.colorScheme.surface
     val accentContainer = MaterialTheme.colorScheme.secondaryContainer
@@ -591,8 +602,11 @@ internal fun PortfolioAiSimulatorSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val resolvedAssetImage = asset.imageUrl.ifBlank {
+                            coinIconsBySymbol[asset.symbol.trim().uppercase(Locale.US)].orEmpty()
+                        }
                         CoinAvatar(
-                            imageUrl = asset.imageUrl,
+                            imageUrl = resolvedAssetImage,
                             symbol = asset.symbol,
                             sizeDp = 24
                         )

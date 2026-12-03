@@ -1,7 +1,9 @@
 package br.com.terras.app.coins.detail.presentation
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,11 +25,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartHistoryEntry
@@ -54,20 +62,25 @@ import br.com.terras.app.dsm.ui.component.DayTradeParamsCard
 import br.com.terras.app.dsm.ui.component.DayTradeSetupUiState
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
-import br.com.terras.app.dsm.ui.component.parseAiInlineStyles
+import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
 import br.com.terras.app.dsm.ui.component.rememberAiCursorAlpha
+import br.com.terras.app.dsm.ui.component.rememberCoinInlineContent
+import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
+import com.bumptech.glide.integration.compose.GlideImage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalGlideComposeApi::class)
 @Composable
 fun DetailChartAiSheet(
     coinName: String,
     coinSymbol: String,
     timeframeLabel: String,
     state: AiAnalysisUiState<AiChartAnalysisReport>,
+    coinImageUrl: String = "",
+    coinIconsBySymbol: Map<String, String> = emptyMap(),
     historyEntries: List<AiChartHistoryEntry> = emptyList(),
     selectedHistoryId: Long? = null,
     followUpTurns: List<AiFollowUpTurn> = emptyList(),
@@ -103,9 +116,17 @@ fun DetailChartAiSheet(
     }
 
     val scrollState = rememberScrollState()
-    LaunchedEffect(followUpTurns.size, dayTradeSetupState.isVisible) {
-        if (followUpTurns.isNotEmpty() || dayTradeSetupState.isVisible) {
+    var lastScrollHistoryId by remember { mutableStateOf(selectedHistoryId) }
+    var lastScrollTurnCount by remember { mutableStateOf(followUpTurns.size) }
+    LaunchedEffect(selectedHistoryId, followUpTurns.size, dayTradeSetupState.isVisible) {
+        val historyChanged = selectedHistoryId != lastScrollHistoryId
+        val turnAdded = !historyChanged && followUpTurns.size > lastScrollTurnCount
+        lastScrollHistoryId = selectedHistoryId
+        lastScrollTurnCount = followUpTurns.size
+        if (turnAdded || dayTradeSetupState.isVisible) {
             scrollState.animateScrollTo(scrollState.maxValue)
+        } else if (historyChanged) {
+            scrollState.scrollTo(0)
         }
     }
 
@@ -234,12 +255,55 @@ fun DetailChartAiSheet(
                     val cursorAlpha = if (isStreaming) rememberAiCursorAlpha() else 0f
                     val singleColor = MaterialTheme.colorScheme.surface
                     val isPortuguese = Locale.getDefault().language.equals("pt", ignoreCase = true)
+
                     val biasLabel = when (report.trendBias) {
                         AiTrendBias.BULLISH -> stringResource(R.string.ai_chart_bias_bullish)
                         AiTrendBias.BEARISH -> stringResource(R.string.ai_chart_bias_bearish)
                         AiTrendBias.NEUTRAL -> stringResource(R.string.ai_chart_bias_neutral)
                     }
-                    val styledHeadline = remember(report.headline) { parseAiInlineStyles(report.headline) }
+                    val avatarSlot: @Composable (String) -> Unit = { symbol ->
+                        val normalized = symbol.trim().uppercase(Locale.US)
+                        val resolvedUrl = coinIconsBySymbol[normalized]?.takeIf { it.isNotBlank() }
+                            ?: if (normalized == upperSymbol) coinImageUrl else ""
+                        if (resolvedUrl.isNotBlank()) {
+                            GlideImage(
+                                model = resolvedUrl,
+                                contentDescription = normalized,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiary)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = normalized.take(3).ifBlank { "?" },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.5.sp,
+                                        lineHeight = 10.sp
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    val headlineInlineContent = rememberCoinInlineContent(
+                        markdown = report.headline,
+                        coinAvatarSlot = avatarSlot
+                    )
+                    val headlineCodeBg = singleColor.copy(alpha = 0.11f)
+                    val styledHeadline = remember(report.headline, headlineCodeBg, singleColor) {
+                        parseRichInlineMarkdown(report.headline, headlineCodeBg, singleColor)
+                    }
 
                     val suggestedQuestions = remember(
                         report.suggestedQuestions,
@@ -307,6 +371,7 @@ fun DetailChartAiSheet(
                                     cursorColor = singleColor,
                                     cursorAlpha = cursorAlpha
                                 ),
+                                inlineContent = headlineInlineContent,
                                 style = AiSheetTextStyles.titleBold,
                                 color = singleColor,
                                 textAlign = TextAlign.Start,
@@ -327,7 +392,8 @@ fun DetailChartAiSheet(
                                         checkedItemKeys + key
                                     }
                                 },
-                                onActionClick = handleAction
+                                onActionClick = handleAction,
+                                coinAvatarSlot = avatarSlot
                             )
                         }
 
@@ -375,7 +441,8 @@ fun DetailChartAiSheet(
                                         checkedItemKeys + key
                                     }
                                 },
-                                onActionClick = handleAction
+                                onActionClick = handleAction,
+                                coinAvatarSlot = avatarSlot
                             )
                         }
                     }

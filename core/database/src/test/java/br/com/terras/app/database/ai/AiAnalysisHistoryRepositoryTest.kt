@@ -1,6 +1,9 @@
 package br.com.terras.app.database.ai
 
 import br.com.terras.app.common.ai.AiChartAnalysisReport
+import br.com.terras.app.common.ai.AiDayTradeVerdict
+import br.com.terras.app.common.ai.AiFollowUpTurn
+import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioHealth
 import br.com.terras.app.common.ai.AiTrendBias
@@ -40,6 +43,15 @@ private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
         return id
     }
 
+    override suspend fun getChartAnalysisById(id: Long): AiChartAnalysisHistoryEntity? =
+        chartRows.value.firstOrNull { it.id == id }
+
+    override suspend fun updateChartReportJson(id: Long, reportJson: String) {
+        chartRows.value = chartRows.value.map { row ->
+            if (row.id == id) row.copy(reportJson = reportJson) else row
+        }
+    }
+
     override suspend fun deleteChartHistoryNotForDay(currentDayKey: String) {
         chartRows.value = chartRows.value.filter { it.dayKey == currentDayKey }
     }
@@ -55,6 +67,15 @@ private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
         val id = nextPortfolioId++
         portfolioRows.value = portfolioRows.value + entity.copy(id = id)
         return id
+    }
+
+    override suspend fun getPortfolioAnalysisById(id: Long): AiPortfolioAnalysisHistoryEntity? =
+        portfolioRows.value.firstOrNull { it.id == id }
+
+    override suspend fun updatePortfolioReportJson(id: Long, reportJson: String) {
+        portfolioRows.value = portfolioRows.value.map { row ->
+            if (row.id == id) row.copy(reportJson = reportJson) else row
+        }
     }
 
     fun allChartRowsCount(): Int = chartRows.value.size
@@ -236,5 +257,103 @@ class AiAnalysisHistoryRepositoryTest {
 
         val savedPortfolio = repo.getPortfolioHistory().single()
         assertEquals(portfolioQuestions, savedPortfolio.report.suggestedQuestions)
+    }
+
+    @Test
+    fun `persists and restores followUpTurns including day trade metadata and ignores incomplete turns`() = runTest {
+        val dao = FakeAiAnalysisHistoryDao()
+        val repo = AiAnalysisHistoryRepositoryImpl(
+            dao = dao,
+            dayKeyProvider = { "2026-12-01" },
+            zoneIdProvider = { ZoneOffset.UTC }
+        )
+
+        val chartEntry = repo.saveChartAnalysis(
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            timeframeLabel = "1D",
+            chartTypeLabel = "Candlestick",
+            priceFormatted = "$95k",
+            report = AiChartAnalysisReport(
+                headline = "BTC em alta",
+                trendBias = AiTrendBias.BULLISH,
+                markdown = "## Leitura\nTendência positiva."
+            ),
+            createdAtMillis = 7_000L
+        )
+        val portfolioEntry = repo.savePortfolioAnalysis(
+            totalBalanceFormatted = "R$ 10.000,00",
+            totalInvestedFormatted = "R$ 9.000,00",
+            totalPnLFormatted = "+R$ 1.000,00",
+            unrealizedPnLPercentFormatted = "+11,1%",
+            assetCount = 2,
+            transactionCount = 4,
+            report = AiPortfolioAnalysisReport(
+                headline = "Carteira equilibrada",
+                healthRating = AiPortfolioHealth.BALANCED,
+                healthScore = 75,
+                markdown = "## Diagnóstico\nBom equilíbrio."
+            ),
+            createdAtMillis = 8_000L
+        )
+
+        val chartTurns = listOf(
+            AiFollowUpTurn(
+                id = "chart_turn_1",
+                question = "Qual o principal suporte?",
+                answerMarkdown = "Suporte imediato em **$92.500**.",
+                suggestedQuestions = listOf("E se perder $92.500?")
+            ),
+            AiFollowUpTurn(
+                id = "chart_turn_2",
+                question = "Day Trade (Compra)",
+                answerMarkdown = "## Plano\nEntrada em `$95.000`, stop em `$93.000`.",
+                suggestedQuestions = listOf("Qual o alvo parcial?"),
+                dayTradeVerdict = AiDayTradeVerdict.PASS,
+                groundingSources = listOf(
+                    AiGroundingSource(
+                        title = "ETF inflows surge",
+                        uri = "https://news.example.com/etf",
+                        domain = "news.example.com"
+                    )
+                ),
+                searchQueries = listOf("bitcoin news today")
+            ),
+            AiFollowUpTurn(
+                id = "chart_turn_3",
+                question = "Pergunta com erro",
+                answerMarkdown = "",
+                isStreaming = false,
+                errorMessage = "Timeout"
+            )
+        )
+        repo.updateChartFollowUps(chartEntry.id, chartTurns)
+
+        val restoredChart = repo.getChartHistoryToday("bitcoin").single()
+        assertEquals(2, restoredChart.followUpTurns.size)
+        assertEquals("Qual o principal suporte?", restoredChart.followUpTurns[0].question)
+        assertEquals("Suporte imediato em **$92.500**.", restoredChart.followUpTurns[0].answerMarkdown)
+        assertEquals(AiDayTradeVerdict.PASS, restoredChart.followUpTurns[1].dayTradeVerdict)
+        assertEquals(1, restoredChart.followUpTurns[1].groundingSources.size)
+        assertEquals("news.example.com", restoredChart.followUpTurns[1].groundingSources[0].domain)
+        assertEquals(listOf("bitcoin news today"), restoredChart.followUpTurns[1].searchQueries)
+
+        val portfolioTurns = listOf(
+            AiFollowUpTurn(
+                id = "portfolio_turn_1",
+                question = "Onde alocar o próximo aporte?",
+                answerMarkdown = "Considere reforçar **ETH** para reduzir concentração.",
+                suggestedQuestions = listOf("Qual percentual ideal de ETH?")
+            )
+        )
+        repo.updatePortfolioFollowUps(portfolioEntry.id, portfolioTurns)
+
+        val restoredPortfolio = repo.getPortfolioHistory().single()
+        assertEquals(1, restoredPortfolio.followUpTurns.size)
+        assertEquals("Onde alocar o próximo aporte?", restoredPortfolio.followUpTurns[0].question)
+        assertEquals(
+            listOf("Qual percentual ideal de ETH?"),
+            restoredPortfolio.followUpTurns[0].suggestedQuestions
+        )
     }
 }

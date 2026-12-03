@@ -29,4 +29,11 @@ interface ListCacheDao {
 
     @Query("DELETE FROM list_cache_entries WHERE fetchedAtMillis < :cutoffMillis")
     suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query(
+        "SELECT * FROM list_cache_entries " +
+            "WHERE category IN ('coins_market', 'trending', 'rwa_market') " +
+            "ORDER BY fetchedAtMillis DESC"
+    )
+    suspend fun getCoinIconEntries(): List<ListCacheEntity>
 }

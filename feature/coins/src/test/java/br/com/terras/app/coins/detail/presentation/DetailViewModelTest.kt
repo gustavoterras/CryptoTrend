@@ -34,6 +34,7 @@ import br.com.terras.app.common.ai.AiChartHistoryEntry
 import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiDayTradeVerdict
 import br.com.terras.app.common.ai.AiFollowUpAnswer
+import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
@@ -253,6 +254,15 @@ private class FakeDetailAiHistoryRepository : AiAnalysisHistoryRepository {
         return entry
     }
 
+    override suspend fun updateChartFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    ) {
+        chartEntries.value = chartEntries.value.map { entry ->
+            if (entry.id == historyId) entry.copy(followUpTurns = followUpTurns) else entry
+        }
+    }
+
     override fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>> =
         MutableStateFlow(emptyList())
 
@@ -268,6 +278,11 @@ private class FakeDetailAiHistoryRepository : AiAnalysisHistoryRepository {
         report: AiPortfolioAnalysisReport,
         createdAtMillis: Long
     ): AiPortfolioHistoryEntry = error("Not used in DetailViewModelTest")
+
+    override suspend fun updatePortfolioFollowUps(
+        historyId: Long,
+        followUpTurns: List<AiFollowUpTurn>
+    ) = Unit
 
     override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> = emptyList()
 }
@@ -974,5 +989,78 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
         Assert.assertTrue(viewModel.aiChartFollowUps.value.isEmpty())
         Assert.assertFalse(viewModel.dayTradeSetupState.value.isVisible)
+    }
+
+    @Test
+    fun `WHEN chart follow-up and Day Trade complete THEN persist in history and restore on reopen without turn ID collision`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("May 21", 480.0, "10:00", "$480.00", timestampMillis = 1_700_000_000_000L),
+                DataPoint("May 22", 500.0, "10:00", "$500.00", timestampMillis = 1_700_086_400_000L)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "btc", price = "$500.00", rawPrice = 500.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.success(sampleChart)
+        coEvery { feedsUseCase.getFeeds("Bitcoin") } returns Result.success(emptyList())
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false))
+        advanceUntilIdle()
+
+        val firstHistoryId = viewModel.selectedChartHistoryId.value
+        Assert.assertNotNull(firstHistoryId)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AskChartFollowUp("Qual o suporte principal?"))
+        advanceUntilIdle()
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.OpenDayTradeSetup)
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeCapital("1000"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.UpdateDayTradeRisk("2"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SubmitDayTradeAnalysis)
+        advanceUntilIdle()
+
+        Assert.assertEquals(2, viewModel.aiChartFollowUps.value.size)
+
+        // Dismiss sheet and reopen from cached history
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ClearChartAiAnalysis)
+        Assert.assertTrue(viewModel.aiChartFollowUps.value.isEmpty())
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = false, forceRefresh = false))
+        advanceUntilIdle()
+
+        val restored = viewModel.aiChartFollowUps.value
+        Assert.assertEquals(2, restored.size)
+        Assert.assertEquals("Qual o suporte principal?", restored[0].question)
+        Assert.assertEquals(AiDayTradeVerdict.PASS, restored[1].dayTradeVerdict)
+
+        // Fresh ViewModel (simulating app restart) restores turns and appends a 3rd turn with unique ID
+        val freshViewModel = DetailViewModel(
+            useCase = userCase,
+            feedsUseCase = feedsUseCase,
+            favoriteLocalRepository = favoriteLocalRepository,
+            portfolioLocalRepository = portfolioLocalRepository,
+            portfolioCalculator = CoinDetailPortfolioCalculator(),
+            webSocketService = webSocketService,
+            orderBookService = orderBookService,
+            aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository
+        )
+        freshViewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        freshViewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        freshViewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartHistory(firstHistoryId!!))
+        advanceUntilIdle()
+
+        Assert.assertEquals(2, freshViewModel.aiChartFollowUps.value.size)
+        freshViewModel.handleIntent(DetailViewModel.DetailIntent.AskChartFollowUp("E a resistência?"))
+        advanceUntilIdle()
+
+        val afterThird = freshViewModel.aiChartFollowUps.value
+        Assert.assertEquals(3, afterThird.size)
+        Assert.assertEquals(3, afterThird.map { it.id }.toSet().size)
+        Assert.assertEquals("E a resistência?", afterThird[2].question)
+        Assert.assertEquals(3, aiHistoryRepository.getChartHistoryToday("bitcoin").single().followUpTurns.size)
     }
 }
