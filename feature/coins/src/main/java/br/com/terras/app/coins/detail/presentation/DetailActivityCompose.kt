@@ -5,16 +5,20 @@ package br.com.terras.app.coins.detail.presentation
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -102,6 +106,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
+import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
@@ -153,6 +160,11 @@ fun DetailActivityCompose(
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
     val isRealTimeActive by viewModel.isRealTimeActive.collectAsStateWithLifecycle()
     val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
+    val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
+    val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
+    val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
+    val chartIndicatorConfig by viewModel.chartIndicatorConfig.collectAsStateWithLifecycle()
+    val isIndicatorSettingsVisible by viewModel.isIndicatorSettingsVisible.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoinName = (coinDetailState as? SuccessDetail)?.coin?.name
 
@@ -235,6 +247,26 @@ fun DetailActivityCompose(
                 onSelectOrderBookMultiplier = { multiplier ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectOrderBookMultiplier(multiplier))
                 },
+                activeChartIndicator = activeChartIndicator,
+                isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
+                isRsiIndicatorEnabled = isRsiIndicatorEnabled,
+                chartIndicatorConfig = chartIndicatorConfig,
+                isIndicatorSettingsVisible = isIndicatorSettingsVisible,
+                onToggleChartIndicator = { indicator ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(indicator))
+                },
+                onOpenIndicatorSettings = {
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.OpenChartIndicatorSettings)
+                },
+                onDismissIndicatorSettings = {
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.DismissChartIndicatorSettings)
+                },
+                onApplyIndicatorConfig = { config ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.ApplyChartIndicatorConfig(config))
+                },
+                onResetIndicatorConfig = {
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.ResetChartIndicatorConfig)
+                },
                 onAnalyzeChartWithAi = { isBarChart ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.AnalyzeChartWithAi(
@@ -250,6 +282,54 @@ fun DetailActivityCompose(
                     val followUpTurns by viewModel.aiChartFollowUps.collectAsStateWithLifecycle()
                     val dayTradeSetupState by viewModel.dayTradeSetupState.collectAsStateWithLifecycle()
                     val coinIconsBySymbol by viewModel.coinIconsBySymbol.collectAsStateWithLifecycle()
+                    val currentActiveIndicatorLabels = remember(
+                        activeChartIndicator,
+                        isVolumeIndicatorEnabled,
+                        isRsiIndicatorEnabled,
+                        chartIndicatorConfig
+                    ) {
+                        buildList {
+                            when (activeChartIndicator) {
+                                ChartOverlayIndicator.MA -> {
+                                    val specs = chartIndicatorConfig.maLines.ifEmpty {
+                                        ChartIndicatorConfig.defaultMaLines(
+                                            chartIndicatorConfig.maShortPeriod,
+                                            chartIndicatorConfig.maLongPeriod
+                                        )
+                                    }
+                                    add("MA(${specs.joinToString(",") { it.period.toString() }})")
+                                }
+                                ChartOverlayIndicator.EMA -> {
+                                    val specs = chartIndicatorConfig.emaLines.ifEmpty {
+                                        ChartIndicatorConfig.defaultEmaLines(
+                                            chartIndicatorConfig.emaShortPeriod,
+                                            chartIndicatorConfig.emaLongPeriod
+                                        )
+                                    }
+                                    add("EMA(${specs.joinToString(",") { it.period.toString() }})")
+                                }
+                                ChartOverlayIndicator.BOLL -> {
+                                    val stdStr = String.format(Locale.US, "%.2f", chartIndicatorConfig.bollStdDevMultiplier)
+                                        .trimEnd('0')
+                                        .trimEnd('.')
+                                    add("BOLL(${chartIndicatorConfig.bollPeriod},$stdStr)")
+                                }
+                                ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+                            }
+                            if (isVolumeIndicatorEnabled) {
+                                val volSpecs = chartIndicatorConfig.volMaLines.ifEmpty {
+                                    ChartIndicatorConfig.defaultVolMaLines()
+                                }
+                                add("VOL(${volSpecs.joinToString(",") { it.period.toString() }})")
+                            }
+                            if (isRsiIndicatorEnabled) {
+                                val rsiSpecs = chartIndicatorConfig.rsiLines.ifEmpty {
+                                    ChartIndicatorConfig.defaultRsiLines()
+                                }
+                                add("RSI(${rsiSpecs.joinToString(",") { it.period.toString() }})")
+                            }
+                        }
+                    }
                     DetailChartAiSheet(
                         coinName = state.coin.name,
                         coinSymbol = state.coin.symbol,
@@ -261,6 +341,7 @@ fun DetailActivityCompose(
                         selectedHistoryId = selectedHistoryId,
                         followUpTurns = followUpTurns,
                         dayTradeSetupState = dayTradeSetupState,
+                        activeIndicatorLabels = currentActiveIndicatorLabels,
                         onSelectHistory = { historyId ->
                             viewModel.handleIntent(
                                 DetailViewModel.DetailIntent.SelectChartHistory(historyId)
@@ -351,6 +432,16 @@ fun OnCoinDetailSuccess(
     onToggleFavorite: () -> Unit = {},
     onToggleOrderBook: (Boolean) -> Unit = {},
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
+    activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
+    isVolumeIndicatorEnabled: Boolean = false,
+    isRsiIndicatorEnabled: Boolean = false,
+    chartIndicatorConfig: ChartIndicatorConfig = ChartIndicatorConfig(),
+    isIndicatorSettingsVisible: Boolean = false,
+    onToggleChartIndicator: (ChartOverlayIndicator) -> Unit = {},
+    onOpenIndicatorSettings: () -> Unit = {},
+    onDismissIndicatorSettings: () -> Unit = {},
+    onApplyIndicatorConfig: (ChartIndicatorConfig) -> Unit = {},
+    onResetIndicatorConfig: () -> Unit = {},
     aiChartAnalysisState: AiAnalysisUiState<AiChartAnalysisReport> = AiAnalysisUiState.Idle,
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
     aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
@@ -381,6 +472,9 @@ fun OnCoinDetailSuccess(
 
     var selectedTradeMarker by remember(portfolioInsight, chartDetailState) {
         mutableStateOf<ChartTradeMarkerVO?>(null)
+    }
+    var selectedCandleIndex by remember(isBarChart, chartDetailState, state.coin.symbol) {
+        mutableStateOf<Int?>(null)
     }
     val quoteCurrency = stringResource(R.string.currency_quote_code)
     val volume24h = remember(state.coin.marketDataList) {
@@ -694,189 +788,445 @@ fun OnCoinDetailSuccess(
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
 
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
+                var isMoreTimeframesExpanded by rememberSaveable { mutableStateOf(false) }
+                val primaryTimeframes = DaysOfChart.primaryEntries
+                val secondaryTimeframes = DaysOfChart.secondaryEntries
+                val activeSecondaryTimeframe = if (isRealTimeActive) {
+                    null
+                } else {
+                    secondaryTimeframes.firstOrNull { it.value == currentSelectedDays }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val totalPeriodButtons = DaysOfChart.entries.size + 1
-                    val totalButtons = totalPeriodButtons + 2
-                    val spacingBetweenButtons = 4.dp
-                    val minGroupGap = 10.dp
-                    val extraLiveChipWidth = 14.dp
-                    val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
-                        spacingBetweenButtons +
-                        minGroupGap +
-                        extraLiveChipWidth
-                    val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
-                        .coerceIn(26.dp, 36.dp)
-                    val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(44.dp, 54.dp)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SegmentedControl(
-                                items = DaysOfChart.entries.map { day -> day.text },
-                                defaultSelectedItemIndex = if (isRealTimeActive) {
-                                    -1
-                                } else {
-                                    DaysOfChart.entries
-                                        .indexOfFirst { it.value == currentSelectedDays }
-                                        .coerceAtLeast(0)
-                                },
-                                useFixedWidth = true,
-                                itemWidth = buttonWidth,
-                                itemHeight = 32.dp,
-                                itemSpacing = spacingBetweenButtons,
-                                chipHorizontalPadding = 0.dp,
-                                chipVerticalPadding = 0.dp,
-                                textStyle = MaterialTheme.typography.labelSmall
-                            ) { index ->
-                                val selected = DaysOfChart.entries[index].value
-                                currentSelectedDays = selected
-                                selectedDaysOfChart(selected)
-                            }
-
-                            RealTimePeriodChip(
-                                isActive = isRealTimeActive,
-                                width = rtChipWidth,
-                                height = 32.dp,
-                                onClick = { onToggleRealTime(!isRealTimeActive) },
-                                modifier = Modifier.testTag("detail_rt_toggle_button")
-                            )
+                        val totalPeriodButtons = primaryTimeframes.size + 2
+                        val totalButtons = totalPeriodButtons + 2
+                        val spacingBetweenButtons = 4.dp
+                        val minGroupGap = 8.dp
+                        val extraMoreChipWidth = 12.dp
+                        val extraLiveChipWidth = 12.dp
+                        val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
+                            spacingBetweenButtons +
+                            minGroupGap +
+                            extraMoreChipWidth +
+                            extraLiveChipWidth
+                        val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
+                            .coerceIn(26.dp, 36.dp)
+                        val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(42.dp, 54.dp)
+                        val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(42.dp, 54.dp)
+                        val activeChipTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
+                            Color(0xFF052E16)
+                        } else {
+                            Color.White
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val activeToggleTint = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
-                                Color(0xFF052E16)
-                            } else {
-                                Color.White
-                            }
-                            val inactiveToggleBg = Color.Transparent
-
-                            Box(
-                                modifier = Modifier
-                                    .size(width = buttonWidth, height = 32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
-                                    )
-                                    .testTag("chart_type_bar_button")
-                                    .clickable { isBarChart = true },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
-                                    contentDescription = stringResource(R.string.detail_bar_chart_cd),
-                                    tint = if (isBarChart) activeToggleTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                RealTimePeriodChip(
+                                    isActive = isRealTimeActive,
+                                    width = rtChipWidth,
+                                    height = 32.dp,
+                                    onClick = {
+                                        isMoreTimeframesExpanded = false
+                                        onToggleRealTime(!isRealTimeActive)
+                                    },
+                                    modifier = Modifier.testTag("detail_rt_toggle_button")
                                 )
+
+                                SegmentedControl(
+                                    items = primaryTimeframes.map { day -> day.text },
+                                    defaultSelectedItemIndex = if (isRealTimeActive) {
+                                        -1
+                                    } else {
+                                        primaryTimeframes.indexOfFirst { it.value == currentSelectedDays }
+                                    },
+                                    useFixedWidth = true,
+                                    itemWidth = buttonWidth,
+                                    itemHeight = 32.dp,
+                                    itemSpacing = spacingBetweenButtons,
+                                    chipHorizontalPadding = 0.dp,
+                                    chipVerticalPadding = 0.dp,
+                                    textStyle = MaterialTheme.typography.labelSmall
+                                ) { index ->
+                                    val selected = primaryTimeframes[index].value
+                                    isMoreTimeframesExpanded = false
+                                    currentSelectedDays = selected
+                                    selectedDaysOfChart(selected)
+                                }
+
+                                val isMoreActive = activeSecondaryTimeframe != null
+                                val moreButtonLabel = activeSecondaryTimeframe?.text
+                                    ?: stringResource(R.string.chart_timeframe_more)
+                                val moreArrow = if (isMoreTimeframesExpanded) "▴" else "▾"
+                                val moreShape = RoundedCornerShape(8.dp)
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = moreChipWidth, height = 32.dp)
+                                        .clip(moreShape)
+                                        .background(
+                                            if (isMoreActive) {
+                                                MaterialTheme.colorScheme.scrim
+                                            } else {
+                                                MaterialTheme.colorScheme.background
+                                            }
+                                        )
+                                        .clickable {
+                                            isMoreTimeframesExpanded = !isMoreTimeframesExpanded
+                                        }
+                                        .testTag("chart_timeframe_more_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$moreButtonLabel $moreArrow",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isMoreActive || isMoreTimeframesExpanded) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Medium
+                                        },
+                                        color = when {
+                                            isMoreActive -> activeChipTextColor
+                                            isMoreTimeframesExpanded -> MaterialTheme.colorScheme.scrim
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(width = buttonWidth, height = 32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (!isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
-                                    )
-                                    .testTag("chart_type_line_button")
-                                    .clickable { isBarChart = false },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_show_chart_24dp),
-                                    contentDescription = stringResource(R.string.detail_line_chart_cd),
-                                    tint = if (!isBarChart) activeToggleTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                val inactiveToggleBg = Color.Transparent
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = buttonWidth, height = 32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
+                                        )
+                                        .testTag("chart_type_bar_button")
+                                        .clickable { isBarChart = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
+                                        contentDescription = stringResource(R.string.detail_bar_chart_cd),
+                                        tint = if (isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = buttonWidth, height = 32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (!isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
+                                        )
+                                        .testTag("chart_type_line_button")
+                                        .clickable { isBarChart = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
+                                        contentDescription = stringResource(R.string.detail_line_chart_cd),
+                                        tint = if (!isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = isMoreTimeframesExpanded,
+                        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
+                    ) {
+                        val activeMoreTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
+                            Color(0xFF052E16)
+                        } else {
+                            Color.White
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp)
+                                .testTag("chart_timeframe_more_panel"),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            secondaryTimeframes.forEach { timeframe ->
+                                val isSelected = !isRealTimeActive && currentSelectedDays == timeframe.value
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.scrim
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                        )
+                                        .clickable {
+                                            isMoreTimeframesExpanded = false
+                                            currentSelectedDays = timeframe.value
+                                            selectedDaysOfChart(timeframe.value)
+                                        }
+                                        .testTag("chart_timeframe_more_option_${timeframe.text}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = timeframe.text,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            activeMoreTextColor
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                AnimatedContent(
-                    targetState = chartDetailState,
-                    contentKey = { chartState ->
-                        when (chartState) {
-                            is SuccessChart -> "chart_success_${chartState.days}"
-                            is Loading -> "chart_loading"
-                            else -> "chart_other"
-                        }
-                    },
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ).togetherWith(
-                            fadeOut(
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = chartDetailState,
+                        contentKey = { chartState ->
+                            when (chartState) {
+                                is SuccessChart -> "chart_success_${chartState.days}"
+                                is Loading -> "chart_loading"
+                                else -> "chart_other"
+                            }
+                        },
+                        transitionSpec = {
+                            fadeIn(
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                            ).togetherWith(
+                                fadeOut(
+                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                )
                             )
-                        )
-                    },
-                    label = "detailChartStateTransition"
-                ) { currentChartState ->
-                    when (currentChartState) {
-                        is SuccessChart -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                val chartMarkers = portfolioInsight?.tradeMarkers.orEmpty()
-                                if (isBarChart) {
-                                    BarChartCompose(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(265.dp),
-                                        data = currentChartState.chart.chartData,
-                                        coinInfo = state.coin,
-                                        selectedDays = currentChartState.days,
-                                        showHighLowCallouts = true,
-                                        pointFillColor = MaterialTheme.colorScheme.background,
-                                        tradeMarkers = chartMarkers,
-                                        selectedMarkerId = selectedTradeMarker?.transactionId,
-                                        onMarkerClick = { selectedTradeMarker = it }
-                                    )
-                                } else {
-                                    LineChartCompose(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(265.dp),
-                                        data = currentChartState.chart.chartData,
-                                        graphColor = MaterialTheme.colorScheme.scrim,
-                                        showDashedLine = false,
-                                        showYLabels = true,
-                                        showHighLowCallouts = true,
-                                        pointFillColor = MaterialTheme.colorScheme.background,
-                                        tradeMarkers = chartMarkers,
-                                        selectedMarkerId = selectedTradeMarker?.transactionId,
-                                        onMarkerClick = { selectedTradeMarker = it }
-                                    )
+                        },
+                        label = "detailChartStateTransition"
+                    ) { currentChartState ->
+                        when (currentChartState) {
+                            is SuccessChart -> {
+                                val chartData = currentChartState.chart.chartData
+                                val targetCandleCount = remember(currentChartState.days) {
+                                    DaysOfChart.resolveTargetCandleCount(currentChartState.days)
+                                }
+                                val candles = remember(chartData, isBarChart, targetCandleCount) {
+                                    if (isBarChart) chartData.toCandlePoints(targetCount = targetCandleCount) else emptyList()
+                                }
+                                val indicatorOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    activeChartIndicator,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (activeChartIndicator == ChartOverlayIndicator.NONE) {
+                                        null
+                                    } else {
+                                        val seriesPrices = if (isBarChart) {
+                                            candles.map { it.close }
+                                        } else {
+                                            chartData.map { it.y }
+                                        }
+                                        ChartTechnicalIndicatorCalculator.calculate(
+                                            prices = seriesPrices,
+                                            indicator = activeChartIndicator,
+                                            config = chartIndicatorConfig
+                                        )
+                                    }
                                 }
 
-                                if (chartMarkers.isNotEmpty() && currentChartState.chart.chartData.size >= 2) {
-                                    ChartTradeMarkersFooter(
-                                        markers = chartMarkers,
-                                        minChartTimestampMillis = currentChartState.chart.chartData.first().timestampMillis,
-                                        maxChartTimestampMillis = currentChartState.chart.chartData.last().timestampMillis,
-                                        selectedMarker = selectedTradeMarker,
-                                        onSelectMarker = { selectedTradeMarker = it }
+                                val volumeOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    isVolumeIndicatorEnabled,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (!isVolumeIndicatorEnabled) {
+                                        null
+                                    } else if (isBarChart) {
+                                        ChartTechnicalIndicatorCalculator.calculateVolume(
+                                            volumes = candles.map { it.volume },
+                                            isUpFlags = candles.map { it.isUp },
+                                            config = chartIndicatorConfig
+                                        )
+                                    } else {
+                                        val volumes = chartData.mapIndexed { idx, dp ->
+                                            if (dp.volume > 0.0 && dp.volume.isFinite()) {
+                                                dp.volume
+                                            } else {
+                                                val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
+                                                (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
+                                            }
+                                        }
+                                        val isUpFlags = chartData.mapIndexed { idx, dp ->
+                                            val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
+                                            dp.y >= prevY
+                                        }
+                                        ChartTechnicalIndicatorCalculator.calculateVolume(
+                                            volumes = volumes,
+                                            isUpFlags = isUpFlags,
+                                            config = chartIndicatorConfig
+                                        )
+                                    }
+                                }
+
+                                val rsiOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    isRsiIndicatorEnabled,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (!isRsiIndicatorEnabled) {
+                                        null
+                                    } else {
+                                        val seriesPrices = if (isBarChart) {
+                                            candles.map { it.close }
+                                        } else {
+                                            chartData.map { it.y }
+                                        }
+                                        ChartTechnicalIndicatorCalculator.calculateRsi(
+                                            prices = seriesPrices,
+                                            config = chartIndicatorConfig
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ChartIndicatorReadoutStrip(
+                                        overlayData = indicatorOverlay,
+                                        volumeData = volumeOverlay,
+                                        rsiData = rsiOverlay,
+                                        inspectedIndex = if (isBarChart) selectedCandleIndex else null
                                     )
+
+                                    val chartMarkers = portfolioInsight?.tradeMarkers.orEmpty()
+                                    val activeSubPanesCount = (if (isVolumeIndicatorEnabled) 1 else 0) +
+                                        (if (isRsiIndicatorEnabled) 1 else 0)
+                                    val targetChartHeight = when (activeSubPanesCount) {
+                                        2 -> 345.dp
+                                        1 -> 305.dp
+                                        else -> 265.dp
+                                    }
+                                    val chartHeight by animateDpAsState(
+                                        targetValue = targetChartHeight,
+                                        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+                                        label = "detailChartSubPanesHeight"
+                                    )
+                                    if (isBarChart) {
+                                        BarChartCompose(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(chartHeight),
+                                            data = chartData,
+                                            coinInfo = state.coin,
+                                            selectedDays = currentChartState.days,
+                                            showHighLowCallouts = true,
+                                            pointFillColor = MaterialTheme.colorScheme.background,
+                                            tradeMarkers = chartMarkers,
+                                            selectedMarkerId = selectedTradeMarker?.transactionId,
+                                            onMarkerClick = { selectedTradeMarker = it },
+                                            candlesOverride = candles,
+                                            indicatorOverlay = indicatorOverlay,
+                                            volumeOverlay = volumeOverlay,
+                                            rsiOverlay = rsiOverlay,
+                                            onSelectedCandleIndexChange = { selectedCandleIndex = it }
+                                        )
+                                    } else {
+                                        LineChartCompose(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(chartHeight),
+                                            data = chartData,
+                                            graphColor = MaterialTheme.colorScheme.scrim,
+                                            showDashedLine = false,
+                                            showYLabels = true,
+                                            showHighLowCallouts = true,
+                                            pointFillColor = MaterialTheme.colorScheme.background,
+                                            tradeMarkers = chartMarkers,
+                                            selectedMarkerId = selectedTradeMarker?.transactionId,
+                                            onMarkerClick = { selectedTradeMarker = it },
+                                            indicatorOverlay = indicatorOverlay,
+                                            volumeOverlay = volumeOverlay,
+                                            rsiOverlay = rsiOverlay
+                                        )
+                                    }
                                 }
                             }
+                            is Loading -> {
+                                DetailChartSkeleton(
+                                    showControlsPlaceholder = false,
+                                    isVolumeEnabled = isVolumeIndicatorEnabled,
+                                    isRsiEnabled = isRsiIndicatorEnabled
+                                )
+                            }
+                            else -> {}
                         }
-                        is Loading -> {
-                            DetailChartSkeleton(showControlsPlaceholder = false)
-                        }
-                        else -> {}
+                    }
+
+                    ChartIndicatorControlRow(
+                        activeIndicator = activeChartIndicator,
+                        isVolumeEnabled = isVolumeIndicatorEnabled,
+                        isRsiEnabled = isRsiIndicatorEnabled,
+                        config = chartIndicatorConfig,
+                        onToggleIndicator = onToggleChartIndicator,
+                        onOpenSettings = onOpenIndicatorSettings
+                    )
+
+                    val activeSuccessChart = chartDetailState as? SuccessChart
+                    val chartMarkers = portfolioInsight?.tradeMarkers.orEmpty()
+                    if (activeSuccessChart != null &&
+                        chartMarkers.isNotEmpty() &&
+                        activeSuccessChart.chart.chartData.size >= 2
+                    ) {
+                        val chartData = activeSuccessChart.chart.chartData
+                        ChartTradeMarkersFooter(
+                            markers = chartMarkers,
+                            minChartTimestampMillis = chartData.first().timestampMillis,
+                            maxChartTimestampMillis = chartData.last().timestampMillis,
+                            selectedMarker = selectedTradeMarker,
+                            onSelectMarker = { selectedTradeMarker = it }
+                        )
                     }
                 }
             }
@@ -1331,6 +1681,15 @@ fun OnCoinDetailSuccess(
                 )
             }
         }
+
+        if (isIndicatorSettingsVisible) {
+            ChartIndicatorSettingsSheet(
+                config = chartIndicatorConfig,
+                onApply = onApplyIndicatorConfig,
+                onResetDefaults = onResetIndicatorConfig,
+                onDismiss = onDismissIndicatorSettings
+            )
+        }
     }
 }
 
@@ -1634,17 +1993,6 @@ private fun RealTimePeriodChip(
             .clip(RoundedCornerShape(8.dp))
             .background(
                 if (isActive) accentColor else MaterialTheme.colorScheme.background
-            )
-            .then(
-                if (isActive) {
-                    Modifier
-                } else {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                }
             )
             .clickable(onClickLabel = stringResource(R.string.detail_rt_toggle_cd), onClick = onClick)
             .padding(horizontal = 6.dp),

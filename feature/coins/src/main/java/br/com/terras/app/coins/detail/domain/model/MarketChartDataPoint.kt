@@ -6,5 +6,6 @@ data class MarketChartDataPoint(
     val axisTime: String = "",
     val hourLabel: String = "",
     val dayLabel: String = "",
-    val timestampMillis: Long = 0L
+    val timestampMillis: Long = 0L,
+    val volume: Double = 0.0
 )

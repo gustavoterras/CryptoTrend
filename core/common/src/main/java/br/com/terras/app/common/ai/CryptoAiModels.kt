@@ -155,6 +155,8 @@ data class AiChartAnalysisRequest(
     val periodMaxPriceFormatted: String,
     val periodChangePercentFormatted: String,
     val sampledPointsSummary: String,
+    val activeIndicatorLabels: List<String> = emptyList(),
+    val activeIndicatorsSummary: String? = null,
     val orderBookSummary: String? = null,
     val portfolioPositionSummary: String? = null,
     val languageTag: String = "pt",

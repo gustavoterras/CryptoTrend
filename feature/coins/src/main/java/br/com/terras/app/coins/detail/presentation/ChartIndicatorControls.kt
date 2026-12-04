@@ -1,0 +1,2222 @@
+package br.com.terras.app.coins.detail.presentation
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
+import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
+import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
+import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
+import br.com.terras.app.coins.detail.domain.IndicatorLineRole
+import br.com.terras.app.coins.detail.domain.IndicatorLineSeries
+import br.com.terras.app.coins.detail.domain.IndicatorLineSpec
+import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.formatShortNumber
+import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
+import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+object ChartIndicatorPalette {
+    fun lineColor(role: IndicatorLineRole, isDark: Boolean): Color {
+        return when (role) {
+            IndicatorLineRole.FAST -> if (isDark) Color(0xFFF5B731) else Color(0xFFD97706)
+            IndicatorLineRole.SLOW -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
+            IndicatorLineRole.BOLL_UPPER -> if (isDark) Color(0xFFF5B731) else Color(0xFFD97706)
+            IndicatorLineRole.BOLL_MIDDLE -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+            IndicatorLineRole.BOLL_LOWER -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
+        }
+    }
+
+    fun seriesColor(series: IndicatorLineSeries, isDark: Boolean): Color {
+        return series.colorHex?.let { Color(it) } ?: lineColor(series.role, isDark)
+    }
+
+    fun bollFillColor(isDark: Boolean, bandColorHex: Long? = null): Color {
+        val base = bandColorHex?.let { Color(it) }
+            ?: if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        return base.copy(alpha = if (isDark) 0.085f else 0.075f)
+    }
+}
+
+fun buildSmoothMonotonePath(points: List<Offset>): Path {
+    val path = Path()
+    val n = points.size
+    if (n == 0) return path
+    path.moveTo(points[0].x, points[0].y)
+    if (n == 1) return path
+    if (n == 2) {
+        path.lineTo(points[1].x, points[1].y)
+        return path
+    }
+
+    val dx = FloatArray(n - 1)
+    val secant = FloatArray(n - 1)
+    for (k in 0 until n - 1) {
+        val deltaX = points[k + 1].x - points[k].x
+        dx[k] = if (abs(deltaX) < 1e-4f) 1e-4f else deltaX
+        secant[k] = (points[k + 1].y - points[k].y) / dx[k]
+    }
+
+    val m = FloatArray(n)
+    m[0] = secant[0]
+    m[n - 1] = secant[n - 2]
+    for (k in 1 until n - 1) {
+        val s0 = secant[k - 1]
+        val s1 = secant[k]
+        m[k] = if (s0 * s1 <= 0f) 0f else (s0 + s1) * 0.5f
+    }
+
+    for (k in 0 until n - 1) {
+        val s = secant[k]
+        if (abs(s) < 1e-6f) {
+            m[k] = 0f
+            m[k + 1] = 0f
+        } else {
+            val alpha = m[k] / s
+            val beta = m[k + 1] / s
+            val sumSq = alpha * alpha + beta * beta
+            if (sumSq > 9f) {
+                val tau = 3f / sqrt(sumSq)
+                m[k] = tau * alpha * s
+                m[k + 1] = tau * beta * s
+            }
+        }
+    }
+
+    for (k in 0 until n - 1) {
+        val p0 = points[k]
+        val p1 = points[k + 1]
+        val thirdX = (p1.x - p0.x) / 3f
+        path.cubicTo(
+            p0.x + thirdX,
+            p0.y + m[k] * thirdX,
+            p1.x - thirdX,
+            p1.y - m[k + 1] * thirdX,
+            p1.x,
+            p1.y
+        )
+    }
+    return path
+}
+
+private fun buildSmoothBandFillPath(
+    upperPoints: List<Offset>,
+    lowerPoints: List<Offset>
+): Path {
+    if (upperPoints.size < 2 || lowerPoints.size != upperPoints.size) return Path()
+    val upperPath = buildSmoothMonotonePath(upperPoints)
+    val reversedLowerPath = buildSmoothMonotonePath(lowerPoints.asReversed())
+    return Path().apply {
+        addPath(upperPath)
+        val lowerStart = lowerPoints.last()
+        lineTo(lowerStart.x, lowerStart.y)
+        addPath(reversedLowerPath)
+        close()
+    }
+}
+
+fun DrawScope.drawChartIndicatorOverlay(
+    overlayData: ChartIndicatorOverlayData,
+    startIndex: Int,
+    endIndex: Int,
+    indexToX: (Int) -> Float,
+    priceToY: (Double) -> Float,
+    isDark: Boolean,
+    alpha: Float = 1f,
+    revealProgress: Float = 1f,
+    drawBandFill: Boolean = true,
+    drawLines: Boolean = true
+) {
+    val progress = revealProgress.coerceIn(0f, 1f)
+    val clampedAlpha = (alpha * progress).coerceIn(0f, 1f)
+    if (clampedAlpha <= 0.01f || progress <= 0.01f || startIndex > endIndex) return
+
+    val minX = indexToX(startIndex.coerceAtLeast(0))
+    val maxX = indexToX(endIndex.coerceAtLeast(startIndex))
+    val revealLeft = minOf(minX, maxX) - 4.dp.toPx()
+    val revealSpan = abs(maxX - minX) + 8.dp.toPx()
+    val revealRight = if (progress >= 0.995f) size.width else (revealLeft + revealSpan * progress)
+
+    clipRect(
+        left = 0f,
+        top = 0f,
+        right = revealRight.coerceIn(0f, size.width),
+        bottom = size.height
+    ) {
+        if (drawBandFill && overlayData.bandUpper != null && overlayData.bandLower != null) {
+            val upper = overlayData.bandUpper
+            val lower = overlayData.bandLower
+            val fillColor = ChartIndicatorPalette.bollFillColor(isDark, overlayData.bandColorHex)
+                .let { it.copy(alpha = it.alpha * clampedAlpha) }
+
+            val maxIdx = minOf(endIndex, upper.lastIndex, lower.lastIndex)
+            var i = startIndex.coerceAtLeast(0)
+            while (i <= maxIdx) {
+                val uVal = upper[i]
+                val lVal = lower[i]
+                if (uVal == null || lVal == null || !uVal.isFinite() || !lVal.isFinite()) {
+                    i++
+                    continue
+                }
+                val runStart = i
+                while (i <= maxIdx) {
+                    val u = upper[i]
+                    val l = lower[i]
+                    if (u == null || l == null || !u.isFinite() || !l.isFinite()) break
+                    i++
+                }
+                val runEnd = i - 1
+                if (runEnd > runStart) {
+                    val count = runEnd - runStart + 1
+                    val upperPoints = ArrayList<Offset>(count)
+                    val lowerPoints = ArrayList<Offset>(count)
+                    for (idx in runStart..runEnd) {
+                        val x = indexToX(idx)
+                        val uY = priceToY(upper[idx]!!)
+                        val lY = priceToY(lower[idx]!!)
+                        val midY = (uY + lY) * 0.5f
+                        upperPoints.add(Offset(x, midY + (uY - midY) * progress))
+                        lowerPoints.add(Offset(x, midY + (lY - midY) * progress))
+                    }
+                    val bandPath = buildSmoothBandFillPath(upperPoints, lowerPoints)
+                    drawPath(path = bandPath, color = fillColor)
+                }
+            }
+        }
+
+        if (drawLines) {
+            val strokeWidthPx = 1.85.dp.toPx()
+            overlayData.lines.forEach { series ->
+                val values = series.values
+                if (values.isEmpty()) return@forEach
+                val lineColor = ChartIndicatorPalette.seriesColor(series, isDark)
+                    .copy(alpha = 0.96f * clampedAlpha)
+                val maxIdx = minOf(endIndex, values.lastIndex)
+                var i = startIndex.coerceAtLeast(0)
+
+                while (i <= maxIdx) {
+                    val vStart = values[i]
+                    if (vStart == null || !vStart.isFinite()) {
+                        i++
+                        continue
+                    }
+                    val runStart = i
+                    while (i <= maxIdx) {
+                        val v = values[i]
+                        if (v == null || !v.isFinite()) break
+                        i++
+                    }
+                    val runEnd = i - 1
+                    if (runEnd > runStart) {
+                        val points = ArrayList<Offset>(runEnd - runStart + 1)
+                        for (idx in runStart..runEnd) {
+                            points.add(
+                                Offset(
+                                    x = indexToX(idx),
+                                    y = priceToY(values[idx]!!)
+                                )
+                            )
+                        }
+                        val path = buildSmoothMonotonePath(points)
+                        drawPath(
+                            path = path,
+                            color = lineColor,
+                            style = Stroke(
+                                width = strokeWidthPx,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun DrawScope.drawChartVolumeSubPane(
+    volumeData: ChartVolumeOverlayData,
+    startIndex: Int,
+    endIndex: Int,
+    indexToX: (Int) -> Float,
+    barWidthPx: Float,
+    volTopY: Float,
+    volBottomY: Float,
+    chartLeftPx: Float,
+    chartRightPx: Float,
+    upColor: Color,
+    downColor: Color,
+    dividerColor: Color,
+    isDark: Boolean,
+    selectedIndex: Int? = null,
+    alpha: Float = 1f,
+    revealProgress: Float = 1f
+) {
+    val progress = revealProgress.coerceIn(0f, 1f)
+    val clampedAlpha = (alpha * progress).coerceIn(0f, 1f)
+    val volHeight = (volBottomY - volTopY).coerceAtLeast(1f)
+    if (clampedAlpha <= 0.01f || progress <= 0.01f || startIndex > endIndex || volumeData.volumes.isEmpty()) return
+
+    // Top separator line between price pane and volume sub-pane
+    drawLine(
+        color = dividerColor.copy(alpha = (dividerColor.alpha * clampedAlpha).coerceIn(0f, 1f)),
+        start = Offset(chartLeftPx, volTopY - 2.dp.toPx()),
+        end = Offset(chartRightPx, volTopY - 2.dp.toPx()),
+        strokeWidth = 1.dp.toPx()
+    )
+
+    // Subtle mid-level reference guide inside volume sub-pane
+    val midGuideY = volTopY + (volHeight * 0.52f)
+    drawLine(
+        color = dividerColor.copy(alpha = (dividerColor.alpha * 0.65f * clampedAlpha).coerceIn(0f, 1f)),
+        start = Offset(chartLeftPx, midGuideY),
+        end = Offset(chartRightPx, midGuideY),
+        strokeWidth = 0.8.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 10f), 0f)
+    )
+
+    val safeStart = startIndex.coerceIn(0, volumeData.volumes.lastIndex)
+    val safeEnd = endIndex.coerceIn(safeStart, volumeData.volumes.lastIndex)
+    val (minVol, maxVol) = volumeData.minMaxVolumeInRange(safeStart, safeEnd)
+    val meanVol = volumeData.averageVolumeInRange(safeStart, safeEnd)
+    val volSpan = (maxVol - minVol).coerceAtLeast(0.0)
+
+    fun volumeRatio(v: Double): Float {
+        return if (volSpan > maxVol * 1e-6 && minVol / maxVol > 0.15) {
+            // Normalize rolling 24h volume within [minVol .. maxVol] and apply a 1.25x contrast curve
+            // so quiet bars stay low (10-35%), average bars sit around ~45%, and true spikes reach 90%
+            val t = ((v - minVol) / volSpan).toFloat().coerceIn(0f, 1f)
+            val curved = kotlin.math.exp(1.25f * kotlin.math.ln(t.coerceAtLeast(1e-4f))).coerceIn(0f, 1f)
+            0.10f + (0.80f * curved)
+        } else if (volSpan <= maxVol * 1e-6) {
+            0.35f
+        } else {
+            ((v / maxVol.coerceAtLeast(1e-9)).toFloat().coerceIn(0.08f, 1f)) * 0.90f
+        }
+    }
+
+    fun volumeToY(v: Double): Float {
+        return volBottomY - (volHeight * volumeRatio(v))
+    }
+
+    // Prevent overcrowded solid blocks when data has hundreds of points (e.g. LineChartCompose)
+    val stepPx = if (safeEnd > safeStart) {
+        abs(indexToX(safeEnd) - indexToX(safeStart)) / (safeEnd - safeStart).toFloat()
+    } else {
+        barWidthPx * 1.8f
+    }
+    val minSlotPx = 6.2.dp.toPx()
+    val bucketStride = if (stepPx > 0.1f && stepPx < minSlotPx) {
+        kotlin.math.ceil(minSlotPx / stepPx).toInt().coerceAtLeast(1)
+    } else {
+        1
+    }
+
+    val effectiveBarWidth = if (bucketStride > 1) {
+        (stepPx * bucketStride * 0.56f).coerceIn(2.2.dp.toPx(), 7.5.dp.toPx())
+    } else {
+        (barWidthPx * 0.66f).coerceIn(2.0.dp.toPx(), 8.5.dp.toPx())
+    }
+    val cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx())
+    val minBarHeight = 2.5.dp.toPx()
+
+    var idx = safeStart
+    while (idx <= safeEnd) {
+        val bucketEnd = minOf(idx + bucketStride - 1, safeEnd)
+        val midIdx = (idx + bucketEnd) / 2
+        val centerX = indexToX(midIdx)
+        if (centerX + effectiveBarWidth >= chartLeftPx && centerX - effectiveBarWidth <= chartRightPx) {
+            var bucketMaxVol = 0.0
+            var upVotes = 0
+            var downVotes = 0
+            var isBucketSelected = false
+            for (b in idx..bucketEnd) {
+                val v = volumeData.volumes[b]
+                if (v.isFinite() && v > bucketMaxVol) {
+                    bucketMaxVol = v
+                }
+                if (volumeData.isUpFlags.getOrElse(b) { true }) upVotes++ else downVotes++
+                if (selectedIndex == b) isBucketSelected = true
+            }
+
+            if (bucketMaxVol > 0.0) {
+                val isUp = if (bucketStride == 1) {
+                    volumeData.isUpFlags.getOrElse(idx) { true }
+                } else {
+                    upVotes >= downVotes
+                }
+                val isSpike = bucketMaxVol >= meanVol
+                val baseColor = if (isUp) upColor else downColor
+                val barAlpha = when {
+                    isBucketSelected -> 0.95f
+                    isSpike -> 0.76f
+                    else -> 0.34f
+                } * clampedAlpha
+                val topY = volumeToY(bucketMaxVol)
+                val fullBarHeight = (volBottomY - topY).coerceAtLeast(minBarHeight)
+                val rawHeight = (fullBarHeight * progress).coerceAtLeast(minBarHeight * progress)
+
+                drawRoundRect(
+                    color = baseColor.copy(alpha = barAlpha),
+                    topLeft = Offset(centerX - (effectiveBarWidth / 2f), volBottomY - rawHeight),
+                    size = Size(effectiveBarWidth, rawHeight),
+                    cornerRadius = cornerRadius
+                )
+            }
+        }
+        idx += bucketStride
+    }
+
+    val strokeWidthPx = 1.55.dp.toPx()
+    volumeData.maLines.forEach { series ->
+        val values = series.values
+        if (values.isEmpty()) return@forEach
+        val lineColor = ChartIndicatorPalette.seriesColor(series, isDark)
+            .copy(alpha = 0.96f * clampedAlpha)
+        val maxIdx = minOf(safeEnd, values.lastIndex)
+        var i = safeStart
+
+        while (i <= maxIdx) {
+            val vStart = values[i]
+            if (vStart == null || !vStart.isFinite()) {
+                i++
+                continue
+            }
+            val runStart = i
+            while (i <= maxIdx) {
+                val v = values[i]
+                if (v == null || !v.isFinite()) break
+                i++
+            }
+            val runEnd = i - 1
+            if (runEnd > runStart) {
+                val points = ArrayList<Offset>(runEnd - runStart + 1)
+                for (ptIdx in runStart..runEnd) {
+                    val targetY = volumeToY(values[ptIdx]!!)
+                    val animatedY = volBottomY - (volBottomY - targetY) * progress
+                    points.add(
+                        Offset(
+                            x = indexToX(ptIdx),
+                            y = animatedY
+                        )
+                    )
+                }
+                val path = buildSmoothMonotonePath(points)
+                drawPath(
+                    path = path,
+                    color = lineColor,
+                    style = Stroke(
+                        width = strokeWidthPx,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+        }
+    }
+}
+
+fun DrawScope.drawChartRsiSubPane(
+    rsiData: ChartRsiOverlayData,
+    startIndex: Int,
+    endIndex: Int,
+    indexToX: (Int) -> Float,
+    rsiTopY: Float,
+    rsiBottomY: Float,
+    chartLeftPx: Float,
+    chartRightPx: Float,
+    dividerColor: Color,
+    isDark: Boolean,
+    alpha: Float = 1f,
+    revealProgress: Float = 1f,
+    textMeasurer: TextMeasurer? = null,
+    axisLabelColor: Color = Color.Unspecified,
+    backdropColor: Color = Color.Transparent,
+    yLabelEndInsetPx: Float = 0f
+) {
+    val progress = revealProgress.coerceIn(0f, 1f)
+    val clampedAlpha = (alpha * progress).coerceIn(0f, 1f)
+    val rsiHeight = (rsiBottomY - rsiTopY).coerceAtLeast(1f)
+    if (clampedAlpha <= 0.01f || progress <= 0.01f || startIndex > endIndex || rsiData.lines.isEmpty()) return
+
+    // Top separator line above RSI sub-pane
+    drawLine(
+        color = dividerColor.copy(alpha = (dividerColor.alpha * clampedAlpha).coerceIn(0f, 1f)),
+        start = Offset(chartLeftPx, rsiTopY - 2.dp.toPx()),
+        end = Offset(chartRightPx, rsiTopY - 2.dp.toPx()),
+        strokeWidth = 1.dp.toPx()
+    )
+
+    fun rsiValueToY(rsiVal: Double): Float {
+        val clamped = rsiVal.coerceIn(0.0, 100.0)
+        val ratio = (clamped / 100.0).toFloat()
+        val inset = 2.dp.toPx()
+        val usable = (rsiHeight - inset * 2f).coerceAtLeast(1f)
+        return (rsiBottomY - inset) - (usable * ratio)
+    }
+
+    val y70 = rsiValueToY(rsiData.overboughtLevel)
+    val y30 = rsiValueToY(rsiData.oversoldLevel)
+    val y50 = rsiValueToY(50.0)
+
+    // Subtle 30..70 channel band fill
+    val bandFillColor = if (isDark) {
+        Color(0xFFA78BFA).copy(alpha = 0.08f * clampedAlpha)
+    } else {
+        Color(0xFF7C3AED).copy(alpha = 0.06f * clampedAlpha)
+    }
+    drawRect(
+        color = bandFillColor,
+        topLeft = Offset(chartLeftPx, y70),
+        size = Size((chartRightPx - chartLeftPx).coerceAtLeast(0f), (y30 - y70).coerceAtLeast(1f))
+    )
+
+    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+    val guideColor = dividerColor.copy(alpha = (dividerColor.alpha * 1.15f * clampedAlpha).coerceIn(0f, 1f))
+    drawLine(
+        color = guideColor,
+        start = Offset(chartLeftPx, y70),
+        end = Offset(chartRightPx, y70),
+        strokeWidth = 0.9.dp.toPx(),
+        pathEffect = dashEffect
+    )
+    drawLine(
+        color = guideColor.copy(alpha = guideColor.alpha * 0.55f),
+        start = Offset(chartLeftPx, y50),
+        end = Offset(chartRightPx, y50),
+        strokeWidth = 0.75.dp.toPx(),
+        pathEffect = dashEffect
+    )
+    drawLine(
+        color = guideColor,
+        start = Offset(chartLeftPx, y30),
+        end = Offset(chartRightPx, y30),
+        strokeWidth = 0.9.dp.toPx(),
+        pathEffect = dashEffect
+    )
+
+    val strokeWidthPx = 1.65.dp.toPx()
+    val minX = indexToX(startIndex.coerceAtLeast(0))
+    val maxX = indexToX(endIndex.coerceAtLeast(startIndex))
+    val revealLeft = minOf(minX, maxX) - 4.dp.toPx()
+    val revealSpan = abs(maxX - minX) + 8.dp.toPx()
+    val revealRight = if (progress >= 0.995f) chartRightPx else (revealLeft + revealSpan * progress)
+
+    clipRect(
+        left = chartLeftPx,
+        top = rsiTopY,
+        right = revealRight.coerceIn(chartLeftPx, chartRightPx),
+        bottom = rsiBottomY
+    ) {
+        rsiData.lines.forEach { series ->
+            val values = series.values
+            if (values.isEmpty()) return@forEach
+            val lineColor = ChartIndicatorPalette.seriesColor(series, isDark)
+                .copy(alpha = 0.96f * clampedAlpha)
+            val safeStart = startIndex.coerceIn(0, values.lastIndex)
+            val safeEnd = endIndex.coerceIn(safeStart, values.lastIndex)
+            var i = safeStart
+
+            while (i <= safeEnd) {
+                val vStart = values[i]
+                if (vStart == null || !vStart.isFinite()) {
+                    i++
+                    continue
+                }
+                val runStart = i
+                while (i <= safeEnd) {
+                    val v = values[i]
+                    if (v == null || !v.isFinite()) break
+                    i++
+                }
+                val runEnd = i - 1
+                if (runEnd > runStart) {
+                    val points = ArrayList<Offset>(runEnd - runStart + 1)
+                    for (ptIdx in runStart..runEnd) {
+                        val targetY = rsiValueToY(values[ptIdx]!!)
+                        val animatedY = y50 + (targetY - y50) * progress
+                        points.add(
+                            Offset(
+                                x = indexToX(ptIdx),
+                                y = animatedY
+                            )
+                        )
+                    }
+                    val path = buildSmoothMonotonePath(points)
+                    drawPath(
+                        path = path,
+                        color = lineColor,
+                        style = Stroke(
+                            width = strokeWidthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // Right Y-axis ruler values for RSI (70, 50, 30)
+    if (textMeasurer != null) {
+        val resolvedLabelColor = if (axisLabelColor != Color.Unspecified) {
+            axisLabelColor.copy(alpha = (axisLabelColor.alpha * clampedAlpha).coerceIn(0f, 1f))
+        } else {
+            (if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)).copy(alpha = clampedAlpha)
+        }
+        val rulerTextStyle = TextStyle(
+            color = resolvedLabelColor,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = MoneyFontFamily,
+            fontFeatureSettings = "tnum"
+        )
+        val label70 = rsiData.overboughtLevel.toInt().toString()
+        val label50 = "50"
+        val label30 = rsiData.oversoldLevel.toInt().toString()
+
+        val layout70 = textMeasurer.measure(text = label70, style = rulerTextStyle)
+        val layout50 = textMeasurer.measure(text = label50, style = rulerTextStyle)
+        val layout30 = textMeasurer.measure(text = label30, style = rulerTextStyle)
+        val maxRulerLabelWidth = maxOf(
+            layout70.size.width,
+            layout50.size.width,
+            layout30.size.width
+        ).toFloat()
+        val endInset = if (yLabelEndInsetPx > 0f) yLabelEndInsetPx else 8.dp.toPx()
+
+        if (backdropColor != Color.Transparent && backdropColor != Color.Unspecified) {
+            val backdropWidth = maxRulerLabelWidth + endInset + 12.dp.toPx()
+            val backdropStart = (chartRightPx - backdropWidth).coerceAtLeast(chartLeftPx)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        backdropColor.copy(alpha = 0.62f * clampedAlpha),
+                        backdropColor.copy(alpha = 0.88f * clampedAlpha)
+                    ),
+                    startX = backdropStart,
+                    endX = chartRightPx
+                ),
+                topLeft = Offset(backdropStart, rsiTopY),
+                size = Size((chartRightPx - backdropStart).coerceAtLeast(0f), rsiHeight)
+            )
+        }
+
+        val showMid50 = (y50 - y70) >= (layout70.size.height * 0.92f) &&
+            (y30 - y50) >= (layout30.size.height * 0.92f)
+        val rulerEntries = buildList {
+            add(y70 to layout70)
+            if (showMid50) {
+                add(y50 to layout50)
+            }
+            add(y30 to layout30)
+        }
+
+        rulerEntries.forEach { (yPos, layout) ->
+            val labelX = (chartRightPx - layout.size.width - endInset).coerceAtLeast(chartLeftPx)
+            val labelY = (yPos - layout.size.height / 2f).coerceIn(
+                rsiTopY,
+                (rsiBottomY - layout.size.height).coerceAtLeast(rsiTopY)
+            )
+            drawText(
+                textLayoutResult = layout,
+                topLeft = Offset(labelX, labelY)
+            )
+        }
+    }
+}
+
+@Composable
+fun ChartIndicatorControlRow(
+    activeIndicator: ChartOverlayIndicator,
+    config: ChartIndicatorConfig,
+    onToggleIndicator: (ChartOverlayIndicator) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    isVolumeEnabled: Boolean = false,
+    isRsiEnabled: Boolean = false
+) {
+    val activePeriodSummary = remember(activeIndicator, isVolumeEnabled, isRsiEnabled, config) {
+        val overlayPart = when (activeIndicator) {
+            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> null
+            ChartOverlayIndicator.MA -> {
+                val specs = config.maLines.ifEmpty {
+                    ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
+                }
+                specs.joinToString("/") { it.period.toString() }
+            }
+            ChartOverlayIndicator.EMA -> {
+                val specs = config.emaLines.ifEmpty {
+                    ChartIndicatorConfig.defaultEmaLines(config.emaShortPeriod, config.emaLongPeriod)
+                }
+                specs.joinToString("/") { it.period.toString() }
+            }
+            ChartOverlayIndicator.BOLL -> {
+                val stdText = formatStdDevCompact(config.bollStdDevMultiplier)
+                "${config.bollPeriod}, ${stdText}σ"
+            }
+        }
+        val volPart = if (isVolumeEnabled || activeIndicator == ChartOverlayIndicator.VOL) {
+            val specs = config.volMaLines.ifEmpty { ChartIndicatorConfig.defaultVolMaLines() }
+            specs.joinToString("/") { it.period.toString() }
+        } else {
+            null
+        }
+        val rsiPart = if (isRsiEnabled || activeIndicator == ChartOverlayIndicator.RSI) {
+            val specs = config.rsiLines.ifEmpty { ChartIndicatorConfig.defaultRsiLines() }
+            specs.joinToString("/") { it.period.toString() }
+        } else {
+            null
+        }
+        listOfNotNull(overlayPart, volPart, rsiPart).takeIf { it.isNotEmpty() }?.joinToString(" • ")
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_ma),
+                selected = activeIndicator == ChartOverlayIndicator.MA,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.MA) },
+                modifier = Modifier.testTag("chart_indicator_ma")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_ema),
+                selected = activeIndicator == ChartOverlayIndicator.EMA,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.EMA) },
+                modifier = Modifier.testTag("chart_indicator_ema")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_boll),
+                selected = activeIndicator == ChartOverlayIndicator.BOLL,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.BOLL) },
+                modifier = Modifier.testTag("chart_indicator_boll")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_vol),
+                selected = isVolumeEnabled || activeIndicator == ChartOverlayIndicator.VOL,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.VOL) },
+                modifier = Modifier.testTag("chart_indicator_vol")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_rsi),
+                selected = isRsiEnabled || activeIndicator == ChartOverlayIndicator.RSI,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.RSI) },
+                modifier = Modifier.testTag("chart_indicator_rsi")
+            )
+        }
+
+        val settingsShape = RoundedCornerShape(6.dp)
+        Row(
+            modifier = Modifier
+                .clip(settingsShape)
+                .clickable(onClick = onOpenSettings)
+                .testTag("chart_indicator_settings_button")
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AnimatedContent(
+                targetState = activePeriodSummary,
+                transitionSpec = {
+                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                        expandHorizontally(tween(200, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                shrinkHorizontally(tween(160, easing = FastOutSlowInEasing))
+                        )
+                },
+                label = "activePeriodSummaryTransition"
+            ) { summary ->
+                if (summary != null) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = stringResource(R.string.chart_indicator_settings_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun IndicatorToggleChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.scrim
+    val selectedTextColor = if (accent.luminance() > 0.4f) Color(0xFF052E16) else Color.White
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accent else Color.Transparent,
+        animationSpec = tween(durationMillis = 160),
+        label = "indicatorChipBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 160),
+        label = "indicatorChipText"
+    )
+    val shape = RoundedCornerShape(8.dp)
+
+    Box(
+        modifier = modifier
+            .height(30.dp)
+            .clip(shape)
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+fun ChartIndicatorReadoutStrip(
+    overlayData: ChartIndicatorOverlayData?,
+    inspectedIndex: Int?,
+    modifier: Modifier = Modifier,
+    volumeData: ChartVolumeOverlayData? = null,
+    rsiData: ChartRsiOverlayData? = null
+) {
+    val isDark = isSystemInDarkTheme()
+    val unavailableLabel = stringResource(R.string.chart_indicator_unavailable_value)
+    val upVolColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val downVolColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
+
+    var lastOverlayData by remember { mutableStateOf(overlayData) }
+    if (overlayData != null) lastOverlayData = overlayData
+    var lastVolumeData by remember { mutableStateOf(volumeData) }
+    if (volumeData != null) lastVolumeData = volumeData
+    var lastRsiData by remember { mutableStateOf(rsiData) }
+    if (rsiData != null) lastRsiData = rsiData
+
+    AnimatedVisibility(
+        visible = overlayData != null || volumeData != null || rsiData != null,
+        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            expandVertically(tween(240, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+            shrinkVertically(tween(180, easing = FastOutSlowInEasing)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .testTag("chart_indicator_readout_strip"),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AnimatedVisibility(
+                visible = overlayData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeOverlay = overlayData ?: lastOverlayData
+                AnimatedContent(
+                    targetState = activeOverlay,
+                    contentKey = { it?.indicator },
+                    transitionSpec = {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                    },
+                    label = "overlayReadoutTransition"
+                ) { currentOverlay ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        currentOverlay?.lines?.forEach { series ->
+                            val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
+                            val value = series.valueAtOrLatest(inspectedIndex)
+                            val formattedValue = remember(value, unavailableLabel) {
+                                value?.takeIf { it.isFinite() }?.formatLivePrice() ?: unavailableLabel
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = "${series.label}:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = dotColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = formattedValue,
+                                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = volumeData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeVolume = volumeData ?: lastVolumeData
+                if (activeVolume != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val volValue = activeVolume.volumeAtOrLatest(inspectedIndex)
+                        val isUp = activeVolume.isUpAtOrLatest(inspectedIndex)
+                        val volColor = if (isUp) upVolColor else downVolColor
+                        val formattedVol = remember(volValue, unavailableLabel) {
+                            volValue?.takeIf { it.isFinite() && it > 0.0 }?.formatShortNumber() ?: unavailableLabel
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(volColor)
+                            )
+                            Text(
+                                text = "${stringResource(R.string.chart_indicator_vol)}:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = volColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = formattedVol,
+                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        activeVolume.maLines.forEach { series ->
+                            val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
+                            val maVal = series.valueAtOrLatest(inspectedIndex)
+                            val formattedMa = remember(maVal, unavailableLabel) {
+                                maVal?.takeIf { it.isFinite() && it > 0.0 }?.formatShortNumber() ?: unavailableLabel
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = "${series.label}:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = dotColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = formattedMa,
+                                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = rsiData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeRsi = rsiData ?: lastRsiData
+                if (activeRsi != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        activeRsi.lines.forEach { series ->
+                            val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
+                            val rsiVal = series.valueAtOrLatest(inspectedIndex)
+                            val formattedRsi = remember(rsiVal, unavailableLabel) {
+                                rsiVal?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%.1f", it) }
+                                    ?: unavailableLabel
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = "${series.label}:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = dotColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = formattedRsi,
+                                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class EditableIndicatorLine(
+    val periodText: String,
+    val colorHex: Long
+)
+
+@Composable
+private fun indicatorColorLabel(colorHex: Long): String {
+    return when (colorHex) {
+        ChartIndicatorConfig.COLOR_AMBER -> stringResource(R.string.chart_indicator_color_amber)
+        ChartIndicatorConfig.COLOR_PURPLE -> stringResource(R.string.chart_indicator_color_purple)
+        ChartIndicatorConfig.COLOR_SKY -> stringResource(R.string.chart_indicator_color_sky)
+        ChartIndicatorConfig.COLOR_ROSE -> stringResource(R.string.chart_indicator_color_rose)
+        ChartIndicatorConfig.COLOR_EMERALD -> stringResource(R.string.chart_indicator_color_emerald)
+        ChartIndicatorConfig.COLOR_ORANGE -> stringResource(R.string.chart_indicator_color_orange)
+        ChartIndicatorConfig.COLOR_INDIGO -> stringResource(R.string.chart_indicator_color_indigo)
+        else -> stringResource(R.string.chart_indicator_color_amber)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChartIndicatorSettingsSheet(
+    config: ChartIndicatorConfig,
+    onApply: (ChartIndicatorConfig) -> Unit,
+    onResetDefaults: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedIndicator by remember { mutableStateOf<ChartOverlayIndicator?>(null) }
+
+    BackHandler(enabled = selectedIndicator != null) {
+        selectedIndicator = null
+    }
+
+    val maDraftLines = remember(config) {
+        val initial = config.maLines.ifEmpty {
+            ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
+        }
+        mutableStateListOf<EditableIndicatorLine>().apply {
+            addAll(initial.map { EditableIndicatorLine(it.period.toString(), it.colorHex) })
+        }
+    }
+
+    val emaDraftLines = remember(config) {
+        val initial = config.emaLines.ifEmpty {
+            ChartIndicatorConfig.defaultEmaLines(config.emaShortPeriod, config.emaLongPeriod)
+        }
+        mutableStateListOf<EditableIndicatorLine>().apply {
+            addAll(initial.map { EditableIndicatorLine(it.period.toString(), it.colorHex) })
+        }
+    }
+
+    val volDraftLines = remember(config) {
+        val initial = config.volMaLines.ifEmpty {
+            ChartIndicatorConfig.defaultVolMaLines()
+        }
+        mutableStateListOf<EditableIndicatorLine>().apply {
+            addAll(initial.map { EditableIndicatorLine(it.period.toString(), it.colorHex) })
+        }
+    }
+
+    val rsiDraftLines = remember(config) {
+        val initial = config.rsiLines.ifEmpty {
+            ChartIndicatorConfig.defaultRsiLines()
+        }
+        mutableStateListOf<EditableIndicatorLine>().apply {
+            addAll(initial.map { EditableIndicatorLine(it.period.toString(), it.colorHex) })
+        }
+    }
+
+    var bollPeriodText by remember(config) { mutableStateOf(config.bollPeriod.toString()) }
+    var bollStdDevText by remember(config) {
+        mutableStateOf(formatStdDevCompact(config.bollStdDevMultiplier))
+    }
+    var bollUpperColorHex by remember(config) { mutableLongStateOf(config.bollUpperColorHex) }
+    var bollMiddleColorHex by remember(config) { mutableLongStateOf(config.bollMiddleColorHex) }
+    var bollLowerColorHex by remember(config) { mutableLongStateOf(config.bollLowerColorHex) }
+
+    val rangeErrorText = stringResource(R.string.chart_indicator_period_range_error)
+    val duplicateErrorText = stringResource(R.string.chart_indicator_duplicate_period_error)
+
+    val parsedMaPeriods = maDraftLines.map { it.periodText.trim().toIntOrNull() }
+    val maLineErrors = parsedMaPeriods.mapIndexed { index, period ->
+        when {
+            period == null || period !in ChartIndicatorConfig.MIN_SHORT_PERIOD..ChartIndicatorConfig.MAX_LONG_PERIOD ->
+                rangeErrorText
+            parsedMaPeriods.take(index).any { it == period } ->
+                duplicateErrorText
+            else -> null
+        }
+    }
+
+    val parsedEmaPeriods = emaDraftLines.map { it.periodText.trim().toIntOrNull() }
+    val emaLineErrors = parsedEmaPeriods.mapIndexed { index, period ->
+        when {
+            period == null || period !in ChartIndicatorConfig.MIN_SHORT_PERIOD..ChartIndicatorConfig.MAX_LONG_PERIOD ->
+                rangeErrorText
+            parsedEmaPeriods.take(index).any { it == period } ->
+                duplicateErrorText
+            else -> null
+        }
+    }
+
+    val parsedVolPeriods = volDraftLines.map { it.periodText.trim().toIntOrNull() }
+    val volLineErrors = parsedVolPeriods.mapIndexed { index, period ->
+        when {
+            period == null || period !in ChartIndicatorConfig.MIN_SHORT_PERIOD..ChartIndicatorConfig.MAX_LONG_PERIOD ->
+                rangeErrorText
+            parsedVolPeriods.take(index).any { it == period } ->
+                duplicateErrorText
+            else -> null
+        }
+    }
+
+    val parsedRsiPeriods = rsiDraftLines.map { it.periodText.trim().toIntOrNull() }
+    val rsiLineErrors = parsedRsiPeriods.mapIndexed { index, period ->
+        when {
+            period == null || period !in ChartIndicatorConfig.MIN_SHORT_PERIOD..ChartIndicatorConfig.MAX_LONG_PERIOD ->
+                rangeErrorText
+            parsedRsiPeriods.take(index).any { it == period } ->
+                duplicateErrorText
+            else -> null
+        }
+    }
+
+    val parsedBollPeriod = bollPeriodText.trim().toIntOrNull()
+    val parsedBollStdDev = bollStdDevText.trim().replace(',', '.').toDoubleOrNull()
+
+    val bollPeriodError = when {
+        parsedBollPeriod == null || parsedBollPeriod !in ChartIndicatorConfig.MIN_BOLL_PERIOD..ChartIndicatorConfig.MAX_BOLL_PERIOD ->
+            stringResource(R.string.chart_indicator_error_boll_period)
+        else -> null
+    }
+    val bollStdDevError = when {
+        parsedBollStdDev == null || !parsedBollStdDev.isFinite() ||
+            parsedBollStdDev !in ChartIndicatorConfig.MIN_BOLL_STD_DEV..ChartIndicatorConfig.MAX_BOLL_STD_DEV ->
+            stringResource(R.string.chart_indicator_error_boll_stddev)
+        else -> null
+    }
+
+    val draftConfig = if (
+        maLineErrors.all { it == null } &&
+        emaLineErrors.all { it == null } &&
+        volLineErrors.all { it == null } &&
+        rsiLineErrors.all { it == null } &&
+        bollPeriodError == null &&
+        bollStdDevError == null &&
+        parsedBollPeriod != null &&
+        parsedBollStdDev != null &&
+        maDraftLines.isNotEmpty() &&
+        emaDraftLines.isNotEmpty() &&
+        volDraftLines.isNotEmpty() &&
+        rsiDraftLines.isNotEmpty()
+    ) {
+        val maSpecs = maDraftLines.mapIndexedNotNull { idx, item ->
+            val p = parsedMaPeriods[idx] ?: return@mapIndexedNotNull null
+            IndicatorLineSpec(period = p, colorHex = item.colorHex)
+        }
+        val emaSpecs = emaDraftLines.mapIndexedNotNull { idx, item ->
+            val p = parsedEmaPeriods[idx] ?: return@mapIndexedNotNull null
+            IndicatorLineSpec(period = p, colorHex = item.colorHex)
+        }
+        val volSpecs = volDraftLines.mapIndexedNotNull { idx, item ->
+            val p = parsedVolPeriods[idx] ?: return@mapIndexedNotNull null
+            IndicatorLineSpec(period = p, colorHex = item.colorHex)
+        }
+        val rsiSpecs = rsiDraftLines.mapIndexedNotNull { idx, item ->
+            val p = parsedRsiPeriods[idx] ?: return@mapIndexedNotNull null
+            IndicatorLineSpec(period = p, colorHex = item.colorHex)
+        }
+        ChartIndicatorConfig.fromCustomLines(
+            maLines = maSpecs,
+            emaLines = emaSpecs,
+            bollPeriod = parsedBollPeriod,
+            bollStdDevMultiplier = parsedBollStdDev,
+            bollUpperColorHex = bollUpperColorHex,
+            bollMiddleColorHex = bollMiddleColorHex,
+            bollLowerColorHex = bollLowerColorHex,
+            volMaLines = volSpecs,
+            rsiLines = rsiSpecs
+        ).takeIf { it.isValid() }
+    } else {
+        null
+    }
+
+    val activeAccentTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
+        Color(0xFF052E16)
+    } else {
+        Color.White
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.testTag("chart_indicator_settings_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            val currentStepIndicator = selectedIndicator
+
+            if (currentStepIndicator == null) {
+                // STEP 1: Indicator Selection List (Scalable, flat, cardless)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface
+                    )
+                    Text(
+                        text = stringResource(R.string.chart_indicator_select_step_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_ma),
+                        title = stringResource(R.string.chart_indicator_section_ma),
+                        summary = maDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
+                        colorHexes = maDraftLines.map { it.colorHex },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.MA },
+                        testTag = "indicator_select_ma"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_ema),
+                        title = stringResource(R.string.chart_indicator_section_ema),
+                        summary = emaDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
+                        colorHexes = emaDraftLines.map { it.colorHex },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.EMA },
+                        testTag = "indicator_select_ema"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_boll),
+                        title = stringResource(R.string.chart_indicator_section_boll),
+                        summary = "${bollPeriodText.ifBlank { "—" }}, ${bollStdDevText.ifBlank { "—" }}σ",
+                        colorHexes = listOf(bollUpperColorHex, bollMiddleColorHex, bollLowerColorHex),
+                        onClick = { selectedIndicator = ChartOverlayIndicator.BOLL },
+                        testTag = "indicator_select_boll"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_vol),
+                        title = stringResource(R.string.chart_indicator_section_vol),
+                        summary = volDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
+                        colorHexes = volDraftLines.map { it.colorHex },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.VOL },
+                        testTag = "indicator_select_vol"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_rsi),
+                        title = stringResource(R.string.chart_indicator_section_rsi),
+                        summary = rsiDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
+                        colorHexes = rsiDraftLines.map { it.colorHex },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.RSI },
+                        testTag = "indicator_select_rsi"
+                    )
+                }
+            } else {
+                // STEP 2: Configuration of the Selected Indicator (Flat, cardless, dropdown for colors)
+                val stepTitle = when (currentStepIndicator) {
+                    ChartOverlayIndicator.MA -> stringResource(R.string.chart_indicator_section_ma)
+                    ChartOverlayIndicator.EMA -> stringResource(R.string.chart_indicator_section_ema)
+                    ChartOverlayIndicator.BOLL -> stringResource(R.string.chart_indicator_section_boll)
+                    ChartOverlayIndicator.VOL -> stringResource(R.string.chart_indicator_section_vol)
+                    ChartOverlayIndicator.RSI -> stringResource(R.string.chart_indicator_section_rsi)
+                    ChartOverlayIndicator.NONE -> stringResource(R.string.chart_indicator_settings_title)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { selectedIndicator = null },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("indicator_step_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.chart_indicator_step_back_cd),
+                            tint = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = stepTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                when (currentStepIndicator) {
+                    ChartOverlayIndicator.MA -> {
+                        IndicatorFlatLineListSection(
+                            sectionPrefixTag = "indicator_ma",
+                            lines = maDraftLines,
+                            errors = maLineErrors,
+                            onAddLine = {
+                                if (maDraftLines.size < ChartIndicatorConfig.MAX_INDICATOR_LINES) {
+                                    val existingPeriods = maDraftLines.mapNotNull { it.periodText.toIntOrNull() }.toSet()
+                                    val nextPeriod = ChartIndicatorConfig.SUGGESTED_EXTRA_PERIODS
+                                        .firstOrNull { it !in existingPeriods }
+                                        ?: ((existingPeriods.maxOrNull() ?: 25) + 25).coerceAtMost(ChartIndicatorConfig.MAX_LONG_PERIOD)
+                                    val usedColors = maDraftLines.map { it.colorHex }.toSet()
+                                    val nextColor = ChartIndicatorConfig.PRESET_COLOR_HEXES
+                                        .firstOrNull { it !in usedColors }
+                                        ?: ChartIndicatorConfig.PRESET_COLOR_HEXES[maDraftLines.size % ChartIndicatorConfig.PRESET_COLOR_HEXES.size]
+                                    maDraftLines.add(EditableIndicatorLine(nextPeriod.toString(), nextColor))
+                                }
+                            },
+                            onUpdatePeriod = { index, newText ->
+                                maDraftLines[index] = maDraftLines[index].copy(
+                                    periodText = newText.filter { it.isDigit() }.take(3)
+                                )
+                            },
+                            onUpdateColor = { index, newColorHex ->
+                                maDraftLines[index] = maDraftLines[index].copy(colorHex = newColorHex)
+                            },
+                            onRemoveLine = { index ->
+                                if (maDraftLines.size > 1 && index in maDraftLines.indices) {
+                                    maDraftLines.removeAt(index)
+                                }
+                            }
+                        )
+                    }
+
+                    ChartOverlayIndicator.EMA -> {
+                        IndicatorFlatLineListSection(
+                            sectionPrefixTag = "indicator_ema",
+                            lines = emaDraftLines,
+                            errors = emaLineErrors,
+                            onAddLine = {
+                                if (emaDraftLines.size < ChartIndicatorConfig.MAX_INDICATOR_LINES) {
+                                    val existingPeriods = emaDraftLines.mapNotNull { it.periodText.toIntOrNull() }.toSet()
+                                    val nextPeriod = ChartIndicatorConfig.SUGGESTED_EXTRA_PERIODS
+                                        .firstOrNull { it !in existingPeriods }
+                                        ?: ((existingPeriods.maxOrNull() ?: 25) + 25).coerceAtMost(ChartIndicatorConfig.MAX_LONG_PERIOD)
+                                    val usedColors = emaDraftLines.map { it.colorHex }.toSet()
+                                    val nextColor = ChartIndicatorConfig.PRESET_COLOR_HEXES
+                                        .firstOrNull { it !in usedColors }
+                                        ?: ChartIndicatorConfig.PRESET_COLOR_HEXES[emaDraftLines.size % ChartIndicatorConfig.PRESET_COLOR_HEXES.size]
+                                    emaDraftLines.add(EditableIndicatorLine(nextPeriod.toString(), nextColor))
+                                }
+                            },
+                            onUpdatePeriod = { index, newText ->
+                                emaDraftLines[index] = emaDraftLines[index].copy(
+                                    periodText = newText.filter { it.isDigit() }.take(3)
+                                )
+                            },
+                            onUpdateColor = { index, newColorHex ->
+                                emaDraftLines[index] = emaDraftLines[index].copy(colorHex = newColorHex)
+                            },
+                            onRemoveLine = { index ->
+                                if (emaDraftLines.size > 1 && index in emaDraftLines.indices) {
+                                    emaDraftLines.removeAt(index)
+                                }
+                            }
+                        )
+                    }
+
+                    ChartOverlayIndicator.BOLL -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IndicatorNumericField(
+                                    value = bollPeriodText,
+                                    onValueChange = { input ->
+                                        bollPeriodText = input.filter { it.isDigit() }.take(3)
+                                    },
+                                    label = stringResource(R.string.chart_indicator_boll_period_label),
+                                    errorMessage = bollPeriodError,
+                                    dotColor = Color(bollMiddleColorHex),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("indicator_boll_period_input")
+                                )
+                                IndicatorNumericField(
+                                    value = bollStdDevText,
+                                    onValueChange = { input ->
+                                        val filtered = input.filter { it.isDigit() || it == '.' || it == ',' }
+                                        val sepCount = filtered.count { it == '.' || it == ',' }
+                                        if (sepCount <= 1 && filtered.length <= 4) {
+                                            bollStdDevText = filtered
+                                        }
+                                    },
+                                    label = stringResource(R.string.chart_indicator_boll_stddev_label),
+                                    errorMessage = bollStdDevError,
+                                    dotColor = Color(bollUpperColorHex),
+                                    keyboardType = KeyboardType.Decimal,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("indicator_boll_stddev_input")
+                                )
+                            }
+
+                            Text(
+                                text = stringResource(R.string.chart_indicator_boll_colors_header),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.surface
+                            )
+
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_boll_upper_color),
+                                selectedColorHex = bollUpperColorHex,
+                                onSelectColor = { bollUpperColorHex = it },
+                                tagPrefix = "indicator_boll_upper_color"
+                            )
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_boll_middle_color),
+                                selectedColorHex = bollMiddleColorHex,
+                                onSelectColor = { bollMiddleColorHex = it },
+                                tagPrefix = "indicator_boll_middle_color"
+                            )
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_boll_lower_color),
+                                selectedColorHex = bollLowerColorHex,
+                                onSelectColor = { bollLowerColorHex = it },
+                                tagPrefix = "indicator_boll_lower_color"
+                            )
+                        }
+                    }
+
+                    ChartOverlayIndicator.VOL -> {
+                        IndicatorFlatLineListSection(
+                            sectionPrefixTag = "indicator_vol",
+                            lines = volDraftLines,
+                            errors = volLineErrors,
+                            headerTitle = stringResource(R.string.chart_indicator_vol_ma_header),
+                            onAddLine = {
+                                if (volDraftLines.size < ChartIndicatorConfig.MAX_INDICATOR_LINES) {
+                                    val existingPeriods = volDraftLines.mapNotNull { it.periodText.toIntOrNull() }.toSet()
+                                    val nextPeriod = ChartIndicatorConfig.SUGGESTED_VOL_PERIODS
+                                        .firstOrNull { it !in existingPeriods }
+                                        ?: ((existingPeriods.maxOrNull() ?: 10) + 10).coerceAtMost(ChartIndicatorConfig.MAX_LONG_PERIOD)
+                                    val usedColors = volDraftLines.map { it.colorHex }.toSet()
+                                    val nextColor = ChartIndicatorConfig.PRESET_COLOR_HEXES
+                                        .firstOrNull { it !in usedColors }
+                                        ?: ChartIndicatorConfig.PRESET_COLOR_HEXES[volDraftLines.size % ChartIndicatorConfig.PRESET_COLOR_HEXES.size]
+                                    volDraftLines.add(EditableIndicatorLine(nextPeriod.toString(), nextColor))
+                                }
+                            },
+                            onUpdatePeriod = { index, newText ->
+                                volDraftLines[index] = volDraftLines[index].copy(
+                                    periodText = newText.filter { it.isDigit() }.take(3)
+                                )
+                            },
+                            onUpdateColor = { index, newColorHex ->
+                                volDraftLines[index] = volDraftLines[index].copy(colorHex = newColorHex)
+                            },
+                            onRemoveLine = { index ->
+                                if (volDraftLines.size > 1 && index in volDraftLines.indices) {
+                                    volDraftLines.removeAt(index)
+                                }
+                            }
+                        )
+                    }
+
+                    ChartOverlayIndicator.RSI -> {
+                        IndicatorFlatLineListSection(
+                            sectionPrefixTag = "indicator_rsi",
+                            lines = rsiDraftLines,
+                            errors = rsiLineErrors,
+                            headerTitle = stringResource(
+                                R.string.chart_indicator_rsi_header,
+                                rsiDraftLines.size,
+                                ChartIndicatorConfig.MAX_INDICATOR_LINES
+                            ),
+                            onAddLine = {
+                                if (rsiDraftLines.size < ChartIndicatorConfig.MAX_INDICATOR_LINES) {
+                                    val existingPeriods = rsiDraftLines.mapNotNull { it.periodText.toIntOrNull() }.toSet()
+                                    val nextPeriod = ChartIndicatorConfig.SUGGESTED_RSI_PERIODS
+                                        .firstOrNull { it !in existingPeriods }
+                                        ?: ((existingPeriods.maxOrNull() ?: 14) + 10).coerceAtMost(ChartIndicatorConfig.MAX_LONG_PERIOD)
+                                    val usedColors = rsiDraftLines.map { it.colorHex }.toSet()
+                                    val nextColor = ChartIndicatorConfig.PRESET_COLOR_HEXES
+                                        .firstOrNull { it !in usedColors }
+                                        ?: ChartIndicatorConfig.PRESET_COLOR_HEXES[rsiDraftLines.size % ChartIndicatorConfig.PRESET_COLOR_HEXES.size]
+                                    rsiDraftLines.add(EditableIndicatorLine(nextPeriod.toString(), nextColor))
+                                }
+                            },
+                            onUpdatePeriod = { index, newText ->
+                                rsiDraftLines[index] = rsiDraftLines[index].copy(
+                                    periodText = newText.filter { it.isDigit() }.take(3)
+                                )
+                            },
+                            onUpdateColor = { index, newColorHex ->
+                                rsiDraftLines[index] = rsiDraftLines[index].copy(colorHex = newColorHex)
+                            },
+                            onRemoveLine = { index ->
+                                if (rsiDraftLines.size > 1 && index in rsiDraftLines.indices) {
+                                    rsiDraftLines.removeAt(index)
+                                }
+                            }
+                        )
+                    }
+
+                    ChartOverlayIndicator.NONE -> Unit
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val defaults = ChartIndicatorConfig()
+                        when (selectedIndicator) {
+                            ChartOverlayIndicator.MA -> {
+                                maDraftLines.clear()
+                                maDraftLines.addAll(
+                                    defaults.maLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                            }
+                            ChartOverlayIndicator.EMA -> {
+                                emaDraftLines.clear()
+                                emaDraftLines.addAll(
+                                    defaults.emaLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                            }
+                            ChartOverlayIndicator.BOLL -> {
+                                bollPeriodText = defaults.bollPeriod.toString()
+                                bollStdDevText = formatStdDevCompact(defaults.bollStdDevMultiplier)
+                                bollUpperColorHex = defaults.bollUpperColorHex
+                                bollMiddleColorHex = defaults.bollMiddleColorHex
+                                bollLowerColorHex = defaults.bollLowerColorHex
+                            }
+                            ChartOverlayIndicator.VOL -> {
+                                volDraftLines.clear()
+                                volDraftLines.addAll(
+                                    defaults.volMaLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                            }
+                            ChartOverlayIndicator.RSI -> {
+                                rsiDraftLines.clear()
+                                rsiDraftLines.addAll(
+                                    defaults.rsiLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                            }
+                            else -> {
+                                maDraftLines.clear()
+                                maDraftLines.addAll(
+                                    defaults.maLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                                emaDraftLines.clear()
+                                emaDraftLines.addAll(
+                                    defaults.emaLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                                volDraftLines.clear()
+                                volDraftLines.addAll(
+                                    defaults.volMaLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                                rsiDraftLines.clear()
+                                rsiDraftLines.addAll(
+                                    defaults.rsiLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
+                                )
+                                bollPeriodText = defaults.bollPeriod.toString()
+                                bollStdDevText = formatStdDevCompact(defaults.bollStdDevMultiplier)
+                                bollUpperColorHex = defaults.bollUpperColorHex
+                                bollMiddleColorHex = defaults.bollMiddleColorHex
+                                bollLowerColorHex = defaults.bollLowerColorHex
+                                onResetDefaults()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("chart_indicator_reset_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_reset_defaults),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (draftConfig != null) {
+                            onApply(draftConfig)
+                        }
+                    },
+                    enabled = draftConfig != null,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.scrim,
+                        contentColor = activeAccentTextColor,
+                        disabledContainerColor = MaterialTheme.colorScheme.outlineVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("chart_indicator_apply_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_apply),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IndicatorSelectorRow(
+    code: String,
+    title: String,
+    summary: String,
+    colorHexes: List<Long>,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = code,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.scrim
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                colorHexes.forEach { hex ->
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(hex))
+                    )
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun IndicatorFlatLineListSection(
+    sectionPrefixTag: String,
+    lines: List<EditableIndicatorLine>,
+    errors: List<String?>,
+    onAddLine: () -> Unit,
+    onUpdatePeriod: (index: Int, newText: String) -> Unit,
+    onUpdateColor: (index: Int, newColorHex: Long) -> Unit,
+    onRemoveLine: (index: Int) -> Unit,
+    headerTitle: String = stringResource(R.string.chart_indicator_lines_header)
+) {
+    val canAddMore = lines.size < ChartIndicatorConfig.MAX_INDICATOR_LINES
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.surface
+            )
+
+            if (canAddMore) {
+                Text(
+                    text = stringResource(R.string.chart_indicator_add_line),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.scrim,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onAddLine)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("${sectionPrefixTag}_add_line_button")
+                )
+            }
+        }
+
+        lines.forEachIndexed { index, item ->
+            val inputTag = when {
+                index == 0 -> "${sectionPrefixTag}_short_input"
+                index == 1 -> "${sectionPrefixTag}_long_input"
+                else -> "${sectionPrefixTag}_line_${index + 1}_input"
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                IndicatorNumericField(
+                    value = item.periodText,
+                    onValueChange = { onUpdatePeriod(index, it) },
+                    label = stringResource(R.string.chart_indicator_line_label, index + 1),
+                    errorMessage = errors.getOrNull(index),
+                    dotColor = Color(item.colorHex),
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(inputTag)
+                )
+
+                IndicatorColorDropdown(
+                    selectedColorHex = item.colorHex,
+                    onSelectColor = { onUpdateColor(index, it) },
+                    tagPrefix = "${sectionPrefixTag}_line_${index + 1}_color",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 8.dp)
+                )
+
+                if (lines.size > 1) {
+                    IconButton(
+                        onClick = { onRemoveLine(index) },
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .size(36.dp)
+                            .testTag("${sectionPrefixTag}_remove_line_${index + 1}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.chart_indicator_remove_line_cd),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BollBandColorRow(
+    label: String,
+    selectedColorHex: Long,
+    onSelectColor: (Long) -> Unit,
+    tagPrefix: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(selectedColorHex))
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.surface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        IndicatorColorDropdown(
+            selectedColorHex = selectedColorHex,
+            onSelectColor = onSelectColor,
+            tagPrefix = tagPrefix,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun IndicatorColorDropdown(
+    selectedColorHex: Long,
+    onSelectColor: (Long) -> Unit,
+    tagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedColor = Color(selectedColorHex)
+    val selectedLabel = indicatorColorLabel(selectedColorHex)
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(shape)
+                .border(
+                    width = 1.dp,
+                    color = if (expanded) {
+                        MaterialTheme.colorScheme.scrim
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    shape = shape
+                )
+                .clickable { expanded = true }
+                .padding(horizontal = 12.dp)
+                .testTag("${tagPrefix}_dropdown"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(selectedColor)
+                )
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Icon(
+                imageVector = Icons.Outlined.ArrowDropDown,
+                contentDescription = stringResource(R.string.chart_indicator_color_label),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(MaterialTheme.colorScheme.background)
+        ) {
+            ChartIndicatorConfig.PRESET_COLOR_HEXES.forEachIndexed { idx, colorHex ->
+                val optionColor = Color(colorHex)
+                val optionLabel = indicatorColorLabel(colorHex)
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(optionColor)
+                            )
+                            Text(
+                                text = optionLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (colorHex == selectedColorHex) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                color = if (colorHex == selectedColorHex) {
+                                    MaterialTheme.colorScheme.scrim
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            )
+                        }
+                    },
+                    onClick = {
+                        onSelectColor(colorHex)
+                        expanded = false
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_$idx")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IndicatorNumericField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    errorMessage: String?,
+    dotColor: Color,
+    keyboardType: KeyboardType,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            isError = errorMessage != null,
+            label = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            textStyle = MaterialTheme.typography.bodyMedium.asMoneyStyle().copy(
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.surface
+            ),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            shape = RoundedCornerShape(10.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.scrim,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                errorBorderColor = MaterialTheme.colorScheme.error,
+                focusedLabelColor = MaterialTheme.colorScheme.scrim,
+                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                errorLabelColor = MaterialTheme.colorScheme.error,
+                cursorColor = MaterialTheme.colorScheme.scrim,
+                focusedTextColor = MaterialTheme.colorScheme.surface,
+                unfocusedTextColor = MaterialTheme.colorScheme.surface
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (errorMessage != null) {
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+    }
+}
+
+private fun formatStdDevCompact(value: Double): String {
+    return if (value % 1.0 == 0.0) {
+        value.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
+}
+

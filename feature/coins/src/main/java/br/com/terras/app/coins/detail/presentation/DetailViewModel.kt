@@ -2,6 +2,9 @@ package br.com.terras.app.coins.detail.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
+import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.DetailUseCase
@@ -107,6 +110,11 @@ class DetailViewModel @Inject constructor(
         data class SelectDayTradeDirection(val isLong: Boolean) : DetailIntent
         data object SubmitDayTradeAnalysis : DetailIntent
         data object ClearChartAiAnalysis : DetailIntent
+        data class ToggleChartIndicator(val indicator: ChartOverlayIndicator) : DetailIntent
+        data object OpenChartIndicatorSettings : DetailIntent
+        data object DismissChartIndicatorSettings : DetailIntent
+        data class ApplyChartIndicatorConfig(val config: ChartIndicatorConfig) : DetailIntent
+        data object ResetChartIndicatorConfig : DetailIntent
     }
 
     sealed interface DetailState {
@@ -275,6 +283,23 @@ class DetailViewModel @Inject constructor(
     private val _coinIconsBySymbol: MutableStateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
     val coinIconsBySymbol: StateFlow<Map<String, String>> = _coinIconsBySymbol.asStateFlow()
 
+    private val _activeChartIndicator: MutableStateFlow<ChartOverlayIndicator> =
+        MutableStateFlow(ChartOverlayIndicator.NONE)
+    val activeChartIndicator: StateFlow<ChartOverlayIndicator> = _activeChartIndicator.asStateFlow()
+
+    private val _isVolumeIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isVolumeIndicatorEnabled: StateFlow<Boolean> = _isVolumeIndicatorEnabled.asStateFlow()
+
+    private val _isRsiIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isRsiIndicatorEnabled: StateFlow<Boolean> = _isRsiIndicatorEnabled.asStateFlow()
+
+    private val _chartIndicatorConfig: MutableStateFlow<ChartIndicatorConfig> =
+        MutableStateFlow(ChartIndicatorConfig())
+    val chartIndicatorConfig: StateFlow<ChartIndicatorConfig> = _chartIndicatorConfig.asStateFlow()
+
+    private val _isIndicatorSettingsVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isIndicatorSettingsVisible: StateFlow<Boolean> = _isIndicatorSettingsVisible.asStateFlow()
+
     init {
         viewModelScope.launch {
             val cached = runCatching { localCoinIconRepository.getCachedIconsBySymbol() }.getOrDefault(emptyMap())
@@ -325,7 +350,38 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.SelectDayTradeDirection -> selectDayTradeDirection(intent.isLong)
             is DetailIntent.SubmitDayTradeAnalysis -> submitDayTradeAnalysis()
             is DetailIntent.ClearChartAiAnalysis -> resetChartAiState()
+            is DetailIntent.ToggleChartIndicator -> toggleChartIndicator(intent.indicator)
+            is DetailIntent.OpenChartIndicatorSettings -> {
+                _isIndicatorSettingsVisible.value = true
+            }
+            is DetailIntent.DismissChartIndicatorSettings -> {
+                _isIndicatorSettingsVisible.value = false
+            }
+            is DetailIntent.ApplyChartIndicatorConfig -> applyChartIndicatorConfig(intent.config)
+            is DetailIntent.ResetChartIndicatorConfig -> {
+                _chartIndicatorConfig.value = ChartIndicatorConfig()
+            }
         }
+    }
+
+    private fun toggleChartIndicator(indicator: ChartOverlayIndicator) {
+        if (indicator == ChartOverlayIndicator.VOL) {
+            _isVolumeIndicatorEnabled.update { !it }
+            return
+        }
+        if (indicator == ChartOverlayIndicator.RSI) {
+            _isRsiIndicatorEnabled.update { !it }
+            return
+        }
+        _activeChartIndicator.update { current ->
+            if (current == indicator) ChartOverlayIndicator.NONE else indicator
+        }
+    }
+
+    private fun applyChartIndicatorConfig(config: ChartIndicatorConfig) {
+        if (!config.isValid()) return
+        _chartIndicatorConfig.value = config
+        _isIndicatorSettingsVisible.value = false
     }
 
     private fun resetChartAiState() {
@@ -364,6 +420,10 @@ class DetailViewModel @Inject constructor(
             _isOrderBookExpanded.value = false
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
+            _activeChartIndicator.value = ChartOverlayIndicator.NONE
+            _isVolumeIndicatorEnabled.value = false
+            _isRsiIndicatorEnabled.value = false
+            _isIndicatorSettingsVisible.value = false
         }
         currentCoinId.value = id
         viewModelScope.launch {
@@ -481,6 +541,7 @@ class DetailViewModel @Inject constructor(
 
                 _chart.update { state ->
                     val successChart = state as? DetailState.SuccessChart ?: return@update state
+                    val existing = successChart.chart.chartData
                     val livePoint = DataPoint(
                         date = validated.timestampMillis.toFormatDate(),
                         y = validated.price,
@@ -488,9 +549,9 @@ class DetailViewModel @Inject constructor(
                         yLabel = validated.formattedPrice,
                         hourLabel = validated.timestampMillis.toChartHour(),
                         dayLabel = validated.timestampMillis.toChartDay(),
-                        timestampMillis = validated.timestampMillis
+                        timestampMillis = validated.timestampMillis,
+                        volume = existing.lastOrNull()?.volume ?: 0.0
                     )
-                    val existing = successChart.chart.chartData
                     val updatedPoints = when {
                         existing.isEmpty() -> listOf(livePoint)
                         existing.last().timestampMillis >= validated.timestampMillis - LIVE_POINT_BUCKET_MS -> {
@@ -572,10 +633,22 @@ class DetailViewModel @Inject constructor(
             DaysOfChart.entries.firstOrNull { it.value == chartSuccess.days }?.text
                 ?: "${chartSuccess.days}D"
         }
-        val chartTypeLabel = if (isBarChart) {
+        val baseChartTypeLabel = if (isBarChart) {
             "Candlestick"
         } else {
             if (isPortuguese) "Linha" else "Line"
+        }
+        val (activeIndicatorLabels, activeIndicatorsSummary) = buildActiveIndicatorsContext(
+            points = points,
+            days = chartSuccess.days,
+            isBarChart = isBarChart,
+            fallbackLatestPrice = coin.rawPrice,
+            locale = locale
+        )
+        val chartTypeLabel = if (activeIndicatorLabels.isEmpty()) {
+            baseChartTypeLabel
+        } else {
+            "$baseChartTypeLabel (${activeIndicatorLabels.joinToString(", ")})"
         }
 
         val sampledPoints = sampleChartPoints(points, maxCount = MAX_AI_CHART_POINTS)
@@ -632,12 +705,253 @@ class DetailViewModel @Inject constructor(
             periodMaxPriceFormatted = maxPrice.formatLivePrice(locale),
             periodChangePercentFormatted = netChangePercent.formatPercentage(locale),
             sampledPointsSummary = sampledSummary,
+            activeIndicatorLabels = activeIndicatorLabels,
+            activeIndicatorsSummary = activeIndicatorsSummary,
             orderBookSummary = orderBookSummary,
             portfolioPositionSummary = positionSummary,
             languageTag = locale.language,
             followUpQuestion = followUpQuestion,
             conversationHistory = conversationHistory
         )
+    }
+
+    private fun buildActiveIndicatorsContext(
+        points: List<DataPoint>,
+        days: Int,
+        isBarChart: Boolean,
+        fallbackLatestPrice: Double,
+        locale: Locale
+    ): Pair<List<String>, String?> {
+        val activeOverlay = _activeChartIndicator.value
+        val isVolumeEnabled = _isVolumeIndicatorEnabled.value
+        val isRsiEnabled = _isRsiIndicatorEnabled.value
+        if (activeOverlay == ChartOverlayIndicator.NONE && !isVolumeEnabled && !isRsiEnabled) {
+            return emptyList<String>() to null
+        }
+
+        val pt = isPortuguese
+        val config = _chartIndicatorConfig.value
+        val targetCandleCount = DaysOfChart.resolveTargetCandleCount(days)
+        val candles = if (isBarChart) points.toCandlePoints(targetCount = targetCandleCount) else emptyList()
+        val seriesPrices = if (isBarChart && candles.isNotEmpty()) {
+            candles.map { it.close }
+        } else {
+            points.map { it.y }
+        }
+        val latestPrice = seriesPrices.lastOrNull() ?: fallbackLatestPrice
+
+        val labels = mutableListOf<String>()
+        val summaryLines = mutableListOf<String>()
+
+        when (activeOverlay) {
+            ChartOverlayIndicator.MA, ChartOverlayIndicator.EMA -> {
+                val isEma = activeOverlay == ChartOverlayIndicator.EMA
+                val prefix = if (isEma) "EMA" else "MA"
+                val specs = if (isEma) {
+                    config.emaLines.ifEmpty {
+                        ChartIndicatorConfig.defaultEmaLines(config.emaShortPeriod, config.emaLongPeriod)
+                    }
+                } else {
+                    config.maLines.ifEmpty {
+                        ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
+                    }
+                }
+                val periodsTag = specs.joinToString(",") { it.period.toString() }
+                labels += "$prefix($periodsTag)"
+
+                val computedLines = specs.mapNotNull { spec ->
+                    val effectivePeriod = spec.period.coerceIn(1, seriesPrices.size.coerceAtLeast(1))
+                    val series = if (isEma) {
+                        ChartTechnicalIndicatorCalculator.calculateEma(seriesPrices, effectivePeriod)
+                    } else {
+                        ChartTechnicalIndicatorCalculator.calculateSma(seriesPrices, effectivePeriod)
+                    }
+                    val validValues = series.filterNotNull().filter { it.isFinite() }
+                    val lastVal = validValues.lastOrNull() ?: return@mapNotNull null
+                    val prevVal = validValues.getOrNull(validValues.lastIndex - 1)
+                    Triple(spec.period, lastVal, prevVal)
+                }
+
+                if (computedLines.isNotEmpty()) {
+                    val valuesText = computedLines.joinToString(", ") { (period, lastVal, prevVal) ->
+                        val diffPct = if (lastVal > 0.0) ((latestPrice - lastVal) / lastVal) * 100.0 else 0.0
+                        val posText = if (latestPrice >= lastVal) {
+                            if (pt) "preço +${String.format(Locale.US, "%.2f", diffPct)}% acima" else "price +${String.format(Locale.US, "%.2f", diffPct)}% above"
+                        } else {
+                            if (pt) "preço ${String.format(Locale.US, "%.2f", diffPct)}% abaixo" else "price ${String.format(Locale.US, "%.2f", diffPct)}% below"
+                        }
+                        val slopeText = when {
+                            prevVal == null -> ""
+                            lastVal > prevVal -> if (pt) ", inclinação ascendente" else ", rising slope"
+                            lastVal < prevVal -> if (pt) ", inclinação descendente" else ", falling slope"
+                            else -> ""
+                        }
+                        "$prefix($period)=${lastVal.formatLivePrice(locale)} ($posText$slopeText)"
+                    }
+                    val sortedByPeriod = computedLines.sortedBy { it.first }
+                    val alignmentDiagnosis = if (sortedByPeriod.size >= 2) {
+                        val isBullishAligned = sortedByPeriod.zipWithNext().all { (faster, slower) -> faster.second >= slower.second }
+                        val isBearishAligned = sortedByPeriod.zipWithNext().all { (faster, slower) -> faster.second <= slower.second }
+                        when {
+                            isBullishAligned && latestPrice >= sortedByPeriod.first().second ->
+                                if (pt) " | Diagnóstico: Alinhamento altista (médias curtas acima das longas e preço sustentado acima)"
+                                else " | Diagnosis: Bullish alignment (faster averages above slower ones with price holding above)"
+                            isBearishAligned && latestPrice <= sortedByPeriod.first().second ->
+                                if (pt) " | Diagnóstico: Alinhamento baixista (médias curtas abaixo das longas e preço pressionado abaixo)"
+                                else " | Diagnosis: Bearish alignment (faster averages below slower ones with price capped below)"
+                            else ->
+                                if (pt) " | Diagnóstico: Cruzamento/transição entre as médias"
+                                else " | Diagnosis: Crossover/transition zone between averages"
+                        }
+                    } else {
+                        ""
+                    }
+                    summaryLines += "- $prefix: $valuesText$alignmentDiagnosis"
+                }
+            }
+
+            ChartOverlayIndicator.BOLL -> {
+                val stdText = formatPlainInputDecimal(config.bollStdDevMultiplier)
+                labels += "BOLL(${config.bollPeriod},$stdText)"
+                val effectivePeriod = config.bollPeriod.coerceIn(1, seriesPrices.size.coerceAtLeast(1))
+                val boll = ChartTechnicalIndicatorCalculator.calculateBollinger(
+                    prices = seriesPrices,
+                    period = effectivePeriod,
+                    stdDevMultiplier = config.bollStdDevMultiplier
+                )
+                val up = boll.upper.lastOrNull { it != null && it.isFinite() }
+                val mb = boll.middle.lastOrNull { it != null && it.isFinite() }
+                val dn = boll.lower.lastOrNull { it != null && it.isFinite() }
+                if (up != null && mb != null && dn != null) {
+                    val bandWidthPct = if (mb > 0.0) ((up - dn) / mb) * 100.0 else 0.0
+                    val percentB = if (up > dn) ((latestPrice - dn) / (up - dn)) * 100.0 else 50.0
+                    val positionDiagnosis = when {
+                        latestPrice >= up ->
+                            if (pt) "testando/rompendo a banda superior (UP)" else "testing/breaking upper band (UP)"
+                        latestPrice <= dn ->
+                            if (pt) "testando/rompendo a banda inferior (DN)" else "testing/breaking lower band (DN)"
+                        latestPrice >= mb ->
+                            if (pt) "acima da banda central MB (viés comprador)" else "above middle band MB (bullish bias)"
+                        else ->
+                            if (pt) "abaixo da banda central MB (viés vendedor)" else "below middle band MB (bearish bias)"
+                    }
+                    summaryLines += if (pt) {
+                        "- Bandas de Bollinger (${config.bollPeriod}, ${stdText}σ): UP=${up.formatLivePrice(locale)}, MB(${config.bollPeriod})=${mb.formatLivePrice(locale)}, DN=${dn.formatLivePrice(locale)} | Largura=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
+                    } else {
+                        "- Bollinger Bands (${config.bollPeriod}, ${stdText}σ): UP=${up.formatLivePrice(locale)}, MB(${config.bollPeriod})=${mb.formatLivePrice(locale)}, DN=${dn.formatLivePrice(locale)} | Bandwidth=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
+                    }
+                }
+            }
+
+            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+        }
+
+        if (isVolumeEnabled) {
+            val volSpecs = config.volMaLines.ifEmpty { ChartIndicatorConfig.defaultVolMaLines() }
+            labels += "VOL(${volSpecs.joinToString(",") { it.period.toString() }})"
+
+            val (volumes, isUpFlags) = if (isBarChart && candles.isNotEmpty()) {
+                candles.map { it.volume } to candles.map { it.isUp }
+            } else {
+                val computedVolumes = points.mapIndexed { idx, dp ->
+                    if (dp.volume > 0.0 && dp.volume.isFinite()) {
+                        dp.volume
+                    } else {
+                        val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
+                        (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
+                    }
+                }
+                val flags = points.mapIndexed { idx, dp ->
+                    val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
+                    dp.y >= prevY
+                }
+                computedVolumes to flags
+            }
+
+            val validVolumes = volumes.filter { it.isFinite() && it > 0.0 }
+            if (validVolumes.isNotEmpty()) {
+                val latestVol = validVolumes.last()
+                val avgVol = validVolumes.average()
+                val ratio = if (avgVol > 0.0) latestVol / avgVol else 1.0
+                val recentWindow = isUpFlags.takeLast(6)
+                val upBars = recentWindow.count { it }
+                val downBars = recentWindow.size - upBars
+
+                val maParts = volSpecs.mapNotNull { spec ->
+                    val effPeriod = spec.period.coerceIn(1, volumes.size.coerceAtLeast(1))
+                    val maVal = ChartTechnicalIndicatorCalculator.calculateSma(volumes, effPeriod)
+                        .lastOrNull { it != null && it.isFinite() } ?: return@mapNotNull null
+                    "MA(${spec.period})=${formatCompactIndicatorVolume(maVal)}"
+                }
+                val maText = if (maParts.isNotEmpty()) " | ${maParts.joinToString(", ")}" else ""
+                val pressureText = when {
+                    upBars > downBars -> if (pt) "predomínio comprador recente ($upBars/${recentWindow.size} barras de alta)" else "recent buyer dominance ($upBars/${recentWindow.size} up bars)"
+                    downBars > upBars -> if (pt) "predomínio vendedor recente ($downBars/${recentWindow.size} barras de baixa)" else "recent seller dominance ($downBars/${recentWindow.size} down bars)"
+                    else -> if (pt) "equilíbrio entre barras compradoras e vendedoras" else "balanced buyer/seller bars"
+                }
+                summaryLines += if (pt) {
+                    "- Volume (VOL): Atual=${formatCompactIndicatorVolume(latestVol)}, Média do período=${formatCompactIndicatorVolume(avgVol)} (${String.format(Locale.US, "%.2f", ratio)}x da média)$maText | Fluxo: $pressureText"
+                } else {
+                    "- Volume (VOL): Latest=${formatCompactIndicatorVolume(latestVol)}, Period Avg=${formatCompactIndicatorVolume(avgVol)} (${String.format(Locale.US, "%.2f", ratio)}x avg)$maText | Flow: $pressureText"
+                }
+            }
+        }
+
+        if (isRsiEnabled) {
+            val rsiSpecs = config.rsiLines.ifEmpty { ChartIndicatorConfig.defaultRsiLines() }
+            labels += "RSI(${rsiSpecs.joinToString(",") { it.period.toString() }})"
+
+            val rsiParts = rsiSpecs.mapNotNull { spec ->
+                val effPeriod = spec.period.coerceIn(1, (seriesPrices.size - 1).coerceAtLeast(1))
+                val series = ChartTechnicalIndicatorCalculator.calculateRsiSeries(seriesPrices, effPeriod)
+                    .filterNotNull()
+                    .filter { it.isFinite() }
+                val latestRsi = series.lastOrNull() ?: return@mapNotNull null
+                val prevRsi = series.getOrNull(series.lastIndex - 1)
+                val minRsi = series.minOrNull() ?: latestRsi
+                val maxRsi = series.maxOrNull() ?: latestRsi
+                val zoneText = when {
+                    latestRsi >= 70.0 -> if (pt) "sobrecomprado (>=70)" else "overbought (>=70)"
+                    latestRsi <= 30.0 -> if (pt) "sobrevendido (<=30)" else "oversold (<=30)"
+                    latestRsi >= 55.0 -> if (pt) "força compradora (50-70)" else "bullish momentum (50-70)"
+                    latestRsi <= 45.0 -> if (pt) "pressão vendedora (30-50)" else "bearish momentum (30-50)"
+                    else -> if (pt) "neutro (~50)" else "neutral (~50)"
+                }
+                val slopeText = when {
+                    prevRsi == null -> ""
+                    latestRsi > prevRsi -> if (pt) ", subindo" else ", rising"
+                    latestRsi < prevRsi -> if (pt) ", caindo" else ", falling"
+                    else -> ""
+                }
+                val rangeLabel = if (pt) "faixa" else "range"
+                "RSI(${spec.period})=${String.format(Locale.US, "%.1f", latestRsi)} ($zoneText$slopeText, $rangeLabel ${String.format(Locale.US, "%.1f", minRsi)}-${String.format(Locale.US, "%.1f", maxRsi)})"
+            }
+
+            if (rsiParts.isNotEmpty()) {
+                summaryLines += "- RSI (réguas 70/50/30): ${rsiParts.joinToString(" | ")}"
+            }
+        }
+
+        val combinedSummary = summaryLines.takeIf { it.isNotEmpty() }?.joinToString(separator = "\n")
+        return labels to combinedSummary
+    }
+
+    private fun formatCompactIndicatorVolume(value: Double): String {
+        val absVal = kotlin.math.abs(value)
+        return when {
+            absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%.2fB", value / 1_000_000_000.0)
+            absVal >= 1_000_000.0 -> String.format(Locale.US, "%.2fM", value / 1_000_000.0)
+            absVal >= 1_000.0 -> String.format(Locale.US, "%.2fK", value / 1_000.0)
+            absVal >= 1.0 -> String.format(Locale.US, "%.2f", value)
+            else -> String.format(Locale.US, "%.4f", value)
+        }
+    }
+
+    private fun extractIndicatorSignature(chartTypeLabel: String): String {
+        val openIdx = chartTypeLabel.indexOf('(')
+        val closeIdx = chartTypeLabel.lastIndexOf(')')
+        if (openIdx < 0 || closeIdx <= openIdx) return ""
+        return chartTypeLabel.substring(openIdx + 1, closeIdx).trim().uppercase(Locale.US)
     }
 
     private fun analyzeChartWithAi(isBarChart: Boolean, forceRefresh: Boolean = false) {
@@ -666,8 +980,10 @@ class DetailViewModel @Inject constructor(
                 val todayHistory = runCatching {
                     aiHistoryRepository.getChartHistoryToday(request.coinId)
                 }.getOrDefault(emptyList())
-                val matchingTimeframe = todayHistory.firstOrNull {
-                    it.timeframeLabel.equals(request.timeframeLabel, ignoreCase = true)
+                val requestIndicatorSig = extractIndicatorSignature(request.chartTypeLabel)
+                val matchingTimeframe = todayHistory.firstOrNull { entry ->
+                    entry.timeframeLabel.equals(request.timeframeLabel, ignoreCase = true) &&
+                        extractIndicatorSignature(entry.chartTypeLabel) == requestIndicatorSig
                 }
                 if (matchingTimeframe != null) {
                     _selectedChartHistoryId.value = matchingTimeframe.id

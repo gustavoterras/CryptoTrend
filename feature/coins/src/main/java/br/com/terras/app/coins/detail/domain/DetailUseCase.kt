@@ -25,7 +25,10 @@ class DetailUseCaseImpl @Inject constructor(
 
     override suspend fun getChartDetailById(id: String, days: Int): Result<CoinChartDetailVO> {
         return repository.getChartDetailById(id, days).map { result ->
-            mapper.toChart(result)
+            br.com.terras.app.coins.detail.presentation.DaysOfChart.applyTimeframeWindow(
+                chart = mapper.toChart(result),
+                value = days
+            )
         }
     }
 

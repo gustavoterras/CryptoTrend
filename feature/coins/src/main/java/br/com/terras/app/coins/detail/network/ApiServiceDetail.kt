@@ -48,7 +48,7 @@ class ApiServiceDetail(
     suspend fun getChartDetailById(id: String, days: Int): CoinDetailMarketChartResponse = client.get {
         url("$baseUrl$COINS_MARKET_DATA_ROUTE$id$COINS_MARKET_DATA_PARAMS_CHART_KEY")
         parameter(COINS_MARKET_DATA_PARAMS_KEY, Locale.getDefault().getCurrencyParamData())
-        parameter(COINS_MARKET_DATA_PARAMS_DAYS_KEY, days)
+        parameter(COINS_MARKET_DATA_PARAMS_DAYS_KEY, br.com.terras.app.coins.detail.presentation.DaysOfChart.resolveApiDays(days))
     }.body()
 
     suspend fun getInsightsByCoinId(

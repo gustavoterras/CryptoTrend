@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -70,13 +71,15 @@ data class MarkdownActionToken(
     val url: String
 )
 
-private sealed interface MarkdownBlock {
+sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String, val actions: List<MarkdownActionToken>) : MarkdownBlock
     data class BulletItem(val text: String, val actions: List<MarkdownActionToken>) : MarkdownBlock
     data class OrderedItem(val number: String, val text: String, val actions: List<MarkdownActionToken>) : MarkdownBlock
     data class ChecklistItem(val key: String, val defaultChecked: Boolean, val text: String) : MarkdownBlock
     data class QuoteCard(val lines: List<String>, val actions: List<MarkdownActionToken>) : MarkdownBlock
+    data class FormulaBlock(val formula: String) : MarkdownBlock
+    data class CodeBlock(val language: String?, val code: String) : MarkdownBlock
     data class ActionRow(val actions: List<MarkdownActionToken>) : MarkdownBlock
     data class ImageBanner(val alt: String, val uri: String) : MarkdownBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
@@ -132,7 +135,9 @@ fun AiInteractiveMarkdown(
                 it is MarkdownBlock.BulletItem ||
                 it is MarkdownBlock.OrderedItem ||
                 it is MarkdownBlock.ChecklistItem ||
-                it is MarkdownBlock.QuoteCard
+                it is MarkdownBlock.QuoteCard ||
+                it is MarkdownBlock.FormulaBlock ||
+                it is MarkdownBlock.CodeBlock
         }
     }
 
@@ -436,6 +441,23 @@ fun AiInteractiveMarkdown(
                     }
                 }
 
+                is MarkdownBlock.FormulaBlock -> {
+                    MarkdownFormulaBlock(
+                        formula = block.formula,
+                        showCursor = showCursorHere,
+                        cursorAlpha = cursorAlpha
+                    )
+                }
+
+                is MarkdownBlock.CodeBlock -> {
+                    MarkdownCodeBlock(
+                        language = block.language,
+                        code = block.code,
+                        showCursor = showCursorHere,
+                        cursorAlpha = cursorAlpha
+                    )
+                }
+
                 is MarkdownBlock.ActionRow -> {
                     MarkdownActionButtonsRow(
                         actions = block.actions,
@@ -471,6 +493,174 @@ fun AiInteractiveMarkdown(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MarkdownFormulaBlock(
+    formula: String,
+    showCursor: Boolean,
+    cursorAlpha: Float
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
+    val styledFormula = remember(formula, singleColor) {
+        parseFormulaAnnotatedString(
+            formula = formula,
+            boldColor = singleColor
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = singleColor.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, accentContainer.copy(alpha = 0.30f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_md_formula_block")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(accentContainer.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accentContainer)
+                )
+                Text(
+                    text = stringResource(R.string.ai_markdown_formula_label),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = singleColor.copy(alpha = 0.85f)
+                )
+            }
+            Text(
+                text = buildTypewriterAnnotatedString(
+                    text = styledFormula,
+                    showCursor = showCursor,
+                    cursorColor = singleColor,
+                    cursorAlpha = cursorAlpha
+                ),
+                style = AiSheetTextStyles.normal.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp
+                ),
+                color = singleColor.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownCodeBlock(
+    language: String?,
+    code: String,
+    showCursor: Boolean,
+    cursorAlpha: Float
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
+    val headerLabel = language
+        ?.takeIf { it.isNotBlank() }
+        ?.uppercase(Locale.US)
+        ?: stringResource(R.string.ai_markdown_code_label)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = singleColor.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, singleColor.copy(alpha = 0.16f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_md_code_block")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(singleColor.copy(alpha = 0.07f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accentContainer.copy(alpha = 0.85f))
+                )
+                Text(
+                    text = headerLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = singleColor.copy(alpha = 0.78f)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = buildTypewriterAnnotatedString(
+                        text = AnnotatedString(code),
+                        showCursor = showCursor,
+                        cursorColor = singleColor,
+                        cursorAlpha = cursorAlpha
+                    ),
+                    style = AiSheetTextStyles.normal.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    ),
+                    color = singleColor.copy(alpha = 0.90f)
+                )
+            }
+        }
+    }
+}
+
+private fun parseFormulaAnnotatedString(
+    formula: String,
+    boldColor: Color
+): AnnotatedString = buildAnnotatedString {
+    appendFormulaInline(formula, boldColor)
+}
+
+private fun AnnotatedString.Builder.appendFormulaInline(
+    raw: String,
+    boldColor: Color
+) {
+    var i = 0
+    val n = raw.length
+    while (i < n) {
+        if (raw.startsWith("**", i)) {
+            val close = raw.indexOf("**", i + 2)
+            if (close > i + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                    append(raw.substring(i + 2, close))
+                }
+                i = close + 2
+                continue
+            }
+        }
+        append(raw[i])
+        i++
     }
 }
 
@@ -832,7 +1022,7 @@ private fun extractSymbolFromAppUrl(url: String): String? {
     return candidate.takeIf { it != "NEW" && it != "ANY" && it.length in 2..10 }
 }
 
-private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
+fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
     val lines = markdown.replace("\r\n", "\n").lines()
     val blocks = mutableListOf<MarkdownBlock>()
     var i = 0
@@ -844,6 +1034,116 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
         if (trimmed.isEmpty()) {
             i++
             continue
+        }
+
+        // Fenced code or math block (```lang ... ```)
+        if (trimmed.startsWith("```")) {
+            val language = trimmed.removePrefix("```").trim().takeIf { it.isNotEmpty() }
+            i++
+            val codeLines = mutableListOf<String>()
+            while (i < lines.size) {
+                val candidateTrim = lines[i].trim()
+                if (candidateTrim.startsWith("```")) {
+                    i++
+                    break
+                }
+                codeLines.add(lines[i])
+                i++
+            }
+            val rawCode = codeLines.joinToString("\n").trimEnd()
+            if (rawCode.isNotBlank()) {
+                val isMathFence = language.equals("math", ignoreCase = true) ||
+                    language.equals("latex", ignoreCase = true) ||
+                    language.equals("tex", ignoreCase = true)
+                if (isMathFence) {
+                    val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(rawCode)
+                    if (formatted.isNotEmpty()) {
+                        blocks.add(MarkdownBlock.FormulaBlock(formatted))
+                    }
+                } else {
+                    blocks.add(MarkdownBlock.CodeBlock(language = language, code = rawCode))
+                }
+            }
+            continue
+        }
+
+        // Display LaTeX formula block ($$...$$)
+        if (trimmed.startsWith("$$")) {
+            val closeIdx = trimmed.indexOf("$$", startIndex = 2)
+            if (closeIdx >= 2) {
+                val rawFormula = trimmed.substring(2, closeIdx).trim()
+                val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(rawFormula)
+                if (formatted.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.FormulaBlock(formatted))
+                }
+                val trailing = trimmed.substring(closeIdx + 2).trim()
+                if (trailing.isNotEmpty()) {
+                    val (cleanTrailing, trailingActions) = extractActionsFromLine(trailing)
+                    if (cleanTrailing.isNotEmpty() || trailingActions.isNotEmpty()) {
+                        blocks.add(MarkdownBlock.Paragraph(cleanTrailing, trailingActions))
+                    }
+                }
+                i++
+                continue
+            } else {
+                val formulaLines = mutableListOf<String>()
+                val firstPart = trimmed.removePrefix("$$").trim()
+                if (firstPart.isNotEmpty()) formulaLines.add(firstPart)
+                i++
+                while (i < lines.size) {
+                    val lineTrim = lines[i].trim()
+                    val endPos = lineTrim.indexOf("$$")
+                    if (endPos >= 0) {
+                        val beforeClose = lineTrim.substring(0, endPos).trim()
+                        if (beforeClose.isNotEmpty()) formulaLines.add(beforeClose)
+                        i++
+                        break
+                    }
+                    if (lineTrim.isNotEmpty()) formulaLines.add(lineTrim)
+                    i++
+                }
+                val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(formulaLines.joinToString("\n"))
+                if (formatted.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.FormulaBlock(formatted))
+                }
+                continue
+            }
+        }
+
+        // Bracketed display LaTeX formula block (\[...\])
+        if (trimmed.startsWith("\\[")) {
+            val closeIdx = trimmed.indexOf("\\]", startIndex = 2)
+            if (closeIdx >= 2) {
+                val rawFormula = trimmed.substring(2, closeIdx).trim()
+                val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(rawFormula)
+                if (formatted.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.FormulaBlock(formatted))
+                }
+                i++
+                continue
+            } else {
+                val formulaLines = mutableListOf<String>()
+                val firstPart = trimmed.removePrefix("\\[").trim()
+                if (firstPart.isNotEmpty()) formulaLines.add(firstPart)
+                i++
+                while (i < lines.size) {
+                    val lineTrim = lines[i].trim()
+                    val endPos = lineTrim.indexOf("\\]")
+                    if (endPos >= 0) {
+                        val beforeClose = lineTrim.substring(0, endPos).trim()
+                        if (beforeClose.isNotEmpty()) formulaLines.add(beforeClose)
+                        i++
+                        break
+                    }
+                    if (lineTrim.isNotEmpty()) formulaLines.add(lineTrim)
+                    i++
+                }
+                val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(formulaLines.joinToString("\n"))
+                if (formatted.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.FormulaBlock(formatted))
+                }
+                continue
+            }
         }
 
         // Horizontal rule
@@ -866,12 +1166,13 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Heading (#, ##, ###)
+        // Heading (# through ######, stripped cleanly and clamped to visual levels 1..3)
         if (trimmed.startsWith("#")) {
-            val hashes = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 3)
-            val headingText = trimmed.drop(hashes).trim()
+            val rawHashes = trimmed.takeWhile { it == '#' }.length
+            val level = rawHashes.coerceIn(1, 3)
+            val headingText = trimmed.drop(rawHashes).trim()
             if (headingText.isNotEmpty()) {
-                blocks.add(MarkdownBlock.Heading(level = hashes, text = headingText))
+                blocks.add(MarkdownBlock.Heading(level = level, text = headingText))
             }
             i++
             continue
@@ -961,6 +1262,9 @@ private fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             if (candidate.isEmpty() ||
                 candidate.startsWith("#") ||
                 candidate.startsWith(">") ||
+                candidate.startsWith("```") ||
+                candidate.startsWith("$$") ||
+                candidate.startsWith("\\[") ||
                 candidate == "---" ||
                 mdImageRegex.matches(candidate) ||
                 mdChecklistRegex.matches(candidate) ||
@@ -1067,6 +1371,79 @@ private fun AnnotatedString.Builder.appendRichInline(
                     append(raw[i])
                     i++
                 }
+            }
+            raw.startsWith("$$", i) -> {
+                val close = raw.indexOf("$$", i + 2)
+                if (close > i + 2) {
+                    val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(raw.substring(i + 2, close))
+                    if (formatted.isNotEmpty()) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = codeBackground,
+                                color = codeTextColor
+                            )
+                        ) {
+                            append(" ")
+                            appendFormulaInline(formatted, codeTextColor)
+                            append(" ")
+                        }
+                    }
+                    i = close + 2
+                } else {
+                    append(raw[i])
+                    i++
+                }
+            }
+            raw.startsWith("\\(", i) -> {
+                val close = AiMathMarkdownFormatter.findParenInlineLatexEnd(raw, i)
+                if (close != null && close > i + 2) {
+                    val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(raw.substring(i + 2, close))
+                    if (formatted.isNotEmpty()) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = codeBackground,
+                                color = codeTextColor
+                            )
+                        ) {
+                            append(" ")
+                            appendFormulaInline(formatted, codeTextColor)
+                            append(" ")
+                        }
+                    }
+                    i = close + 2
+                } else {
+                    append(raw[i])
+                    i++
+                }
+            }
+            raw[i] == '$' -> {
+                val close = AiMathMarkdownFormatter.findInlineLatexEnd(raw, i)
+                if (close != null && close > i + 1) {
+                    val formatted = AiMathMarkdownFormatter.formatLatexToReadableMath(raw.substring(i + 1, close))
+                    if (formatted.isNotEmpty()) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = codeBackground,
+                                color = codeTextColor
+                            )
+                        ) {
+                            append(" ")
+                            appendFormulaInline(formatted, codeTextColor)
+                            append(" ")
+                        }
+                    }
+                    i = close + 1
+                } else {
+                    append(raw[i])
+                    i++
+                }
+            }
+            raw.startsWith("\\$", i) -> {
+                append('$')
+                i += 2
             }
             raw.startsWith("**", i) -> {
                 val close = raw.indexOf("**", i + 2)

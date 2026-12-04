@@ -176,7 +176,8 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 yLabel = marketChartDataPoint.price.formatLivePrice(),
                 hourLabel = marketChartDataPoint.hourLabel,
                 dayLabel = marketChartDataPoint.dayLabel,
-                timestampMillis = marketChartDataPoint.timestampMillis
+                timestampMillis = marketChartDataPoint.timestampMillis,
+                volume = marketChartDataPoint.volume
             )
         })
     }
@@ -414,21 +415,29 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
         val spanHours = ((lastTimestamp - firstTimestamp).coerceAtLeast(0L)) / 3_600_000L
 
         val divAmount = when (marketChartDto.prices.size) {
-            in 0..200 -> 1
-            in 200..400 -> 2
-            in 400..800 -> 6
-            in 800..1600 -> 10
+            in 0..320 -> 1
+            in 321..400 -> 2
+            in 401..800 -> 6
+            in 801..1600 -> 10
             else -> 12
         }
 
-        return marketChartDto.prices.filterIndexed { index, _ ->
-            index % divAmount == 0
-        }.map {
-            mapMarketChartDataPoint(it, spanHours)
+        return marketChartDto.prices.mapIndexedNotNull { index, priceEntry ->
+            if (index % divAmount != 0) return@mapIndexedNotNull null
+            val rawVolume = marketChartDto.totalVolumes
+                .getOrNull(index)
+                ?.getOrNull(1)
+                ?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: 0.0
+            mapMarketChartDataPoint(priceEntry, spanHours, rawVolume)
         }
     }
 
-    private fun mapMarketChartDataPoint(dataPointList: List<Double>, spanHours: Long): MarketChartDataPoint {
+    private fun mapMarketChartDataPoint(
+        dataPointList: List<Double>,
+        spanHours: Long,
+        volume: Double
+    ): MarketChartDataPoint {
         val timestamp = dataPointList.first().toLong()
         val date = timestamp.toFormatDate()
         val axisTime = timestamp.toChartAxisTime(spanHours)
@@ -442,7 +451,8 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
             axisTime = axisTime,
             hourLabel = hourLabel,
             dayLabel = dayLabel,
-            timestampMillis = timestamp
+            timestampMillis = timestamp,
+            volume = volume
         )
     }
 

@@ -2,6 +2,8 @@ package br.com.terras.app.coins.detail.presentation
 
 import app.cash.turbine.test
 import br.com.terras.app.coins.MainDispatcherRule
+import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.DetailUseCase
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
@@ -1062,5 +1064,121 @@ class DetailViewModelTest {
         Assert.assertEquals(3, afterThird.map { it.id }.toSet().size)
         Assert.assertEquals("E a resistência?", afterThird[2].question)
         Assert.assertEquals(3, aiHistoryRepository.getChartHistoryToday("bitcoin").single().followUpTurns.size)
+    }
+
+    @Test
+    fun `WHEN chart indicators are toggled THEN starts disabled, switches exclusively, and toggles off cleanly`() = runTest {
+        Assert.assertEquals(ChartOverlayIndicator.NONE, viewModel.activeChartIndicator.value)
+        Assert.assertEquals(ChartIndicatorConfig(), viewModel.chartIndicatorConfig.value)
+        Assert.assertFalse(viewModel.isIndicatorSettingsVisible.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.MA))
+        Assert.assertEquals(ChartOverlayIndicator.MA, viewModel.activeChartIndicator.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.EMA))
+        Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.BOLL))
+        Assert.assertEquals(ChartOverlayIndicator.BOLL, viewModel.activeChartIndicator.value)
+
+        // Tapping active indicator disables overlay
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.BOLL))
+        Assert.assertEquals(ChartOverlayIndicator.NONE, viewModel.activeChartIndicator.value)
+    }
+
+    @Test
+    fun `WHEN chart indicator config is customized or reset THEN validates bounds and resets active overlay on coin switch`() = runTest {
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(mockCoinDetailVOStub)
+        coEvery { userCase.getDetailById("ethereum") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Ethereum", symbol = "eth")
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.OpenChartIndicatorSettings)
+        Assert.assertTrue(viewModel.isIndicatorSettingsVisible.value)
+
+        // Invalid config (short >= long) must be rejected and keep sheet open
+        val invalid = ChartIndicatorConfig(maShortPeriod = 30, maLongPeriod = 20)
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ApplyChartIndicatorConfig(invalid))
+        Assert.assertEquals(ChartIndicatorConfig(), viewModel.chartIndicatorConfig.value)
+        Assert.assertTrue(viewModel.isIndicatorSettingsVisible.value)
+
+        // Valid config updates state and dismisses sheet
+        val custom = ChartIndicatorConfig(
+            maShortPeriod = 9,
+            maLongPeriod = 50,
+            emaShortPeriod = 12,
+            emaLongPeriod = 26,
+            bollPeriod = 20,
+            bollStdDevMultiplier = 2.5
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ApplyChartIndicatorConfig(custom))
+        Assert.assertEquals(custom, viewModel.chartIndicatorConfig.value)
+        Assert.assertFalse(viewModel.isIndicatorSettingsVisible.value)
+
+        // Reset restores defaults
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ResetChartIndicatorConfig)
+        Assert.assertEquals(ChartIndicatorConfig(), viewModel.chartIndicatorConfig.value)
+
+        // Navigating to a different coin resets active overlay back to NONE
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        advanceUntilIdle()
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.MA))
+        Assert.assertEquals(ChartOverlayIndicator.MA, viewModel.activeChartIndicator.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("ethereum"))
+        advanceUntilIdle()
+        Assert.assertEquals(ChartOverlayIndicator.NONE, viewModel.activeChartIndicator.value)
+    }
+
+    @Test
+    fun `WHEN chart indicators are active on screen THEN AnalyzeChartWithAi includes calculated indicator summaries and triggers fresh analysis when indicators change`() = runTest {
+        val sampleChart = CoinChartDetailVO(
+            chartData = (1..30).map { idx ->
+                val price = 480.0 + idx * 2.5
+                DataPoint(
+                    date = "May $idx",
+                    y = price,
+                    xLabel = "10:00",
+                    yLabel = "$$price",
+                    timestampMillis = 1_700_000_000_000L + idx * 3_600_000L,
+                    volume = 1_000_000.0 + idx * 25_000.0
+                )
+            }
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "btc", price = "$555.00", rawPrice = 555.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", 7) } returns Result.success(sampleChart)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
+
+        // 1. Analyze with no indicators
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+        advanceUntilIdle()
+        Assert.assertEquals(1, aiAnalyzer.chartCallCount)
+        Assert.assertTrue(aiAnalyzer.lastChartRequest?.activeIndicatorLabels.isNullOrEmpty())
+        Assert.assertNull(aiAnalyzer.lastChartRequest?.activeIndicatorsSummary)
+
+        // 2. Enable EMA, VOL, and RSI -> must trigger a fresh AI analysis with calculated values
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.EMA))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VOL))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.RSI))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+        advanceUntilIdle()
+
+        Assert.assertEquals(2, aiAnalyzer.chartCallCount)
+        val requestWithIndicators = aiAnalyzer.lastChartRequest
+        Assert.assertNotNull(requestWithIndicators)
+        Assert.assertEquals(listOf("EMA(7,25)", "VOL(5,10)", "RSI(6,14)"), requestWithIndicators!!.activeIndicatorLabels)
+        Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("EMA(7,25)"))
+        Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("VOL(5,10)"))
+        Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("RSI(6,14)"))
+        val summary = requestWithIndicators.activeIndicatorsSummary.orEmpty()
+        Assert.assertTrue(summary.contains("EMA(7)"))
+        Assert.assertTrue(summary.contains("EMA(25)"))
+        Assert.assertTrue(summary.contains("VOL"))
+        Assert.assertTrue(summary.contains("RSI(6)"))
+        Assert.assertTrue(summary.contains("RSI(14)"))
     }
 }

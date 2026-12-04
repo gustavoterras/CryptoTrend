@@ -1,0 +1,626 @@
+package br.com.terras.app.coins.detail.domain
+
+import androidx.compose.runtime.Immutable
+import kotlin.math.sqrt
+
+enum class ChartOverlayIndicator {
+    NONE,
+    MA,
+    EMA,
+    BOLL,
+    VOL,
+    RSI
+}
+
+@Immutable
+data class IndicatorLineSpec(
+    val period: Int,
+    val colorHex: Long
+)
+
+@Immutable
+data class ChartIndicatorConfig(
+    val maShortPeriod: Int = DEFAULT_MA_SHORT,
+    val maLongPeriod: Int = DEFAULT_MA_LONG,
+    val emaShortPeriod: Int = DEFAULT_EMA_SHORT,
+    val emaLongPeriod: Int = DEFAULT_EMA_LONG,
+    val bollPeriod: Int = DEFAULT_BOLL_PERIOD,
+    val bollStdDevMultiplier: Double = DEFAULT_BOLL_STD_DEV,
+    val maLines: List<IndicatorLineSpec> = defaultMaLines(maShortPeriod, maLongPeriod),
+    val emaLines: List<IndicatorLineSpec> = defaultEmaLines(emaShortPeriod, emaLongPeriod),
+    val volMaLines: List<IndicatorLineSpec> = defaultVolMaLines(),
+    val rsiLines: List<IndicatorLineSpec> = defaultRsiLines(),
+    val bollUpperColorHex: Long = COLOR_AMBER,
+    val bollMiddleColorHex: Long = COLOR_SKY,
+    val bollLowerColorHex: Long = COLOR_ROSE,
+    val useCustomLineList: Boolean = false
+) {
+    fun isMaShortValid(): Boolean = maShortPeriod in MIN_SHORT_PERIOD..MAX_SHORT_PERIOD
+
+    fun isMaLongValid(): Boolean =
+        maLongPeriod in MIN_LONG_PERIOD..MAX_LONG_PERIOD && maShortPeriod < maLongPeriod
+
+    fun isEmaShortValid(): Boolean = emaShortPeriod in MIN_SHORT_PERIOD..MAX_SHORT_PERIOD
+
+    fun isEmaLongValid(): Boolean =
+        emaLongPeriod in MIN_LONG_PERIOD..MAX_LONG_PERIOD && emaShortPeriod < emaLongPeriod
+
+    fun isBollPeriodValid(): Boolean = bollPeriod in MIN_BOLL_PERIOD..MAX_BOLL_PERIOD
+
+    fun isBollStdDevValid(): Boolean =
+        bollStdDevMultiplier.isFinite() &&
+            bollStdDevMultiplier in MIN_BOLL_STD_DEV..MAX_BOLL_STD_DEV
+
+    fun areMaLinesValid(): Boolean =
+        maLines.size in 1..MAX_INDICATOR_LINES &&
+            maLines.all { it.period in MIN_SHORT_PERIOD..MAX_LONG_PERIOD } &&
+            maLines.map { it.period }.distinct().size == maLines.size
+
+    fun areEmaLinesValid(): Boolean =
+        emaLines.size in 1..MAX_INDICATOR_LINES &&
+            emaLines.all { it.period in MIN_SHORT_PERIOD..MAX_LONG_PERIOD } &&
+            emaLines.map { it.period }.distinct().size == emaLines.size
+
+    fun areVolMaLinesValid(): Boolean =
+        volMaLines.size in 1..MAX_INDICATOR_LINES &&
+            volMaLines.all { it.period in MIN_SHORT_PERIOD..MAX_LONG_PERIOD } &&
+            volMaLines.map { it.period }.distinct().size == volMaLines.size
+
+    fun areRsiLinesValid(): Boolean =
+        rsiLines.size in 1..MAX_INDICATOR_LINES &&
+            rsiLines.all { it.period in MIN_SHORT_PERIOD..MAX_LONG_PERIOD } &&
+            rsiLines.map { it.period }.distinct().size == rsiLines.size
+
+    fun isValid(): Boolean {
+        val bollValid = isBollPeriodValid() && isBollStdDevValid()
+        return if (useCustomLineList) {
+            bollValid && areMaLinesValid() && areEmaLinesValid() && areVolMaLinesValid() && areRsiLinesValid()
+        } else {
+            isMaShortValid() &&
+                isMaLongValid() &&
+                isEmaShortValid() &&
+                isEmaLongValid() &&
+                bollValid &&
+                areMaLinesValid() &&
+                areEmaLinesValid() &&
+                areVolMaLinesValid() &&
+                areRsiLinesValid()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MA_SHORT = 7
+        const val DEFAULT_MA_LONG = 25
+        const val DEFAULT_EMA_SHORT = 7
+        const val DEFAULT_EMA_LONG = 25
+        const val DEFAULT_VOL_MA_SHORT = 5
+        const val DEFAULT_VOL_MA_LONG = 10
+        const val DEFAULT_RSI_SHORT = 6
+        const val DEFAULT_RSI_LONG = 14
+        const val DEFAULT_BOLL_PERIOD = 20
+        const val DEFAULT_BOLL_STD_DEV = 2.0
+
+        const val MIN_SHORT_PERIOD = 2
+        const val MAX_SHORT_PERIOD = 100
+        const val MIN_LONG_PERIOD = 3
+        const val MAX_LONG_PERIOD = 200
+        const val MIN_BOLL_PERIOD = 5
+        const val MAX_BOLL_PERIOD = 100
+        const val MIN_BOLL_STD_DEV = 0.5
+        const val MAX_BOLL_STD_DEV = 4.0
+        const val MAX_INDICATOR_LINES = 5
+
+        const val COLOR_AMBER = 0xFFF5B731L
+        const val COLOR_PURPLE = 0xFFA78BFAL
+        const val COLOR_SKY = 0xFF38BDF8L
+        const val COLOR_ROSE = 0xFFFB7185L
+        const val COLOR_EMERALD = 0xFF34D399L
+        const val COLOR_ORANGE = 0xFFFB923CL
+        const val COLOR_INDIGO = 0xFF818CF8L
+
+        val PRESET_COLOR_HEXES: List<Long> = listOf(
+            COLOR_AMBER,
+            COLOR_PURPLE,
+            COLOR_SKY,
+            COLOR_ROSE,
+            COLOR_EMERALD,
+            COLOR_ORANGE,
+            COLOR_INDIGO
+        )
+
+        val SUGGESTED_EXTRA_PERIODS: List<Int> = listOf(7, 25, 50, 99, 200)
+        val SUGGESTED_VOL_PERIODS: List<Int> = listOf(5, 10, 20, 30, 60)
+        val SUGGESTED_RSI_PERIODS: List<Int> = listOf(6, 12, 14, 24, 30)
+
+        fun defaultMaLines(
+            shortPeriod: Int = DEFAULT_MA_SHORT,
+            longPeriod: Int = DEFAULT_MA_LONG
+        ): List<IndicatorLineSpec> = listOf(
+            IndicatorLineSpec(period = shortPeriod, colorHex = COLOR_AMBER),
+            IndicatorLineSpec(period = longPeriod, colorHex = COLOR_PURPLE)
+        )
+
+        fun defaultEmaLines(
+            shortPeriod: Int = DEFAULT_EMA_SHORT,
+            longPeriod: Int = DEFAULT_EMA_LONG
+        ): List<IndicatorLineSpec> = listOf(
+            IndicatorLineSpec(period = shortPeriod, colorHex = COLOR_AMBER),
+            IndicatorLineSpec(period = longPeriod, colorHex = COLOR_PURPLE)
+        )
+
+        fun defaultVolMaLines(
+            shortPeriod: Int = DEFAULT_VOL_MA_SHORT,
+            longPeriod: Int = DEFAULT_VOL_MA_LONG
+        ): List<IndicatorLineSpec> = listOf(
+            IndicatorLineSpec(period = shortPeriod, colorHex = COLOR_AMBER),
+            IndicatorLineSpec(period = longPeriod, colorHex = COLOR_PURPLE)
+        )
+
+        fun defaultRsiLines(
+            shortPeriod: Int = DEFAULT_RSI_SHORT,
+            longPeriod: Int = DEFAULT_RSI_LONG
+        ): List<IndicatorLineSpec> = listOf(
+            IndicatorLineSpec(period = shortPeriod, colorHex = COLOR_AMBER),
+            IndicatorLineSpec(period = longPeriod, colorHex = COLOR_PURPLE)
+        )
+
+        fun fromCustomLines(
+            maLines: List<IndicatorLineSpec>,
+            emaLines: List<IndicatorLineSpec>,
+            bollPeriod: Int,
+            bollStdDevMultiplier: Double,
+            bollUpperColorHex: Long = COLOR_AMBER,
+            bollMiddleColorHex: Long = COLOR_SKY,
+            bollLowerColorHex: Long = COLOR_ROSE,
+            volMaLines: List<IndicatorLineSpec> = defaultVolMaLines(),
+            rsiLines: List<IndicatorLineSpec> = defaultRsiLines()
+        ): ChartIndicatorConfig {
+            val firstMa = maLines.firstOrNull()?.period ?: DEFAULT_MA_SHORT
+            val secondMa = maLines.getOrNull(1)?.period ?: (firstMa + 18).coerceAtMost(MAX_LONG_PERIOD)
+            val firstEma = emaLines.firstOrNull()?.period ?: DEFAULT_EMA_SHORT
+            val secondEma = emaLines.getOrNull(1)?.period ?: (firstEma + 18).coerceAtMost(MAX_LONG_PERIOD)
+            return ChartIndicatorConfig(
+                maShortPeriod = firstMa,
+                maLongPeriod = secondMa,
+                emaShortPeriod = firstEma,
+                emaLongPeriod = secondEma,
+                bollPeriod = bollPeriod,
+                bollStdDevMultiplier = bollStdDevMultiplier,
+                maLines = maLines,
+                emaLines = emaLines,
+                volMaLines = volMaLines,
+                rsiLines = rsiLines,
+                bollUpperColorHex = bollUpperColorHex,
+                bollMiddleColorHex = bollMiddleColorHex,
+                bollLowerColorHex = bollLowerColorHex,
+                useCustomLineList = true
+            )
+        }
+    }
+}
+
+enum class IndicatorLineRole {
+    FAST,
+    SLOW,
+    BOLL_UPPER,
+    BOLL_MIDDLE,
+    BOLL_LOWER
+}
+
+@Immutable
+data class IndicatorLineSeries(
+    val label: String,
+    val role: IndicatorLineRole,
+    val values: List<Double?>,
+    val colorHex: Long? = null
+) {
+    fun valueAtOrLatest(index: Int?): Double? {
+        if (values.isEmpty()) return null
+        if (index != null && index in values.indices) {
+            return values[index]
+        }
+        return values.lastOrNull { it != null && it.isFinite() }
+    }
+}
+
+@Immutable
+data class ChartIndicatorOverlayData(
+    val indicator: ChartOverlayIndicator,
+    val lines: List<IndicatorLineSeries>,
+    val bandUpper: List<Double?>? = null,
+    val bandLower: List<Double?>? = null,
+    val bandColorHex: Long? = null
+) {
+    fun overallMinMax(): Pair<Double, Double>? {
+        var minVal = Double.POSITIVE_INFINITY
+        var maxVal = Double.NEGATIVE_INFINITY
+        lines.forEach { series ->
+            series.values.forEach { v ->
+                if (v != null && v.isFinite()) {
+                    if (v < minVal) minVal = v
+                    if (v > maxVal) maxVal = v
+                }
+            }
+        }
+        if (minVal == Double.POSITIVE_INFINITY || maxVal == Double.NEGATIVE_INFINITY) {
+            return null
+        }
+        return minVal to maxVal
+    }
+
+    fun minMaxInRange(startIndex: Int, endIndex: Int): Pair<Double, Double>? {
+        if (lines.isEmpty() || startIndex > endIndex) return null
+        var minVal = Double.POSITIVE_INFINITY
+        var maxVal = Double.NEGATIVE_INFINITY
+        lines.forEach { series ->
+            if (series.values.isNotEmpty()) {
+                val safeStart = startIndex.coerceIn(0, series.values.lastIndex)
+                val safeEnd = endIndex.coerceIn(safeStart, series.values.lastIndex)
+                for (i in safeStart..safeEnd) {
+                    val v = series.values[i]
+                    if (v != null && v.isFinite()) {
+                        if (v < minVal) minVal = v
+                        if (v > maxVal) maxVal = v
+                    }
+                }
+            }
+        }
+        if (minVal == Double.POSITIVE_INFINITY || maxVal == Double.NEGATIVE_INFINITY) {
+            return null
+        }
+        return minVal to maxVal
+    }
+}
+
+object ChartTechnicalIndicatorCalculator {
+
+    fun calculateSma(prices: List<Double>, period: Int): List<Double?> {
+        if (prices.isEmpty()) return emptyList()
+        if (period <= 0 || prices.size < period) {
+            return List(prices.size) { null }
+        }
+        val result = ArrayList<Double?>(prices.size)
+        var runningSum = 0.0
+        for (i in prices.indices) {
+            runningSum += prices[i]
+            if (i >= period) {
+                runningSum -= prices[i - period]
+            }
+            if (i >= period - 1) {
+                result.add(runningSum / period)
+            } else {
+                result.add(null)
+            }
+        }
+        return result
+    }
+
+    fun calculateEma(prices: List<Double>, period: Int): List<Double?> {
+        if (prices.isEmpty()) return emptyList()
+        if (period <= 0 || prices.size < period) {
+            return List(prices.size) { null }
+        }
+        val result = ArrayList<Double?>(prices.size)
+        val multiplier = 2.0 / (period + 1.0)
+        var seedSum = 0.0
+        var prevEma = 0.0
+
+        for (i in prices.indices) {
+            val price = prices[i]
+            when {
+                i < period - 1 -> {
+                    seedSum += price
+                    result.add(null)
+                }
+                i == period - 1 -> {
+                    seedSum += price
+                    prevEma = seedSum / period
+                    result.add(prevEma)
+                }
+                else -> {
+                    prevEma = (price - prevEma) * multiplier + prevEma
+                    result.add(prevEma)
+                }
+            }
+        }
+        return result
+    }
+
+    data class BollingerResult(
+        val upper: List<Double?>,
+        val middle: List<Double?>,
+        val lower: List<Double?>
+    )
+
+    fun calculateBollinger(
+        prices: List<Double>,
+        period: Int,
+        stdDevMultiplier: Double
+    ): BollingerResult {
+        if (prices.isEmpty() || period <= 0 || prices.size < period) {
+            val nulls = List<Double?>(prices.size) { null }
+            return BollingerResult(upper = nulls, middle = nulls, lower = nulls)
+        }
+
+        val upper = ArrayList<Double?>(prices.size)
+        val middle = ArrayList<Double?>(prices.size)
+        val lower = ArrayList<Double?>(prices.size)
+
+        for (i in prices.indices) {
+            if (i < period - 1) {
+                upper.add(null)
+                middle.add(null)
+                lower.add(null)
+            } else {
+                var sum = 0.0
+                val start = i - period + 1
+                for (j in start..i) {
+                    sum += prices[j]
+                }
+                val mean = sum / period
+
+                var varianceSum = 0.0
+                for (j in start..i) {
+                    val diff = prices[j] - mean
+                    varianceSum += diff * diff
+                }
+                val stdDev = sqrt(varianceSum / period)
+                val offset = stdDev * stdDevMultiplier
+
+                middle.add(mean)
+                upper.add(mean + offset)
+                lower.add(mean - offset)
+            }
+        }
+        return BollingerResult(upper = upper, middle = middle, lower = lower)
+    }
+
+    fun calculate(
+        prices: List<Double>,
+        indicator: ChartOverlayIndicator,
+        config: ChartIndicatorConfig
+    ): ChartIndicatorOverlayData? {
+        if (indicator == ChartOverlayIndicator.NONE ||
+            indicator == ChartOverlayIndicator.VOL ||
+            indicator == ChartOverlayIndicator.RSI ||
+            prices.isEmpty()
+        ) {
+            return null
+        }
+
+        return when (indicator) {
+            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> null
+            ChartOverlayIndicator.MA -> {
+                val activeSpecs = config.maLines.ifEmpty {
+                    ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
+                }
+                val seriesList = activeSpecs.mapIndexed { index, spec ->
+                    IndicatorLineSeries(
+                        label = "MA(${spec.period})",
+                        role = if (index == 0) IndicatorLineRole.FAST else IndicatorLineRole.SLOW,
+                        values = calculateSma(prices, spec.period),
+                        colorHex = spec.colorHex
+                    )
+                }
+                ChartIndicatorOverlayData(
+                    indicator = ChartOverlayIndicator.MA,
+                    lines = seriesList
+                )
+            }
+            ChartOverlayIndicator.EMA -> {
+                val activeSpecs = config.emaLines.ifEmpty {
+                    ChartIndicatorConfig.defaultEmaLines(config.emaShortPeriod, config.emaLongPeriod)
+                }
+                val seriesList = activeSpecs.mapIndexed { index, spec ->
+                    IndicatorLineSeries(
+                        label = "EMA(${spec.period})",
+                        role = if (index == 0) IndicatorLineRole.FAST else IndicatorLineRole.SLOW,
+                        values = calculateEma(prices, spec.period),
+                        colorHex = spec.colorHex
+                    )
+                }
+                ChartIndicatorOverlayData(
+                    indicator = ChartOverlayIndicator.EMA,
+                    lines = seriesList
+                )
+            }
+            ChartOverlayIndicator.BOLL -> {
+                val boll = calculateBollinger(
+                    prices = prices,
+                    period = config.bollPeriod,
+                    stdDevMultiplier = config.bollStdDevMultiplier
+                )
+                ChartIndicatorOverlayData(
+                    indicator = ChartOverlayIndicator.BOLL,
+                    lines = listOf(
+                        IndicatorLineSeries(
+                            label = "UP",
+                            role = IndicatorLineRole.BOLL_UPPER,
+                            values = boll.upper,
+                            colorHex = config.bollUpperColorHex
+                        ),
+                        IndicatorLineSeries(
+                            label = "MB(${config.bollPeriod})",
+                            role = IndicatorLineRole.BOLL_MIDDLE,
+                            values = boll.middle,
+                            colorHex = config.bollMiddleColorHex
+                        ),
+                        IndicatorLineSeries(
+                            label = "DN",
+                            role = IndicatorLineRole.BOLL_LOWER,
+                            values = boll.lower,
+                            colorHex = config.bollLowerColorHex
+                        )
+                    ),
+                    bandUpper = boll.upper,
+                    bandLower = boll.lower,
+                    bandColorHex = config.bollMiddleColorHex
+                )
+            }
+        }
+    }
+
+    fun calculateVolume(
+        volumes: List<Double>,
+        isUpFlags: List<Boolean>,
+        config: ChartIndicatorConfig
+    ): ChartVolumeOverlayData? {
+        if (volumes.isEmpty() || volumes.all { !it.isFinite() || it <= 0.0 }) return null
+        val activeSpecs = config.volMaLines.ifEmpty {
+            ChartIndicatorConfig.defaultVolMaLines()
+        }
+        val maSeries = activeSpecs.mapIndexed { index, spec ->
+            IndicatorLineSeries(
+                label = "MA(${spec.period})",
+                role = if (index == 0) IndicatorLineRole.FAST else IndicatorLineRole.SLOW,
+                values = calculateSma(volumes, spec.period),
+                colorHex = spec.colorHex
+            )
+        }
+        return ChartVolumeOverlayData(
+            volumes = volumes,
+            isUpFlags = isUpFlags,
+            maLines = maSeries
+        )
+    }
+
+    fun calculateRsiSeries(prices: List<Double>, period: Int): List<Double?> {
+        if (prices.isEmpty() || period <= 0) return emptyList()
+        if (prices.size < 2) return List(prices.size) { null }
+
+        val result = ArrayList<Double?>(prices.size)
+        result.add(null) // index 0 has no price delta
+
+        var avgGain = 0.0
+        var avgLoss = 0.0
+        val effectiveSeedPeriod = period.coerceAtMost(prices.lastIndex)
+
+        for (i in 1 until prices.size) {
+            val delta = prices[i] - prices[i - 1]
+            val gain = if (delta > 0.0) delta else 0.0
+            val loss = if (delta < 0.0) -delta else 0.0
+
+            if (i < effectiveSeedPeriod) {
+                avgGain += gain
+                avgLoss += loss
+                result.add(null)
+            } else if (i == effectiveSeedPeriod) {
+                avgGain = (avgGain + gain) / effectiveSeedPeriod
+                avgLoss = (avgLoss + loss) / effectiveSeedPeriod
+                val rsi = when {
+                    avgLoss == 0.0 && avgGain == 0.0 -> 50.0
+                    avgLoss == 0.0 -> 100.0
+                    else -> 100.0 - (100.0 / (1.0 + (avgGain / avgLoss)))
+                }
+                result.add(rsi.coerceIn(0.0, 100.0))
+            } else {
+                avgGain = ((avgGain * (period - 1)) + gain) / period
+                avgLoss = ((avgLoss * (period - 1)) + loss) / period
+                val rsi = when {
+                    avgLoss == 0.0 && avgGain == 0.0 -> 50.0
+                    avgLoss == 0.0 -> 100.0
+                    else -> 100.0 - (100.0 / (1.0 + (avgGain / avgLoss)))
+                }
+                result.add(rsi.coerceIn(0.0, 100.0))
+            }
+        }
+        return result
+    }
+
+    fun calculateRsi(
+        prices: List<Double>,
+        config: ChartIndicatorConfig
+    ): ChartRsiOverlayData? {
+        if (prices.size < 2) return null
+        val activeSpecs = config.rsiLines.ifEmpty {
+            ChartIndicatorConfig.defaultRsiLines()
+        }
+        val rsiSeries = activeSpecs.mapIndexed { index, spec ->
+            IndicatorLineSeries(
+                label = "RSI(${spec.period})",
+                role = if (index == 0) IndicatorLineRole.FAST else IndicatorLineRole.SLOW,
+                values = calculateRsiSeries(prices, spec.period),
+                colorHex = spec.colorHex
+            )
+        }
+        return ChartRsiOverlayData(lines = rsiSeries)
+    }
+}
+
+@Immutable
+data class ChartRsiOverlayData(
+    val lines: List<IndicatorLineSeries>,
+    val overboughtLevel: Double = 70.0,
+    val oversoldLevel: Double = 30.0
+)
+
+@Immutable
+data class ChartVolumeOverlayData(
+    val volumes: List<Double>,
+    val isUpFlags: List<Boolean>,
+    val maLines: List<IndicatorLineSeries>
+) {
+    fun volumeAtOrLatest(index: Int?): Double? {
+        if (volumes.isEmpty()) return null
+        if (index != null && index in volumes.indices) {
+            return volumes[index].takeIf { it.isFinite() }
+        }
+        return volumes.lastOrNull { it.isFinite() }
+    }
+
+    fun isUpAtOrLatest(index: Int?): Boolean {
+        if (isUpFlags.isEmpty()) return true
+        if (index != null && index in isUpFlags.indices) {
+            return isUpFlags[index]
+        }
+        return isUpFlags.last()
+    }
+
+    fun maxVolumeInRange(startIndex: Int, endIndex: Int): Double {
+        return minMaxVolumeInRange(startIndex, endIndex).second
+    }
+
+    fun minMaxVolumeInRange(startIndex: Int, endIndex: Int): Pair<Double, Double> {
+        if (volumes.isEmpty() || startIndex > endIndex) return 0.0 to 1.0
+        val safeStart = startIndex.coerceIn(0, volumes.lastIndex)
+        val safeEnd = endIndex.coerceIn(safeStart, volumes.lastIndex)
+        var minVal = Double.POSITIVE_INFINITY
+        var maxVal = Double.NEGATIVE_INFINITY
+        for (i in safeStart..safeEnd) {
+            val v = volumes[i]
+            if (v.isFinite() && v > 0.0) {
+                if (v < minVal) minVal = v
+                if (v > maxVal) maxVal = v
+            }
+        }
+        maLines.forEach { series ->
+            for (i in safeStart..minOf(safeEnd, series.values.lastIndex)) {
+                val mv = series.values[i]
+                if (mv != null && mv.isFinite() && mv > 0.0) {
+                    if (mv < minVal) minVal = mv
+                    if (mv > maxVal) maxVal = mv
+                }
+            }
+        }
+        if (!minVal.isFinite() || !maxVal.isFinite() || maxVal <= 0.0) {
+            return 0.0 to 1.0
+        }
+        return minVal to maxVal
+    }
+
+    fun averageVolumeInRange(startIndex: Int, endIndex: Int): Double {
+        if (volumes.isEmpty() || startIndex > endIndex) return 0.0
+        val safeStart = startIndex.coerceIn(0, volumes.lastIndex)
+        val safeEnd = endIndex.coerceIn(safeStart, volumes.lastIndex)
+        var sum = 0.0
+        var count = 0
+        for (i in safeStart..safeEnd) {
+            val v = volumes[i]
+            if (v.isFinite() && v > 0.0) {
+                sum += v
+                count++
+            }
+        }
+        return if (count > 0) sum / count else 0.0
+    }
+}

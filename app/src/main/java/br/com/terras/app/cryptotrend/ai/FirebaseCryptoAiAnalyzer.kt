@@ -444,6 +444,18 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             request.periodChanges.joinToString(", ") { "${it.first}: ${it.second}" }
         }
 
+        val indicatorsBlock = request.activeIndicatorsSummary?.takeIf { it.isNotBlank() }
+        val enrichedSampledSummary = if (indicatorsBlock != null) {
+            val instruction = if (isPt) {
+                "[INDICADORES TÉCNICOS ATIVOS NA TELA — OBRIGATÓRIO: Interprete diretamente na sua análise cada indicador ativo abaixo (valores exatos, cruzamentos, bandas, médias de volume e zonas do RSI 70/50/30) e conecte-os aos suportes, resistências e cenários do ativo]"
+            } else {
+                "[ACTIVE TECHNICAL INDICATORS ON SCREEN — MANDATORY: Explicitly interpret each active indicator below (exact values, crossovers, bands, volume moving averages, and RSI 70/50/30 zones) and integrate them into key levels and scenarios]"
+            }
+            "${request.sampledPointsSummary}\n\n$instruction:\n$indicatorsBlock"
+        } else {
+            request.sampledPointsSummary
+        }
+
         return buildMap {
             put("responseLanguage", responseLanguage)
             put("coinName", request.coinName)
@@ -463,7 +475,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
             put("periodMinPriceFormatted", request.periodMinPriceFormatted)
             put("periodMaxPriceFormatted", request.periodMaxPriceFormatted)
             put("periodChangePercentFormatted", request.periodChangePercentFormatted)
-            put("sampledPointsSummary", request.sampledPointsSummary)
+            put("sampledPointsSummary", enrichedSampledSummary)
             request.orderBookSummary?.takeIf { it.isNotBlank() }?.let {
                 put("orderBookSummary", it)
             }

@@ -109,13 +109,24 @@ internal fun OnCoinDetailLoading(
                     }
                 },
                 actions = {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(brush)
-                    )
+                    Row(
+                        modifier = Modifier.padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                    }
                 }
             )
         }
@@ -302,78 +313,84 @@ internal fun OnCoinDetailLoading(
 
 @Composable
 private fun DetailHeaderStatsSkeleton(brush: Brush) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .weight(1.05f)
-                .padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .width(164.dp)
+                .height(34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(brush)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .width(148.dp)
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(brush)
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(86.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .width(86.dp)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(brush)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .height(12.dp)
+                        .width(96.dp)
+                        .height(10.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(brush)
                 )
             }
-            Box(
-                modifier = Modifier
-                    .width(96.dp)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(brush)
-            )
-        }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            repeat(3) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(54.dp)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(brush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(68.dp)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(brush)
-                    )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                repeat(3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(68.dp)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(brush)
+                        )
+                    }
                 }
             }
         }
@@ -384,15 +401,23 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
 internal fun DetailChartSkeleton(
     modifier: Modifier = Modifier,
     brush: Brush = ShimmerEffect(),
-    showControlsPlaceholder: Boolean = true
+    showControlsPlaceholder: Boolean = true,
+    isVolumeEnabled: Boolean = false,
+    isRsiEnabled: Boolean = false
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val activeSubPanesCount = (if (isVolumeEnabled) 1 else 0) + (if (isRsiEnabled) 1 else 0)
+    val chartHeight = when (activeSubPanesCount) {
+        2 -> 345.dp
+        1 -> 305.dp
+        else -> 265.dp
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("detail_chart_skeleton"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showControlsPlaceholder) {
             BoxWithConstraints(
@@ -400,18 +425,22 @@ internal fun DetailChartSkeleton(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp)
             ) {
-                val totalPeriodButtons = DaysOfChart.entries.size + 1
+                val primaryCount = DaysOfChart.primaryEntries.size
+                val totalPeriodButtons = primaryCount + 2
                 val totalButtons = totalPeriodButtons + 2
                 val spacingBetweenButtons = 4.dp
-                val minGroupGap = 10.dp
-                val extraLiveChipWidth = 14.dp
+                val minGroupGap = 8.dp
+                val extraMoreChipWidth = 12.dp
+                val extraLiveChipWidth = 12.dp
                 val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
                     spacingBetweenButtons +
                     minGroupGap +
+                    extraMoreChipWidth +
                     extraLiveChipWidth
                 val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
                     .coerceIn(26.dp, 36.dp)
-                val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(44.dp, 54.dp)
+                val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(42.dp, 54.dp)
+                val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(42.dp, 54.dp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -422,7 +451,13 @@ internal fun DetailChartSkeleton(
                         horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(DaysOfChart.entries.size) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = rtChipWidth, height = 32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(brush)
+                        )
+                        repeat(primaryCount) {
                             Box(
                                 modifier = Modifier
                                     .size(width = buttonWidth, height = 32.dp)
@@ -432,7 +467,7 @@ internal fun DetailChartSkeleton(
                         }
                         Box(
                             modifier = Modifier
-                                .size(width = rtChipWidth, height = 32.dp)
+                                .size(width = moreChipWidth, height = 32.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(brush)
                         )
@@ -445,7 +480,7 @@ internal fun DetailChartSkeleton(
                         repeat(2) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = buttonWidth, height = 30.dp)
+                                    .size(width = buttonWidth, height = 32.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(brush)
                             )
@@ -458,7 +493,7 @@ internal fun DetailChartSkeleton(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(265.dp),
+                .height(chartHeight),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Box(
@@ -469,7 +504,7 @@ internal fun DetailChartSkeleton(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(end = 56.dp, top = 16.dp, bottom = 16.dp)
+                        .padding(end = 56.dp, top = 16.dp, bottom = 12.dp)
                 ) {
                     val w = size.width
                     val h = size.height
@@ -525,10 +560,11 @@ internal fun DetailChartSkeleton(
                 }
             }
 
+            // X-axis timestamp placeholders directly below the price plot
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 56.dp, top = 6.dp),
+                    .padding(start = 8.dp, end = 56.dp, top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 repeat(4) {
@@ -537,6 +573,151 @@ internal fun DetailChartSkeleton(
                             .width(34.dp)
                             .height(10.dp)
                             .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
+            }
+
+            // Optional Volume sub-pane skeleton below the X-axis
+            if (isVolumeEnabled) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = gridColor
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 6.dp, end = 56.dp, top = 6.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        val barRatios = listOf(
+                            0.35f, 0.55f, 0.28f, 0.78f, 0.44f, 0.30f, 0.64f, 0.90f,
+                            0.48f, 0.32f, 0.70f, 0.40f, 0.58f, 0.84f, 0.36f, 0.62f
+                        )
+                        barRatios.forEach { ratio ->
+                            Box(
+                                modifier = Modifier
+                                    .width(5.dp)
+                                    .height((36.dp * ratio).coerceAtLeast(6.dp))
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(brush)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional RSI sub-pane skeleton below the X-axis (with right-aligned 70/50/30 ruler placeholders)
+            if (isRsiEnabled) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = gridColor
+                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(end = 36.dp, top = 6.dp, bottom = 4.dp)
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                            listOf(0.25f, 0.75f).forEach { ratio ->
+                                val y = h * ratio
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(w, y),
+                                    strokeWidth = 0.8.dp.toPx(),
+                                    pathEffect = dashEffect
+                                )
+                            }
+                            val rsiPath = Path().apply {
+                                moveTo(0f, h * 0.62f)
+                                cubicTo(w * 0.22f, h * 0.30f, w * 0.45f, h * 0.74f, w * 0.68f, h * 0.38f)
+                                cubicTo(w * 0.82f, h * 0.22f, w * 0.92f, h * 0.54f, w, h * 0.42f)
+                            }
+                            drawPath(
+                                path = rsiPath,
+                                brush = brush,
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(16.dp)
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(brush)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showControlsPlaceholder) {
+            // Bottom indicator control row skeleton (MA, EMA, BOLL, VOL, RSI + settings button)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(24.dp, 28.dp, 34.dp, 26.dp, 24.dp).forEach { chipWidth ->
+                        Box(
+                            modifier = Modifier
+                                .width(chipWidth)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(brush)
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }

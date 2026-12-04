@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Fill
@@ -49,19 +53,28 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
+import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
+import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatMoney
+import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -85,13 +98,18 @@ fun LineChartCompose(
     colorScheme: ColorScheme = MaterialTheme.colorScheme,
     tradeMarkers: List<ChartTradeMarkerVO> = emptyList(),
     selectedMarkerId: Long? = null,
-    onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null
+    onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null,
+    indicatorOverlay: ChartIndicatorOverlayData? = null,
+    volumeOverlay: ChartVolumeOverlayData? = null,
+    rsiOverlay: ChartRsiOverlayData? = null
 ) {
     if (data.isEmpty()) {
         return
     }
 
     val isDark = isSystemInDarkTheme()
+    val effectiveUpColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val effectiveDownColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
     val effectivePointFillColor = pointFillColor ?: colorScheme.primary
     val markerHolder = remember { LineMarkerPositionHolder() }
@@ -112,19 +130,91 @@ fun LineChartCompose(
         graphColor.copy(alpha = 0.28f)
     }
 
-    val overallMin = remember(data) { data.minOf { it.y } }
-    val overallMax = remember(data) { data.maxOf { it.y } }
+    var displayedIndicatorOverlay by remember { mutableStateOf(indicatorOverlay) }
+    if (indicatorOverlay != null) displayedIndicatorOverlay = indicatorOverlay
+    val overlayRevealAnim = remember { Animatable(if (indicatorOverlay != null) 1f else 0f) }
+    LaunchedEffect(
+        indicatorOverlay?.indicator,
+        indicatorOverlay?.lines?.map { "${it.label}:${it.colorHex}" },
+        indicatorOverlay != null
+    ) {
+        if (indicatorOverlay != null) {
+            overlayRevealAnim.snapTo(0f)
+            overlayRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+            )
+        } else {
+            overlayRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            displayedIndicatorOverlay = null
+        }
+    }
+
+    var displayedVolumeOverlay by remember { mutableStateOf(volumeOverlay) }
+    if (volumeOverlay != null) displayedVolumeOverlay = volumeOverlay
+    val isVolumeTargetActive = volumeOverlay != null && volumeOverlay.volumes.isNotEmpty()
+    val volumeRevealProgress by animateFloatAsState(
+        targetValue = if (isVolumeTargetActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+        visibilityThreshold = 0.002f,
+        label = "lineVolumeRevealProgress",
+        finishedListener = { finalVal ->
+            if (finalVal <= 0.01f && !isVolumeTargetActive) {
+                displayedVolumeOverlay = null
+            }
+        }
+    )
+
+    var displayedRsiOverlay by remember { mutableStateOf(rsiOverlay) }
+    if (rsiOverlay != null) displayedRsiOverlay = rsiOverlay
+    val isRsiTargetActive = rsiOverlay != null && rsiOverlay.lines.isNotEmpty()
+    val rsiRevealProgress by animateFloatAsState(
+        targetValue = if (isRsiTargetActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+        visibilityThreshold = 0.002f,
+        label = "lineRsiRevealProgress",
+        finishedListener = { finalVal ->
+            if (finalVal <= 0.01f && !isRsiTargetActive) {
+                displayedRsiOverlay = null
+            }
+        }
+    )
+
+    val priceOverallMin = remember(data) { data.minOf { it.y } }
+    val priceOverallMax = remember(data) { data.maxOf { it.y } }
+    val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
+    val overallMin = remember(priceOverallMin, overlayOverallBounds) {
+        if (overlayOverallBounds != null) minOf(priceOverallMin, overlayOverallBounds.first) else priceOverallMin
+    }
+    val overallMax = remember(priceOverallMax, overlayOverallBounds) {
+        if (overlayOverallBounds != null) maxOf(priceOverallMax, overlayOverallBounds.second) else priceOverallMax
+    }
     val overallRange = remember(overallMin, overallMax) {
         (overallMax - overallMin).let { if (it <= 0.0) 1.0 else it }
     }
 
-    val contentScaleFactor = remember(data.size, scrollable) {
+    val baseScaleFactor = remember(data.size, scrollable) {
         if (!scrollable) 1f
         else when {
             data.size >= 40 -> 3.0f
             data.size >= 16 -> 2.0f
             else -> 1.0f
         }
+    }
+    var xZoomScale by remember(data.firstOrNull()?.timestampMillis, scrollable) { mutableFloatStateOf(1f) }
+    var yZoomScale by remember(data.firstOrNull()?.timestampMillis, showYLabels) { mutableFloatStateOf(1f) }
+    var yPanFraction by remember(data.firstOrNull()?.timestampMillis, showYLabels) { mutableFloatStateOf(0f) }
+    var isDraggingYAxis by remember { mutableStateOf(false) }
+    val isYPanActive = showYLabels && (abs(yZoomScale - 1f) > 0.02f || abs(yPanFraction) > 0.005f)
+
+    val minXZoom = remember(baseScaleFactor) { (1f / baseScaleFactor).coerceAtMost(1f) }
+    val contentScaleFactor = if (!scrollable) {
+        1f
+    } else {
+        (baseScaleFactor * xZoomScale).coerceIn(1f, baseScaleFactor * MAX_X_AXIS_ZOOM)
     }
 
     val gridLineCount = 5
@@ -158,6 +248,30 @@ fun LineChartCompose(
         )
     }
 
+    val latestPrice = data.last().y
+    val latestPriceBadgeTextColor = remember(graphColor) {
+        latestPriceBadgeContentColor(graphColor)
+    }
+    val latestPriceBadgeTextStyle = remember(latestPriceBadgeTextColor) {
+        TextStyle(
+            color = latestPriceBadgeTextColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = MoneyFontFamily,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    val latestPriceText = remember(latestPrice, showYLabels) {
+        if (showYLabels) latestPrice.formatAxisMoney() else ""
+    }
+    val latestPriceBadgeLayout = remember(latestPriceText, latestPriceBadgeTextStyle, showYLabels) {
+        if (showYLabels && latestPriceText.isNotEmpty()) {
+            textMeasurer.measure(text = latestPriceText, style = latestPriceBadgeTextStyle)
+        } else {
+            null
+        }
+    }
+
     // Estimate right Y-axis width from full dataset range so viewport width stays rock-steady while panning
     val rightReferenceLabels = remember(overallMin, overallRange, showYLabels) {
         if (!showYLabels) emptyList()
@@ -166,10 +280,12 @@ fun LineChartCompose(
             (overallMin + (overallMax - overallMin) * fraction).formatAxisMoney()
         }
     }
-    val maxYLabelWidthPx = remember(rightReferenceLabels, yAxisTextStyle) {
-        rightReferenceLabels.maxOfOrNull { label ->
+    val maxYLabelWidthPx = remember(rightReferenceLabels, yAxisTextStyle, latestPriceBadgeLayout) {
+        val maxAxisWidth = rightReferenceLabels.maxOfOrNull { label ->
             textMeasurer.measure(text = label, style = yAxisTextStyle).size.width
         }?.toFloat() ?: 0f
+        val badgeWidth = latestPriceBadgeLayout?.size?.width?.toFloat()?.plus(6f) ?: 0f
+        maxOf(maxAxisWidth, badgeWidth)
     }
 
     val yLabelEndInsetPx = with(density) { 8.dp.toPx() }
@@ -180,16 +296,30 @@ fun LineChartCompose(
     } else {
         trailingPointMarginPx
     }
+    val reservedRightDp = with(density) { (maxYLabelWidthPx + yLabelEndInsetPx + 4.dp.toPx()).toDp() }
 
     var canvasWidthPx by remember { mutableIntStateOf(0) }
+    var canvasHeightPx by remember { mutableIntStateOf(0) }
     val viewportWidthPx = canvasWidthPx.toFloat().coerceAtLeast(1f)
+    val usableHeightForPanPx = (canvasHeightPx * 0.78f).coerceAtLeast(1f)
     val usableSpanPx = (viewportWidthPx - rightContentAnchorInsetPx).coerceAtLeast(1f)
     val totalContentWidthPx = usableSpanPx * contentScaleFactor
     val maxScrollPx = (totalContentWidthPx - usableSpanPx).coerceAtLeast(0f)
     val currentMaxScrollPx by rememberUpdatedState(maxScrollPx)
+    val currentContentScaleFactor by rememberUpdatedState(contentScaleFactor)
+    val currentBaseScaleFactor by rememberUpdatedState(baseScaleFactor)
+    val currentMinXZoom by rememberUpdatedState(minXZoom)
+    val currentXZoomScale by rememberUpdatedState(xZoomScale)
+    val currentYZoomScale by rememberUpdatedState(yZoomScale)
+    val currentYPanFraction by rememberUpdatedState(yPanFraction)
+    val currentIsYPanActive by rememberUpdatedState(isYPanActive)
+    val currentUsableHeightPx by rememberUpdatedState(usableHeightForPanPx)
+    val currentUsableSpanPx by rememberUpdatedState(usableSpanPx)
+    val currentAnchorRightX by rememberUpdatedState(viewportWidthPx - rightContentAnchorInsetPx)
 
     // scrollBackPx = 0f anchors newest prices at chartRight; positive values scroll backward into older history on the left
     var scrollBackPx by remember(data) { mutableFloatStateOf(0f) }
+    val currentScrollBackPx by rememberUpdatedState(scrollBackPx)
 
     LaunchedEffect(maxScrollPx) {
         if (scrollBackPx > maxScrollPx) {
@@ -234,8 +364,22 @@ fun LineChartCompose(
     val lowerValue = remember(data, minIndex) { data[minIndex] }
     val upperValue = remember(data, maxIndex) { data[maxIndex] }
 
-    val targetMinNorm = ((lowerValue.y - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
-    val targetMaxNorm = ((upperValue.y - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
+    val visibleOverlayBounds = remember(indicatorOverlay, visibleIndexRange) {
+        indicatorOverlay?.minMaxInRange(visibleIndexRange.first, visibleIndexRange.last)
+    }
+    val visibleMinForScale = if (visibleOverlayBounds != null) {
+        minOf(lowerValue.y, visibleOverlayBounds.first)
+    } else {
+        lowerValue.y
+    }
+    val visibleMaxForScale = if (visibleOverlayBounds != null) {
+        maxOf(upperValue.y, visibleOverlayBounds.second)
+    } else {
+        upperValue.y
+    }
+
+    val targetMinNorm = ((visibleMinForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
+    val targetMaxNorm = ((visibleMaxForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
 
     val animatedMinNorm by animateFloatAsState(
         targetValue = targetMinNorm,
@@ -250,10 +394,20 @@ fun LineChartCompose(
         label = "lineYMaxNorm"
     )
 
-    val displayMin = overallMin + animatedMinNorm * overallRange
-    val displayMax = overallMin + animatedMaxNorm * overallRange
-    val actualDiff = (displayMax - displayMin).coerceAtLeast(0.0)
-    val safeRange = if (actualDiff <= 0.0) 1.0 else actualDiff
+    val autoDisplayMin = overallMin + animatedMinNorm * overallRange
+    val autoDisplayMax = overallMin + animatedMaxNorm * overallRange
+    val zoomedYBounds = remember(autoDisplayMin, autoDisplayMax, yZoomScale, yPanFraction) {
+        computeZoomedYBounds(
+            autoMin = autoDisplayMin,
+            autoMax = autoDisplayMax,
+            yZoomScale = yZoomScale,
+            yPanFraction = yPanFraction
+        )
+    }
+    val displayMin = zoomedYBounds.min
+    val displayMax = zoomedYBounds.max
+    val actualDiff = zoomedYBounds.diff
+    val safeRange = zoomedYBounds.safeRange
 
     val yTickLabels = remember(displayMin, actualDiff, showYLabels) {
         if (!showYLabels) emptyList()
@@ -309,24 +463,77 @@ fun LineChartCompose(
     val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f) }
     val dottedDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 20f), 0f) }
     val tapThresholdPx = with(density) { 26.dp.toPx() }
-    val scrollModifier = if (maxScrollPx > 0f) {
-        Modifier
-            .fillMaxSize()
-            .onSizeChanged { canvasWidthPx = it.width }
-            .scrollable(
-                state = scrollableState,
-                orientation = Orientation.Horizontal,
-                reverseDirection = false,
-                flingBehavior = ScrollableDefaults.flingBehavior()
-            )
+    val baseSizeModifier = Modifier
+        .fillMaxSize()
+        .onSizeChanged {
+            canvasWidthPx = it.width
+            canvasHeightPx = it.height
+        }
+    val scrollModifier = if (maxScrollPx > 0f && !isYPanActive) {
+        baseSizeModifier.scrollable(
+            state = scrollableState,
+            orientation = Orientation.Horizontal,
+            reverseDirection = false,
+            flingBehavior = ScrollableDefaults.flingBehavior()
+        )
     } else {
-        Modifier
-            .fillMaxSize()
-            .onSizeChanged { canvasWidthPx = it.width }
+        baseSizeModifier
+    }
+
+    val pan2DModifier = if (showYLabels) {
+        scrollModifier.pointerInput(Unit) {
+            detectChart2DPan(
+                isEnabled = { currentIsYPanActive },
+                onPan = { dragX, dragY ->
+                    val maxScroll = currentMaxScrollPx
+                    if (maxScroll > 0f && dragX != 0f) {
+                        scrollBackPx = (currentScrollBackPx + dragX).coerceIn(0f, maxScroll)
+                    }
+                    if (dragY != 0f) {
+                        val deltaY = computeYPanFractionDelta(
+                            dragY = dragY,
+                            usableHeightPx = currentUsableHeightPx,
+                            yZoomScale = currentYZoomScale
+                        )
+                        yPanFraction = (currentYPanFraction + deltaY)
+                            .coerceIn(-MAX_Y_PAN_FRACTION, MAX_Y_PAN_FRACTION)
+                    }
+                }
+            )
+        }
+    } else {
+        scrollModifier
+    }
+
+    val pinchModifier = if (scrollable) {
+        pan2DModifier.pointerInput(Unit) {
+            detectChartPinchZoom { zoomFactor, centroidX ->
+                val oldZoom = currentXZoomScale
+                val newZoom = (oldZoom * zoomFactor).coerceIn(currentMinXZoom, MAX_X_AXIS_ZOOM)
+                if (abs(newZoom - oldZoom) > 0.0005f) {
+                    val oldScale = currentContentScaleFactor
+                    val newScale = (currentBaseScaleFactor * newZoom).coerceIn(
+                        1f,
+                        currentBaseScaleFactor * MAX_X_AXIS_ZOOM
+                    )
+                    scrollBackPx = computeAnchoredScrollBack(
+                        currentScrollBackPx = currentScrollBackPx,
+                        usableSpanPx = currentUsableSpanPx,
+                        anchorRightX = currentAnchorRightX,
+                        centroidX = centroidX,
+                        oldScaleFactor = oldScale,
+                        newScaleFactor = newScale
+                    )
+                    xZoomScale = newZoom
+                }
+            }
+        }
+    } else {
+        pan2DModifier
     }
 
     val canvasModifier = if (tradeMarkers.isNotEmpty() && onMarkerClick != null) {
-        scrollModifier.pointerInput(tradeMarkers, selectedMarkerId, tapThresholdPx) {
+        pinchModifier.pointerInput(tradeMarkers, selectedMarkerId, tapThresholdPx) {
             detectTapGestures(
                 onTap = { tapOffset ->
                     val hit = findNearestTradeMarker(
@@ -343,7 +550,7 @@ fun LineChartCompose(
             )
         }
     } else {
-        scrollModifier
+        pinchModifier
     }
 
     val xLabelMaxHeightPx = remember(xLabelLayouts) {
@@ -384,10 +591,45 @@ fun LineChartCompose(
             0f
         }
 
-        val plotBottom = (canvasHeight - reservedXAxisBottom - bottomCalloutReserve)
+        val availablePlotHeight = (canvasHeight - paddingTop - reservedXAxisBottom).coerceAtLeast(1f)
+        val activeVolOverlay = displayedVolumeOverlay
+        val activeRsiOverlay = displayedRsiOverlay
+        val hasVolumePane = activeVolOverlay != null && activeVolOverlay.volumes.isNotEmpty() && volumeRevealProgress > 0.01f
+        val hasRsiPane = activeRsiOverlay != null && activeRsiOverlay.lines.isNotEmpty() && rsiRevealProgress > 0.01f
+        val activeSubPanesWeight = (if (hasVolumePane) volumeRevealProgress else 0f) +
+            (if (hasRsiPane) rsiRevealProgress else 0f)
+        val twoPaneBlend = (activeSubPanesWeight - 1f).coerceIn(0f, 1f)
+        val subPaneRatio = 0.23f - (0.04f * twoPaneBlend)
+        val subPaneMinHeight = 32.dp.toPx() - (4.dp.toPx() * twoPaneBlend)
+        val singleSubPaneHeight = (availablePlotHeight * subPaneRatio).coerceAtLeast(subPaneMinHeight)
+        val rsiPaneHeight = if (hasRsiPane) singleSubPaneHeight * rsiRevealProgress else 0f
+        val volumePaneHeight = if (hasVolumePane) singleSubPaneHeight * volumeRevealProgress else 0f
+        val betweenSubPanesGap = if (hasVolumePane && hasRsiPane) {
+            6.dp.toPx() * minOf(volumeRevealProgress, rsiRevealProgress)
+        } else {
+            0f
+        }
+        val xAxisToSubPaneGap = if (hasVolumePane || hasRsiPane) {
+            4.dp.toPx() * maxOf(volumeRevealProgress, rsiRevealProgress)
+        } else {
+            0f
+        }
+        val totalSubPanesHeight = volumePaneHeight + rsiPaneHeight + betweenSubPanesGap + xAxisToSubPaneGap
+        val xAxisBandBottom = (canvasHeight - totalSubPanesHeight).coerceAtLeast(paddingTop + reservedXAxisBottom)
+        val pricePlotLimitBottom = (xAxisBandBottom - reservedXAxisBottom).coerceAtLeast(paddingTop + 1f)
+        val subPanesStartTopY = xAxisBandBottom + xAxisToSubPaneGap
+        val volumeTopY = subPanesStartTopY
+        val volumeBottomY = (volumeTopY + volumePaneHeight - 2.dp.toPx()).coerceAtLeast(volumeTopY + 1f)
+        val rsiTopY = if (hasVolumePane) {
+            volumeTopY + volumePaneHeight + betweenSubPanesGap
+        } else {
+            subPanesStartTopY
+        }
+        val rsiBottomY = (canvasHeight - 2.dp.toPx()).coerceAtLeast(rsiTopY + 1f)
+        val plotBottom = (pricePlotLimitBottom - bottomCalloutReserve)
             .coerceAtLeast(paddingTop + 1f)
         val usableHeight = plotBottom - paddingTop
-        val gradientBottom = (canvasHeight - reservedXAxisBottom).coerceAtLeast(plotBottom)
+        val gradientBottom = pricePlotLimitBottom.coerceAtLeast(plotBottom)
 
         // 1. Draw full-width subtle horizontal dashed grid lines
         val gridStrokePx = 1.dp.toPx()
@@ -419,11 +661,14 @@ fun LineChartCompose(
         }
 
         // 2. Draw full-width scrollable curve, gradient fill, high/low callouts, markers, pulse, and X labels
+        val plotClipBottom = pricePlotLimitBottom.coerceAtLeast(plotBottom)
+        val activeOverlay = displayedIndicatorOverlay
+        val overlayProgress = overlayRevealAnim.value
         clipRect(
             left = chartLeftPx,
             top = 0f,
             right = chartRight,
-            bottom = canvasHeight
+            bottom = plotClipBottom
         ) {
             val firstY = priceToY(data.first().y)
 
@@ -439,17 +684,26 @@ fun LineChartCompose(
                 val startX = indexToX(drawStart)
                 val endX = indexToX(drawEnd)
 
-                val strokePath = Path().apply {
-                    moveTo(startX, priceToY(data[drawStart].y))
-                    for (i in drawStart until drawEnd) {
-                        val x1 = indexToX(i)
-                        val y1 = priceToY(data[i].y)
-                        val x2 = indexToX(i + 1)
-                        val y2 = priceToY(data[i + 1].y)
-                        val midX = (x1 + x2) / 2f
-                        cubicTo(midX, y1, midX, y2, x2, y2)
-                    }
+                if (activeOverlay != null && overlayProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = overlayProgress,
+                        drawBandFill = true,
+                        drawLines = false
+                    )
                 }
+
+                val linePoints = ArrayList<Offset>(drawEnd - drawStart + 1)
+                for (i in drawStart..drawEnd) {
+                    linePoints.add(Offset(indexToX(i), priceToY(data[i].y)))
+                }
+                val strokePath = buildSmoothMonotonePath(linePoints)
 
                 val fillPath = android.graphics.Path(strokePath.asAndroidPath())
                     .asComposePath()
@@ -476,9 +730,25 @@ fun LineChartCompose(
                     color = graphColor,
                     style = Stroke(
                         width = 2.2.dp.toPx(),
-                        cap = StrokeCap.Round
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
                     )
                 )
+
+                if (activeOverlay != null && overlayProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = overlayProgress,
+                        drawBandFill = false,
+                        drawLines = true
+                    )
+                }
             }
 
             if (showDashedLine && elementsAlpha > 0.02f) {
@@ -541,7 +811,7 @@ fun LineChartCompose(
                     minCalloutLayout?.let { layout ->
                         val maxAllowedX = (chartRight - layout.size.width - 4.dp.toPx()).coerceAtLeast(chartLeftPx)
                         val labelX = (minX - layout.size.width / 2f).coerceIn(chartLeftPx + 4.dp.toPx(), maxAllowedX)
-                        val maxLabelY = (canvasHeight - reservedXAxisBottom - layout.size.height - 2.dp.toPx())
+                        val maxLabelY = (pricePlotLimitBottom - layout.size.height - 2.dp.toPx())
                             .coerceAtLeast(minY)
                         val labelY = (minY + dotRadiusPx + calloutGapPx).coerceAtMost(maxLabelY)
                         drawText(
@@ -577,8 +847,16 @@ fun LineChartCompose(
                 )
             }
 
-            if (showXLabels) {
-                val xLabelY = (canvasHeight - reservedXAxisBottom) + xAxisTopGap
+        }
+
+        if (showXLabels) {
+            clipRect(
+                left = chartLeftPx,
+                top = plotClipBottom,
+                right = chartRight,
+                bottom = xAxisBandBottom
+            ) {
+                val xLabelY = plotClipBottom + xAxisTopGap
                 val minLabelGapPx = 10.dp.toPx()
                 var lastLabelEndX = Float.NEGATIVE_INFINITY
                 val xEdgeInset = 6.dp.toPx()
@@ -603,6 +881,61 @@ fun LineChartCompose(
             }
         }
 
+        // 2c. Draw Volume and RSI sub-panes below the X-axis timestamp band
+        if (hasVolumePane || hasRsiPane) {
+            val drawStart = (visibleIndexRange.first - 1).coerceAtLeast(0)
+            val drawEnd = (visibleIndexRange.last + 1).coerceAtMost(data.lastIndex)
+            clipRect(
+                left = chartLeftPx,
+                top = xAxisBandBottom,
+                right = chartRight,
+                bottom = canvasHeight
+            ) {
+                if (hasVolumePane) {
+                    val barSlotWidth = virtualWidth / data.size.coerceAtLeast(1)
+                    val volumeBarWidthPx = (barSlotWidth * 0.62f).coerceIn(2.dp.toPx(), 10.dp.toPx())
+                    drawChartVolumeSubPane(
+                        volumeData = activeVolOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        barWidthPx = volumeBarWidthPx,
+                        volTopY = volumeTopY,
+                        volBottomY = volumeBottomY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        upColor = effectiveUpColor,
+                        downColor = effectiveDownColor,
+                        dividerColor = effectiveGridLineColor,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = volumeRevealProgress
+                    )
+                }
+
+                if (hasRsiPane) {
+                    drawChartRsiSubPane(
+                        rsiData = activeRsiOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        rsiTopY = rsiTopY,
+                        rsiBottomY = rsiBottomY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        dividerColor = effectiveGridLineColor,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = rsiRevealProgress,
+                        textMeasurer = if (showYLabels) textMeasurer else null,
+                        axisLabelColor = axisLabelColor,
+                        backdropColor = effectivePointFillColor,
+                        yLabelEndInsetPx = yLabelEndInsetPx
+                    )
+                }
+            }
+        }
+
         // 3. Draw fixed right Y-axis labels in front of the scrolling chart so data passes behind them
         if (showYLabels && yLabelLayouts.isNotEmpty()) {
             val yBackdropWidth = maxYLabelWidthPx + yLabelEndInsetPx + 14.dp.toPx()
@@ -612,7 +945,7 @@ fun LineChartCompose(
                     colors = listOf(
                         Color.Transparent,
                         effectivePointFillColor.copy(alpha = 0.62f),
-                        effectivePointFillColor.copy(alpha = 0.82f)
+                        effectivePointFillColor.copy(alpha = 0.86f)
                     ),
                     startX = yBackdropStart,
                     endX = chartRight
@@ -621,17 +954,44 @@ fun LineChartCompose(
                 size = Size(chartRight - yBackdropStart, gradientBottom)
             )
 
+            if (isDraggingYAxis) {
+                drawLine(
+                    color = axisLabelColor.copy(alpha = 0.35f),
+                    start = Offset(yBackdropStart + 8.dp.toPx(), paddingTop),
+                    end = Offset(yBackdropStart + 8.dp.toPx(), plotBottom),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+
             for (i in 0 until gridLineCount) {
                 if (i < yLabelLayouts.size) {
                     val y = paddingTop + (usableHeight / (gridLineCount - 1)) * i
                     val layout = yLabelLayouts[i]
                     val labelX = (chartRight - layout.size.width - yLabelEndInsetPx).coerceAtLeast(0f)
-                    val labelY = (y - layout.size.height / 2f).coerceIn(0f, canvasHeight - layout.size.height)
+                    val labelY = (y - layout.size.height / 2f).coerceIn(0f, (plotClipBottom - layout.size.height).coerceAtLeast(0f))
                     drawText(
                         textLayoutResult = layout,
                         topLeft = Offset(labelX, labelY)
                     )
                 }
+            }
+
+            // 4. Dotted reference line from latest price to highlighted pill on the right Y-axis
+            if (latestPriceBadgeLayout != null && elementsAlpha > 0.02f) {
+                val latestX = indexToX(data.lastIndex)
+                val latestY = priceToY(latestPrice)
+                drawLatestPriceDottedLineAndBadge(
+                    latestX = latestX,
+                    latestY = latestY,
+                    chartLeftPx = chartLeftPx,
+                    chartRightPx = chartRight,
+                    paddingTop = paddingTop,
+                    plotBottom = plotBottom,
+                    yLabelEndInsetPx = yLabelEndInsetPx,
+                    badgeTextLayout = latestPriceBadgeLayout,
+                    accentColor = graphColor,
+                    alpha = elementsAlpha
+                )
             }
         }
         }
@@ -646,6 +1006,8 @@ fun LineChartCompose(
                 maxCalloutHeightPx = maxCalloutLayout?.size?.height?.toFloat() ?: 0f,
                 minCalloutHeightPx = minCalloutLayout?.size?.height?.toFloat() ?: 0f,
                 hasDistinctMinMax = minIndex != maxIndex,
+                volumeRevealProgress = if (displayedVolumeOverlay != null && displayedVolumeOverlay!!.volumes.isNotEmpty()) volumeRevealProgress else 0f,
+                rsiRevealProgress = if (displayedRsiOverlay != null && displayedRsiOverlay!!.lines.isNotEmpty()) rsiRevealProgress else 0f,
                 showXLabels = showXLabels,
                 xLabelHeightPx = xLabelMaxHeightPx,
                 rightContentAnchorInsetPx = rightContentAnchorInsetPx,
@@ -656,6 +1018,47 @@ fun LineChartCompose(
                 enterProgressProvider = { enterAnim.value },
                 scrollBackProvider = { scrollBackPx },
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (showYLabels) {
+            val yAxisZoomCd = stringResource(R.string.chart_y_axis_zoom_cd)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(maxOf(reservedRightDp + 8.dp, 52.dp))
+                    .semantics { contentDescription = yAxisZoomCd }
+                    .testTag("line_y_axis_zoom_bar")
+                    .pointerInput(Unit) {
+                        detectYAxisScaleDrag(
+                            onDragStart = { isDraggingYAxis = true },
+                            onDragEnd = { isDraggingYAxis = false },
+                            onVerticalDragZoom = { factor ->
+                                yZoomScale = (yZoomScale * factor).coerceIn(MIN_Y_AXIS_ZOOM, MAX_Y_AXIS_ZOOM)
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectYAxisDoubleTapReset {
+                            yZoomScale = 1f
+                            yPanFraction = 0f
+                        }
+                    }
+            )
+        }
+
+        if (scrollable || showYLabels) {
+            ChartZoomResetBadge(
+                visible = abs(xZoomScale - 1f) > 0.02f || isYPanActive,
+                onReset = {
+                    xZoomScale = 1f
+                    yZoomScale = 1f
+                    yPanFraction = 0f
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 10.dp, top = 6.dp)
             )
         }
     }
@@ -671,6 +1074,8 @@ private fun LineChartPulseOverlay(
     maxCalloutHeightPx: Float,
     minCalloutHeightPx: Float,
     hasDistinctMinMax: Boolean,
+    volumeRevealProgress: Float,
+    rsiRevealProgress: Float,
     showXLabels: Boolean,
     xLabelHeightPx: Float?,
     rightContentAnchorInsetPx: Float,
@@ -731,7 +1136,31 @@ private fun LineChartPulseOverlay(
         } else {
             0f
         }
-        val plotBottom = (canvasHeight - reservedXAxisBottom - bottomCalloutReserve)
+        val availablePlotHeight = (canvasHeight - paddingTop - reservedXAxisBottom).coerceAtLeast(1f)
+        val hasVolumePane = volumeRevealProgress > 0.01f
+        val hasRsiPane = rsiRevealProgress > 0.01f
+        val activeSubPanesWeight = (if (hasVolumePane) volumeRevealProgress else 0f) +
+            (if (hasRsiPane) rsiRevealProgress else 0f)
+        val twoPaneBlend = (activeSubPanesWeight - 1f).coerceIn(0f, 1f)
+        val subPaneRatio = 0.23f - (0.04f * twoPaneBlend)
+        val subPaneMinHeight = 32.dp.toPx() - (4.dp.toPx() * twoPaneBlend)
+        val singleSubPaneHeight = (availablePlotHeight * subPaneRatio).coerceAtLeast(subPaneMinHeight)
+        val rsiPaneHeight = if (hasRsiPane) singleSubPaneHeight * rsiRevealProgress else 0f
+        val volumePaneHeight = if (hasVolumePane) singleSubPaneHeight * volumeRevealProgress else 0f
+        val betweenSubPanesGap = if (hasVolumePane && hasRsiPane) {
+            6.dp.toPx() * minOf(volumeRevealProgress, rsiRevealProgress)
+        } else {
+            0f
+        }
+        val xAxisToSubPaneGap = if (hasVolumePane || hasRsiPane) {
+            4.dp.toPx() * maxOf(volumeRevealProgress, rsiRevealProgress)
+        } else {
+            0f
+        }
+        val totalSubPanesHeight = volumePaneHeight + rsiPaneHeight + betweenSubPanesGap + xAxisToSubPaneGap
+        val xAxisBandBottom = (canvasHeight - totalSubPanesHeight).coerceAtLeast(paddingTop + reservedXAxisBottom)
+        val pricePlotLimitBottom = (xAxisBandBottom - reservedXAxisBottom).coerceAtLeast(paddingTop + 1f)
+        val plotBottom = (pricePlotLimitBottom - bottomCalloutReserve)
             .coerceAtLeast(paddingTop + 1f)
         val usableHeight = plotBottom - paddingTop
 
@@ -746,7 +1175,10 @@ private fun LineChartPulseOverlay(
 
         val haloMaxRadius = 9.5.dp.toPx()
         val haloMinRadius = 3.5.dp.toPx()
-        if (latestX in (-haloMaxRadius)..(canvasWidth + haloMaxRadius)) {
+        val plotClipBottom = pricePlotLimitBottom.coerceAtLeast(plotBottom)
+        if (latestX in (-haloMaxRadius)..(canvasWidth + haloMaxRadius) &&
+            latestY in 0f..plotClipBottom
+        ) {
             val pulseProgress = pulseProgressState.value
             val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
             val currentHaloAlpha = (1f - pulseProgress) * 0.36f * elementsAlpha

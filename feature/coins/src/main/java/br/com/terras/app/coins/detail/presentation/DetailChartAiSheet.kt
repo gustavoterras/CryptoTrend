@@ -85,6 +85,7 @@ fun DetailChartAiSheet(
     selectedHistoryId: Long? = null,
     followUpTurns: List<AiFollowUpTurn> = emptyList(),
     dayTradeSetupState: DayTradeSetupUiState = DayTradeSetupUiState(),
+    activeIndicatorLabels: List<String> = emptyList(),
     onSelectHistory: (Long) -> Unit = {},
     onAskFollowUp: (String) -> Unit = {},
     onOpenDayTradeSetup: () -> Unit = {},
@@ -132,9 +133,19 @@ fun DetailChartAiSheet(
 
     val historyChips = remember(historyEntries) {
         historyEntries.map { entry ->
+            val entryIndicators = parseIndicatorLabelsFromChartType(entry.chartTypeLabel)
+            val compactIndicators = entryIndicators
+                .map { it.substringBefore('(').trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("+")
+            val primary = if (compactIndicators.isNotEmpty()) {
+                "${formatChartHistoryTime(entry.createdAtMillis)} • ${entry.timeframeLabel} • $compactIndicators"
+            } else {
+                "${formatChartHistoryTime(entry.createdAtMillis)} • ${entry.timeframeLabel}"
+            }
             AiHistoryChipItem(
                 id = entry.id,
-                primaryLabel = "${formatChartHistoryTime(entry.createdAtMillis)} • ${entry.timeframeLabel}",
+                primaryLabel = primary,
                 secondaryLabel = entry.priceFormatted
             )
         }
@@ -165,8 +176,13 @@ fun DetailChartAiSheet(
         }
     }
 
-    val displayedTimeframe = remember(historyEntries, selectedHistoryId, timeframeLabel) {
-        historyEntries.firstOrNull { it.id == selectedHistoryId }?.timeframeLabel ?: timeframeLabel
+    val selectedEntry = remember(historyEntries, selectedHistoryId) {
+        historyEntries.firstOrNull { it.id == selectedHistoryId }
+    }
+    val displayedTimeframe = selectedEntry?.timeframeLabel ?: timeframeLabel
+    val displayedIndicatorLabels = remember(selectedEntry, activeIndicatorLabels) {
+        val fromEntry = selectedEntry?.chartTypeLabel?.let { parseIndicatorLabelsFromChartType(it) }.orEmpty()
+        if (fromEntry.isNotEmpty()) fromEntry else activeIndicatorLabels
     }
 
     AiAnalysisBottomSheet(
@@ -310,7 +326,8 @@ fun DetailChartAiSheet(
                         followUpTurns,
                         upperSymbol,
                         timeframeLabel,
-                        isPortuguese
+                        isPortuguese,
+                        displayedIndicatorLabels
                     ) {
                         val asked = followUpTurns.map { it.question.trim().lowercase(Locale.getDefault()) }.toSet()
                         val latestTurnQuestions = followUpTurns
@@ -319,7 +336,12 @@ fun DetailChartAiSheet(
                         val base = latestTurnQuestions
                             ?.takeIf { it.isNotEmpty() }
                             ?: report.suggestedQuestions.takeIf { it.isNotEmpty() }
-                            ?: defaultChartFollowUpQuestions(upperSymbol, timeframeLabel, isPortuguese)
+                            ?: defaultChartFollowUpQuestions(
+                                symbol = upperSymbol,
+                                timeframeLabel = timeframeLabel,
+                                isPortuguese = isPortuguese,
+                                activeIndicatorLabels = displayedIndicatorLabels
+                            )
                         base.filter { it.trim().lowercase(Locale.getDefault()) !in asked }.take(3)
                     }
 
@@ -360,6 +382,9 @@ fun DetailChartAiSheet(
                                         formatChartHistoryTime(analyzedAtMillis)
                                     )
                                 )
+                            }
+                            displayedIndicatorLabels.forEach { indicatorLabel ->
+                                AiMetaPill(label = indicatorLabel)
                             }
                         }
 
@@ -452,22 +477,78 @@ fun DetailChartAiSheet(
     }
 }
 
+private fun parseIndicatorLabelsFromChartType(chartTypeLabel: String): List<String> {
+    val openIdx = chartTypeLabel.indexOf('(')
+    val closeIdx = chartTypeLabel.lastIndexOf(')')
+    if (openIdx < 0 || closeIdx <= openIdx) return emptyList()
+    val inside = chartTypeLabel.substring(openIdx + 1, closeIdx).trim()
+    if (inside.isEmpty()) return emptyList()
+    val result = mutableListOf<String>()
+    val current = StringBuilder()
+    var depth = 0
+    for (ch in inside) {
+        when (ch) {
+            '(' -> {
+                depth++
+                current.append(ch)
+            }
+            ')' -> {
+                depth = (depth - 1).coerceAtLeast(0)
+                current.append(ch)
+            }
+            ',' -> {
+                if (depth == 0) {
+                    val token = current.toString().trim()
+                    if (token.isNotEmpty()) result += token
+                    current.clear()
+                } else {
+                    current.append(ch)
+                }
+            }
+            else -> current.append(ch)
+        }
+    }
+    val tail = current.toString().trim()
+    if (tail.isNotEmpty()) result += tail
+    return result
+}
+
 private fun defaultChartFollowUpQuestions(
     symbol: String,
     timeframeLabel: String,
-    isPortuguese: Boolean
-): List<String> = if (isPortuguese) {
-    listOf(
-        "O que invalidaria o cenário atual de $symbol no período $timeframeLabel?",
-        "Como o volume e a volatilidade recente afetam os suportes de $symbol?",
-        "Quais níveis de preço merecem mais atenção nas próximas sessões?"
-    )
-} else {
-    listOf(
-        "What would invalidate the current $symbol setup on the $timeframeLabel timeframe?",
-        "How do recent volume and volatility affect $symbol support zones?",
-        "Which key price levels deserve closest watch over the next sessions?"
-    )
+    isPortuguese: Boolean,
+    activeIndicatorLabels: List<String> = emptyList()
+): List<String> {
+    val indicatorJoin = activeIndicatorLabels.joinToString(", ")
+    return if (isPortuguese) {
+        if (indicatorJoin.isNotBlank()) {
+            listOf(
+                "Como a confluência de $indicatorJoin influencia o próximo movimento de $symbol?",
+                "O que invalidaria o cenário atual de $symbol no período $timeframeLabel?",
+                "Quais níveis de suporte e resistência merecem mais atenção agora?"
+            )
+        } else {
+            listOf(
+                "O que invalidaria o cenário atual de $symbol no período $timeframeLabel?",
+                "Como o volume e a volatilidade recente afetam os suportes de $symbol?",
+                "Quais níveis de preço merecem mais atenção nas próximas sessões?"
+            )
+        }
+    } else {
+        if (indicatorJoin.isNotBlank()) {
+            listOf(
+                "How does the confluence of $indicatorJoin impact the next move for $symbol?",
+                "What would invalidate the current $symbol setup on the $timeframeLabel timeframe?",
+                "Which key support and resistance levels deserve closest watch now?"
+            )
+        } else {
+            listOf(
+                "What would invalidate the current $symbol setup on the $timeframeLabel timeframe?",
+                "How do recent volume and volatility affect $symbol support zones?",
+                "Which key price levels deserve closest watch over the next sessions?"
+            )
+        }
+    }
 }
 
 private fun formatChartHistoryTime(millis: Long): String {
