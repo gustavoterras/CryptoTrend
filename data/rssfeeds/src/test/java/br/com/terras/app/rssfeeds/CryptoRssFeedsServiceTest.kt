@@ -49,24 +49,36 @@ class CryptoRssFeedsServiceTest {
             <feed xmlns="http://www.w3.org/2005/Atom">
               <entry>
                 <title>Solana ecosystem surges</title>
-                <link rel="alternate" href="https://decrypt.co/solana-surges" />
-                <author><name>Decrypt Staff</name></author>
+                <link rel="alternate" href="https://cointelegraph.com/news/solana-surges" />
+                <author><name>Cointelegraph Staff</name></author>
                 <published>2026-11-27T09:15:00Z</published>
-                <summary type="html">&lt;img src="https://cdn.decrypt.co/sol.png" /&gt; Solana TVL climbs sharply.</summary>
+                <summary type="html">&lt;img src="https://images.cointelegraph.com/sol.png" /&gt; Solana TVL climbs sharply.</summary>
               </entry>
             </feed>
         """.trimIndent()
 
-        val articles = CryptoRssFeedsServiceImpl.parseFeedXml(atomXml, "Decrypt")
+        val articles = CryptoRssFeedsServiceImpl.parseFeedXml(atomXml, "Cointelegraph")
 
         Assert.assertEquals(1, articles.size)
         val entry = articles.first()
-        Assert.assertEquals("Decrypt Staff", entry.author)
+        Assert.assertEquals("Cointelegraph Staff", entry.author)
         Assert.assertEquals("Solana ecosystem surges", entry.title)
-        Assert.assertEquals("https://decrypt.co/solana-surges", entry.url)
-        Assert.assertEquals("https://cdn.decrypt.co/sol.png", entry.imageUrl)
+        Assert.assertEquals("https://cointelegraph.com/news/solana-surges", entry.url)
+        Assert.assertEquals("https://images.cointelegraph.com/sol.png", entry.imageUrl)
         Assert.assertEquals("Solana TVL climbs sharply.", entry.description)
         Assert.assertEquals("2026-11-27T09:15:00Z", entry.publishedAtIso)
+    }
+
+    @Test
+    fun `default RSS sources are restricted strictly to Cointelegraph EN and PT`() {
+        Assert.assertEquals(
+            listOf(RssFeedSource("Cointelegraph Brasil", "https://cointelegraph.com.br/rss")),
+            CryptoRssFeedsServiceImpl.DEFAULT_PT_SOURCES
+        )
+        Assert.assertEquals(
+            listOf(RssFeedSource("Cointelegraph", "https://cointelegraph.com/rss")),
+            CryptoRssFeedsServiceImpl.DEFAULT_EN_SOURCES
+        )
     }
 
     @Test

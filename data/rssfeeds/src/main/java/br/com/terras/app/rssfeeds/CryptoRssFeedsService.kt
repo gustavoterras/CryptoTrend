@@ -12,8 +12,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.net.URI
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -53,8 +51,7 @@ class CryptoRssFeedsServiceImpl @Inject constructor(
     @RssFeedsClient private val client: HttpClient,
     private val circuitBreaker: NetworkCircuitBreaker = NoOpNetworkCircuitBreaker,
     private val ptSources: List<RssFeedSource> = DEFAULT_PT_SOURCES,
-    private val enSources: List<RssFeedSource> = DEFAULT_EN_SOURCES,
-    private val googleNewsBaseUrl: String = GOOGLE_NEWS_RSS_SEARCH_URL
+    private val enSources: List<RssFeedSource> = DEFAULT_EN_SOURCES
 ) : CryptoRssFeedsService {
 
     override suspend fun fetchFeeds(
@@ -71,26 +68,18 @@ class CryptoRssFeedsServiceImpl @Inject constructor(
         val fetchErrors = mutableListOf<Throwable>()
 
         val editorialArticles = fetchSourcesInParallel(editorialSources, fetchErrors)
-        val filteredEditorial = if (isSpecificQuery) {
+        if (editorialArticles.isEmpty() && fetchErrors.isNotEmpty()) {
+            throw fetchErrors.first()
+        }
+
+        val filteredArticles = if (isSpecificQuery) {
             filterByQuery(editorialArticles, cleanQuery)
         } else {
             editorialArticles
         }
 
-        val supplementedArticles = if (isSpecificQuery && filteredEditorial.size < MIN_QUERY_MATCHES) {
-            val googleSource = buildGoogleNewsSource(cleanQuery, isPortuguese)
-            val googleArticles = fetchSourcesInParallel(listOf(googleSource), fetchErrors)
-            filteredEditorial + googleArticles
-        } else {
-            filteredEditorial
-        }
-
-        if (supplementedArticles.isEmpty() && fetchErrors.isNotEmpty() && editorialArticles.isEmpty()) {
-            throw fetchErrors.first()
-        }
-
         val minEpochMillis = parseFromDateEpochMillis(fromDate)
-        val deduplicated = deduplicateAndSort(supplementedArticles)
+        val deduplicated = deduplicateAndSort(filteredArticles)
         val dateFiltered = if (minEpochMillis != null) {
             deduplicated.filter { it.publishedAtEpochMillis == 0L || it.publishedAtEpochMillis >= minEpochMillis }
                 .ifEmpty { deduplicated }
@@ -124,20 +113,6 @@ class CryptoRssFeedsServiceImpl @Inject constructor(
                 .onFailure { errorsOut.add(it) }
         }
         collected
-    }
-
-    private fun buildGoogleNewsSource(query: String, isPortuguese: Boolean): RssFeedSource {
-        val topicSuffix = if (isPortuguese) "criptomoeda" else "crypto"
-        val encodedQuery = URLEncoder.encode("$query $topicSuffix", StandardCharsets.UTF_8.name())
-        val localeParams = if (isPortuguese) {
-            "hl=pt-BR&gl=BR&ceid=BR:pt-419"
-        } else {
-            "hl=en-US&gl=US&ceid=US:en"
-        }
-        return RssFeedSource(
-            name = "Google News",
-            url = "$googleNewsBaseUrl?q=$encodedQuery&$localeParams"
-        )
     }
 
     private fun filterByQuery(
@@ -174,21 +149,15 @@ class CryptoRssFeedsServiceImpl @Inject constructor(
 
     internal companion object {
         private const val MAX_ARTICLES = 40
-        private const val MIN_QUERY_MATCHES = 5
-        private const val GOOGLE_NEWS_RSS_SEARCH_URL = "https://news.google.com/rss/search"
 
         private val GENERIC_QUERIES = setOf("bitcoin", "crypto", "cripto", "cryptocurrency", "criptomoedas", "all")
 
         val DEFAULT_PT_SOURCES = listOf(
-            RssFeedSource("Cointelegraph Brasil", "https://cointelegraph.com.br/rss"),
-            RssFeedSource("Livecoins", "https://livecoins.com.br/feed/"),
-            RssFeedSource("Portal do Bitcoin", "https://portaldobitcoin.uol.com.br/feed/")
+            RssFeedSource("Cointelegraph Brasil", "https://cointelegraph.com.br/rss")
         )
 
         val DEFAULT_EN_SOURCES = listOf(
-            RssFeedSource("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
-            RssFeedSource("Cointelegraph", "https://cointelegraph.com/rss"),
-            RssFeedSource("Decrypt", "https://decrypt.co/feed")
+            RssFeedSource("Cointelegraph", "https://cointelegraph.com/rss")
         )
 
         private val ITEM_REGEX = Regex("""<item\b[^>]*>(.*?)</item>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))

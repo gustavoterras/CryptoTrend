@@ -70,9 +70,6 @@ class FeedsUseCaseImpl @Inject constructor(
 
     private companion object {
         const val DEFAULT_NEWS_LANGUAGE = "en"
-        val SUPPORTED_NEWS_LANGUAGES = setOf(
-            "ar", "de", "en", "es", "fr", "he", "it",
-            "nl", "no", "pt", "ru", "sv", "ud", "zh"
-        )
+        val SUPPORTED_NEWS_LANGUAGES = setOf("en", "pt")
     }
 }
