@@ -58,14 +58,15 @@ class FeedsRepositoryImpl @Inject constructor(
         forceRefresh: Boolean
     ): Result<FeedsResponse> {
         val key = feedsKey(query, fromDate, language)
+        val snapshot = cacheStore.getSnapshot(key)
+        val cached = snapshot?.let { cacheStore.decodeOrNull<FeedsResponse>(it.payloadJson) }
+
         if (forceRefresh) {
             return cacheStore.singleFlight("$key:force") {
-                fetchAndCacheFeeds(query, fromDate, language, key, fallbackSnapshot = null)
+                fetchAndCacheFeeds(query, fromDate, language, key, fallbackSnapshot = cached)
             }
         }
 
-        val snapshot = cacheStore.getSnapshot(key)
-        val cached = snapshot?.let { cacheStore.decodeOrNull<FeedsResponse>(it.payloadJson) }
         if (snapshot != null && cached != null) {
             val age = cacheStore.currentTimeMillis() - snapshot.fetchedAtMillis
             if (age <= FEEDS_TTL_MILLIS) {

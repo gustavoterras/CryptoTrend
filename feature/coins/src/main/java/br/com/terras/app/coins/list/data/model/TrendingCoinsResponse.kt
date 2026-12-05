@@ -29,7 +29,7 @@ data class TrendingCoinItem(
 @Serializable
 data class TrendingCoinData(
     @SerialName("price") val price: Double? = null,
-    @SerialName("price_change_percentage_24h") val priceChangePercentage24h: Map<String, Double> = emptyMap(),
+    @SerialName("price_change_percentage_24h") val priceChangePercentage24h: Map<String, Double?> = emptyMap(),
     @SerialName("total_volume") val totalVolume: String? = null,
     @SerialName("sparkline") val sparkline: String? = null
 )

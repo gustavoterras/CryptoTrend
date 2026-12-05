@@ -1,8 +1,6 @@
 package br.com.terras.app.coins.list.domain
 
 import br.com.terras.app.coins.list.data.CoinsRepository
-import br.com.terras.app.coins.list.data.model.TrendingCoinWrapper
-import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
 import br.com.terras.app.coins.list.domain.model.RwaDetailVO
@@ -10,6 +8,8 @@ import br.com.terras.app.coins.list.domain.model.RwaVO
 import javax.inject.Inject
 
 interface CoinsUseCase {
+    fun latestStaleSnapshotTimestampMillis(): Long? = null
+
     suspend fun getCoins(page: Int = 1): Result<List<CoinVO>>
     suspend fun getTrendingCoins(page: Int = 1): Result<List<CoinVO>>
 
@@ -35,7 +35,7 @@ interface CoinsUseCase {
     companion object {
         const val CRYPTO_PAGE_SIZE = 20
         const val TRENDING_PAGE_SIZE = 7
-        const val RWA_PAGE_SIZE = 30
+        const val RWA_PAGE_SIZE = 20
     }
 }
 
@@ -44,7 +44,8 @@ class CoinsUseCaseImpl @Inject constructor(
     private val mapper: CoinsMapper
 ) : CoinsUseCase {
 
-    private var cachedTrendingItems: List<TrendingCoinWrapper> = emptyList()
+    override fun latestStaleSnapshotTimestampMillis(): Long? =
+        repository.latestStaleSnapshotTimestampMillis()
 
     override suspend fun getCoins(page: Int): Result<List<CoinVO>> =
         getCoins(page = page, forceRefresh = false)
@@ -70,80 +71,24 @@ class CoinsUseCaseImpl @Inject constructor(
         getTrendingCoins(page = page, forceRefresh = false)
 
     override suspend fun getCachedTrendingCoins(page: Int): List<CoinVO>? {
-        val safePage = page.coerceAtLeast(1)
-        val sourceItems = if (safePage == 1 || cachedTrendingItems.isEmpty()) {
-            val cachedTrending = repository.getCachedTrendingCoins() ?: return null
-            cachedTrending.coins
-                .filter { it.item.id.isNotBlank() }
-                .distinctBy { it.item.id }
-                .also { cachedTrendingItems = it }
-        } else {
-            cachedTrendingItems
-        }
-
-        val fromIndex = (safePage - 1) * CoinsUseCase.TRENDING_PAGE_SIZE
-        if (fromIndex >= sourceItems.size) {
-            return emptyList()
-        }
-        val toIndex = minOf(fromIndex + CoinsUseCase.TRENDING_PAGE_SIZE, sourceItems.size)
-        val pagedWrappers = sourceItems.subList(fromIndex, toIndex)
-        val ids = pagedWrappers.map { it.item.id }
-        val enrichedMarkets = if (ids.isNotEmpty()) {
-            repository.getCachedCoinsByIds(ids).orEmpty()
-        } else {
-            emptyList()
-        }
-
-        return mapper.toTrendingCoins(
-            trendingResponse = TrendingCoinsResponse(coins = pagedWrappers),
-            marketCoins = enrichedMarkets
-        )
+        if (page.coerceAtLeast(1) > 1) return emptyList()
+        val cachedTrending = repository.getCachedTrendingCoins() ?: return null
+        return mapper.toTrendingCoins(cachedTrending)
     }
 
     override suspend fun getTrendingCoins(page: Int, forceRefresh: Boolean): Result<List<CoinVO>> {
         val safePage = page.coerceAtLeast(1)
-        val sourceItems = if (forceRefresh || safePage == 1 || cachedTrendingItems.isEmpty()) {
-            val trendingResult = if (forceRefresh) {
-                repository.getTrendingCoins(forceRefresh = true)
-            } else {
-                repository.getTrendingCoins()
-            }
-            val trendingResponse = trendingResult.getOrElse { error ->
-                return Result.failure(error)
-            }
-            trendingResponse.coins
-                .filter { it.item.id.isNotBlank() }
-                .distinctBy { it.item.id }
-                .also { cachedTrendingItems = it }
-        } else {
-            cachedTrendingItems
-        }
-
-        val fromIndex = (safePage - 1) * CoinsUseCase.TRENDING_PAGE_SIZE
-        if (fromIndex >= sourceItems.size) {
+        if (!forceRefresh && safePage > 1) {
             return Result.success(emptyList())
         }
-        val toIndex = minOf(fromIndex + CoinsUseCase.TRENDING_PAGE_SIZE, sourceItems.size)
-        val pagedWrappers = sourceItems.subList(fromIndex, toIndex)
-
-        val ids = pagedWrappers.map { it.item.id }
-        val enrichedMarkets = if (ids.isNotEmpty()) {
-            val enrichedResult = if (forceRefresh) {
-                repository.getCoinsByIds(ids, forceRefresh = true)
-            } else {
-                repository.getCoinsByIds(ids)
-            }
-            enrichedResult.getOrDefault(emptyList())
+        val trendingResult = if (forceRefresh) {
+            repository.getTrendingCoins(forceRefresh = true)
         } else {
-            emptyList()
+            repository.getTrendingCoins()
         }
-
-        return Result.success(
-            mapper.toTrendingCoins(
-                trendingResponse = TrendingCoinsResponse(coins = pagedWrappers),
-                marketCoins = enrichedMarkets
-            )
-        )
+        return trendingResult.map { trendingResponse ->
+            mapper.toTrendingCoins(trendingResponse)
+        }
     }
 
     override suspend fun getCachedGlobalMarketData(): GlobalMarketVO? {

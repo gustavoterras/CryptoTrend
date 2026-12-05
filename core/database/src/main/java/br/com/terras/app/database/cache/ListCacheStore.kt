@@ -51,7 +51,7 @@ interface ListCacheStore {
     suspend fun <T> singleFlight(key: String, block: suspend () -> T): T
 
     companion object {
-        const val MAX_RETENTION_MILLIS = 24 * 60 * 60_000L
+        const val MAX_RETENTION_MILLIS = 72 * 60 * 60_000L
     }
 }
 

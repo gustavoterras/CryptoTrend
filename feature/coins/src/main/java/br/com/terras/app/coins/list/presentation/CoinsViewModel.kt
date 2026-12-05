@@ -51,6 +51,7 @@ class CoinsViewModel @Inject constructor(
         data class ExecuteTrendingSearch(val query: String) : CoinsIntent
         data object ClearTrendingSearch : CoinsIntent
         data object LoadGlobalMarket : CoinsIntent
+        data object LoadGlobalMarketIfNeeded : CoinsIntent
         data object LoadRwas : CoinsIntent
         data object LoadMoreRwas : CoinsIntent
         data object RefreshRwas : CoinsIntent
@@ -104,6 +105,14 @@ class CoinsViewModel @Inject constructor(
 
     private val _isRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _staleSnapshotTimestampMillis: MutableStateFlow<Long?> = MutableStateFlow(null)
+    val staleSnapshotTimestampMillis: StateFlow<Long?> = _staleSnapshotTimestampMillis.asStateFlow()
+
+    private fun syncStaleSnapshotTimestamp() {
+        _staleSnapshotTimestampMillis.value =
+            useCase.latestStaleSnapshotTimestampMillis()?.takeIf { it > 0L }
+    }
 
     private val _trendingCoins: MutableStateFlow<CoinsState> = MutableStateFlow(CoinsState.Loading)
     val trendingCoins: StateFlow<CoinsState> = _trendingCoins.asStateFlow()
@@ -159,13 +168,12 @@ class CoinsViewModel @Inject constructor(
     private var rwaDetailJob: Job? = null
 
     init {
-        handleIntent(CoinsIntent.LoadCoins)
         handleIntent(CoinsIntent.LoadGlobalMarket)
     }
 
     fun handleIntent(intent: CoinsIntent) {
         when (intent) {
-            is CoinsIntent.LoadCoins -> fetchCoins()
+            is CoinsIntent.LoadCoins -> loadCoinsIfNeeded()
             is CoinsIntent.LoadMoreCoins -> loadMoreCoins()
             is CoinsIntent.Refresh -> refreshCoinsAndFeeds()
             is CoinsIntent.SearchQueryChanged -> onSearchQueryChanged(intent.query)
@@ -178,6 +186,7 @@ class CoinsViewModel @Inject constructor(
             is CoinsIntent.ExecuteTrendingSearch -> onExecuteTrendingSearch(intent.query)
             is CoinsIntent.ClearTrendingSearch -> clearTrendingSearch()
             is CoinsIntent.LoadGlobalMarket -> fetchGlobalMarketData()
+            is CoinsIntent.LoadGlobalMarketIfNeeded -> loadGlobalMarketIfNeeded()
             is CoinsIntent.LoadRwas -> loadRwasIfNeeded()
             is CoinsIntent.LoadMoreRwas -> loadMoreRwas()
             is CoinsIntent.RefreshRwas -> refreshRwas()
@@ -195,9 +204,21 @@ class CoinsViewModel @Inject constructor(
     @VisibleForTesting
     fun getTrendingCoins() = fetchTrendingCoins()
 
+    private fun loadCoinsIfNeeded() {
+        if (allCoins.isNotEmpty() && _coins.value !is CoinsState.Error) return
+        fetchCoins()
+    }
+
     private fun loadTrendingIfNeeded() {
         if (allTrendingCoins.isNotEmpty() && _trendingCoins.value !is CoinsState.Error) return
         fetchTrendingCoins()
+    }
+
+    private fun loadGlobalMarketIfNeeded() {
+        if (_globalMarket.value is GlobalMarketState.Success || _globalMarket.value is GlobalMarketState.Loading) {
+            return
+        }
+        fetchGlobalMarketData()
     }
 
     private fun fetchGlobalMarketData() {
@@ -212,6 +233,7 @@ class CoinsViewModel @Inject constructor(
             val data = runCatching {
                 useCase.getGlobalMarketData().getOrNull()
             }.getOrNull()
+            syncStaleSnapshotTimestamp()
             if (data != null) {
                 _globalMarket.value = GlobalMarketState.Success(data)
             } else if (_globalMarket.value !is GlobalMarketState.Success) {
@@ -247,11 +269,13 @@ class CoinsViewModel @Inject constructor(
 
             useCase.getCoins(page = 1)
                 .onFailure {
+                    syncStaleSnapshotTimestamp()
                     if (allCoins.isEmpty()) {
                         _coins.update { CoinsState.Error }
                     }
                 }
                 .onSuccess { result ->
+                    syncStaleSnapshotTimestamp()
                     currentCoinsPage = 1
                     hasMoreCoinsPages = result.size >= CoinsUseCase.CRYPTO_PAGE_SIZE
                     allCoins = result.distinctBy { it.id }
@@ -339,7 +363,7 @@ class CoinsViewModel @Inject constructor(
             val cached = useCase.getCachedTrendingCoins(page = 1).orEmpty()
             if (cached.isNotEmpty()) {
                 currentTrendingPage = 1
-                hasMoreTrendingPages = cached.size >= CoinsUseCase.TRENDING_PAGE_SIZE
+                hasMoreTrendingPages = false
                 allTrendingCoins = cached.distinctBy { it.id }
                 val currentQuery = _trendingSearchQuery.value.trim()
                 if (currentQuery.isEmpty()) {
@@ -359,13 +383,15 @@ class CoinsViewModel @Inject constructor(
 
             useCase.getTrendingCoins(page = 1)
                 .onFailure {
+                    syncStaleSnapshotTimestamp()
                     if (allTrendingCoins.isEmpty()) {
                         _trendingCoins.update { CoinsState.Error }
                     }
                 }
                 .onSuccess { result ->
+                    syncStaleSnapshotTimestamp()
                     currentTrendingPage = 1
-                    hasMoreTrendingPages = result.size >= CoinsUseCase.TRENDING_PAGE_SIZE
+                    hasMoreTrendingPages = false
                     allTrendingCoins = result.distinctBy { it.id }
                     val currentQuery = _trendingSearchQuery.value.trim()
                     if (currentQuery.isEmpty()) {
@@ -463,6 +489,7 @@ class CoinsViewModel @Inject constructor(
                     globalDeferred.await()?.let { globalData ->
                         _globalMarket.value = GlobalMarketState.Success(globalData)
                     }
+                    syncStaleSnapshotTimestamp()
 
                     coinsResult
                         .onFailure {
@@ -517,6 +544,7 @@ class CoinsViewModel @Inject constructor(
                     globalDeferred.await()?.let { globalData ->
                         _globalMarket.value = GlobalMarketState.Success(globalData)
                     }
+                    syncStaleSnapshotTimestamp()
 
                     trendingResult
                         .onFailure {
@@ -526,7 +554,7 @@ class CoinsViewModel @Inject constructor(
                         }
                         .onSuccess { result ->
                             currentTrendingPage = 1
-                            hasMoreTrendingPages = result.size >= CoinsUseCase.TRENDING_PAGE_SIZE
+                            hasMoreTrendingPages = false
                             allTrendingCoins = result.distinctBy { it.id }
                             val currentQuery = _trendingSearchQuery.value.trim()
                             if (currentQuery.isEmpty()) {
@@ -755,11 +783,13 @@ class CoinsViewModel @Inject constructor(
 
             useCase.getRwaMarkets(page = 1, assetType = null)
                 .onFailure {
+                    syncStaleSnapshotTimestamp()
                     if (allRwas.isEmpty()) {
                         _rwaAssets.value = RwaState.Error
                     }
                 }
                 .onSuccess { result ->
+                    syncStaleSnapshotTimestamp()
                     currentRwaPage = 1
                     hasMoreRwaPages = result.size >= CoinsUseCase.RWA_PAGE_SIZE
                     allRwas = result.distinctBy { it.id }
@@ -833,6 +863,7 @@ class CoinsViewModel @Inject constructor(
                     globalDeferred.await()?.let { globalData ->
                         _globalMarket.value = GlobalMarketState.Success(globalData)
                     }
+                    syncStaleSnapshotTimestamp()
 
                     rwasResult
                         .onFailure {

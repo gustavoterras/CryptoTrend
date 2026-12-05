@@ -1181,4 +1181,45 @@ class DetailViewModelTest {
         Assert.assertTrue(summary.contains("RSI(6)"))
         Assert.assertTrue(summary.contains("RSI(14)"))
     }
+
+    @Test
+    fun `WHEN coin is unavailable on Coinbase THEN isRealTimeAvailable is false and ToggleRealTime does not activate`() = runTest {
+        orderBookService.pairAvailable = false
+        coEvery {
+            userCase.getDetailById("obscure-token")
+        } returns Result.success(mockCoinDetailVOStub.copy(name = "Obscure", symbol = "OBSC"))
+
+        viewModel.isRealTimeAvailable.test {
+            Assert.assertFalse(awaitItem())
+
+            viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("obscure-token"))
+            advanceUntilIdle()
+
+            viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "obscure-token", "OBSC"))
+            advanceUntilIdle()
+
+            Assert.assertFalse(viewModel.isRealTimeAvailable.value)
+            Assert.assertFalse(viewModel.isRealTimeActive.value)
+            Assert.assertNull(webSocketService.lastRequestedCoinId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `WHEN coin is available on Coinbase THEN isRealTimeAvailable becomes true after LoadDetail`() = runTest {
+        orderBookService.pairAvailable = true
+        coEvery {
+            userCase.getDetailById("bitcoin")
+        } returns Result.success(mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC"))
+
+        viewModel.isRealTimeAvailable.test {
+            Assert.assertFalse(awaitItem())
+
+            viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+            advanceUntilIdle()
+
+            Assert.assertTrue(awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

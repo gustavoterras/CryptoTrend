@@ -6,7 +6,14 @@ import br.com.terras.app.coinbase.products.CoinbaseProductsServiceImpl
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.database.cache.ListCacheStore
+import br.com.terras.app.database.cache.NoOpListCacheStore
+import br.com.terras.app.database.cache.decodeOrNull
+import br.com.terras.app.database.cache.encodePayload
 import br.com.terras.app.network.di.WebSocketHttpClient
+import br.com.terras.app.network.resilience.NetworkCircuitBreaker
+import br.com.terras.app.network.resilience.NoOpNetworkCircuitBreaker
+import br.com.terras.app.network.resilience.ProviderId
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.websocket.Frame
@@ -83,6 +90,8 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
     private val simplePriceService: CoinGeckoSimplePriceService,
     private val json: Json,
     private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
+    private val cacheStore: ListCacheStore = NoOpListCacheStore,
+    private val circuitBreaker: NetworkCircuitBreaker = NoOpNetworkCircuitBreaker,
     @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
 ) : FavoritesTickerBatchService {
 
@@ -225,13 +234,38 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
 
     private suspend fun resolveUsdToQuoteRate(vsCurrency: String): Double? {
         if (vsCurrency == DEFAULT_VS_CURRENCY) return 1.0
-        return try {
-            val quotes = simplePriceService.getSimplePrices(listOf(TETHER_ID), vsCurrency)
-            quotes[TETHER_ID]?.price?.takeIf { it.isFinite() && it > 0.0 }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            null
+
+        val cacheKey = "fx_rate:usd_${vsCurrency.lowercase(Locale.US)}"
+        val snapshot = cacheStore.getSnapshot(cacheKey)
+        val cachedRate = snapshot?.let { cacheStore.decodeOrNull<Double>(it.payloadJson) }
+            ?.takeIf { it.isFinite() && it > 0.0 }
+        val now = cacheStore.currentTimeMillis()
+        if (snapshot != null && cachedRate != null && now - snapshot.fetchedAtMillis <= FX_REFRESH_INTERVAL_MS) {
+            return cachedRate
+        }
+
+        return cacheStore.singleFlight(cacheKey) {
+            try {
+                val quotes = circuitBreaker.execute(ProviderId.COINGECKO) {
+                    simplePriceService.getSimplePrices(listOf(TETHER_ID), vsCurrency)
+                }
+                val freshRate = quotes[TETHER_ID]?.price?.takeIf { it.isFinite() && it > 0.0 }
+                if (freshRate != null) {
+                    cacheStore.putSnapshot(
+                        cacheKey = cacheKey,
+                        category = CATEGORY_FX_RATE,
+                        currency = vsCurrency,
+                        payloadJson = cacheStore.encodePayload(freshRate)
+                    )
+                    freshRate
+                } else {
+                    cachedRate
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                cachedRate
+            }
         }
     }
 
@@ -318,9 +352,10 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         private const val DEFAULT_VS_CURRENCY = "usd"
         private const val QUOTE_USD = "USD"
         private const val TETHER_ID = "tether"
+        private const val CATEGORY_FX_RATE = "fx_rate"
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
-        private const val FX_REFRESH_INTERVAL_MS = 60_000L
+        private const val FX_REFRESH_INTERVAL_MS = 30 * 60_000L
         private val INVALID_PRODUCT_REGEX = Regex("""\b([A-Z0-9._-]+-USD)\b""", RegexOption.IGNORE_CASE)
 
         internal fun buildTickerBatchSubscribeFrame(productIds: List<String>): String {

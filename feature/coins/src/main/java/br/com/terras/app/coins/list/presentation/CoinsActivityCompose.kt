@@ -103,6 +103,7 @@ import br.com.terras.app.dsm.ui.component.MarketSortBar
 import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.StaleCacheBanner
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
@@ -161,7 +162,9 @@ fun CoinsActivityCompose(
 
     LaunchedEffect(selectedTabIndex) {
         globalMarketCollapseState.expandSmoothly()
+        viewModel.handleIntent(CoinsIntent.LoadGlobalMarketIfNeeded)
         when (selectedTabIndex) {
+            1 -> viewModel.handleIntent(CoinsIntent.LoadCoins)
             2 -> viewModel.handleIntent(CoinsIntent.LoadTrendingCoins)
             3 -> viewModel.handleIntent(CoinsIntent.LoadRwas)
         }
@@ -264,6 +267,20 @@ fun CoinsActivityCompose(
                 }
             )
 
+            val staleSnapshotTimestampMillis by viewModel.staleSnapshotTimestampMillis.collectAsStateWithLifecycle()
+            StaleCacheBanner(
+                staleTimestampMillis = staleSnapshotTimestampMillis,
+                onRetry = {
+                    when (selectedTabIndex) {
+                        0 -> viewModel.handleIntent(CoinsIntent.LoadGlobalMarket)
+                        2 -> viewModel.handleIntent(CoinsIntent.RefreshTrending)
+                        3 -> viewModel.handleIntent(CoinsIntent.RefreshRwas)
+                        else -> viewModel.handleIntent(CoinsIntent.Refresh)
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+
             when (selectedTabIndex) {
                 0 -> {
                     Box(
@@ -350,6 +367,7 @@ fun CoinsActivityCompose(
                         onRetry = { viewModel.handleIntent(CoinsIntent.LoadTrendingCoins) },
                         onLoadMore = { viewModel.handleIntent(CoinsIntent.LoadMoreTrendingCoins) },
                         favoriteIds = favoriteIds,
+                        quoteCurrency = "USD",
                         onItemClick = onItemClick,
                         modifier = Modifier
                             .weight(1f)
@@ -452,6 +470,7 @@ private fun MarketCoinsTabContent(
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     favoriteIds: Set<String> = emptySet(),
+    quoteCurrency: String = stringResource(R.string.currency_quote_code),
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -579,6 +598,7 @@ private fun MarketCoinsTabContent(
                         hasMorePages = coinsListState.hasMorePages,
                         onLoadMore = onLoadMore,
                         favoriteIds = favoriteIds,
+                        quoteCurrency = quoteCurrency,
                         onItemClick = onItemClick
                     )
                 }
@@ -613,6 +633,7 @@ private fun OnCoinsListSuccess(
     hasMorePages: Boolean,
     onLoadMore: () -> Unit,
     favoriteIds: Set<String>,
+    quoteCurrency: String = stringResource(R.string.currency_quote_code),
     onItemClick: (String) -> Unit
 ) {
     LaunchedEffect(listState, coinsList.size, isLoadingMore, hasMorePages, isFromSearchApi) {
@@ -662,6 +683,7 @@ private fun OnCoinsListSuccess(
                 trendColor = coin.trendColor,
                 coinVolume = coin.volume,
                 sparklinePrices = coin.sparklinePrices,
+                quoteCurrency = quoteCurrency,
                 isFavorite = coin.id in favoriteIds,
                 onItemClick = onItemClick
             )

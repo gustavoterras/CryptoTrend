@@ -25,15 +25,12 @@ import kotlin.math.roundToInt
 
 interface CoinsMapper {
     fun toCoins(coinsResponse: List<CoinsResponse>): List<CoinVO>
-    fun toTrendingCoins(
-        trendingResponse: TrendingCoinsResponse,
-        marketCoins: List<CoinsResponse> = emptyList()
-    ): List<CoinVO>
+    fun toTrendingCoins(trendingResponse: TrendingCoinsResponse): List<CoinVO>
     fun toGlobalMarket(response: GlobalMarketResponse): GlobalMarketVO
     fun toRwas(
         responses: List<RwaMarketResponse>,
         page: Int = 1,
-        pageSize: Int = 30
+        pageSize: Int = 20
     ): List<RwaVO> = emptyList()
     fun toRwaDetail(
         response: RwaDetailResponse,
@@ -48,52 +45,44 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
         }
     }
 
-    override fun toTrendingCoins(
-        trendingResponse: TrendingCoinsResponse,
-        marketCoins: List<CoinsResponse>
-    ): List<CoinVO> {
-        val marketById = marketCoins.associateBy { it.id }
-        val currencyKey = if (Locale.getDefault().language == "pt") "brl" else "usd"
-
+    override fun toTrendingCoins(trendingResponse: TrendingCoinsResponse): List<CoinVO> {
         return trendingResponse.coins
             .asSequence()
             .map { it.item }
             .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
             .take(20)
             .map { item ->
-                val enriched = marketById[item.id]
-                if (enriched != null) {
-                    mapMarketCoin(enriched)
-                } else {
-                    val rawPrice = item.data?.price ?: 0.0
-                    val rawVolume = parseVolumeString(item.data?.totalVolume)
-                    val rawChange = item.data?.priceChangePercentage24h?.get(currencyKey)
-                        ?: item.data?.priceChangePercentage24h?.get("usd")
-                        ?: 0.0
-                    val hasPrice = item.data?.price != null
-                    val hasChange = item.data?.priceChangePercentage24h?.isNotEmpty() == true
-                    val formattedVolume = when {
-                        rawVolume > 0.0 -> rawVolume.formatShortMoney(Locale.US)
-                        !item.data?.totalVolume.isNullOrBlank() -> item.data?.totalVolume.orEmpty()
-                        else -> ""
-                    }
-
-                    CoinVO(
-                        id = item.id,
-                        symbol = item.symbol.uppercase(),
-                        name = item.name,
-                        image = item.small.ifBlank { item.large.ifBlank { item.thumb } },
-                        marketCapRank = item.marketCapRank?.toString().orEmpty(),
-                        price = if (hasPrice) rawPrice.formatMoney(Locale.US) else "",
-                        priceChangePercentage = if (hasChange) rawChange.formatPercentage() else "",
-                        trendColor = if (hasChange) getTrendColor(rawChange) else TrendColor.NONE,
-                        volume = formattedVolume,
-                        rawVolume = rawVolume,
-                        rawPrice = rawPrice,
-                        rawPriceChangePercentage = rawChange,
-                        sparklinePrices = emptyList()
-                    )
+                val rawPrice = item.data?.price ?: 0.0
+                val rawVolume = parseVolumeString(item.data?.totalVolume)
+                val resolvedChange = item.data?.priceChangePercentage24h?.get("usd")
+                    ?.takeIf { it.isFinite() }
+                    ?: item.data?.priceChangePercentage24h?.values
+                        ?.firstOrNull { it != null && it.isFinite() }
+                val rawChange = resolvedChange ?: 0.0
+                val hasPrice = item.data?.price != null
+                val hasChange = resolvedChange != null
+                val formattedVolume = when {
+                    rawVolume > 0.0 -> rawVolume.formatShortMoney(Locale.US)
+                    !item.data?.totalVolume.isNullOrBlank() -> item.data?.totalVolume.orEmpty()
+                    else -> ""
                 }
+
+                CoinVO(
+                    id = item.id,
+                    symbol = item.symbol.uppercase(),
+                    name = item.name,
+                    image = item.small.ifBlank { item.large.ifBlank { item.thumb } },
+                    marketCapRank = item.marketCapRank?.toString().orEmpty(),
+                    price = if (hasPrice) rawPrice.formatMoney(Locale.US) else "",
+                    priceChangePercentage = if (hasChange) rawChange.formatPercentage() else "",
+                    trendColor = if (hasChange) getTrendColor(rawChange) else TrendColor.NONE,
+                    volume = formattedVolume,
+                    rawVolume = rawVolume,
+                    rawPrice = rawPrice,
+                    rawPriceChangePercentage = rawChange,
+                    sparklinePrices = emptyList()
+                )
             }
             .toList()
     }
@@ -116,11 +105,11 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
             preferredLocale = if (isEnglish) Locale.US else brLocale
         )
 
-        val btcDominanceValue = (data.marketCapPercentage["btc"] ?: 0.0).coerceIn(0.0, 100.0)
+        val btcDominanceValue = (resolveMapDouble(data.marketCapPercentage, "btc") ?: 0.0).coerceIn(0.0, 100.0)
         val hasBtcDom = btcDominanceValue > 0.0
         val btcDomScore = if (hasBtcDom) btcDominanceValue.roundToInt().coerceIn(0, 100) else 0
         val altDomScore = if (hasBtcDom) (100 - btcDomScore).coerceIn(0, 100) else 0
-        val ethDominanceValue = data.marketCapPercentage["eth"] ?: 0.0
+        val ethDominanceValue = resolveMapDouble(data.marketCapPercentage, "eth") ?: 0.0
         val changePct = data.marketCapChangePercentage24hUsd
         val rawFngValue = data.fearAndGreedIndex?.value?.coerceIn(0, 100)
         val sentiment = resolveSentiment(
@@ -211,19 +200,32 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
     }
 
     private fun resolveCurrencyAmount(
-        values: Map<String, Double>,
+        values: Map<String, Double?>,
         preferredCurrency: String,
         preferredLocale: Locale
     ): Pair<Double, Locale> {
-        val preferred = values[preferredCurrency]
+        val preferred = resolveMapDouble(values, preferredCurrency)
         if (preferred != null && preferred > 0.0) {
             return preferred to preferredLocale
         }
-        val usdFallback = values["usd"]
+        val usdFallback = resolveMapDouble(values, "usd")
+            ?: resolveMapDouble(values, "usdt")
+            ?: resolveMapDouble(values, "usdc")
         if (usdFallback != null && usdFallback > 0.0) {
             return usdFallback to Locale.US
         }
         return 0.0 to preferredLocale
+    }
+
+    private fun resolveMapDouble(
+        values: Map<String, Double?>,
+        key: String
+    ): Double? {
+        val direct = values[key]
+        if (direct != null && direct.isFinite()) return direct
+        return values.entries
+            .firstOrNull { (k, v) -> k.equals(key, ignoreCase = true) && v != null && v.isFinite() }
+            ?.value
     }
 
     private fun mapMarketCoin(response: CoinsResponse): CoinVO {

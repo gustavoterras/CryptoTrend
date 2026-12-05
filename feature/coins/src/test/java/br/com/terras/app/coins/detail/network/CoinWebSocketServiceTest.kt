@@ -1,12 +1,16 @@
 package br.com.terras.app.coins.detail.network
 
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.price.SimpleCoinPrice
+import br.com.terras.app.database.cache.CachedListSnapshot
+import br.com.terras.app.database.cache.ListCacheStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -15,6 +19,29 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert
 import org.junit.Test
 
+private class InMemoryFxCacheStore(
+    var nowMillis: Long = 1_000_000L
+) : ListCacheStore {
+    override val json: Json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    val snapshots = linkedMapOf<String, CachedListSnapshot>()
+    override fun currentTimeMillis(): Long = nowMillis
+    override suspend fun getSnapshot(cacheKey: String): CachedListSnapshot? = snapshots[cacheKey]
+    override suspend fun putSnapshot(
+        cacheKey: String,
+        category: String,
+        currency: String,
+        payloadJson: String,
+        fetchedAtMillis: Long,
+        priceUpdatedAtMillis: Long
+    ) {
+        snapshots[cacheKey] = CachedListSnapshot(cacheKey, category, currency, payloadJson, fetchedAtMillis, priceUpdatedAtMillis)
+    }
+    override suspend fun updatePricesOnly(cacheKey: String, updatedPayloadJson: String, priceUpdatedAtMillis: Long) = Unit
+    override suspend fun invalidateByPrefix(keyPrefix: String) = Unit
+    override suspend fun invalidateOtherPages(category: String, currency: String, keepKey: String) = Unit
+    override suspend fun <T> singleFlight(key: String, block: suspend () -> T): T = block()
+}
+
 class CoinWebSocketServiceTest {
 
     private val json = Json {
@@ -22,11 +49,16 @@ class CoinWebSocketServiceTest {
         isLenient = true
     }
 
-    private val simplePriceService: CoinGeckoSimplePriceService = mockk()
+    private val simplePriceService: CoinGeckoSimplePriceService = mockk(relaxed = true)
+    private val productsService: CoinbaseProductsService = mockk(relaxed = true)
+    private val cacheStore = InMemoryFxCacheStore()
+
     private val service = CoinWebSocketServiceImpl(
         wsClient = HttpClient(CIO),
         simplePriceService = simplePriceService,
-        json = json
+        json = json,
+        productsService = productsService,
+        cacheStore = cacheStore
     )
 
     @Test
@@ -36,16 +68,6 @@ class CoinWebSocketServiceTest {
         Assert.assertEquals("subscribe", obj["type"]?.jsonPrimitive?.content)
         Assert.assertEquals("BTC-USD", obj["product_ids"]?.jsonArray?.first()?.jsonPrimitive?.content)
         Assert.assertEquals("ticker", obj["channels"]?.jsonArray?.first()?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `buildKrakenSubscribeFrame formats v2 ticker subscription for pair`() {
-        val frame = CoinWebSocketServiceImpl.buildKrakenSubscribeFrame("ETH/USD")
-        val obj = json.parseToJsonElement(frame).jsonObject
-        Assert.assertEquals("subscribe", obj["method"]?.jsonPrimitive?.content)
-        val params = obj["params"]?.jsonObject
-        Assert.assertEquals("ticker", params?.get("channel")?.jsonPrimitive?.content)
-        Assert.assertEquals("ETH/USD", params?.get("symbol")?.jsonArray?.first()?.jsonPrimitive?.content)
     }
 
     @Test
@@ -67,23 +89,7 @@ class CoinWebSocketServiceTest {
     }
 
     @Test
-    fun `parseKrakenFrame parses ticker updates and rejects failed subscriptions`() {
-        val krakenJson = """{"channel":"ticker","type":"update","data":[{"symbol":"BTC/USD","last":91250.5,"change_pct":2.75,"timestamp":"2026-11-26T10:00:05Z"}]}"""
-        val outcome = service.parseKrakenFrame(krakenJson, "bitcoin", "usd", fxRate = 1.0)
-        Assert.assertTrue(outcome is WebSocketFrameOutcome.PriceUpdate)
-        val tick = (outcome as WebSocketFrameOutcome.PriceUpdate).tick
-        Assert.assertEquals(91250.5, tick.price, 0.001)
-        Assert.assertEquals(2.75, tick.change24h!!, 0.001)
-        Assert.assertEquals(LivePriceSource.WEBSOCKET, tick.source)
-
-        val rejectedJson = """{"method":"subscribe","success":false,"error":"Currency pair not supported"}"""
-        Assert.assertTrue(
-            service.parseKrakenFrame(rejectedJson, "unknown", "usd", fxRate = 1.0) is WebSocketFrameOutcome.Rejected
-        )
-    }
-
-    @Test
-    fun `parseCoinbaseFrame and parseKrakenFrame ignore non-ticker or invalid price frames`() {
+    fun `parseCoinbaseFrame ignores non-ticker or invalid price frames`() {
         val subscriptionAck = """{"type":"subscriptions","channels":[{"name":"ticker","product_ids":["BTC-USD"]}]}"""
         Assert.assertEquals(
             WebSocketFrameOutcome.Ignored,
@@ -95,32 +101,37 @@ class CoinWebSocketServiceTest {
             WebSocketFrameOutcome.Ignored,
             service.parseCoinbaseFrame(zeroPriceCoinbase, "bitcoin", "usd", fxRate = 1.0)
         )
-
-        val zeroPriceKraken = """{"channel":"ticker","type":"update","data":[{"symbol":"BTC/USD","last":-5.0}]}"""
-        Assert.assertEquals(
-            WebSocketFrameOutcome.Ignored,
-            service.parseKrakenFrame(zeroPriceKraken, "bitcoin", "usd", fxRate = 1.0)
-        )
     }
 
     @Test
-    fun `observeLivePrice falls back to REST simple price polling when WS symbol unavailable`() = runBlocking {
-        coEvery {
-            simplePriceService.getSimplePrices(listOf("bitcoin"), "usd")
-        } returns mapOf(
-            "bitcoin" to SimpleCoinPrice(
-                price = 97500.25,
-                change24h = 1.85,
-                lastUpdatedAtSeconds = 1700000200L
-            )
-        )
+    fun `observeLivePrice completes without REST polling when Coinbase USD pair is unavailable`() = runBlocking {
+        coEvery { productsService.isUsdPairAvailable("OBSCURE") } returns false
 
-        val tick = service.observeLivePrice("bitcoin", "", "usd").first()
-        Assert.assertEquals("bitcoin", tick.coinId)
-        Assert.assertEquals("usd", tick.vsCurrency)
-        Assert.assertEquals(97500.25, tick.price, 0.0001)
-        Assert.assertEquals(1.85, tick.change24h!!, 0.0001)
-        Assert.assertEquals(1700000200_000L, tick.timestampMillis)
-        Assert.assertEquals(LivePriceSource.REST_POLLING, tick.source)
+        val ticks = service.observeLivePrice("obscure-coin", "OBSCURE", "brl").toList()
+
+        Assert.assertTrue(ticks.isEmpty())
+        coVerify(exactly = 0) { simplePriceService.getSimplePrices(any(), any()) }
+    }
+
+    @Test
+    fun `resolveUsdToQuoteRate caches FX rate in Room for 30 minutes and falls back to stale on error`() = runBlocking {
+        coEvery {
+            simplePriceService.getSimplePrices(listOf("tether"), "brl")
+        } returns mapOf("tether" to SimpleCoinPrice(price = 5.45, change24h = 0.0, lastUpdatedAtSeconds = 1000L))
+
+        val first = service.resolveUsdToQuoteRate("brl")
+        Assert.assertEquals(5.45, first!!, 0.0001)
+
+        // Within 30 min TTL -> cache hit, no network call
+        cacheStore.nowMillis += 10 * 60_000L
+        val second = service.resolveUsdToQuoteRate("brl")
+        Assert.assertEquals(5.45, second!!, 0.0001)
+        coVerify(exactly = 1) { simplePriceService.getSimplePrices(listOf("tether"), "brl") }
+
+        // After 30 min TTL, if CoinGecko fails -> falls back to stale cached rate
+        cacheStore.nowMillis += CoinWebSocketServiceImpl.FX_CACHE_TTL_MS + 1_000L
+        coEvery { simplePriceService.getSimplePrices(listOf("tether"), "brl") } throws RuntimeException("429")
+        val fallback = service.resolveUsdToQuoteRate("brl")
+        Assert.assertEquals(5.45, fallback!!, 0.0001)
     }
 }

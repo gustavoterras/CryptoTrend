@@ -35,7 +35,7 @@ dependencies {
     implementation(libs.lottie.compose)
     implementation(project(":core:network"))
     implementation(project(":core:database"))
-    implementation(project(":data:newsapi"))
+    implementation(project(":data:rssfeeds"))
     implementation(project(":core:common"))
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)

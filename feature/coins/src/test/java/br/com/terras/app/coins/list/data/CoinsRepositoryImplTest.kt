@@ -1,8 +1,6 @@
 package br.com.terras.app.coins.list.data
 
 import br.com.terras.app.coins.MainDispatcherRule
-import br.com.terras.app.coins.list.data.model.AlternativeFngEntry
-import br.com.terras.app.coins.list.data.model.AlternativeFngResponse
 import br.com.terras.app.coins.list.data.model.FearAndGreedIndexResponse
 import br.com.terras.app.coins.list.data.model.SparklineResponse
 import br.com.terras.app.coins.list.network.ApiServiceCoins
@@ -139,18 +137,6 @@ class CoinsRepositoryImplTest {
         } returns mockCoinsListResponseStub
 
         val result = repository.getCoins(page = 2)
-
-        Assert.assertEquals(Result.success(mockCoinsListResponseStub), result)
-    }
-
-    @Test
-    fun `WHEN getCoinsByIds THEN should return success response`() = runBlocking {
-        val ids = listOf("id")
-        coEvery {
-            services.getCoinsByIds(ids)
-        } returns mockCoinsListResponseStub
-
-        val result = repository.getCoinsByIds(ids)
 
         Assert.assertEquals(Result.success(mockCoinsListResponseStub), result)
     }
@@ -298,14 +284,13 @@ class CoinsRepositoryImplTest {
     }
 
     @Test
-    fun `WHEN CoinGecko global omits fear_and_greed_index THEN enriches from fallback endpoint`() = runBlocking {
-        val withoutFng = mockGlobalMarketResponseStub.copy(
-            data = mockGlobalMarketResponseStub.data.copy(fearAndGreedIndex = null)
+    fun `WHEN CoinGecko global returns native fear_and_greed_index THEN caches and returns it directly`() = runBlocking {
+        val withNativeFng = mockGlobalMarketResponseStub.copy(
+            data = mockGlobalMarketResponseStub.data.copy(
+                fearAndGreedIndex = FearAndGreedIndexResponse(value = 68, sentiment = "Greed")
+            )
         )
-        coEvery { services.getGlobalMarketData() } returns withoutFng
-        coEvery { services.getFallbackFearAndGreed() } returns AlternativeFngResponse(
-            data = listOf(AlternativeFngEntry(value = "68", valueClassification = "Greed"))
-        )
+        coEvery { services.getGlobalMarketData() } returns withNativeFng
 
         val result = repository.getGlobalMarketData(forceRefresh = true)
 
@@ -313,5 +298,26 @@ class CoinsRepositoryImplTest {
             FearAndGreedIndexResponse(value = 68, sentiment = "Greed"),
             result.getOrNull()?.data?.fearAndGreedIndex
         )
+        Assert.assertNull(repository.latestStaleSnapshotTimestampMillis())
+    }
+
+    @Test
+    fun `WHEN forceRefresh fails with cached snapshot THEN returns stale cache and records stale timestamp`() = runBlocking {
+        val cachedCoin = mockCoinsResponseStub.copy(id = "bitcoin")
+        val cachedAt = cacheStore.nowMillis - 60_000L
+        cacheStore.putSnapshot(
+            cacheKey = "coins_market:page_1:brl",
+            category = CoinsRepositoryImpl.CATEGORY_COINS_MARKET,
+            currency = "brl",
+            payloadJson = cacheStore.encodePayload(listOf(cachedCoin)),
+            fetchedAtMillis = cachedAt,
+            priceUpdatedAtMillis = cachedAt
+        )
+        coEvery { services.getCoins(1) } throws RuntimeException("HTTP 429")
+
+        val result = repository.getCoins(page = 1, forceRefresh = true)
+
+        Assert.assertEquals(Result.success(listOf(cachedCoin)), result)
+        Assert.assertEquals(cachedAt, repository.latestStaleSnapshotTimestampMillis())
     }
 }

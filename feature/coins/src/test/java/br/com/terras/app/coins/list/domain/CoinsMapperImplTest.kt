@@ -42,45 +42,8 @@ class CoinsMapperImplTest {
     }
 
     @Test
-    fun `WHEN toTrendingCoins has market enrichment THEN preserves trending order and uses market data`() {
-        val trending = TrendingCoinsResponse(
-            coins = listOf(
-                TrendingCoinWrapper(
-                    item = TrendingCoinItem(id = "pepe", symbol = "pepe", name = "Pepe", small = "pepe.png")
-                ),
-                TrendingCoinWrapper(
-                    item = TrendingCoinItem(id = "id", symbol = "symbol", name = "name", small = "id.png")
-                )
-            )
-        )
-        val marketPepe = mockCoinsResponseStub.copy(
-            id = "pepe",
-            symbol = "pepe",
-            name = "Pepe",
-            priceChangePercentage = -2.5,
-            totalVolume = 5000000.0,
-            sparklineIn7d = SparklineResponse(price = listOf(1.0, 2.0, 1.5))
-        )
-        val marketId = mockCoinsResponseStub.copy(
-            id = "id",
-            totalVolume = 1000000.0,
-            sparklineIn7d = SparklineResponse(price = listOf(10.0, 12.0))
-        )
-
-        val result = mapper.toTrendingCoins(trending, listOf(marketId, marketPepe))
-
-        Assert.assertEquals(2, result.size)
-        Assert.assertEquals("pepe", result[0].id)
-        Assert.assertEquals("PEPE", result[0].symbol)
-        Assert.assertEquals(TrendColor.DOWN, result[0].trendColor)
-        Assert.assertEquals(listOf(1.0, 2.0, 1.5), result[0].sparklinePrices)
-        Assert.assertEquals("id", result[1].id)
-        Assert.assertEquals(TrendColor.UP, result[1].trendColor)
-    }
-
-    @Test
-    fun `WHEN toTrendingCoins has no market enrichment THEN falls back to raw trending item data`() {
-        val result = mapper.toTrendingCoins(mockTrendingCoinsResponseStub, emptyList())
+    fun `WHEN toTrendingCoins is called THEN maps trending item data directly and preserves order`() {
+        val result = mapper.toTrendingCoins(mockTrendingCoinsResponseStub)
 
         Assert.assertEquals(1, result.size)
         result.first().run {
@@ -108,7 +71,7 @@ class CoinsMapperImplTest {
             )
         }
 
-        val result = mapper.toTrendingCoins(TrendingCoinsResponse(coins = items), emptyList())
+        val result = mapper.toTrendingCoins(TrendingCoinsResponse(coins = items))
 
         Assert.assertEquals(20, result.size)
         Assert.assertEquals("coin-1", result.first().id)
@@ -158,6 +121,40 @@ class CoinsMapperImplTest {
             Assert.assertEquals("16.5%", result.ethDominance)
             Assert.assertEquals("+2.4%", result.marketCapChangePercentage)
             Assert.assertEquals("15,420", result.activeCryptocurrencies)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `WHEN GlobalMarketResponse JSON contains null map entries THEN decodes safely and resolves volume`() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("pt", "BR"))
+            val json = kotlinx.serialization.json.Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+                coerceInputValues = true
+            }
+            val payload = """
+                {
+                  "data": {
+                    "active_cryptocurrencies": 15000,
+                    "markets": 1100,
+                    "total_market_cap": { "brl": null, "usd": 3210000000000.0, "sats": null },
+                    "total_volume": { "brl": null, "usd": 120000000000.0, "bits": null },
+                    "market_cap_percentage": { "btc": 54.2, "eth": null },
+                    "market_cap_change_percentage_24h_usd": 1.5
+                  }
+                }
+            """.trimIndent()
+
+            val decoded = json.decodeFromString<br.com.terras.app.coins.list.data.model.GlobalMarketResponse>(payload)
+            val result = mapper.toGlobalMarket(decoded)
+
+            Assert.assertTrue(result.totalMarketCap.contains("T"))
+            Assert.assertTrue(result.totalVolume24h.contains("B"))
+            Assert.assertNotEquals("--", result.totalVolume24h)
         } finally {
             Locale.setDefault(originalLocale)
         }
@@ -257,7 +254,7 @@ class CoinsMapperImplTest {
         """.trimIndent()
 
         val decoded = json.decodeFromString<List<br.com.terras.app.coins.list.data.model.RwaMarketResponse>>(payload)
-        val mapped = mapper.toRwas(decoded, page = 1, pageSize = 30)
+        val mapped = mapper.toRwas(decoded, page = 1, pageSize = 20)
 
         Assert.assertEquals(2, mapped.size)
         mapped[0].run {

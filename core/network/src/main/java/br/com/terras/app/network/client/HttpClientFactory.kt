@@ -4,7 +4,6 @@ import android.util.Log
 import br.com.terras.app.cryptotrend.core.network.BuildConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.DefaultRequest
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.compression.ContentEncoding
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -57,6 +56,8 @@ class KtorHttpClientFactory @Inject constructor(
 
     override fun createHttpClient(spec: HttpClientSpec): HttpClient {
         return HttpClient(CIO) {
+            expectSuccess = true
+
             install(ContentEncoding) {
                 gzip()
                 deflate()
@@ -85,14 +86,9 @@ class KtorHttpClientFactory @Inject constructor(
 
             defaultRequest {
                 accept(ContentType.Application.Json)
-            }
-
-            if (spec.defaultHeaders.isNotEmpty()) {
-                install(DefaultRequest) {
-                    spec.defaultHeaders.forEach { (key, value) ->
-                        if (key.isNotBlank() && value.isNotBlank()) {
-                            header(key, value)
-                        }
+                spec.defaultHeaders.forEach { (key, value) ->
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        header(key, value)
                     }
                 }
             }

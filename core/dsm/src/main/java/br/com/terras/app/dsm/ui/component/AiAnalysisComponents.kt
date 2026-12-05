@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -48,9 +49,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,7 +71,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,13 +87,16 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -229,6 +240,7 @@ fun AiAnalysisBottomSheet(
     sheetTestTag: String,
     isWaveActive: Boolean = true,
     scrollState: ScrollState = rememberScrollState(),
+    shareReportData: ShareableAiReportData? = null,
     bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.(isHeaderComplete: Boolean) -> Unit
 ) {
@@ -238,6 +250,9 @@ fun AiAnalysisBottomSheet(
     val view = LocalView.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
     val availableHeightDp = remember(view.height, configuration.screenHeightDp, density) {
         val measured = with(density) { view.height.toDp() }
         if (measured > 0.dp) measured else configuration.screenHeightDp.dp
@@ -254,6 +269,32 @@ fun AiAnalysisBottomSheet(
     )
     val cursorAlpha = rememberAiCursorAlpha()
     val singleColor = MaterialTheme.colorScheme.surface
+    var showShareMenu by remember { mutableStateOf(false) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var shareFeedback by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(shareFeedback) {
+        if (shareFeedback != null) {
+            delay(2200L)
+            shareFeedback = null
+        }
+    }
+
+    val shareLabels = ShareReportLabels(
+        followUpSectionTitle = stringResource(R.string.ai_share_followup_section),
+        youLabel = stringResource(R.string.ai_followup_you_label),
+        sourcesLabel = stringResource(R.string.ai_share_sources_label),
+        formulaLabel = stringResource(R.string.ai_markdown_formula_label),
+        codeLabel = stringResource(R.string.ai_markdown_code_label),
+        verdictPassLabel = stringResource(R.string.ai_daytrade_verdict_pass),
+        verdictWaitLabel = stringResource(R.string.ai_daytrade_verdict_wait),
+        verdictBlockLabel = stringResource(R.string.ai_daytrade_verdict_block),
+        generatedByFooter = stringResource(R.string.ai_share_generated_by),
+        pageFooterPattern = stringResource(R.string.ai_share_page_footer)
+    )
+    val shareChooserTitle = stringResource(R.string.ai_share_chooser_title)
+    val copiedFeedbackText = stringResource(R.string.ai_share_copied_feedback)
+    val shareErrorText = stringResource(R.string.ai_share_error_message)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -266,115 +307,347 @@ fun AiAnalysisBottomSheet(
             .heightIn(min = minSheetHeight, max = maxSheetHeight)
             .testTag(sheetTestTag)
     ) {
-        Layout(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = minSheetHeight, max = maxSheetHeight)
-                .imePadding(),
-            content = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AiVoiceWavesVisualizer(
-                        isActive = isWaveActive || !headerTypewriter.isComplete,
+        ) {
+            Layout(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minSheetHeight, max = maxSheetHeight)
+                    .imePadding(),
+                content = {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
-                    )
+                            .padding(top = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AiVoiceWavesVisualizer(
+                            isActive = isWaveActive || !headerTypewriter.isComplete,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                        )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 20.dp,
+                                    end = if (shareReportData != null) 15.dp else 20.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = buildTypewriterAnnotatedString(
+                                        text = headerTypewriter.visibleStyledText(0),
+                                        showCursor = headerTypewriter.isActivelyTyping(0),
+                                        cursorColor = singleColor,
+                                        cursorAlpha = cursorAlpha
+                                    ),
+                                    style = AiSheetTextStyles.titleBold,
+                                    color = singleColor,
+                                    textAlign = TextAlign.Start,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (headerTypewriter.isStarted(1)) {
+                                    Text(
+                                        text = buildTypewriterAnnotatedString(
+                                            text = headerTypewriter.visibleStyledText(1),
+                                            showCursor = headerTypewriter.isActivelyTyping(1),
+                                            cursorColor = singleColor,
+                                            cursorAlpha = cursorAlpha
+                                        ),
+                                        style = AiSheetTextStyles.normalItalic,
+                                        color = singleColor.copy(alpha = 0.72f),
+                                        textAlign = TextAlign.Start,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            if (shareReportData != null) {
+                                AiReportShareActionMenu(
+                                    expanded = showShareMenu,
+                                    isExportingPdf = isExportingPdf,
+                                    sheetTestTag = sheetTestTag,
+                                    onToggleMenu = { if (!isExportingPdf) showShareMenu = !showShareMenu },
+                                    onDismissMenu = { showShareMenu = false },
+                                    onShareText = {
+                                        showShareMenu = false
+                                        val launched = AiReportShareDispatcher.shareAsText(
+                                            context = context,
+                                            data = shareReportData,
+                                            labels = shareLabels,
+                                            chooserTitle = shareChooserTitle
+                                        )
+                                        if (!launched) shareFeedback = shareErrorText
+                                    },
+                                    onSharePdf = {
+                                        showShareMenu = false
+                                        if (!isExportingPdf) {
+                                            coroutineScope.launch {
+                                                isExportingPdf = true
+                                                val launched = try {
+                                                    AiReportShareDispatcher.shareAsPdf(
+                                                        context = context,
+                                                        data = shareReportData,
+                                                        labels = shareLabels,
+                                                        chooserTitle = shareChooserTitle
+                                                    )
+                                                } finally {
+                                                    isExportingPdf = false
+                                                }
+                                                if (!launched) shareFeedback = shareErrorText
+                                            }
+                                        }
+                                    },
+                                    onCopyText = {
+                                        showShareMenu = false
+                                        val formatted = AiReportShareFormatter.formatPlainText(
+                                            data = shareReportData,
+                                            labels = shareLabels
+                                        )
+                                        clipboardManager.setText(AnnotatedString(formatted))
+                                        shareFeedback = copiedFeedbackText
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            thickness = 1.dp,
+                            color = singleColor.copy(alpha = 0.12f)
+                        )
+                    }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .verticalScroll(scrollState)
+                            .padding(vertical = 18.dp),
+                        horizontalAlignment = Alignment.Start
                     ) {
-                        Text(
-                            text = buildTypewriterAnnotatedString(
-                                text = headerTypewriter.visibleStyledText(0),
-                                showCursor = headerTypewriter.isActivelyTyping(0),
-                                cursorColor = singleColor,
-                                cursorAlpha = cursorAlpha
-                            ),
-                            style = AiSheetTextStyles.titleBold,
-                            color = singleColor,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        if (headerTypewriter.isStarted(1)) {
-                            Text(
-                                text = buildTypewriterAnnotatedString(
-                                    text = headerTypewriter.visibleStyledText(1),
-                                    showCursor = headerTypewriter.isActivelyTyping(1),
-                                    cursorColor = singleColor,
-                                    cursorAlpha = cursorAlpha
-                                ),
-                                style = AiSheetTextStyles.normalItalic,
-                                color = singleColor.copy(alpha = 0.72f),
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        content(headerTypewriter.isComplete)
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = navigationBarBottomPadding + 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        bottomBar()
+                    }
+                }
+            ) { measurables, constraints ->
+                val maxTotalHeight = constraints.maxHeight
+                val minTotalHeight = constraints.minHeight.coerceAtMost(maxTotalHeight)
+                val topPlaceable = measurables[0].measure(
+                    constraints.copy(minHeight = 0, maxHeight = maxTotalHeight)
+                )
+                val remainingAfterTop = (maxTotalHeight - topPlaceable.height).coerceAtLeast(0)
+                val bottomPlaceable = measurables[2].measure(
+                    constraints.copy(minHeight = 0, maxHeight = remainingAfterTop)
+                )
+                val maxMiddleHeight = (remainingAfterTop - bottomPlaceable.height).coerceAtLeast(0)
+                val middlePlaceable = measurables[1].measure(
+                    constraints.copy(minHeight = 0, maxHeight = maxMiddleHeight)
+                )
+                val totalHeight = (topPlaceable.height + middlePlaceable.height + bottomPlaceable.height)
+                    .coerceIn(minTotalHeight, maxTotalHeight)
 
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        thickness = 1.dp,
-                        color = singleColor.copy(alpha = 0.12f)
+                layout(constraints.maxWidth, totalHeight) {
+                    topPlaceable.placeRelative(0, 0)
+                    middlePlaceable.placeRelative(0, topPlaceable.height)
+                    bottomPlaceable.placeRelative(0, totalHeight - bottomPlaceable.height)
+                }
+            }
+
+            AiShareFeedbackToast(
+                message = shareFeedback,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = navigationBarBottomPadding + 78.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiShareFeedbackToast(
+    message: String?,
+    modifier: Modifier = Modifier
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    AnimatedVisibility(
+        visible = message != null,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+        modifier = modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            border = BorderStroke(1.dp, singleColor.copy(alpha = 0.16f)),
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = message.orEmpty(),
+                    style = AiSheetTextStyles.normalBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiReportShareActionMenu(
+    expanded: Boolean,
+    isExportingPdf: Boolean,
+    sheetTestTag: String,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onShareText: () -> Unit,
+    onSharePdf: () -> Unit,
+    onCopyText: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val singleColor = MaterialTheme.colorScheme.surface
+    val shareCd = stringResource(R.string.ai_share_report_cd)
+
+    Box(modifier = modifier) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(enabled = !isExportingPdf, onClick = onToggleMenu)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = shareCd
+                }
+                .testTag("${sheetTestTag}_share_button")
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = singleColor.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, singleColor.copy(alpha = 0.18f)),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isExportingPdf) {
+                        CircularProgressIndicator(
+                            color = singleColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = null,
+                            tint = singleColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismissMenu,
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("${sheetTestTag}_share_menu")
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.ai_share_menu_text),
+                        style = AiSheetTextStyles.normal,
+                        color = singleColor
                     )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState)
-                        .padding(vertical = 18.dp),
-                    horizontalAlignment = Alignment.Start
-                ) {
-                    content(headerTypewriter.isComplete)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = navigationBarBottomPadding + 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    bottomBar()
-                }
-            }
-        ) { measurables, constraints ->
-            val maxTotalHeight = constraints.maxHeight
-            val minTotalHeight = constraints.minHeight.coerceAtMost(maxTotalHeight)
-            val topPlaceable = measurables[0].measure(
-                constraints.copy(minHeight = 0, maxHeight = maxTotalHeight)
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        tint = singleColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onShareText,
+                modifier = Modifier.testTag("${sheetTestTag}_share_text")
             )
-            val remainingAfterTop = (maxTotalHeight - topPlaceable.height).coerceAtLeast(0)
-            val bottomPlaceable = measurables[2].measure(
-                constraints.copy(minHeight = 0, maxHeight = remainingAfterTop)
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.ai_share_menu_pdf),
+                        style = AiSheetTextStyles.normal,
+                        color = singleColor
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_picture_as_pdf_24dp),
+                        contentDescription = null,
+                        tint = singleColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onSharePdf,
+                modifier = Modifier.testTag("${sheetTestTag}_share_pdf")
             )
-            val maxMiddleHeight = (remainingAfterTop - bottomPlaceable.height).coerceAtLeast(0)
-            val middlePlaceable = measurables[1].measure(
-                constraints.copy(minHeight = 0, maxHeight = maxMiddleHeight)
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.ai_share_menu_copy),
+                        style = AiSheetTextStyles.normal,
+                        color = singleColor
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_content_copy_24dp),
+                        contentDescription = null,
+                        tint = singleColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onCopyText,
+                modifier = Modifier.testTag("${sheetTestTag}_share_copy")
             )
-            val totalHeight = (topPlaceable.height + middlePlaceable.height + bottomPlaceable.height)
-                .coerceIn(minTotalHeight, maxTotalHeight)
-
-            layout(constraints.maxWidth, totalHeight) {
-                topPlaceable.placeRelative(0, 0)
-                middlePlaceable.placeRelative(0, topPlaceable.height)
-                bottomPlaceable.placeRelative(0, totalHeight - bottomPlaceable.height)
-            }
         }
     }
 }

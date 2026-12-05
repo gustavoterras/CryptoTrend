@@ -55,40 +55,18 @@ class CoinsUseCaseImplTest {
     }
 
     @Test
-    fun `WHEN getTrendingCoins is called THEN enriches with market data and returns mapped coins`() = runTest {
+    fun `WHEN getTrendingCoins is called THEN maps trending response directly without extra API calls`() = runTest {
         coEvery {
             repository.getTrendingCoins()
         } returns Result.success(mockTrendingCoinsResponseStub)
 
-        coEvery {
-            repository.getCoinsByIds(listOf("id"))
-        } returns Result.success(mockCoinsListResponseStub)
-
         every {
-            mapper.toTrendingCoins(mockTrendingCoinsResponseStub, mockCoinsListResponseStub)
+            mapper.toTrendingCoins(mockTrendingCoinsResponseStub)
         } returns mockCoinsVOListStub
 
         val result = useCase.getTrendingCoins()
 
-        Assert.assertEquals(Result.success(mockCoinsVOListStub), result)
-    }
-
-    @Test
-    fun `WHEN getCoinsByIds fails during getTrendingCoins THEN falls back to empty market list`() = runTest {
-        coEvery {
-            repository.getTrendingCoins()
-        } returns Result.success(mockTrendingCoinsResponseStub)
-
-        coEvery {
-            repository.getCoinsByIds(listOf("id"))
-        } returns Result.failure(RuntimeException("rate limit"))
-
-        every {
-            mapper.toTrendingCoins(mockTrendingCoinsResponseStub, emptyList())
-        } returns mockCoinsVOListStub
-
-        val result = useCase.getTrendingCoins()
-
+        coVerify(exactly = 1) { repository.getTrendingCoins() }
         Assert.assertEquals(Result.success(mockCoinsVOListStub), result)
     }
 
@@ -104,59 +82,12 @@ class CoinsUseCaseImplTest {
     }
 
     @Test
-    fun `WHEN getTrendingCoins paginates across pages THEN slices cached trending coins and enriches per page`() = runTest {
-        val wrappers = (1..10).map { index ->
-            TrendingCoinWrapper(
-                item = TrendingCoinItem(id = "coin-$index", symbol = "C$index", name = "Coin $index")
-            )
-        }
-        val fullResponse = TrendingCoinsResponse(coins = wrappers)
-        val page1Wrappers = wrappers.subList(0, CoinsUseCase.TRENDING_PAGE_SIZE)
-        val page2Wrappers = wrappers.subList(CoinsUseCase.TRENDING_PAGE_SIZE, 10)
-        val page1VOs = page1Wrappers.map {
-            CoinVO(
-                id = it.item.id,
-                symbol = it.item.symbol,
-                name = it.item.name,
-                image = "",
-                marketCapRank = "1",
-                price = "$1.00",
-                priceChangePercentage = "1.0%",
-                trendColor = TrendColor.UP
-            )
-        }
-        val page2VOs = page2Wrappers.map {
-            CoinVO(
-                id = it.item.id,
-                symbol = it.item.symbol,
-                name = it.item.name,
-                image = "",
-                marketCapRank = "2",
-                price = "$2.00",
-                priceChangePercentage = "2.0%",
-                trendColor = TrendColor.UP
-            )
-        }
-
-        coEvery { repository.getTrendingCoins() } returns Result.success(fullResponse)
-        coEvery { repository.getCoinsByIds(any()) } returns Result.success(emptyList())
-        every {
-            mapper.toTrendingCoins(TrendingCoinsResponse(coins = page1Wrappers), emptyList())
-        } returns page1VOs
-        every {
-            mapper.toTrendingCoins(TrendingCoinsResponse(coins = page2Wrappers), emptyList())
-        } returns page2VOs
-
-        val page1Result = useCase.getTrendingCoins(page = 1)
+    fun `WHEN getTrendingCoins is called for page 2 THEN returns empty list without calling repository`() = runTest {
         val page2Result = useCase.getTrendingCoins(page = 2)
-        val page3Result = useCase.getTrendingCoins(page = 3)
 
-        coVerify(exactly = 1) { repository.getTrendingCoins() }
-        coVerify(exactly = 1) { repository.getCoinsByIds(page1Wrappers.map { it.item.id }) }
-        coVerify(exactly = 1) { repository.getCoinsByIds(page2Wrappers.map { it.item.id }) }
-        Assert.assertEquals(Result.success(page1VOs), page1Result)
-        Assert.assertEquals(Result.success(page2VOs), page2Result)
-        Assert.assertEquals(Result.success(emptyList<CoinVO>()), page3Result)
+        coVerify(exactly = 0) { repository.getTrendingCoins() }
+        coVerify(exactly = 0) { repository.getTrendingCoins(any()) }
+        Assert.assertEquals(Result.success(emptyList<CoinVO>()), page2Result)
     }
 
     @Test

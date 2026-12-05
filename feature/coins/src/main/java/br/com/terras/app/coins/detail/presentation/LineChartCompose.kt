@@ -101,7 +101,10 @@ fun LineChartCompose(
     onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null,
     indicatorOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
-    rsiOverlay: ChartRsiOverlayData? = null
+    rsiOverlay: ChartRsiOverlayData? = null,
+    selectedDays: Int? = null,
+    coinSymbol: String? = null,
+    isLive: Boolean = false
 ) {
     if (data.isEmpty()) {
         return
@@ -204,9 +207,15 @@ fun LineChartCompose(
             else -> 1.0f
         }
     }
-    var xZoomScale by remember(data.firstOrNull()?.timestampMillis, scrollable) { mutableFloatStateOf(1f) }
-    var yZoomScale by remember(data.firstOrNull()?.timestampMillis, showYLabels) { mutableFloatStateOf(1f) }
-    var yPanFraction by remember(data.firstOrNull()?.timestampMillis, showYLabels) { mutableFloatStateOf(0f) }
+    val chartStateKey = resolveChartInteractionStateKey(
+        coinSymbol = coinSymbol,
+        selectedDays = selectedDays,
+        isLive = isLive,
+        fallbackFirstTimestampMillis = data.firstOrNull()?.timestampMillis
+    )
+    var xZoomScale by remember(chartStateKey, scrollable) { mutableFloatStateOf(1f) }
+    var yZoomScale by remember(chartStateKey, showYLabels) { mutableFloatStateOf(1f) }
+    var yPanFraction by remember(chartStateKey, showYLabels) { mutableFloatStateOf(0f) }
     var isDraggingYAxis by remember { mutableStateOf(false) }
     val isYPanActive = showYLabels && (abs(yZoomScale - 1f) > 0.02f || abs(yPanFraction) > 0.005f)
 
@@ -304,7 +313,13 @@ fun LineChartCompose(
     val usableHeightForPanPx = (canvasHeightPx * 0.78f).coerceAtLeast(1f)
     val usableSpanPx = (viewportWidthPx - rightContentAnchorInsetPx).coerceAtLeast(1f)
     val totalContentWidthPx = usableSpanPx * contentScaleFactor
+    val allowTrailingCenterScroll = scrollable && data.size > 1
+    val minScrollPx = computeMinScrollBackPx(
+        usableSpanPx = usableSpanPx,
+        allowTrailingScroll = allowTrailingCenterScroll
+    )
     val maxScrollPx = (totalContentWidthPx - usableSpanPx).coerceAtLeast(0f)
+    val currentMinScrollPx by rememberUpdatedState(minScrollPx)
     val currentMaxScrollPx by rememberUpdatedState(maxScrollPx)
     val currentContentScaleFactor by rememberUpdatedState(contentScaleFactor)
     val currentBaseScaleFactor by rememberUpdatedState(baseScaleFactor)
@@ -317,32 +332,34 @@ fun LineChartCompose(
     val currentUsableSpanPx by rememberUpdatedState(usableSpanPx)
     val currentAnchorRightX by rememberUpdatedState(viewportWidthPx - rightContentAnchorInsetPx)
 
-    // scrollBackPx = 0f anchors newest prices at chartRight; positive values scroll backward into older history on the left
-    var scrollBackPx by remember(data) { mutableFloatStateOf(0f) }
+    // scrollBackPx = 0f anchors newest prices at chartRight; positive scrolls into history, negative centers the newest point
+    var scrollBackPx by remember(chartStateKey, scrollable) { mutableFloatStateOf(0f) }
     val currentScrollBackPx by rememberUpdatedState(scrollBackPx)
 
-    LaunchedEffect(maxScrollPx) {
-        if (scrollBackPx > maxScrollPx) {
-            scrollBackPx = maxScrollPx
+    LaunchedEffect(minScrollPx, maxScrollPx) {
+        val clamped = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
+        if (scrollBackPx != clamped) {
+            scrollBackPx = clamped
         }
     }
 
     val scrollableState = rememberScrollableState { delta ->
-        val limit = currentMaxScrollPx
-        if (limit <= 0f) return@rememberScrollableState 0f
-        val next = (scrollBackPx + delta).coerceIn(0f, limit)
+        val minLimit = currentMinScrollPx
+        val maxLimit = currentMaxScrollPx
+        if (maxLimit <= minLimit) return@rememberScrollableState 0f
+        val next = (scrollBackPx + delta).coerceIn(minLimit, maxLimit)
         val consumed = next - scrollBackPx
         scrollBackPx = next
         consumed
     }
 
-    val visibleIndexRange by remember(data, totalContentWidthPx, viewportWidthPx, maxScrollPx) {
+    val visibleIndexRange by remember(data, totalContentWidthPx, viewportWidthPx, minScrollPx, maxScrollPx) {
         derivedStateOf {
             if (data.size <= 1 || totalContentWidthPx <= 0f) {
                 0..data.lastIndex
             } else {
-                val effectiveBack = scrollBackPx.coerceIn(0f, maxScrollPx)
-                val scrollFromLeft = (maxScrollPx - effectiveBack).coerceIn(0f, maxScrollPx)
+                val effectiveBack = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
+                val scrollFromLeft = (maxScrollPx - effectiveBack).coerceAtLeast(0f)
                 val startIdx = ((scrollFromLeft / totalContentWidthPx) * data.lastIndex)
                     .toInt()
                     .coerceIn(0, data.lastIndex)
@@ -469,7 +486,7 @@ fun LineChartCompose(
             canvasWidthPx = it.width
             canvasHeightPx = it.height
         }
-    val scrollModifier = if (maxScrollPx > 0f && !isYPanActive) {
+    val scrollModifier = if (maxScrollPx > minScrollPx && !isYPanActive) {
         baseSizeModifier.scrollable(
             state = scrollableState,
             orientation = Orientation.Horizontal,
@@ -485,9 +502,10 @@ fun LineChartCompose(
             detectChart2DPan(
                 isEnabled = { currentIsYPanActive },
                 onPan = { dragX, dragY ->
+                    val minScroll = currentMinScrollPx
                     val maxScroll = currentMaxScrollPx
-                    if (maxScroll > 0f && dragX != 0f) {
-                        scrollBackPx = (currentScrollBackPx + dragX).coerceIn(0f, maxScroll)
+                    if (maxScroll > minScroll && dragX != 0f) {
+                        scrollBackPx = (currentScrollBackPx + dragX).coerceIn(minScroll, maxScroll)
                     }
                     if (dragY != 0f) {
                         val deltaY = computeYPanFractionDelta(
@@ -522,7 +540,8 @@ fun LineChartCompose(
                         anchorRightX = currentAnchorRightX,
                         centroidX = centroidX,
                         oldScaleFactor = oldScale,
-                        newScaleFactor = newScale
+                        newScaleFactor = newScale,
+                        minScrollBackPx = currentMinScrollPx
                     )
                     xZoomScale = newZoom
                 }
@@ -567,8 +586,12 @@ fun LineChartCompose(
         val viewportWidth = chartRight - chartLeftPx
         val usableSpan = (viewportWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
         val virtualWidth = usableSpan * contentScaleFactor
+        val canvasMinScroll = computeMinScrollBackPx(
+            usableSpanPx = usableSpan,
+            allowTrailingScroll = allowTrailingCenterScroll
+        )
         val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
-        val effectiveBack = scrollBackPx.coerceIn(0f, canvasMaxScroll)
+        val effectiveBack = scrollBackPx.coerceIn(canvasMinScroll, canvasMaxScroll)
         val virtualLeftPx = (chartRight - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
 
         val dotRadiusPx = 4.5.dp.toPx()
@@ -1012,6 +1035,7 @@ fun LineChartCompose(
                 xLabelHeightPx = xLabelMaxHeightPx,
                 rightContentAnchorInsetPx = rightContentAnchorInsetPx,
                 contentScaleFactor = contentScaleFactor,
+                allowTrailingCenterScroll = allowTrailingCenterScroll,
                 displayMin = displayMin,
                 actualDiff = actualDiff,
                 safeRange = safeRange,
@@ -1080,6 +1104,7 @@ private fun LineChartPulseOverlay(
     xLabelHeightPx: Float?,
     rightContentAnchorInsetPx: Float,
     contentScaleFactor: Float,
+    allowTrailingCenterScroll: Boolean,
     displayMin: Double,
     actualDiff: Double,
     safeRange: Double,
@@ -1116,8 +1141,12 @@ private fun LineChartPulseOverlay(
         val canvasHeight = size.height
         val usableSpan = (canvasWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
         val virtualWidth = usableSpan * contentScaleFactor
+        val canvasMinScroll = computeMinScrollBackPx(
+            usableSpanPx = usableSpan,
+            allowTrailingScroll = allowTrailingCenterScroll
+        )
         val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
-        val effectiveBack = scrollBackProvider().coerceIn(0f, canvasMaxScroll)
+        val effectiveBack = scrollBackProvider().coerceIn(canvasMinScroll, canvasMaxScroll)
         val virtualLeftPx = (canvasWidth - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
 
         val dotRadiusPx = 4.5.dp.toPx()

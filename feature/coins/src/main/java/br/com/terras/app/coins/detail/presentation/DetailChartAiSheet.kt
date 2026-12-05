@@ -60,6 +60,7 @@ import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
 import br.com.terras.app.dsm.ui.component.AiStatusBadge
 import br.com.terras.app.dsm.ui.component.DayTradeParamsCard
 import br.com.terras.app.dsm.ui.component.DayTradeSetupUiState
+import br.com.terras.app.dsm.ui.component.ShareableAiReportData
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
@@ -185,18 +186,52 @@ fun DetailChartAiSheet(
         if (fromEntry.isNotEmpty()) fromEntry else activeIndicatorLabels
     }
 
+    val sheetTitle = stringResource(R.string.ai_chart_sheet_title)
+    val sheetSubtitle = stringResource(
+        R.string.ai_chart_sheet_subtitle,
+        coinName,
+        upperSymbol,
+        displayedTimeframe
+    )
+    val shareReportData = if (state is AiAnalysisUiState.Success && !isAnsweringFollowUp) {
+        val report = state.data
+        val biasLabel = when (report.trendBias) {
+            AiTrendBias.BULLISH -> stringResource(R.string.ai_chart_bias_bullish)
+            AiTrendBias.BEARISH -> stringResource(R.string.ai_chart_bias_bearish)
+            AiTrendBias.NEUTRAL -> stringResource(R.string.ai_chart_bias_neutral)
+        }
+        val savedMeta = state.analyzedAtMillis?.let {
+            stringResource(R.string.ai_saved_at_label, formatChartHistoryTime(it))
+        }
+        val metaLabels = remember(savedMeta, displayedIndicatorLabels) {
+            buildList {
+                if (!savedMeta.isNullOrBlank()) add(savedMeta)
+                addAll(displayedIndicatorLabels)
+            }
+        }
+        ShareableAiReportData(
+            sheetTitle = sheetTitle,
+            contextSubtitle = sheetSubtitle,
+            statusLabel = biasLabel,
+            metaLabels = metaLabels,
+            headline = report.headline,
+            markdown = report.markdown,
+            followUpTurns = followUpUiTurns,
+            checkedItemKeys = checkedItemKeys,
+            fileSlug = "$upperSymbol-$displayedTimeframe"
+        )
+    } else {
+        null
+    }
+
     AiAnalysisBottomSheet(
-        title = stringResource(R.string.ai_chart_sheet_title),
-        subtitle = stringResource(
-            R.string.ai_chart_sheet_subtitle,
-            coinName,
-            upperSymbol,
-            displayedTimeframe
-        ),
+        title = sheetTitle,
+        subtitle = sheetSubtitle,
         onDismiss = onDismiss,
         sheetTestTag = "detail_ai_chart_sheet",
         isWaveActive = isWaveActive,
         scrollState = scrollState,
+        shareReportData = shareReportData,
         bottomBar = {
             when (state) {
                 is AiAnalysisUiState.Error -> {

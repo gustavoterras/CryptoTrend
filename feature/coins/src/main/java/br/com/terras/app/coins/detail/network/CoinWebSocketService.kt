@@ -1,11 +1,18 @@
 package br.com.terras.app.coins.detail.network
 
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
+import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
-import br.com.terras.app.cryptotrend.data.kraken.BuildConfig as KrakenBuildConfig
-import br.com.terras.app.kraken.di.KrakenWsUrl
+import br.com.terras.app.database.cache.ListCacheStore
+import br.com.terras.app.database.cache.NoOpListCacheStore
+import br.com.terras.app.database.cache.decodeOrNull
+import br.com.terras.app.database.cache.encodePayload
 import br.com.terras.app.network.di.WebSocketHttpClient
+import br.com.terras.app.network.resilience.NetworkCircuitBreaker
+import br.com.terras.app.network.resilience.NoOpNetworkCircuitBreaker
+import br.com.terras.app.network.resilience.ProviderId
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.websocket.Frame
@@ -18,10 +25,7 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
@@ -34,8 +38,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class LivePriceSource {
-    WEBSOCKET,
-    REST_POLLING
+    WEBSOCKET
 }
 
 data class LivePriceTick(
@@ -68,8 +71,10 @@ class CoinWebSocketServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val simplePriceService: CoinGeckoSimplePriceService,
     private val json: Json,
-    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
-    @KrakenWsUrl private val krakenWsUrl: String = KrakenBuildConfig.BASE_WS_URL
+    private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
+    private val cacheStore: ListCacheStore = NoOpListCacheStore,
+    private val circuitBreaker: NetworkCircuitBreaker = NoOpNetworkCircuitBreaker,
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
 ) : CoinWebSocketService {
 
     override fun observeLivePrice(
@@ -80,58 +85,44 @@ class CoinWebSocketServiceImpl @Inject constructor(
         val cleanCoinId = coinId.trim().lowercase(Locale.US)
         val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
         val cleanVsCurrency = vsCurrency.trim().lowercase(Locale.US).ifEmpty { DEFAULT_VS_CURRENCY }
-        if (cleanCoinId.isEmpty()) return@flow
+        if (cleanCoinId.isEmpty() || cleanSymbol.isEmpty() || cleanSymbol == QUOTE_USD) return@flow
 
-        var coinbaseEnabled = cleanSymbol.isNotEmpty()
-        var krakenEnabled = cleanSymbol.isNotEmpty()
+        val pairAvailable = try {
+            productsService.isUsdPairAvailable(cleanSymbol)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        if (!pairAvailable) return@flow
 
+        var reconnectDelayMs = RECONNECT_DELAY_MS
         while (currentCoroutineContext().isActive) {
-            if (coinbaseEnabled || krakenEnabled) {
-                val fxRate = resolveUsdToQuoteRate(cleanCoinId, cleanVsCurrency)
-                if (fxRate != null) {
-                    if (coinbaseEnabled) {
-                        try {
-                            streamCoinbaseWebSocket(
-                                coinId = cleanCoinId,
-                                coinSymbol = cleanSymbol,
-                                vsCurrency = cleanVsCurrency,
-                                initialFxRate = fxRate
-                            )
-                            delay(RECONNECT_DELAY_MS)
-                            continue
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: WebSocketRejectedException) {
-                            coinbaseEnabled = false
-                        } catch (_: Throwable) {
-                            coinbaseEnabled = false
-                        }
-                    }
-
-                    if (krakenEnabled) {
-                        try {
-                            streamKrakenWebSocket(
-                                coinId = cleanCoinId,
-                                coinSymbol = cleanSymbol,
-                                vsCurrency = cleanVsCurrency,
-                                initialFxRate = fxRate
-                            )
-                            delay(RECONNECT_DELAY_MS)
-                            continue
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: WebSocketRejectedException) {
-                            krakenEnabled = false
-                        } catch (_: Throwable) {
-                            krakenEnabled = false
-                        }
-                    }
-                }
+            val fxRate = resolveUsdToQuoteRate(cleanVsCurrency)
+            if (fxRate == null) {
+                delay(reconnectDelayMs)
+                reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
+                continue
             }
 
-            // Fallback when neither exchange WS supports the pair or network blocks sockets
-            pollRestLiveLoop(cleanCoinId, cleanVsCurrency)
-            return@flow
+            try {
+                streamCoinbaseWebSocket(
+                    coinId = cleanCoinId,
+                    coinSymbol = cleanSymbol,
+                    vsCurrency = cleanVsCurrency,
+                    initialFxRate = fxRate
+                )
+                reconnectDelayMs = RECONNECT_DELAY_MS
+                delay(reconnectDelayMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: WebSocketRejectedException) {
+                // Pair is not supported on Coinbase WebSocket; finish cleanly without REST polling.
+                return@flow
+            } catch (_: Throwable) {
+                delay(reconnectDelayMs)
+                reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
+            }
         }
     }
 
@@ -141,9 +132,9 @@ class CoinWebSocketServiceImpl @Inject constructor(
         vsCurrency: String,
         initialFxRate: Double
     ) {
-        val productId = "$coinSymbol-USD"
+        val productId = "$coinSymbol-$QUOTE_USD"
         var currentFxRate = initialFxRate
-        var lastFxRefreshMillis = System.currentTimeMillis()
+        var lastFxRefreshMillis = cacheStore.currentTimeMillis()
         var lastEmitMillis = 0L
 
         wsClient.webSocket(urlString = coinbaseWsUrl) {
@@ -152,10 +143,10 @@ class CoinWebSocketServiceImpl @Inject constructor(
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
                 val rawText = frame.readText()
-                val now = System.currentTimeMillis()
-                if (vsCurrency != DEFAULT_VS_CURRENCY && now - lastFxRefreshMillis >= FX_REFRESH_INTERVAL_MS) {
+                val now = cacheStore.currentTimeMillis()
+                if (vsCurrency != DEFAULT_VS_CURRENCY && now - lastFxRefreshMillis >= FX_CACHE_TTL_MS) {
                     lastFxRefreshMillis = now
-                    resolveUsdToQuoteRate(coinId, vsCurrency)?.let { updatedRate ->
+                    resolveUsdToQuoteRate(vsCurrency)?.let { updatedRate ->
                         currentFxRate = updatedRate
                     }
                 }
@@ -174,117 +165,41 @@ class CoinWebSocketServiceImpl @Inject constructor(
         }
     }
 
-    private suspend fun FlowCollector<LivePriceTick>.streamKrakenWebSocket(
-        coinId: String,
-        coinSymbol: String,
-        vsCurrency: String,
-        initialFxRate: Double
-    ) {
-        val pairSymbol = "$coinSymbol/USD"
-        var currentFxRate = initialFxRate
-        var lastFxRefreshMillis = System.currentTimeMillis()
-        var lastEmitMillis = 0L
-
-        wsClient.webSocket(urlString = krakenWsUrl) {
-            send(Frame.Text(buildKrakenSubscribeFrame(pairSymbol)))
-
-            for (frame in incoming) {
-                if (frame !is Frame.Text) continue
-                val rawText = frame.readText()
-                val now = System.currentTimeMillis()
-                if (vsCurrency != DEFAULT_VS_CURRENCY && now - lastFxRefreshMillis >= FX_REFRESH_INTERVAL_MS) {
-                    lastFxRefreshMillis = now
-                    resolveUsdToQuoteRate(coinId, vsCurrency)?.let { updatedRate ->
-                        currentFxRate = updatedRate
-                    }
-                }
-
-                when (val outcome = parseKrakenFrame(rawText, coinId, vsCurrency, currentFxRate)) {
-                    is WebSocketFrameOutcome.PriceUpdate -> {
-                        if (now - lastEmitMillis >= MIN_EMIT_INTERVAL_MS) {
-                            lastEmitMillis = now
-                            emit(outcome.tick)
-                        }
-                    }
-                    is WebSocketFrameOutcome.Rejected -> throw WebSocketRejectedException(outcome.reason)
-                    is WebSocketFrameOutcome.Ignored -> Unit
-                }
-            }
-        }
-    }
-
-    private suspend fun resolveUsdToQuoteRate(
-        coinId: String,
-        vsCurrency: String
-    ): Double? {
+    internal suspend fun resolveUsdToQuoteRate(vsCurrency: String): Double? {
         if (vsCurrency == DEFAULT_VS_CURRENCY) return 1.0
-        return try {
-            val quotePrices = simplePriceService.getSimplePrices(listOf(coinId, TETHER_ID), vsCurrency)
-            val usdPrices = try {
-                simplePriceService.getSimplePrices(listOf(coinId), DEFAULT_VS_CURRENCY)
+
+        val cacheKey = fxCacheKey(vsCurrency)
+        val snapshot = cacheStore.getSnapshot(cacheKey)
+        val cachedRate = snapshot?.let { cacheStore.decodeOrNull<Double>(it.payloadJson) }
+            ?.takeIf { it.isFinite() && it > 0.0 }
+        val now = cacheStore.currentTimeMillis()
+
+        if (snapshot != null && cachedRate != null && now - snapshot.fetchedAtMillis <= FX_CACHE_TTL_MS) {
+            return cachedRate
+        }
+
+        return cacheStore.singleFlight(cacheKey) {
+            try {
+                val quotePrices = circuitBreaker.execute(ProviderId.COINGECKO) {
+                    simplePriceService.getSimplePrices(listOf(TETHER_ID), vsCurrency)
+                }
+                val freshRate = quotePrices[TETHER_ID]?.price?.takeIf { it.isFinite() && it > 0.0 }
+                if (freshRate != null) {
+                    cacheStore.putSnapshot(
+                        cacheKey = cacheKey,
+                        category = CATEGORY_FX_RATE,
+                        currency = vsCurrency,
+                        payloadJson = cacheStore.encodePayload(freshRate)
+                    )
+                    freshRate
+                } else {
+                    cachedRate
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                emptyMap()
+                cachedRate
             }
-            val coinQuote = quotePrices[coinId]?.price?.takeIf { it.isFinite() && it > 0.0 }
-            val coinUsd = usdPrices[coinId]?.price?.takeIf { it.isFinite() && it > 0.0 }
-            if (coinQuote != null && coinUsd != null) {
-                coinQuote / coinUsd
-            } else {
-                quotePrices[TETHER_ID]?.price?.takeIf { it.isFinite() && it > 0.0 }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private suspend fun FlowCollector<LivePriceTick>.pollRestLiveLoop(
-        coinId: String,
-        vsCurrency: String
-    ) {
-        var pollDelayMs = REST_POLL_INTERVAL_MS
-        while (currentCoroutineContext().isActive) {
-            val succeeded = pollRestTick(coinId, vsCurrency)
-            pollDelayMs = if (succeeded) {
-                REST_POLL_INTERVAL_MS
-            } else {
-                (pollDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
-            }
-            delay(pollDelayMs)
-        }
-    }
-
-    private suspend fun FlowCollector<LivePriceTick>.pollRestTick(
-        coinId: String,
-        vsCurrency: String
-    ): Boolean {
-        return try {
-            val prices = simplePriceService.getSimplePrices(listOf(coinId), vsCurrency)
-            val result = prices[coinId] ?: return false
-            val validPrice = result.price.takeIf { it.isFinite() && it > 0.0 } ?: return false
-            val validChange24h = result.change24h?.takeIf { it.isFinite() }
-            val timestampMs = result.lastUpdatedAtSeconds
-                ?.takeIf { it > 0L }
-                ?.times(1_000L)
-                ?: System.currentTimeMillis()
-            emit(
-                LivePriceTick(
-                    coinId = coinId,
-                    vsCurrency = vsCurrency,
-                    price = validPrice,
-                    change24h = validChange24h,
-                    timestampMillis = timestampMs,
-                    source = LivePriceSource.REST_POLLING
-                )
-            )
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            false
         }
     }
 
@@ -340,85 +255,23 @@ class CoinWebSocketServiceImpl @Inject constructor(
         )
     }
 
-    internal fun parseKrakenFrame(
-        rawText: String,
-        coinId: String,
-        vsCurrency: String,
-        fxRate: Double,
-        nowMillis: Long = System.currentTimeMillis()
-    ): WebSocketFrameOutcome {
-        val root = runCatching { json.parseToJsonElement(rawText).jsonObject }.getOrNull()
-            ?: return WebSocketFrameOutcome.Ignored
-
-        val error = root["error"]?.jsonPrimitive?.contentOrNull
-        if (!error.isNullOrBlank()) {
-            return WebSocketFrameOutcome.Rejected(error)
-        }
-
-        val success = root["success"]?.jsonPrimitive?.booleanOrNull
-        if (success == false) {
-            return WebSocketFrameOutcome.Rejected("Kraken subscription failed")
-        }
-
-        val channel = root["channel"]?.jsonPrimitive?.contentOrNull
-        if (channel != "ticker") return WebSocketFrameOutcome.Ignored
-
-        val dataArray = root["data"] as? JsonArray ?: return WebSocketFrameOutcome.Ignored
-        val firstObj = dataArray.firstOrNull() as? JsonObject ?: return WebSocketFrameOutcome.Ignored
-
-        val usdPrice = firstObj["last"]?.jsonPrimitive?.doubleOrNull
-            ?: firstObj["last"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-            ?: return WebSocketFrameOutcome.Ignored
-        if (!usdPrice.isFinite() || usdPrice <= 0.0 || !fxRate.isFinite() || fxRate <= 0.0) {
-            return WebSocketFrameOutcome.Ignored
-        }
-
-        val changePct = firstObj["change_pct"]?.jsonPrimitive?.doubleOrNull
-            ?: firstObj["change_pct"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-
-        val timestampMs = firstObj["timestamp"]?.jsonPrimitive?.contentOrNull
-            ?.let { iso -> runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() }
-            ?: nowMillis
-
-        return WebSocketFrameOutcome.PriceUpdate(
-            LivePriceTick(
-                coinId = coinId,
-                vsCurrency = vsCurrency,
-                price = usdPrice * fxRate,
-                change24h = changePct?.takeIf { it.isFinite() },
-                timestampMillis = timestampMs,
-                source = LivePriceSource.WEBSOCKET
-            )
-        )
-    }
-
     companion object {
         private const val DEFAULT_VS_CURRENCY = "usd"
+        private const val QUOTE_USD = "USD"
         private const val TETHER_ID = "tether"
+        private const val CATEGORY_FX_RATE = "fx_rate"
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
-        private const val REST_POLL_INTERVAL_MS = 5_000L
-        private const val FX_REFRESH_INTERVAL_MS = 60_000L
+        internal const val FX_CACHE_TTL_MS = 30 * 60_000L
         private const val MIN_EMIT_INTERVAL_MS = 400L
+
+        internal fun fxCacheKey(vsCurrency: String): String = "fx_rate:usd_${vsCurrency.lowercase(Locale.US)}"
 
         internal fun buildCoinbaseSubscribeFrame(productId: String): String {
             return buildJsonObject {
                 put("type", "subscribe")
                 put("product_ids", buildJsonArray { add(JsonPrimitive(productId)) })
                 put("channels", buildJsonArray { add(JsonPrimitive("ticker")) })
-            }.toString()
-        }
-
-        internal fun buildKrakenSubscribeFrame(pairSymbol: String): String {
-            return buildJsonObject {
-                put("method", "subscribe")
-                put(
-                    "params",
-                    buildJsonObject {
-                        put("channel", "ticker")
-                        put("symbol", buildJsonArray { add(JsonPrimitive(pairSymbol)) })
-                    }
-                )
             }.toString()
         }
     }

@@ -139,4 +139,27 @@ class FeedsRepositoryImplTest {
         Assert.assertEquals(Result.success(mockFeedsResponseStub), result)
         coVerify(exactly = 1) { services.getFeeds(query, dateFrom, language) }
     }
+
+    @Test
+    fun `WHEN forceRefresh fails and cache exists THEN falls back to cached feeds`() = runBlocking {
+        val query = "bitcoin"
+        val dateFrom = getDateFrom()
+        val language = Locale.getDefault().language
+        val key = "feeds:bitcoin:${language.lowercase()}:$dateFrom"
+
+        cacheStore.putSnapshot(
+            cacheKey = key,
+            category = FeedsRepositoryImpl.CATEGORY_FEEDS,
+            currency = language.lowercase(),
+            payloadJson = cacheStore.encodePayload(mockFeedsResponseStub),
+            fetchedAtMillis = cacheStore.nowMillis - 60_000L
+        )
+        coEvery {
+            services.getFeeds(query, dateFrom, language)
+        } throws RuntimeException("RSS timeout")
+
+        val result = repository.getFeeds(query, dateFrom, language, forceRefresh = true)
+
+        Assert.assertEquals(Result.success(mockFeedsResponseStub), result)
+    }
 }

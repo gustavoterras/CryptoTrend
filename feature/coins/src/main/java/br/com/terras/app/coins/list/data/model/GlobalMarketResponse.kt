@@ -15,9 +15,9 @@ data class GlobalMarketDataResponse(
     @SerialName("ongoing_icos") val ongoingIcos: Int = 0,
     @SerialName("ended_icos") val endedIcos: Int = 0,
     @SerialName("markets") val markets: Int = 0,
-    @SerialName("total_market_cap") val totalMarketCap: Map<String, Double> = emptyMap(),
-    @SerialName("total_volume") val totalVolume: Map<String, Double> = emptyMap(),
-    @SerialName("market_cap_percentage") val marketCapPercentage: Map<String, Double> = emptyMap(),
+    @SerialName("total_market_cap") val totalMarketCap: Map<String, Double?> = emptyMap(),
+    @SerialName("total_volume") val totalVolume: Map<String, Double?> = emptyMap(),
+    @SerialName("market_cap_percentage") val marketCapPercentage: Map<String, Double?> = emptyMap(),
     @SerialName("market_cap_change_percentage_24h_usd") val marketCapChangePercentage24hUsd: Double = 0.0,
     @SerialName("updated_at") val updatedAt: Long = 0L,
     @SerialName("fear_and_greed_index") val fearAndGreedIndex: FearAndGreedIndexResponse? = null
@@ -27,15 +27,4 @@ data class GlobalMarketDataResponse(
 data class FearAndGreedIndexResponse(
     @SerialName("value") val value: Int? = null,
     @SerialName("sentiment") val sentiment: String? = null
-)
-
-@Serializable
-data class AlternativeFngResponse(
-    @SerialName("data") val data: List<AlternativeFngEntry> = emptyList()
-)
-
-@Serializable
-data class AlternativeFngEntry(
-    @SerialName("value") val value: String = "",
-    @SerialName("value_classification") val valueClassification: String = ""
 )

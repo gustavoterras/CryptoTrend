@@ -2,6 +2,8 @@ package br.com.terras.app.network.di
 
 import br.com.terras.app.network.client.HttpClientFactory
 import br.com.terras.app.network.client.KtorHttpClientFactory
+import br.com.terras.app.network.resilience.InMemoryNetworkCircuitBreaker
+import br.com.terras.app.network.resilience.NetworkCircuitBreaker
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -29,6 +31,11 @@ object NetworkModule {
     @Singleton
     fun provideHttpClientFactory(json: Json): HttpClientFactory =
         KtorHttpClientFactory(json = json)
+
+    @Provides
+    @Singleton
+    fun provideNetworkCircuitBreaker(): NetworkCircuitBreaker =
+        InMemoryNetworkCircuitBreaker()
 
     @Provides
     @Singleton

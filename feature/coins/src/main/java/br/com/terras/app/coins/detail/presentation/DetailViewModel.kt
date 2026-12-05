@@ -252,6 +252,33 @@ class DetailViewModel @Inject constructor(
     private val _isRealTimeActive: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isRealTimeActive: StateFlow<Boolean> = _isRealTimeActive.asStateFlow()
 
+    val isRealTimeAvailable: StateFlow<Boolean> = combine(
+        currentCoinId,
+        _detail,
+        _orderBookPairAvailability
+    ) { coinId, detailState, availability ->
+        val cleanSymbol = if (coinId.isBlank() || detailState !is DetailState.SuccessDetail) {
+            ""
+        } else {
+            detailState.coin.symbol.trim().uppercase(Locale.US)
+        }
+        cleanSymbol.isNotEmpty() &&
+            availability?.first == cleanSymbol &&
+            availability.second
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    private val _staleSnapshotTimestampMillis: MutableStateFlow<Long?> = MutableStateFlow(null)
+    val staleSnapshotTimestampMillis: StateFlow<Long?> = _staleSnapshotTimestampMillis.asStateFlow()
+
+    private fun syncStaleSnapshotTimestamp() {
+        _staleSnapshotTimestampMillis.value =
+            useCase.latestStaleSnapshotTimestampMillis()?.takeIf { it > 0L }
+    }
+
     private val _aiChartAnalysis: MutableStateFlow<AiAnalysisUiState<AiChartAnalysisReport>> =
         MutableStateFlow(AiAnalysisUiState.Idle)
     val aiChartAnalysis: StateFlow<AiAnalysisUiState<AiChartAnalysisReport>> = _aiChartAnalysis.asStateFlow()
@@ -432,6 +459,7 @@ class DetailViewModel @Inject constructor(
             }
             useCase.getDetailById(id)
                 .onSuccess { result ->
+                    syncStaleSnapshotTimestamp()
                     currentCoinName = result.name
                     currentCoinSymbol = result.symbol
                     val cleanSymbol = result.symbol.trim().uppercase(Locale.US)
@@ -446,6 +474,7 @@ class DetailViewModel @Inject constructor(
                     }
                 }
                 .onFailure {
+                    syncStaleSnapshotTimestamp()
                     _detail.update {
                         DetailState.Error
                     }
@@ -475,6 +504,22 @@ class DetailViewModel @Inject constructor(
             return
         }
 
+        val resolvedSymbol = coinSymbol.trim()
+            .ifBlank { (_detail.value as? DetailState.SuccessDetail)?.coin?.symbol.orEmpty().trim() }
+            .ifBlank { currentCoinSymbol.trim() }
+        val cleanSymbol = resolvedSymbol.uppercase(Locale.US)
+
+        if (cleanSymbol.isEmpty()) {
+            stopRealTime()
+            return
+        }
+
+        val knownAvailability = _orderBookPairAvailability.value
+        if (knownAvailability != null && knownAvailability.first == cleanSymbol && !knownAvailability.second) {
+            stopRealTime()
+            return
+        }
+
         if (_isRealTimeActive.value &&
             activeRealTimeCoinId.equals(normalizedCoinId, ignoreCase = true) &&
             webSocketJob?.isActive == true
@@ -489,79 +534,90 @@ class DetailViewModel @Inject constructor(
 
         val locale = Locale.getDefault()
         val vsCurrency = if (locale.language.equals("pt", ignoreCase = true)) "brl" else "usd"
-        val resolvedSymbol = coinSymbol.trim()
-            .ifBlank { (_detail.value as? DetailState.SuccessDetail)?.coin?.symbol.orEmpty().trim() }
-            .ifBlank { currentCoinSymbol.trim() }
 
         webSocketJob = viewModelScope.launch {
-            webSocketService.observeLivePrice(normalizedCoinId, resolvedSymbol, vsCurrency).collect { tick ->
-                val validated = validateAndFormatLiveTick(
-                    tick = tick,
-                    expectedCoinId = normalizedCoinId,
-                    expectedVsCurrency = vsCurrency,
-                    locale = locale
-                ) ?: return@collect
+            val pairAvailable = resolveOrderBookPairAvailability(cleanSymbol)
+            _orderBookPairAvailability.value = cleanSymbol to pairAvailable
+            if (!pairAvailable) {
+                stopRealTime()
+                return@launch
+            }
 
-                _lastUpdatedAtMillis.value = validated.timestampMillis
+            try {
+                webSocketService.observeLivePrice(normalizedCoinId, resolvedSymbol, vsCurrency).collect { tick ->
+                    val validated = validateAndFormatLiveTick(
+                        tick = tick,
+                        expectedCoinId = normalizedCoinId,
+                        expectedVsCurrency = vsCurrency,
+                        locale = locale
+                    ) ?: return@collect
 
-                _detail.update { state ->
-                    val success = state as? DetailState.SuccessDetail ?: return@update state
-                    val updatedTrend = validated.change24h?.let { change ->
-                        when {
-                            change > 0.0 -> TrendColor.UP
-                            change < 0.0 -> TrendColor.DOWN
-                            else -> TrendColor.FLAT
-                        }
-                    } ?: success.coin.trendColor
+                    _lastUpdatedAtMillis.value = validated.timestampMillis
 
-                    val updatedChanges = if (validated.formattedChange24h != null) {
-                        success.coin.priceChangePercentageList.mapIndexed { index, item ->
-                            if (index == 0 || item.priceChangeTime.equals("1D", ignoreCase = true)) {
-                                item.copy(
-                                    priceChangeValue = validated.formattedChange24h,
-                                    trendColor = updatedTrend
-                                )
-                            } else {
-                                item
+                    _detail.update { state ->
+                        val success = state as? DetailState.SuccessDetail ?: return@update state
+                        val updatedTrend = validated.change24h?.let { change ->
+                            when {
+                                change > 0.0 -> TrendColor.UP
+                                change < 0.0 -> TrendColor.DOWN
+                                else -> TrendColor.FLAT
                             }
-                        }
-                    } else {
-                        success.coin.priceChangePercentageList
-                    }
+                        } ?: success.coin.trendColor
 
-                    DetailState.SuccessDetail(
-                        success.coin.copy(
-                            price = validated.formattedPrice,
-                            rawPrice = validated.price,
-                            trendColor = updatedTrend,
-                            priceChangePercentageList = updatedChanges
+                        val updatedChanges = if (validated.formattedChange24h != null) {
+                            success.coin.priceChangePercentageList.mapIndexed { index, item ->
+                                if (index == 0 || item.priceChangeTime.equals("1D", ignoreCase = true)) {
+                                    item.copy(
+                                        priceChangeValue = validated.formattedChange24h,
+                                        trendColor = updatedTrend
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                        } else {
+                            success.coin.priceChangePercentageList
+                        }
+
+                        DetailState.SuccessDetail(
+                            success.coin.copy(
+                                price = validated.formattedPrice,
+                                rawPrice = validated.price,
+                                trendColor = updatedTrend,
+                                priceChangePercentageList = updatedChanges
+                            )
                         )
-                    )
-                }
-
-                _chart.update { state ->
-                    val successChart = state as? DetailState.SuccessChart ?: return@update state
-                    val existing = successChart.chart.chartData
-                    val livePoint = DataPoint(
-                        date = validated.timestampMillis.toFormatDate(),
-                        y = validated.price,
-                        xLabel = validated.timestampMillis.toChartHour(),
-                        yLabel = validated.formattedPrice,
-                        hourLabel = validated.timestampMillis.toChartHour(),
-                        dayLabel = validated.timestampMillis.toChartDay(),
-                        timestampMillis = validated.timestampMillis,
-                        volume = existing.lastOrNull()?.volume ?: 0.0
-                    )
-                    val updatedPoints = when {
-                        existing.isEmpty() -> listOf(livePoint)
-                        existing.last().timestampMillis >= validated.timestampMillis - LIVE_POINT_BUCKET_MS -> {
-                            existing.dropLast(1) + livePoint
-                        }
-                        else -> (existing + livePoint).takeLast(MAX_REALTIME_CHART_POINTS)
                     }
-                    successChart.copy(
-                        chart = successChart.chart.copy(chartData = updatedPoints)
-                    )
+
+                    _chart.update { state ->
+                        val successChart = state as? DetailState.SuccessChart ?: return@update state
+                        val existing = successChart.chart.chartData
+                        val livePoint = DataPoint(
+                            date = validated.timestampMillis.toFormatDate(),
+                            y = validated.price,
+                            xLabel = validated.timestampMillis.toChartHour(),
+                            yLabel = validated.formattedPrice,
+                            hourLabel = validated.timestampMillis.toChartHour(),
+                            dayLabel = validated.timestampMillis.toChartDay(),
+                            timestampMillis = validated.timestampMillis,
+                            volume = existing.lastOrNull()?.volume ?: 0.0
+                        )
+                        val updatedPoints = when {
+                            existing.isEmpty() -> listOf(livePoint)
+                            existing.last().timestampMillis >= validated.timestampMillis - LIVE_POINT_BUCKET_MS -> {
+                                existing.dropLast(1) + livePoint
+                            }
+                            else -> (existing + livePoint).takeLast(MAX_REALTIME_CHART_POINTS)
+                        }
+                        successChart.copy(
+                            chart = successChart.chart.copy(chartData = updatedPoints)
+                        )
+                    }
+                }
+            } finally {
+                if (activeRealTimeCoinId.equals(normalizedCoinId, ignoreCase = true)) {
+                    activeRealTimeCoinId = null
+                    _isRealTimeActive.value = false
                 }
             }
         }
@@ -1592,11 +1648,13 @@ class DetailViewModel @Inject constructor(
             _chart.update { DetailState.Loading }
             useCase.getChartDetailById(id, days)
                 .onSuccess { result ->
+                    syncStaleSnapshotTimestamp()
                     _chart.update {
                         DetailState.SuccessChart(result, days)
                     }
                 }
                 .onFailure {
+                    syncStaleSnapshotTimestamp()
                     _chart.update {
                         DetailState.Error
                     }
@@ -1609,9 +1667,11 @@ class DetailViewModel @Inject constructor(
             _insights.update { DetailState.Loading }
             useCase.getInsightsByCoinId(coinId)
                 .onSuccess { insightsList ->
+                    syncStaleSnapshotTimestamp()
                     _insights.update { DetailState.SuccessInsights(insightsList) }
                 }
                 .onFailure { throwable ->
+                    syncStaleSnapshotTimestamp()
                     _insights.update { DetailState.InsightsError(mapInsightsError(throwable)) }
                 }
         }
@@ -1654,6 +1714,7 @@ class DetailViewModel @Inject constructor(
                     val chartResult = chartDeferred.await()
                     val insightsResult = insightsDeferred.await()
                     val newsResult = newsDeferred?.await()
+                    syncStaleSnapshotTimestamp()
 
                     detailResult
                         .onSuccess { result ->

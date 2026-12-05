@@ -226,7 +226,8 @@ fun BarChartCompose(
     indicatorOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
-    onSelectedCandleIndexChange: ((Int?) -> Unit)? = null
+    onSelectedCandleIndexChange: ((Int?) -> Unit)? = null,
+    isLive: Boolean = false
 ) {
     if (data.isEmpty()) return
 
@@ -239,11 +240,25 @@ fun BarChartCompose(
     val candles = candlesOverride ?: remember(data) { data.toCandlePoints(targetCount = 48) }
     if (candles.isEmpty()) return
 
-    var selectedIndex by remember(candles) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(selectedIndex) {
-        onSelectedCandleIndexChange?.invoke(selectedIndex)
+    val chartStateKey = resolveChartInteractionStateKey(
+        coinSymbol = coinInfo?.symbol,
+        selectedDays = selectedDays,
+        isLive = isLive,
+        fallbackFirstTimestampMillis = data.firstOrNull()?.timestampMillis
+    )
+
+    var selectedIndex by remember(chartStateKey) { mutableStateOf<Int?>(null) }
+    val safeSelectedIndex = selectedIndex?.takeIf { it in candles.indices }
+    LaunchedEffect(candles.size) {
+        val current = selectedIndex
+        if (current != null && current !in candles.indices) {
+            selectedIndex = null
+        }
     }
-    val currentCandle = selectedIndex?.let { candles.getOrNull(it) }
+    LaunchedEffect(safeSelectedIndex) {
+        onSelectedCandleIndexChange?.invoke(safeSelectedIndex)
+    }
+    val currentCandle = safeSelectedIndex?.let { candles.getOrNull(it) }
 
     var displayedIndicatorOverlay by remember { mutableStateOf(indicatorOverlay) }
     if (indicatorOverlay != null) displayedIndicatorOverlay = indicatorOverlay
@@ -316,9 +331,9 @@ fun BarChartCompose(
         if (candles.size <= candlesPerViewport) 1f
         else candles.size.toFloat() / candlesPerViewport.toFloat()
     }
-    var xZoomScale by remember(selectedDays, coinInfo?.symbol) { mutableFloatStateOf(1f) }
-    var yZoomScale by remember(selectedDays, coinInfo?.symbol) { mutableFloatStateOf(1f) }
-    var yPanFraction by remember(selectedDays, coinInfo?.symbol) { mutableFloatStateOf(0f) }
+    var xZoomScale by remember(chartStateKey) { mutableFloatStateOf(1f) }
+    var yZoomScale by remember(chartStateKey) { mutableFloatStateOf(1f) }
+    var yPanFraction by remember(chartStateKey) { mutableFloatStateOf(0f) }
     var isDraggingYAxis by remember { mutableStateOf(false) }
     val isYPanActive = abs(yZoomScale - 1f) > 0.02f || abs(yPanFraction) > 0.005f
 
@@ -398,7 +413,13 @@ fun BarChartCompose(
     val usableHeightForPanPx = (canvasHeightPx * 0.78f).coerceAtLeast(1f)
     val usableSpanPx = (viewportWidthPx - rightContentAnchorInsetPx).coerceAtLeast(1f)
     val totalContentWidthPx = usableSpanPx * contentScaleFactor
+    val allowTrailingCenterScroll = candles.size > 1
+    val minScrollPx = computeMinScrollBackPx(
+        usableSpanPx = usableSpanPx,
+        allowTrailingScroll = allowTrailingCenterScroll
+    )
     val maxScrollPx = (totalContentWidthPx - usableSpanPx).coerceAtLeast(0f)
+    val currentMinScrollPx by rememberUpdatedState(minScrollPx)
     val currentMaxScrollPx by rememberUpdatedState(maxScrollPx)
     val currentContentScaleFactor by rememberUpdatedState(contentScaleFactor)
     val currentBaseScaleFactor by rememberUpdatedState(baseScaleFactor)
@@ -411,32 +432,35 @@ fun BarChartCompose(
     val currentUsableSpanPx by rememberUpdatedState(usableSpanPx)
     val currentAnchorRightX by rememberUpdatedState(viewportWidthPx - rightContentAnchorInsetPx)
 
-    // scrollBackPx = 0f anchors newest candles at chartRight; positive values scroll backward into older candles on the left
-    var scrollBackPx by remember(candles) { mutableFloatStateOf(0f) }
+    // scrollBackPx = 0f anchors newest candles at chartRight; positive scrolls into history, negative centers the newest candle
+    var scrollBackPx by remember(chartStateKey) { mutableFloatStateOf(0f) }
+    val currentCandles by rememberUpdatedState(candles)
     val currentScrollBackPx by rememberUpdatedState(scrollBackPx)
 
-    LaunchedEffect(maxScrollPx) {
-        if (scrollBackPx > maxScrollPx) {
-            scrollBackPx = maxScrollPx
+    LaunchedEffect(minScrollPx, maxScrollPx) {
+        val clamped = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
+        if (scrollBackPx != clamped) {
+            scrollBackPx = clamped
         }
     }
 
     val scrollableState = rememberScrollableState { delta ->
-        val limit = currentMaxScrollPx
-        if (limit <= 0f) return@rememberScrollableState 0f
-        val next = (scrollBackPx + delta).coerceIn(0f, limit)
+        val minLimit = currentMinScrollPx
+        val maxLimit = currentMaxScrollPx
+        if (maxLimit <= minLimit) return@rememberScrollableState 0f
+        val next = (scrollBackPx + delta).coerceIn(minLimit, maxLimit)
         val consumed = next - scrollBackPx
         scrollBackPx = next
         consumed
     }
 
-    val visibleCandleRange by remember(candles, totalContentWidthPx, viewportWidthPx, maxScrollPx) {
+    val visibleCandleRange by remember(candles, totalContentWidthPx, viewportWidthPx, minScrollPx, maxScrollPx) {
         derivedStateOf {
             if (candles.size <= 1 || totalContentWidthPx <= 0f) {
                 0..candles.lastIndex
             } else {
-                val effectiveBack = scrollBackPx.coerceIn(0f, maxScrollPx)
-                val scrollFromLeft = (maxScrollPx - effectiveBack).coerceIn(0f, maxScrollPx)
+                val effectiveBack = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
+                val scrollFromLeft = (maxScrollPx - effectiveBack).coerceAtLeast(0f)
                 val slot = totalContentWidthPx / candles.size
                 val startIdx = (scrollFromLeft / slot).toInt().coerceIn(0, candles.lastIndex)
                 val endIdx = ((scrollFromLeft + viewportWidthPx) / slot).toInt().coerceIn(startIdx, candles.lastIndex)
@@ -552,7 +576,7 @@ fun BarChartCompose(
                 canvasWidthPx = it.width
                 canvasHeightPx = it.height
             }
-        val scrollModifier = if (maxScrollPx > 0f && !isYPanActive) {
+        val scrollModifier = if (maxScrollPx > minScrollPx && !isYPanActive) {
             baseSizeModifier.scrollable(
                 state = scrollableState,
                 orientation = Orientation.Horizontal,
@@ -569,9 +593,10 @@ fun BarChartCompose(
                     detectChart2DPan(
                         isEnabled = { currentIsYPanActive },
                         onPan = { dragX, dragY ->
+                            val minScroll = currentMinScrollPx
                             val maxScroll = currentMaxScrollPx
-                            if (maxScroll > 0f && dragX != 0f) {
-                                scrollBackPx = (currentScrollBackPx + dragX).coerceIn(0f, maxScroll)
+                            if (maxScroll > minScroll && dragX != 0f) {
+                                scrollBackPx = (currentScrollBackPx + dragX).coerceIn(minScroll, maxScroll)
                             }
                             if (dragY != 0f) {
                                 val deltaY = computeYPanFractionDelta(
@@ -601,15 +626,18 @@ fun BarChartCompose(
                                 anchorRightX = currentAnchorRightX,
                                 centroidX = centroidX,
                                 oldScaleFactor = oldScale,
-                                newScaleFactor = newScale
+                                newScaleFactor = newScale,
+                                minScrollBackPx = currentMinScrollPx
                             )
                             xZoomScale = newZoom
                         }
                     }
                 }
-                .pointerInput(candles, rightContentAnchorInsetPx, tradeMarkers, selectedMarkerId, tapThresholdPx) {
+                .pointerInput(chartStateKey, rightContentAnchorInsetPx, tradeMarkers, selectedMarkerId, tapThresholdPx) {
                     detectTapGestures(
                         onTap = { offset ->
+                            val tappedCandles = currentCandles
+                            if (tappedCandles.isEmpty()) return@detectTapGestures
                             if (tradeMarkers.isNotEmpty() && onMarkerClick != null) {
                                 val hit = findNearestTradeMarker(
                                     tapOffset = offset,
@@ -627,12 +655,20 @@ fun BarChartCompose(
                             val chartRightPx = size.width.toFloat().coerceAtLeast(1f)
                             val usableSpan = (chartRightPx - rightContentAnchorInsetPx).coerceAtLeast(1f)
                             val virtualWidth = usableSpan * currentContentScaleFactor
+                            val canvasMinScroll = computeMinScrollBackPx(
+                                usableSpanPx = usableSpan,
+                                allowTrailingScroll = tappedCandles.size > 1
+                            )
                             val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
-                            val effectiveBack = currentScrollBackPx.coerceIn(0f, canvasMaxScroll)
+                            val effectiveBack = currentScrollBackPx.coerceIn(canvasMinScroll, canvasMaxScroll)
                             val virtualLeft = (chartRightPx - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
-                            val slotWidth = virtualWidth / candles.size
-                            val contentX = (offset.x - virtualLeft).coerceIn(0f, virtualWidth - 1f)
-                            val index = (contentX / slotWidth).toInt().coerceIn(0, candles.lastIndex)
+                            val rawContentX = offset.x - virtualLeft
+                            if (rawContentX < 0f || rawContentX > virtualWidth) {
+                                selectedIndex = null
+                                return@detectTapGestures
+                            }
+                            val slotWidth = virtualWidth / tappedCandles.size
+                            val index = (rawContentX / slotWidth).toInt().coerceIn(0, tappedCandles.lastIndex)
                             selectedIndex = if (selectedIndex == index) null else index
                         }
                     )
@@ -645,8 +681,12 @@ fun BarChartCompose(
             val viewportWidth = chartRight - chartLeftPx
             val usableSpan = (viewportWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
             val virtualWidth = usableSpan * contentScaleFactor
+            val canvasMinScroll = computeMinScrollBackPx(
+                usableSpanPx = usableSpan,
+                allowTrailingScroll = allowTrailingCenterScroll
+            )
             val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
-            val effectiveBack = scrollBackPx.coerceIn(0f, canvasMaxScroll)
+            val effectiveBack = scrollBackPx.coerceIn(canvasMinScroll, canvasMaxScroll)
             val virtualLeftPx = (chartRight - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
 
             val dotRadiusPx = 3.5.dp.toPx()
@@ -761,7 +801,7 @@ fun BarChartCompose(
                     if (centerX + slotWidth < chartLeftPx || centerX - slotWidth > chartRight) {
                         return@forEachIndexed
                     }
-                    val isSelected = selectedIndex == index
+                    val isSelected = safeSelectedIndex == index
                     val candleColor = if (candle.isUp) effectiveUpColor else effectiveDownColor
 
                     val openY = priceToY(candle.open)
@@ -955,7 +995,7 @@ fun BarChartCompose(
                             downColor = effectiveDownColor,
                             dividerColor = effectiveGridLineColor,
                             isDark = isDark,
-                            selectedIndex = selectedIndex,
+                            selectedIndex = safeSelectedIndex,
                             revealProgress = volumeRevealProgress
                         )
                     }
@@ -1099,9 +1139,9 @@ fun BarChartCompose(
         )
 
         // Floating Info Card positioned on opposite side of the tapped candle's on-screen position
-        val selectedCenterXOnScreen = selectedIndex?.let { idx ->
+        val selectedCenterXOnScreen = safeSelectedIndex?.let { idx ->
             val slot = totalContentWidthPx / candles.size
-            val effectiveBack = scrollBackPx.coerceIn(0f, maxScrollPx)
+            val effectiveBack = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
             val virtualLeft = chartLeftPx + usableSpanPx + effectiveBack - totalContentWidthPx
             virtualLeft + slot * idx + (slot / 2f)
         } ?: 0f
@@ -1281,8 +1321,12 @@ private fun BarChartPulseOverlay(
         val canvasHeight = size.height
         val usableSpan = (canvasWidth - rightContentAnchorInsetPx).coerceAtLeast(1f)
         val virtualWidth = usableSpan * contentScaleFactor
+        val canvasMinScroll = computeMinScrollBackPx(
+            usableSpanPx = usableSpan,
+            allowTrailingScroll = candlesCount > 1
+        )
         val canvasMaxScroll = (virtualWidth - usableSpan).coerceAtLeast(0f)
-        val effectiveBack = scrollBackProvider().coerceIn(0f, canvasMaxScroll)
+        val effectiveBack = scrollBackProvider().coerceIn(canvasMinScroll, canvasMaxScroll)
         val virtualLeftPx = (canvasWidth - rightContentAnchorInsetPx) + effectiveBack - virtualWidth
 
         val dotRadiusPx = 3.5.dp.toPx()

@@ -324,7 +324,7 @@ private fun GlobalMarketSideBySideHeader(
                 isSelected = activeSection == GlobalHeaderSection.FEAR_GREED,
                 onClick = toggleFearGreed,
                 modifier = Modifier
-                    .weight(0.94f)
+                    .weight(0.91f)
                     .onGloballyPositioned { coords ->
                         sectionCenters[GlobalHeaderSection.FEAR_GREED] =
                             coords.positionInParent().x + coords.size.width / 2f
@@ -336,7 +336,7 @@ private fun GlobalMarketSideBySideHeader(
                 isSelected = activeSection == GlobalHeaderSection.ALTCOIN_SEASON,
                 onClick = toggleAltcoinSeason,
                 modifier = Modifier
-                    .weight(0.94f)
+                    .weight(0.91f)
                     .onGloballyPositioned { coords ->
                         sectionCenters[GlobalHeaderSection.ALTCOIN_SEASON] =
                             coords.positionInParent().x + coords.size.width / 2f
@@ -362,7 +362,7 @@ private fun GlobalMarketSideBySideHeader(
                 isSelected = activeSection == GlobalHeaderSection.VOLUME,
                 onClick = toggleVolume,
                 modifier = Modifier
-                    .weight(0.90f)
+                    .weight(0.96f)
                     .onGloballyPositioned { coords ->
                         sectionCenters[GlobalHeaderSection.VOLUME] =
                             coords.positionInParent().x + coords.size.width / 2f
@@ -663,11 +663,12 @@ private fun VolumeSection(
         Text(
             text = data.totalVolume24h,
             style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             letterSpacing = (-0.3).sp,
             fontWeight = FontWeight.Bold,
             color = primaryTextColor,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("global_market_volume_value")
@@ -832,7 +833,7 @@ private fun GlobalMarketSideBySideShimmer(
             titleWidth = 58.dp,
             brush = brush,
             testTag = "fear_greed_shimmer",
-            modifier = Modifier.weight(0.94f)
+            modifier = Modifier.weight(0.91f)
         ) {
             Box(
                 modifier = Modifier
@@ -880,7 +881,7 @@ private fun GlobalMarketSideBySideShimmer(
             titleWidth = 54.dp,
             brush = brush,
             testTag = "altcoin_season_shimmer",
-            modifier = Modifier.weight(0.94f)
+            modifier = Modifier.weight(0.91f)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -941,7 +942,7 @@ private fun GlobalMarketSideBySideShimmer(
             titleWidth = 50.dp,
             brush = brush,
             testTag = "volume_shimmer",
-            modifier = Modifier.weight(0.90f)
+            modifier = Modifier.weight(0.96f)
         ) {
             Box(
                 modifier = Modifier

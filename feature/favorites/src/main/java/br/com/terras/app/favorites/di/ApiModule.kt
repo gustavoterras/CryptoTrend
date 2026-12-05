@@ -5,10 +5,12 @@ import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
+import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.favorites.network.ApiServiceFavorites
 import br.com.terras.app.favorites.network.FavoritesTickerBatchService
 import br.com.terras.app.favorites.network.FavoritesTickerBatchServiceImpl
 import br.com.terras.app.network.di.WebSocketHttpClient
+import br.com.terras.app.network.resilience.NetworkCircuitBreaker
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -35,12 +37,16 @@ object ApiModule {
         simplePriceService: CoinGeckoSimplePriceService,
         json: Json,
         productsService: CoinbaseProductsService,
+        cacheStore: ListCacheStore,
+        circuitBreaker: NetworkCircuitBreaker,
         @CoinbaseWsUrl coinbaseWsUrl: String
     ): FavoritesTickerBatchService = FavoritesTickerBatchServiceImpl(
         wsClient = wsClient,
         simplePriceService = simplePriceService,
         json = json,
         productsService = productsService,
+        cacheStore = cacheStore,
+        circuitBreaker = circuitBreaker,
         coinbaseWsUrl = coinbaseWsUrl
     )
 }

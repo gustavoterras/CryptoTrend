@@ -7,6 +7,8 @@ import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import javax.inject.Inject
 
 interface DetailUseCase {
+    fun latestStaleSnapshotTimestampMillis(): Long? = null
+
     suspend fun getDetailById(id: String): Result<CoinDetailVO>
     suspend fun getChartDetailById(id: String, days: Int): Result<CoinChartDetailVO>
     suspend fun getInsightsByCoinId(coinId: String): Result<List<CoinInsightVO>>
@@ -16,6 +18,9 @@ class DetailUseCaseImpl @Inject constructor(
     private val repository: DetailRepository,
     private val mapper: DetailMapper
 ) : DetailUseCase {
+
+    override fun latestStaleSnapshotTimestampMillis(): Long? =
+        repository.latestStaleSnapshotTimestampMillis()
 
     override suspend fun getDetailById(id: String): Result<CoinDetailVO> {
         return repository.getDetailById(id).map { result ->

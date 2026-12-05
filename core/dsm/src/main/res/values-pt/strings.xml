@@ -427,4 +427,20 @@
     <string name="ai_markdown_formula_label">Fórmula</string>
     <string name="ai_markdown_code_label">Código</string>
     <string name="webview_unsafe_url_message">Este link não pode ser aberto aqui porque não utiliza um endereço HTTPS seguro.</string>
+    <string name="webview_renderer_crashed_message">A página parou de responder devido a uma falha no renderizador. Você pode recarregar ou abrir no navegador externo.</string>
+    <string name="webview_open_external_browser">Abrir no navegador</string>
+    <string name="stale_cache_banner_title">Exibindo dados em cache</string>
+    <string name="stale_cache_banner_with_time">Exibindo dados em cache • Atualizado às %1$s</string>
+    <string name="stale_cache_retry_cd">Atualizar dados de mercado</string>
+    <string name="ai_share_report_cd">Compartilhar relatório de IA</string>
+    <string name="ai_share_menu_text">Compartilhar como texto</string>
+    <string name="ai_share_menu_pdf">Compartilhar como PDF</string>
+    <string name="ai_share_menu_copy">Copiar relatório</string>
+    <string name="ai_share_copied_feedback">Relatório copiado</string>
+    <string name="ai_share_chooser_title">Compartilhar relatório de IA</string>
+    <string name="ai_share_error_message">Não foi possível compartilhar o relatório agora.</string>
+    <string name="ai_share_followup_section">Perguntas e continuação</string>
+    <string name="ai_share_sources_label">Fontes</string>
+    <string name="ai_share_generated_by">Gerado com CryptoTrend IA</string>
+    <string name="ai_share_page_footer">CryptoTrend • Relatório de IA • Página %1$d</string>
 </resources>

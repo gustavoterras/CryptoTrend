@@ -79,6 +79,19 @@ class CoinsViewModelTest {
     @Test
     fun `Init ViewModel()`() {
         Assert.assertEquals(Loading, viewModel.coins.value)
+        coVerify(exactly = 0) { userCase.getCoins(any()) }
+    }
+
+    @Test
+    fun `WHEN LoadCoins intent THEN loads once when crypto tab is selected`() = runBlocking {
+        val result = mockCoinsVOListStub
+        coEvery { userCase.getCoins(page = 1) } returns Result.success(result)
+
+        viewModel.handleIntent(CoinsIntent.LoadCoins)
+        viewModel.handleIntent(CoinsIntent.LoadCoins)
+
+        coVerify(exactly = 1) { userCase.getCoins(page = 1) }
+        Assert.assertEquals(Success(result), viewModel.coins.value)
     }
 
     @Test
@@ -325,8 +338,8 @@ class CoinsViewModelTest {
     }
 
     @Test
-    fun `WHEN LoadMoreTrendingCoins intent THEN appends deduplicated trending page and stops at end`() = runBlocking {
-        val page1 = (1..CoinsUseCase.TRENDING_PAGE_SIZE).map { idx ->
+    fun `WHEN getTrendingCoins succeeds THEN sets hasMorePages false and ignores LoadMoreTrendingCoins`() = runBlocking {
+        val items = (1..15).map { idx ->
             CoinVO(
                 id = "trend-$idx",
                 symbol = "T$idx",
@@ -338,35 +351,17 @@ class CoinsViewModelTest {
                 trendColor = TrendColor.UP
             )
         }
-        val page2 = listOf(
-            page1.first(),
-            CoinVO(
-                id = "trend-8",
-                symbol = "T8",
-                name = "Trend 8",
-                image = "",
-                marketCapRank = "8",
-                price = "$2.00",
-                priceChangePercentage = "2.0%",
-                trendColor = TrendColor.UP
-            )
-        )
 
-        coEvery { userCase.getTrendingCoins(page = 1) } returns Result.success(page1)
-        coEvery { userCase.getTrendingCoins(page = 2) } returns Result.success(page2)
+        coEvery { userCase.getTrendingCoins(page = 1) } returns Result.success(items)
 
         viewModel.getTrendingCoins()
         Assert.assertEquals(
-            Success(coinsList = page1, isLoadingMore = false, hasMorePages = true),
+            Success(coinsList = items, isLoadingMore = false, hasMorePages = false),
             viewModel.trendingCoins.value
         )
 
         viewModel.handleIntent(CoinsIntent.LoadMoreTrendingCoins)
-        coVerify(exactly = 1) { userCase.getTrendingCoins(page = 2) }
-        Assert.assertEquals(
-            Success(coinsList = page1 + page2.last(), isLoadingMore = false, hasMorePages = false),
-            viewModel.trendingCoins.value
-        )
+        coVerify(exactly = 0) { userCase.getTrendingCoins(page = 2) }
     }
 
     @Test

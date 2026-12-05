@@ -7,11 +7,12 @@ import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinWebSocketServiceImpl
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
-import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
-import br.com.terras.app.kraken.di.KrakenWsUrl
+import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
+import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.network.di.WebSocketHttpClient
+import br.com.terras.app.network.resilience.NetworkCircuitBreaker
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -37,14 +38,18 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         simplePriceService: CoinGeckoSimplePriceService,
         json: Json,
-        @CoinbaseWsUrl coinbaseWsUrl: String,
-        @KrakenWsUrl krakenWsUrl: String
+        productsService: CoinbaseProductsService,
+        cacheStore: ListCacheStore,
+        circuitBreaker: NetworkCircuitBreaker,
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): CoinWebSocketService = CoinWebSocketServiceImpl(
         wsClient = wsClient,
         simplePriceService = simplePriceService,
         json = json,
-        coinbaseWsUrl = coinbaseWsUrl,
-        krakenWsUrl = krakenWsUrl
+        productsService = productsService,
+        cacheStore = cacheStore,
+        circuitBreaker = circuitBreaker,
+        coinbaseWsUrl = coinbaseWsUrl
     )
 
     @Provides

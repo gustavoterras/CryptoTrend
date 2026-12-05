@@ -47,6 +47,7 @@ internal const val MIN_Y_AXIS_ZOOM = 0.35f
 internal const val MAX_Y_AXIS_ZOOM = 4.0f
 internal const val MAX_X_AXIS_ZOOM = 4.5f
 internal const val MAX_Y_PAN_FRACTION = 2.0f
+internal const val MAX_TRAILING_SCROLL_FRACTION = 0.5f
 private const val Y_DRAG_ZOOM_SENSITIVITY = 0.0085f
 
 data class ZoomedYBounds(
@@ -120,6 +121,35 @@ fun computeYPanFractionDelta(
 }
 
 /**
+ * Minimum horizontal scroll-back offset (negative) that allows panning the newest point
+ * leftward until it sits at the horizontal center of the usable chart plot area.
+ */
+fun computeMinScrollBackPx(
+    usableSpanPx: Float,
+    allowTrailingScroll: Boolean
+): Float {
+    if (!allowTrailingScroll || usableSpanPx <= 0f) return 0f
+    return -(usableSpanPx * MAX_TRAILING_SCROLL_FRACTION)
+}
+
+/**
+ * Resolves a stable key for persisting interactive chart state (horizontal scroll, zoom, pan, and
+ * inspection selection) across real-time live tick updates without automatically snapping or
+ * recentering the viewport.
+ */
+fun resolveChartInteractionStateKey(
+    coinSymbol: String?,
+    selectedDays: Int?,
+    isLive: Boolean,
+    fallbackFirstTimestampMillis: Long?
+): Any? {
+    if (!coinSymbol.isNullOrBlank() || selectedDays != null) {
+        return coinSymbol.orEmpty() to (selectedDays ?: 0)
+    }
+    return if (isLive) Unit else fallbackFirstTimestampMillis
+}
+
+/**
  * Computes the next scroll-back offset so the data point under [centroidX] stays anchored
  * horizontally while zooming X from [oldScaleFactor] to [newScaleFactor].
  */
@@ -129,20 +159,22 @@ fun computeAnchoredScrollBack(
     anchorRightX: Float,
     centroidX: Float,
     oldScaleFactor: Float,
-    newScaleFactor: Float
+    newScaleFactor: Float,
+    minScrollBackPx: Float = 0f
 ): Float {
     if (usableSpanPx <= 0f || oldScaleFactor <= 0f || newScaleFactor <= 0f) return 0f
     val oldVirtualWidth = usableSpanPx * oldScaleFactor
     val newVirtualWidth = usableSpanPx * newScaleFactor
+    val safeMinScroll = minScrollBackPx.coerceAtMost(0f)
     val newMaxScroll = (newVirtualWidth - usableSpanPx).coerceAtLeast(0f)
-    if (newMaxScroll <= 0f) return 0f
+    if (newMaxScroll <= safeMinScroll) return 0f
 
     val oldMaxScroll = (oldVirtualWidth - usableSpanPx).coerceAtLeast(0f)
-    val clampedOldScroll = currentScrollBackPx.coerceIn(0f, oldMaxScroll)
+    val clampedOldScroll = currentScrollBackPx.coerceIn(safeMinScroll, oldMaxScroll)
     val oldVirtualLeft = anchorRightX + clampedOldScroll - oldVirtualWidth
     val focalFraction = ((centroidX - oldVirtualLeft) / oldVirtualWidth).coerceIn(0f, 1f)
     val newVirtualLeft = centroidX - focalFraction * newVirtualWidth
-    return (newVirtualLeft - anchorRightX + newVirtualWidth).coerceIn(0f, newMaxScroll)
+    return (newVirtualLeft - anchorRightX + newVirtualWidth).coerceIn(safeMinScroll, newMaxScroll)
 }
 
 /**

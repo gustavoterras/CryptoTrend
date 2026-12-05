@@ -38,8 +38,6 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":data:coingecko"))
     implementation(project(":data:coinbase"))
-    implementation(project(":data:kraken"))
-    implementation(project(":data:alternative"))
     implementation(project(":core:common"))
     implementation(libs.lottie.compose)
     implementation(project(":core:navigation"))

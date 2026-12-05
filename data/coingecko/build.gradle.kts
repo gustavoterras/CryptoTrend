@@ -31,16 +31,31 @@ android {
         } else {
             emptyMap()
         }
-        val coinGeckoApiKey = (System.getenv("COINGECKO_API_KEY") ?: envMap["COINGECKO_API_KEY"] ?: "")
+        val coinGeckoBaseUrl = listOf(
+            System.getenv("COINGECKO_BASE_URL"),
+            envMap["COINGECKO_BASE_URL"]
+        ).firstOrNull { !it.isNullOrBlank() }
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { "https://api.coingecko.com/api/" }
+            .let { if (it.endsWith("/")) it else "$it/" }
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        val coinGeckoApiKey = listOf(
+            System.getenv("COINGECKO_API_KEY"),
+            envMap["COINGECKO_API_KEY"]
+        ).firstOrNull { !it.isNullOrBlank() }
+            ?.trim()
+            .orEmpty()
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
 
         release {
-            buildConfigField("String", "BASE_API_URL", "\"https://api.coingecko.com/api/\"")
+            buildConfigField("String", "BASE_API_URL", "\"$coinGeckoBaseUrl\"")
             buildConfigField("String", "API_TOKEN", "\"$coinGeckoApiKey\"")
         }
         debug {
-            buildConfigField("String", "BASE_API_URL", "\"https://api.coingecko.com/api/\"")
+            buildConfigField("String", "BASE_API_URL", "\"$coinGeckoBaseUrl\"")
             buildConfigField("String", "API_TOKEN", "\"$coinGeckoApiKey\"")
         }
     }

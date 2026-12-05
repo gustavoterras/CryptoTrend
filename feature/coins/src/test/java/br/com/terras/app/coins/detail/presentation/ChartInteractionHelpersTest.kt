@@ -128,4 +128,81 @@ class ChartInteractionHelpersTest {
         assertEquals(100.0, pannedDown.min, 1e-6)
         assertEquals(150.0, pannedDown.max, 1e-6)
     }
+
+    @Test
+    fun `computeMinScrollBackPx allows centering latest point and keeps it anchored during X zoom`() {
+        val usableSpan = 300f
+        val anchorRightX = 300f
+
+        assertEquals(0f, computeMinScrollBackPx(usableSpan, allowTrailingScroll = false), 1e-6f)
+        val minScroll = computeMinScrollBackPx(usableSpan, allowTrailingScroll = true)
+        assertEquals(-150f, minScroll, 1e-6f)
+
+        // With scrollBack = minScroll (-150px), latest point sits at exact plot center (150px)
+        val latestXBefore = anchorRightX + minScroll
+        assertEquals(150f, latestXBefore, 1e-4f)
+
+        // Zooming X around the centered latest point keeps it pinned at the center
+        val nextScroll = computeAnchoredScrollBack(
+            currentScrollBackPx = minScroll,
+            usableSpanPx = usableSpan,
+            anchorRightX = anchorRightX,
+            centroidX = 150f,
+            oldScaleFactor = 2f,
+            newScaleFactor = 4f,
+            minScrollBackPx = minScroll
+        )
+        assertEquals(minScroll, nextScroll, 1e-3f)
+        assertEquals(150f, anchorRightX + nextScroll, 1e-3f)
+    }
+
+    @Test
+    fun `resolveChartInteractionStateKey keeps key stable across live updates and resets on coin or timeframe change`() {
+        val beforeLiveTick = resolveChartInteractionStateKey(
+            coinSymbol = "BTC",
+            selectedDays = 1,
+            isLive = true,
+            fallbackFirstTimestampMillis = 1_700_000_000_000L
+        )
+        val afterLiveWindowShift = resolveChartInteractionStateKey(
+            coinSymbol = "BTC",
+            selectedDays = 1,
+            isLive = true,
+            fallbackFirstTimestampMillis = 1_700_000_060_000L
+        )
+        val afterDisablingLive = resolveChartInteractionStateKey(
+            coinSymbol = "BTC",
+            selectedDays = 1,
+            isLive = false,
+            fallbackFirstTimestampMillis = 1_700_000_060_000L
+        )
+        assertEquals(beforeLiveTick, afterLiveWindowShift)
+        assertEquals(beforeLiveTick, afterDisablingLive)
+
+        val differentTimeframe = resolveChartInteractionStateKey(
+            coinSymbol = "BTC",
+            selectedDays = 7,
+            isLive = false,
+            fallbackFirstTimestampMillis = 1_700_000_060_000L
+        )
+        val differentCoin = resolveChartInteractionStateKey(
+            coinSymbol = "ETH",
+            selectedDays = 1,
+            isLive = false,
+            fallbackFirstTimestampMillis = 1_700_000_060_000L
+        )
+        assertTrue(beforeLiveTick != differentTimeframe)
+        assertTrue(beforeLiveTick != differentCoin)
+
+        // Standalone live chart without coin/timeframe keys stays anchored across timestamp shifts
+        assertEquals(
+            Unit,
+            resolveChartInteractionStateKey(
+                coinSymbol = null,
+                selectedDays = null,
+                isLive = true,
+                fallbackFirstTimestampMillis = 1_700_000_000_000L
+            )
+        )
+    }
 }

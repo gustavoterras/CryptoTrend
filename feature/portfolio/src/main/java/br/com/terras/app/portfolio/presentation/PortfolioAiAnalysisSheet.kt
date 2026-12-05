@@ -38,6 +38,7 @@ import br.com.terras.app.dsm.ui.component.AiHistoryChipsRow
 import br.com.terras.app.dsm.ui.component.AiInteractiveMarkdown
 import br.com.terras.app.dsm.ui.component.AiRefreshButton
 import br.com.terras.app.dsm.ui.component.AiRetryButton
+import br.com.terras.app.dsm.ui.component.ShareableAiReportData
 import br.com.terras.app.dsm.ui.component.aiSheetContentTransitionSpec
 import br.com.terras.app.dsm.ui.component.rememberAiCursorAlpha
 import br.com.terras.app.portfolio.domain.PortfolioAiInsightsEnricher
@@ -122,17 +123,57 @@ fun PortfolioAiAnalysisSheet(
         }
     }
 
+    val sheetTitle = stringResource(R.string.ai_portfolio_sheet_title)
+    val sheetSubtitle = stringResource(
+        R.string.ai_portfolio_sheet_subtitle,
+        assetCount,
+        totalBalanceFormatted
+    )
+    val shareReportData = if (state is AiAnalysisUiState.Success && !isAnsweringFollowUp) {
+        val report = state.data
+        val displayScores = remember(report, holdings) {
+            PortfolioAiInsightsEnricher.resolveDisplayScores(report, holdings)
+        }
+        val healthLabel = when (report.healthRating) {
+            AiPortfolioHealth.STRONG -> stringResource(R.string.ai_portfolio_health_strong)
+            AiPortfolioHealth.BALANCED -> stringResource(R.string.ai_portfolio_health_balanced)
+            AiPortfolioHealth.CONCENTRATED -> stringResource(R.string.ai_portfolio_health_concentrated)
+            AiPortfolioHealth.HIGH_RISK -> stringResource(R.string.ai_portfolio_health_high_risk)
+        }
+        val healthScoreMeta = "${stringResource(R.string.ai_portfolio_score_label)}: ${displayScores.healthScore}/100"
+        val divScoreMeta = "${stringResource(R.string.ai_portfolio_score_diversification)}: ${displayScores.diversificationScore}/100"
+        val riskScoreMeta = "${stringResource(R.string.ai_portfolio_score_risk)}: ${displayScores.riskScore}/100"
+        val savedMeta = state.analyzedAtMillis?.let {
+            stringResource(R.string.ai_saved_at_label, formatPortfolioHistoryDate(it))
+        }
+        ShareableAiReportData(
+            sheetTitle = sheetTitle,
+            contextSubtitle = sheetSubtitle,
+            statusLabel = healthLabel,
+            metaLabels = buildList {
+                add(healthScoreMeta)
+                add(divScoreMeta)
+                add(riskScoreMeta)
+                if (!savedMeta.isNullOrBlank()) add(savedMeta)
+            },
+            headline = report.headline,
+            markdown = report.markdown,
+            followUpTurns = followUpUiTurns,
+            checkedItemKeys = checkedItemKeys,
+            fileSlug = "portfolio-ai"
+        )
+    } else {
+        null
+    }
+
     AiAnalysisBottomSheet(
-        title = stringResource(R.string.ai_portfolio_sheet_title),
-        subtitle = stringResource(
-            R.string.ai_portfolio_sheet_subtitle,
-            assetCount,
-            totalBalanceFormatted
-        ),
+        title = sheetTitle,
+        subtitle = sheetSubtitle,
         onDismiss = onDismiss,
         sheetTestTag = "portfolio_ai_sheet",
         isWaveActive = isWaveActive,
         scrollState = scrollState,
+        shareReportData = shareReportData,
         bottomBar = {
             when (state) {
                 is AiAnalysisUiState.Error -> {

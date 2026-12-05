@@ -134,6 +134,7 @@ import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.StaleCacheBanner
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -159,6 +160,8 @@ fun DetailActivityCompose(
     val lastUpdatedAtMillis by viewModel.lastUpdatedAtMillis.collectAsStateWithLifecycle()
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
     val isRealTimeActive by viewModel.isRealTimeActive.collectAsStateWithLifecycle()
+    val isRealTimeAvailable by viewModel.isRealTimeAvailable.collectAsStateWithLifecycle()
+    val staleSnapshotTimestampMillis by viewModel.staleSnapshotTimestampMillis.collectAsStateWithLifecycle()
     val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
     val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
     val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
@@ -229,6 +232,8 @@ fun DetailActivityCompose(
                 },
                 isFavorite = isFavorite,
                 isRealTimeActive = isRealTimeActive,
+                isRealTimeAvailable = isRealTimeAvailable,
+                staleSnapshotTimestampMillis = staleSnapshotTimestampMillis,
                 onToggleRealTime = { enabled ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.ToggleRealTime(
@@ -428,6 +433,8 @@ fun OnCoinDetailSuccess(
     onArticleClick: (String) -> Unit,
     isFavorite: Boolean = false,
     isRealTimeActive: Boolean = false,
+    isRealTimeAvailable: Boolean = true,
+    staleSnapshotTimestampMillis: Long? = null,
     onToggleRealTime: (Boolean) -> Unit = {},
     onToggleFavorite: () -> Unit = {},
     onToggleOrderBook: (Boolean) -> Unit = {},
@@ -470,10 +477,17 @@ fun OnCoinDetailSuccess(
         }
     }
 
-    var selectedTradeMarker by remember(portfolioInsight, chartDetailState) {
+    var selectedTradeMarker by remember(state.coin.symbol, currentSelectedDays, isBarChart) {
         mutableStateOf<ChartTradeMarkerVO?>(null)
     }
-    var selectedCandleIndex by remember(isBarChart, chartDetailState, state.coin.symbol) {
+    LaunchedEffect(portfolioInsight?.tradeMarkers) {
+        val selectedId = selectedTradeMarker?.transactionId ?: return@LaunchedEffect
+        val markers = portfolioInsight?.tradeMarkers.orEmpty()
+        if (markers.none { it.transactionId == selectedId }) {
+            selectedTradeMarker = null
+        }
+    }
+    var selectedCandleIndex by remember(isBarChart, currentSelectedDays, state.coin.symbol) {
         mutableStateOf<Int?>(null)
     }
     val quoteCurrency = stringResource(R.string.currency_quote_code)
@@ -628,6 +642,12 @@ fun OnCoinDetailSuccess(
                     ),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
+                StaleCacheBanner(
+                    staleTimestampMillis = staleSnapshotTimestampMillis,
+                    onRetry = onRefresh,
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                )
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -737,7 +757,7 @@ fun OnCoinDetailSuccess(
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     AnimatedContent(
-                                        targetState = isRealTimeActive,
+                                        targetState = isRealTimeAvailable && isRealTimeActive,
                                         contentAlignment = Alignment.CenterStart,
                                         transitionSpec = {
                                             fadeIn(
@@ -806,12 +826,13 @@ fun OnCoinDetailSuccess(
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp)
                     ) {
-                        val totalPeriodButtons = primaryTimeframes.size + 2
+                        val effectiveRealTimeActive = isRealTimeAvailable && isRealTimeActive
+                        val totalPeriodButtons = primaryTimeframes.size + if (isRealTimeAvailable) 2 else 1
                         val totalButtons = totalPeriodButtons + 2
                         val spacingBetweenButtons = 4.dp
                         val minGroupGap = 8.dp
                         val extraMoreChipWidth = 12.dp
-                        val extraLiveChipWidth = 12.dp
+                        val extraLiveChipWidth = if (isRealTimeAvailable) 12.dp else 0.dp
                         val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
                             spacingBetweenButtons +
                             minGroupGap +
@@ -836,20 +857,22 @@ fun OnCoinDetailSuccess(
                                 horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                RealTimePeriodChip(
-                                    isActive = isRealTimeActive,
-                                    width = rtChipWidth,
-                                    height = 32.dp,
-                                    onClick = {
-                                        isMoreTimeframesExpanded = false
-                                        onToggleRealTime(!isRealTimeActive)
-                                    },
-                                    modifier = Modifier.testTag("detail_rt_toggle_button")
-                                )
+                                if (isRealTimeAvailable) {
+                                    RealTimePeriodChip(
+                                        isActive = effectiveRealTimeActive,
+                                        width = rtChipWidth,
+                                        height = 32.dp,
+                                        onClick = {
+                                            isMoreTimeframesExpanded = false
+                                            onToggleRealTime(!isRealTimeActive)
+                                        },
+                                        modifier = Modifier.testTag("detail_rt_toggle_button")
+                                    )
+                                }
 
                                 SegmentedControl(
                                     items = primaryTimeframes.map { day -> day.text },
-                                    defaultSelectedItemIndex = if (isRealTimeActive) {
+                                    defaultSelectedItemIndex = if (effectiveRealTimeActive) {
                                         -1
                                     } else {
                                         primaryTimeframes.indexOfFirst { it.value == currentSelectedDays }
@@ -1153,6 +1176,7 @@ fun OnCoinDetailSuccess(
                                         animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
                                         label = "detailChartSubPanesHeight"
                                     )
+                                    val liveModeActive = isRealTimeAvailable && isRealTimeActive
                                     if (isBarChart) {
                                         BarChartCompose(
                                             modifier = Modifier
@@ -1170,7 +1194,8 @@ fun OnCoinDetailSuccess(
                                             indicatorOverlay = indicatorOverlay,
                                             volumeOverlay = volumeOverlay,
                                             rsiOverlay = rsiOverlay,
-                                            onSelectedCandleIndexChange = { selectedCandleIndex = it }
+                                            onSelectedCandleIndexChange = { selectedCandleIndex = it },
+                                            isLive = liveModeActive
                                         )
                                     } else {
                                         LineChartCompose(
@@ -1188,7 +1213,10 @@ fun OnCoinDetailSuccess(
                                             onMarkerClick = { selectedTradeMarker = it },
                                             indicatorOverlay = indicatorOverlay,
                                             volumeOverlay = volumeOverlay,
-                                            rsiOverlay = rsiOverlay
+                                            rsiOverlay = rsiOverlay,
+                                            selectedDays = currentChartState.days,
+                                            coinSymbol = state.coin.symbol,
+                                            isLive = liveModeActive
                                         )
                                     }
                                 }
