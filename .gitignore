@@ -14,3 +14,6 @@
 .cxx
 local.properties
 *-debug.log
+.env
+.env.local
+

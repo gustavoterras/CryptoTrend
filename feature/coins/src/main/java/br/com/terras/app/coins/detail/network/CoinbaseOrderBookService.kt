@@ -1,16 +1,17 @@
 package br.com.terras.app.coins.detail.network
 
+import br.com.terras.app.coinbase.di.CoinbaseWsUrl
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
+import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.client.request.get
-import io.ktor.http.HttpStatusCode
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -40,7 +41,6 @@ import java.text.DecimalFormatSymbols
 import java.util.Collections
 import java.util.Locale
 import java.util.TreeMap
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -353,34 +353,13 @@ internal class OrderBookAggregator(
 @Singleton
 class CoinbaseOrderBookServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
-    private val json: Json
+    private val json: Json,
+    private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
 ) : CoinbaseOrderBookService {
 
-    private val availabilityCache = ConcurrentHashMap<String, Boolean>()
-
-    override suspend fun isPairAvailable(coinSymbol: String): Boolean {
-        val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
-        if (cleanSymbol.isEmpty() || cleanSymbol == QUOTE_USD) return false
-        availabilityCache[cleanSymbol]?.let { return it }
-        val productId = "$cleanSymbol-$QUOTE_USD"
-        return try {
-            val response = wsClient.get("$COINBASE_REST_PRODUCTS_URL/$productId")
-            val available = response.status.value in 200..299
-            availabilityCache[cleanSymbol] = available
-            available
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ClientRequestException) {
-            if (e.response.status == HttpStatusCode.NotFound) {
-                availabilityCache[cleanSymbol] = false
-                false
-            } else {
-                true
-            }
-        } catch (_: Throwable) {
-            true
-        }
-    }
+    override suspend fun isPairAvailable(coinSymbol: String): Boolean =
+        productsService.isUsdPairAvailable(coinSymbol)
 
     override fun observeOrderBook(
         coinSymbol: String,
@@ -438,7 +417,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
             var reconnectDelayMs = RECONNECT_DELAY_MS
             while (currentCoroutineContext().isActive) {
                 try {
-                    wsClient.webSocket(urlString = COINBASE_WS_URL) {
+                    wsClient.webSocket(urlString = coinbaseWsUrl) {
                         send(Frame.Text(buildSubscribeFrame(productId)))
                         reconnectDelayMs = RECONNECT_DELAY_MS
 
@@ -553,8 +532,6 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
     }
 
     companion object {
-        private const val COINBASE_WS_URL = "wss://ws-feed.exchange.coinbase.com"
-        private const val COINBASE_REST_PRODUCTS_URL = "https://api.exchange.coinbase.com/products"
         private const val QUOTE_USD = "USD"
         private const val EMIT_THROTTLE_MS = 100L
         private const val RECONNECT_DELAY_MS = 2_000L

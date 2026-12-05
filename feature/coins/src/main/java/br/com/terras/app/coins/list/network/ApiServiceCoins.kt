@@ -6,6 +6,7 @@ import br.com.terras.app.coins.list.data.model.GlobalMarketResponse
 import br.com.terras.app.coins.list.data.model.RwaDetailResponse
 import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
+import br.com.terras.app.cryptotrend.data.alternative.BuildConfig as AlternativeBuildConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -15,7 +16,8 @@ import java.util.Locale
 
 class ApiServiceCoins(
     private val baseUrl: String,
-    private val client: HttpClient
+    private val client: HttpClient,
+    private val alternativeBaseUrl: String = AlternativeBuildConfig.BASE_API_URL
 ) {
 
     companion object {
@@ -24,7 +26,7 @@ class ApiServiceCoins(
         private const val GLOBAL_MARKET_DATA_ROUTE = "v3/global"
         private const val RWAS_MARKETS_ROUTE = "v3/rwas/markets"
         private const val RWAS_DETAIL_ROUTE = "v3/rwas"
-        private const val FALLBACK_FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=1"
+        private const val ALTERNATIVE_FNG_ROUTE = "fng/?limit=1"
         private const val COINS_MARKET_DATA_PARAMS_KEY = "vs_currency"
         private const val COINS_MARKET_DATA_PARAMS_VALUE_EN = "usd"
         private const val COINS_MARKET_DATA_PARAMS_VALUE_PT = "brl"
@@ -68,7 +70,7 @@ class ApiServiceCoins(
     }.body()
 
     suspend fun getFallbackFearAndGreed(): AlternativeFngResponse = client.get {
-        url(FALLBACK_FEAR_GREED_URL)
+        url("${alternativeBaseUrl.trimEnd('/')}/$ALTERNATIVE_FNG_ROUTE")
     }.body()
 
     suspend fun getRwaMarkets(

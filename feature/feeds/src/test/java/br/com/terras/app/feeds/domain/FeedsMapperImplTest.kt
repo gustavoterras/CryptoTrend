@@ -29,4 +29,21 @@ class FeedsMapperImplTest {
             Assert.assertEquals(content, mockArticleVOStub.content)
         }
     }
+
+    @Test
+    fun `WHEN article has unsafe URL scheme THEN mapper strips url and urlToImage`() {
+        val malicious = br.com.terras.app.feeds.data.model.Article(
+            author = "author",
+            title = "title",
+            description = "desc",
+            url = "javascript:alert(1)",
+            urlToImage = "file:///data/data/br.com.terras.app.cryptotrend/shared_prefs/prefs.xml",
+            publishedAt = "2026-12-04",
+            content = "body"
+        )
+
+        val mapped = feedsMapper.toFeeds(listOf(malicious)).single()
+        Assert.assertEquals("", mapped.url)
+        Assert.assertEquals("", mapped.urlToImage)
+    }
 }

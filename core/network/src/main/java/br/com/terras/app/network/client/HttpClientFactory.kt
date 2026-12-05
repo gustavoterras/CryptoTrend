@@ -1,6 +1,7 @@
 package br.com.terras.app.network.client
 
 import android.util.Log
+import br.com.terras.app.cryptotrend.core.network.BuildConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.DefaultRequest
@@ -71,13 +72,15 @@ class KtorHttpClientFactory @Inject constructor(
                 socketTimeoutMillis = spec.socketTimeoutMillis
             }
 
-            install(Logging) {
-                logger = object : Logger {
-                    override fun log(message: String) {
-                        Log.v(spec.logTag, message)
+            if (BuildConfig.DEBUG) {
+                install(Logging) {
+                    logger = object : Logger {
+                        override fun log(message: String) {
+                            Log.v(spec.logTag, message)
+                        }
                     }
+                    level = LogLevel.INFO
                 }
-                level = LogLevel.INFO
             }
 
             defaultRequest {
@@ -107,13 +110,15 @@ class KtorHttpClientFactory @Inject constructor(
             install(ContentNegotiation) {
                 json(json)
             }
-            install(Logging) {
-                logger = object : Logger {
-                    override fun log(message: String) {
-                        Log.v(spec.logTag, message)
+            if (BuildConfig.DEBUG) {
+                install(Logging) {
+                    logger = object : Logger {
+                        override fun log(message: String) {
+                            Log.v(spec.logTag, message)
+                        }
                     }
+                    level = LogLevel.INFO
                 }
-                level = LogLevel.INFO
             }
         }
     }

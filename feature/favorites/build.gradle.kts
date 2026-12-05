@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:database"))
     implementation(project(":data:coingecko"))
+    implementation(project(":data:coinbase"))
     implementation(project(":core:common"))
     implementation(libs.lottie.compose)
     implementation(libs.dagger.hilt.core)

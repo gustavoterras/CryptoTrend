@@ -1,6 +1,10 @@
 package br.com.terras.app.coins.detail.network
 
+import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
+import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.cryptotrend.data.kraken.BuildConfig as KrakenBuildConfig
+import br.com.terras.app.kraken.di.KrakenWsUrl
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
@@ -63,7 +67,9 @@ private class WebSocketRejectedException(message: String) : RuntimeException(mes
 class CoinWebSocketServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val simplePriceService: CoinGeckoSimplePriceService,
-    private val json: Json
+    private val json: Json,
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
+    @KrakenWsUrl private val krakenWsUrl: String = KrakenBuildConfig.BASE_WS_URL
 ) : CoinWebSocketService {
 
     override fun observeLivePrice(
@@ -140,7 +146,7 @@ class CoinWebSocketServiceImpl @Inject constructor(
         var lastFxRefreshMillis = System.currentTimeMillis()
         var lastEmitMillis = 0L
 
-        wsClient.webSocket(urlString = COINBASE_WS_URL) {
+        wsClient.webSocket(urlString = coinbaseWsUrl) {
             send(Frame.Text(buildCoinbaseSubscribeFrame(productId)))
 
             for (frame in incoming) {
@@ -179,7 +185,7 @@ class CoinWebSocketServiceImpl @Inject constructor(
         var lastFxRefreshMillis = System.currentTimeMillis()
         var lastEmitMillis = 0L
 
-        wsClient.webSocket(urlString = KRAKEN_WS_URL) {
+        wsClient.webSocket(urlString = krakenWsUrl) {
             send(Frame.Text(buildKrakenSubscribeFrame(pairSymbol)))
 
             for (frame in incoming) {
@@ -387,8 +393,6 @@ class CoinWebSocketServiceImpl @Inject constructor(
     }
 
     companion object {
-        private const val COINBASE_WS_URL = "wss://ws-feed.exchange.coinbase.com"
-        private const val KRAKEN_WS_URL = "wss://ws.kraken.com/v2"
         private const val DEFAULT_VS_CURRENCY = "usd"
         private const val TETHER_ID = "tether"
         private const val RECONNECT_DELAY_MS = 2_000L

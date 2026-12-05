@@ -19,13 +19,29 @@ android {
     }
 
     buildTypes {
+        val envFile = rootProject.file(".env")
+        val envMap = if (envFile.exists()) {
+            envFile.readLines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+                .associate { line ->
+                    val idx = line.indexOf('=')
+                    line.substring(0, idx).trim() to line.substring(idx + 1).trim().trim('"', '\'')
+                }
+        } else {
+            emptyMap()
+        }
+        val coinGeckoApiKey = (System.getenv("COINGECKO_API_KEY") ?: envMap["COINGECKO_API_KEY"] ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+
         release {
             buildConfigField("String", "BASE_API_URL", "\"https://api.coingecko.com/api/\"")
-            buildConfigField("String", "API_TOKEN", "\"CG-x8oLvVwbVPmkTizyqH6WrPWU\"")
+            buildConfigField("String", "API_TOKEN", "\"$coinGeckoApiKey\"")
         }
         debug {
             buildConfigField("String", "BASE_API_URL", "\"https://api.coingecko.com/api/\"")
-            buildConfigField("String", "API_TOKEN", "\"CG-x8oLvVwbVPmkTizyqH6WrPWU\"")
+            buildConfigField("String", "API_TOKEN", "\"$coinGeckoApiKey\"")
         }
     }
 

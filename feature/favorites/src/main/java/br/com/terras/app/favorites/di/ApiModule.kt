@@ -1,5 +1,7 @@
 package br.com.terras.app.favorites.di
 
+import br.com.terras.app.coinbase.di.CoinbaseWsUrl
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
@@ -31,10 +33,14 @@ object ApiModule {
     fun provideFavoritesTickerBatchService(
         @WebSocketHttpClient wsClient: HttpClient,
         simplePriceService: CoinGeckoSimplePriceService,
-        json: Json
+        json: Json,
+        productsService: CoinbaseProductsService,
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): FavoritesTickerBatchService = FavoritesTickerBatchServiceImpl(
         wsClient = wsClient,
         simplePriceService = simplePriceService,
-        json = json
+        json = json,
+        productsService = productsService,
+        coinbaseWsUrl = coinbaseWsUrl
     )
 }

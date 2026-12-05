@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.list.di
 
+import br.com.terras.app.alternative.di.AlternativeBaseUrl
 import br.com.terras.app.coins.list.network.ApiServiceCoins
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
@@ -18,6 +19,7 @@ object ApiModule {
     @Singleton
     fun provideApiService(
         @CoinGeckoBaseUrl baseUrl: String,
-        @CoinGeckoClient client: HttpClient
-    ): ApiServiceCoins = ApiServiceCoins(baseUrl, client)
+        @CoinGeckoClient client: HttpClient,
+        @AlternativeBaseUrl alternativeBaseUrl: String
+    ): ApiServiceCoins = ApiServiceCoins(baseUrl, client, alternativeBaseUrl)
 }

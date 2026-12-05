@@ -12,8 +12,8 @@ val mockArticleStub = Article(
     author = "author",
     title = "title",
     description = "description",
-    url = "url",
-    urlToImage = "urlToImage",
+    url = "https://example.com/article",
+    urlToImage = "https://example.com/image.png",
     publishedAt = "publishedAt",
     content = "content"
 )
@@ -22,8 +22,8 @@ val mockArticleVOStub = ArticleVO(
     author = "author",
     title = "title",
     description = "description",
-    url = "url",
-    urlToImage = "urlToImage",
+    url = "https://example.com/article",
+    urlToImage = "https://example.com/image.png",
     publishedAt = "publishedAt",
     content = "content"
 )

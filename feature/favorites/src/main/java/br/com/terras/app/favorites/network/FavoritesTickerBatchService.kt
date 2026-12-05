@@ -1,11 +1,14 @@
 package br.com.terras.app.favorites.network
 
+import br.com.terras.app.coinbase.di.CoinbaseWsUrl
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
+import br.com.terras.app.coinbase.products.CoinbaseProductsServiceImpl
+import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
+import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -78,14 +81,10 @@ private class TickerBatchRejectedException(message: String) : RuntimeException(m
 class FavoritesTickerBatchServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val simplePriceService: CoinGeckoSimplePriceService,
-    private val json: Json
+    private val json: Json,
+    private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
 ) : FavoritesTickerBatchService {
-
-    @Volatile
-    private var cachedOnlineUsdProducts: Set<String> = emptySet()
-
-    @Volatile
-    private var productsCacheTimestampMs: Long = 0L
 
     private val rejectedProducts = ConcurrentHashMap.newKeySet<String>()
 
@@ -109,7 +108,7 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
             return@flow
         }
 
-        val availableUsdProducts = resolveOnlineUsdProducts()
+        val availableUsdProducts = productsService.getOnlineUsdProducts()
         val activeProducts = LinkedHashMap<String, List<String>>()
         productToCoinIds.forEach { (productId, coinIds) ->
             val supported = availableUsdProducts == null || productId in availableUsdProducts
@@ -178,7 +177,7 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         var lastFxRefreshMillis = System.currentTimeMillis()
         var emittedConnected = false
 
-        wsClient.webSocket(urlString = COINBASE_WS_URL) {
+        wsClient.webSocket(urlString = coinbaseWsUrl) {
             send(Frame.Text(buildTickerBatchSubscribeFrame(productIds)))
 
             for (frame in incoming) {
@@ -224,30 +223,6 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         }
     }
 
-    private suspend fun resolveOnlineUsdProducts(): Set<String>? {
-        val now = System.currentTimeMillis()
-        val cached = cachedOnlineUsdProducts
-        if (cached.isNotEmpty() && now - productsCacheTimestampMs < PRODUCTS_CACHE_TTL_MS) {
-            return cached
-        }
-
-        return try {
-            val rawBody = wsClient.get(COINBASE_PRODUCTS_URL).bodyAsText()
-            val parsed = parseCoinbaseUsdProducts(rawBody)
-            if (parsed.isNotEmpty()) {
-                cachedOnlineUsdProducts = parsed
-                productsCacheTimestampMs = now
-                parsed
-            } else {
-                cached.takeIf { it.isNotEmpty() }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached.takeIf { it.isNotEmpty() }
-        }
-    }
-
     private suspend fun resolveUsdToQuoteRate(vsCurrency: String): Double? {
         if (vsCurrency == DEFAULT_VS_CURRENCY) return 1.0
         return try {
@@ -260,21 +235,8 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         }
     }
 
-    internal fun parseCoinbaseUsdProducts(rawJson: String): Set<String> {
-        val array = runCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull()
-            ?: return emptySet()
-        val result = HashSet<String>()
-        for (element in array) {
-            val obj = element as? JsonObject ?: continue
-            val quoteCurrency = obj["quote_currency"]?.jsonPrimitive?.contentOrNull?.uppercase(Locale.US)
-            val status = obj["status"]?.jsonPrimitive?.contentOrNull?.lowercase(Locale.US)
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.uppercase(Locale.US) ?: continue
-            if (quoteCurrency == QUOTE_USD && (status == null || status == "online")) {
-                result.add(id)
-            }
-        }
-        return result
-    }
+    internal fun parseCoinbaseUsdProducts(rawJson: String): Set<String> =
+        CoinbaseProductsServiceImpl.parseOnlineUsdProducts(rawJson = rawJson, json = json)
 
     internal fun parseTickerBatchFrame(
         rawText: String,
@@ -351,8 +313,6 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
     }
 
     internal companion object {
-        private const val COINBASE_WS_URL = "wss://ws-feed.exchange.coinbase.com"
-        private const val COINBASE_PRODUCTS_URL = "https://api.exchange.coinbase.com/products"
         private const val CHANNEL_TICKER_BATCH = "ticker_batch"
         private const val CHANNEL_TICKER_1000 = "ticker_1000"
         private const val DEFAULT_VS_CURRENCY = "usd"
@@ -361,7 +321,6 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
         private const val FX_REFRESH_INTERVAL_MS = 60_000L
-        private const val PRODUCTS_CACHE_TTL_MS = 15 * 60_000L
         private val INVALID_PRODUCT_REGEX = Regex("""\b([A-Z0-9._-]+-USD)\b""", RegexOption.IGNORE_CASE)
 
         internal fun buildTickerBatchSubscribeFrame(productIds: List<String>): String {

@@ -587,6 +587,7 @@ private fun GroundingSourcesBlock(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             sources.take(5).forEachIndexed { idx, source ->
+                val safeUri = WebViewUrlValidator.sanitizeExternalHttpUrl(source.uri) ?: return@forEachIndexed
                 val openCd = stringResource(R.string.ai_daytrade_open_source_cd, source.title)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -596,7 +597,7 @@ private fun GroundingSourcesBlock(
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
-                            runCatching { uriHandler.openUri(source.uri) }
+                            runCatching { uriHandler.openUri(safeUri) }
                         }
                         .semantics { role = Role.Button }
                         .testTag("ai_grounding_source_$idx")

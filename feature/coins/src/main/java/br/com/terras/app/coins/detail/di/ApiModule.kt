@@ -1,5 +1,7 @@
 package br.com.terras.app.coins.detail.di
 
+import br.com.terras.app.coinbase.di.CoinbaseWsUrl
+import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinWebSocketServiceImpl
@@ -8,6 +10,7 @@ import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
+import br.com.terras.app.kraken.di.KrakenWsUrl
 import br.com.terras.app.network.di.WebSocketHttpClient
 import dagger.Module
 import dagger.Provides
@@ -33,20 +36,28 @@ object ApiModule {
     fun provideCoinWebSocketService(
         @WebSocketHttpClient wsClient: HttpClient,
         simplePriceService: CoinGeckoSimplePriceService,
-        json: Json
+        json: Json,
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        @KrakenWsUrl krakenWsUrl: String
     ): CoinWebSocketService = CoinWebSocketServiceImpl(
         wsClient = wsClient,
         simplePriceService = simplePriceService,
-        json = json
+        json = json,
+        coinbaseWsUrl = coinbaseWsUrl,
+        krakenWsUrl = krakenWsUrl
     )
 
     @Provides
     @Singleton
     fun provideCoinbaseOrderBookService(
         @WebSocketHttpClient wsClient: HttpClient,
-        json: Json
+        json: Json,
+        productsService: CoinbaseProductsService,
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): CoinbaseOrderBookService = CoinbaseOrderBookServiceImpl(
         wsClient = wsClient,
-        json = json
+        json = json,
+        productsService = productsService,
+        coinbaseWsUrl = coinbaseWsUrl
     )
 }

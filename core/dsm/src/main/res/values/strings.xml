@@ -426,4 +426,5 @@
     <string name="chart_indicator_rsi_header">RSI lines (%1$d/%2$d)</string>
     <string name="ai_markdown_formula_label">Formula</string>
     <string name="ai_markdown_code_label">Code</string>
+    <string name="webview_unsafe_url_message">This link cannot be opened here because it does not use a secure HTTPS address.</string>
 </resources>
