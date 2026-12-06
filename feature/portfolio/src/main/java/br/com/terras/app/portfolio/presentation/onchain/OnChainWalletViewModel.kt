@@ -51,14 +51,11 @@ enum class WatchOnlyMode {
     EPHEMERAL_INSIGHTS
 }
 
-private const val PREFILLED_WALLET_ADDRESS = "0x2e5269b9ea393eae90f15e87d06d10547e4df87e"
-private const val PREFILLED_COMPARISON_WALLET_ADDRESS = "0xffdfbb97b208915023067796c6a160a57ab2a5f1"
-
 @Immutable
 data class WatchOnlyUiState(
     val mode: WatchOnlyMode = WatchOnlyMode.IMPORT_FROM_SCRATCH,
-    val addressInput: String = PREFILLED_WALLET_ADDRESS,
-    val validation: WalletValidationResult = WalletAddressValidator.validate(PREFILLED_WALLET_ADDRESS),
+    val addressInput: String = "",
+    val validation: WalletValidationResult = WalletValidationResult.Empty,
     val isFetching: Boolean = false,
     val fetchError: String? = null,
     val qrErrorMessage: String? = null,
@@ -71,8 +68,8 @@ data class WatchOnlyUiState(
 @Immutable
 data class ComparisonUiState(
     val hasLocalPortfolioAssets: Boolean = false,
-    val targetAddressInput: String = PREFILLED_COMPARISON_WALLET_ADDRESS,
-    val targetValidation: WalletValidationResult = WalletAddressValidator.validate(PREFILLED_COMPARISON_WALLET_ADDRESS),
+    val targetAddressInput: String = "",
+    val targetValidation: WalletValidationResult = WalletValidationResult.Empty,
     val isFetching: Boolean = false,
     val errorMessage: String? = null,
     val qrErrorMessage: String? = null,
