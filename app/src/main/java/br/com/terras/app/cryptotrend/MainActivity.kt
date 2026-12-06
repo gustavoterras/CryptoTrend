@@ -1,6 +1,7 @@
 package br.com.terras.app.cryptotrend
 
 import android.animation.ObjectAnimator
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
     private var isFirstFrameReady = false
     private var startSplashEntrance by mutableStateOf(false)
+    private var pendingAlertCoinId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -85,6 +87,7 @@ class MainActivity : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        pendingAlertCoinId = extractAlertCoinId(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -145,7 +148,11 @@ class MainActivity : ComponentActivity() {
 
                 CompositionLocalProvider(LocalFullScreenOverlayHost provides fullScreenOverlayHost) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        MainScreenView()
+                        MainScreenView(
+                            showSplash = showSplash,
+                            pendingAlertCoinId = pendingAlertCoinId,
+                            onConsumePendingAlertCoinId = { pendingAlertCoinId = null }
+                        )
 
                         fullScreenOverlayHost.content?.invoke()
 
@@ -170,9 +177,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractAlertCoinId(intent)?.let { coinId ->
+            pendingAlertCoinId = coinId
+        }
+    }
+
+    private fun extractAlertCoinId(intent: Intent?): String? =
+        intent?.getStringExtra(EXTRA_ALERT_COIN_ID)?.trim()?.takeIf { it.isNotEmpty() }
+
     @Composable
-    fun MainScreenView() {
+    fun MainScreenView(
+        showSplash: Boolean = false,
+        pendingAlertCoinId: String? = null,
+        onConsumePendingAlertCoinId: () -> Unit = {}
+    ) {
         val navController = rememberNavController()
+
+        LaunchedEffect(pendingAlertCoinId, showSplash) {
+            val coinId = pendingAlertCoinId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+            if (!showSplash) {
+                navController.navigate(Screen.CoinDetail(id = coinId)) {
+                    launchSingleTop = true
+                }
+                onConsumePendingAlertCoinId()
+            }
+        }
 
         val bottomNavItems = listOf(
             BottomNavItem(stringResource(R.string.nav_market), R.drawable.storefront_24dp, Screen.CoinsList),
@@ -183,7 +215,9 @@ class MainActivity : ComponentActivity() {
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = navBackStackEntry?.destination
         val isFullScreenDestination = currentDestination?.hierarchy?.any {
-            it.hasRoute<Screen.CoinDetail>() || it.hasRoute<Screen.WebView>()
+            it.hasRoute<Screen.CoinDetail>() ||
+                it.hasRoute<Screen.WebView>() ||
+                it.hasRoute<Screen.PriceAlerts>()
         } == true
         val showBottomBar = !isFullScreenDestination
         val currentShowBottomBar by rememberUpdatedState(showBottomBar)
@@ -249,5 +283,9 @@ class MainActivity : ComponentActivity() {
         DSMTheme {
             MainScreenView()
         }
+    }
+
+    companion object {
+        const val EXTRA_ALERT_COIN_ID = "extra_alert_coin_id"
     }
 }

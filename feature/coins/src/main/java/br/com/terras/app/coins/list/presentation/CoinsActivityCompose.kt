@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.terras.app.coins.alerts.AlertsHeaderButton
+import br.com.terras.app.coins.alerts.PriceAlertsManagerSheet
+import br.com.terras.app.coins.alerts.PriceAlertsViewModel
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsIntent
 import br.com.terras.app.coins.list.presentation.CoinsViewModel.CoinsState.EmptySearch
@@ -114,10 +117,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun CoinsActivityCompose(
     viewModel: CoinsViewModel = hiltViewModel(),
+    alertsViewModel: PriceAlertsViewModel = hiltViewModel(),
     favoritesContent: @Composable () -> Unit = {},
+    onOpenPriceAlerts: () -> Unit = {},
     onItemClick: (String) -> Unit
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val activeAlertsCount by alertsViewModel.activeAlertsCount.collectAsStateWithLifecycle()
     var cryptoSortState by remember { mutableStateOf(MarketSortState()) }
     var trendingSortState by remember { mutableStateOf(MarketSortState()) }
     var rwaSortState by remember { mutableStateOf(MarketSortState()) }
@@ -191,7 +197,14 @@ fun CoinsActivityCompose(
 
     Scaffold(
         topBar = {
-            StickyHeaderView()
+            StickyHeaderView(
+                trailingAction = {
+                    AlertsHeaderButton(
+                        activeCount = activeAlertsCount,
+                        onClick = onOpenPriceAlerts
+                    )
+                }
+            )
         },
         floatingActionButton = {
             AnimatedVisibility(
@@ -367,7 +380,7 @@ fun CoinsActivityCompose(
                         onRetry = { viewModel.handleIntent(CoinsIntent.LoadTrendingCoins) },
                         onLoadMore = { viewModel.handleIntent(CoinsIntent.LoadMoreTrendingCoins) },
                         favoriteIds = favoriteIds,
-                        quoteCurrency = "USD",
+                        quoteCurrency = stringResource(R.string.currency_quote_code),
                         onItemClick = onItemClick,
                         modifier = Modifier
                             .weight(1f)
@@ -683,7 +696,7 @@ private fun OnCoinsListSuccess(
                 trendColor = coin.trendColor,
                 coinVolume = coin.volume,
                 sparklinePrices = coin.sparklinePrices,
-                quoteCurrency = quoteCurrency,
+                quoteCurrency = coin.quoteCurrencyCode.ifBlank { quoteCurrency },
                 isFavorite = coin.id in favoriteIds,
                 onItemClick = onItemClick
             )

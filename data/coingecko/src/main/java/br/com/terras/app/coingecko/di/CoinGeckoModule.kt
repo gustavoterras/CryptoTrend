@@ -1,5 +1,7 @@
 package br.com.terras.app.coingecko.di
 
+import br.com.terras.app.coingecko.fx.CoinGeckoUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceServiceImpl
 import br.com.terras.app.cryptotrend.data.coingecko.BuildConfig
@@ -30,6 +32,12 @@ abstract class CoinGeckoModule {
     abstract fun bindCoinGeckoSimplePriceService(
         impl: CoinGeckoSimplePriceServiceImpl
     ): CoinGeckoSimplePriceService
+
+    @Binds
+    @Singleton
+    abstract fun bindUsdFxRateService(
+        impl: CoinGeckoUsdFxRateService
+    ): UsdFxRateService
 
     companion object {
         private const val DEMO_HOST = "api.coingecko.com"

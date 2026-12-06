@@ -1,0 +1,105 @@
+package br.com.terras.app.cryptotrend.alerts
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.cryptotrend.MainActivity
+import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.PriceAlertDirection
+import br.com.terras.app.database.alerts.PriceAlertRecord
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class PriceAlertNotificationHelper @Inject constructor(
+    @ApplicationContext private val context: Context
+) {
+    fun ensureChannel() {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing != null) return
+
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            context.getString(R.string.alert_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.alert_channel_description)
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun canPostNotifications(): Boolean {
+        val hasRuntimePermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return hasRuntimePermission && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showTriggeredAlert(alert: PriceAlertRecord, currentPrice: Double) {
+        ensureChannel()
+        if (!canPostNotifications()) return
+
+        val targetLocale = localeForVsCurrency(alert.vsCurrency, Locale.getDefault())
+        val formattedTarget = alert.targetPrice.formatLivePrice(targetLocale)
+        val formattedCurrent = currentPrice.formatLivePrice(targetLocale)
+        val symbolUpper = alert.coinSymbol.uppercase(Locale.US)
+
+        val titleRes = when (alert.direction) {
+            PriceAlertDirection.ABOVE -> R.string.alert_notification_title_above
+            PriceAlertDirection.BELOW -> R.string.alert_notification_title_below
+        }
+        val title = context.getString(titleRes, alert.coinName, symbolUpper, formattedTarget)
+        val body = context.getString(R.string.alert_notification_body, formattedCurrent)
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_ALERT_COIN_ID, alert.coinId)
+        }
+        val requestCode = alert.id.toInt().takeIf { it != 0 } ?: alert.coinId.hashCode()
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notifications_active_24dp)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(requestCode, notification)
+    }
+
+    companion object {
+        const val CHANNEL_ID = "cryptotrend_price_alerts"
+    }
+}

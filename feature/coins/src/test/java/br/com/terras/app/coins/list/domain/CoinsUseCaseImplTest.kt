@@ -1,11 +1,16 @@
 package br.com.terras.app.coins.list.domain
 
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coins.MainDispatcherRule
 import br.com.terras.app.coins.list.data.CoinsRepository
+import br.com.terras.app.coins.list.data.model.RwaDetailResponse
+import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinItem
 import br.com.terras.app.coins.list.data.model.TrendingCoinWrapper
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
 import br.com.terras.app.coins.list.domain.model.CoinVO
+import br.com.terras.app.coins.list.domain.model.RwaDetailVO
+import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.coins.mockCoinsListResponseStub
 import br.com.terras.app.coins.mockCoinsVOListStub
 import br.com.terras.app.coins.mockGlobalMarketResponseStub
@@ -98,5 +103,73 @@ class CoinsUseCaseImplTest {
         val result = useCase.getGlobalMarketData()
 
         Assert.assertEquals(Result.success(mockGlobalMarketVOStub), result)
+    }
+
+    @Test
+    fun `WHEN getTrendingCoins runs in pt-BR with FX rate THEN converts via CurrencyDisplayConfig`() = runTest {
+        val originalLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("pt", "BR"))
+            val fxService: UsdFxRateService = mockk()
+            val realMapper = CoinsMapperImpl()
+            val fxUseCase = CoinsUseCaseImpl(repository, realMapper, fxService)
+            coEvery { repository.getTrendingCoins() } returns Result.success(mockTrendingCoinsResponseStub)
+            coEvery { fxService.resolveUsdToQuoteRate("brl") } returns 5.5
+
+            val result = fxUseCase.getTrendingCoins(page = 1)
+
+            val item = result.getOrThrow().single()
+            Assert.assertEquals("BRL", item.quoteCurrencyCode)
+            Assert.assertEquals(550.0, item.rawPrice, 0.001)
+            Assert.assertTrue(item.price.contains("R$"))
+        } finally {
+            java.util.Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `WHEN getRwaMarkets runs in pt-BR and FX rate is unavailable THEN falls back safely to USD`() = runTest {
+        val originalLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("pt", "BR"))
+            val fxService: UsdFxRateService = mockk()
+            val realMapper = CoinsMapperImpl()
+            val fxUseCase = CoinsUseCaseImpl(repository, realMapper, fxService)
+            val rwas = listOf(RwaMarketResponse(id = "gold", symbol = "xau", name = "Gold", flatCurrentPrice = 2000.0))
+            coEvery { repository.getRwaMarkets(page = 1, assetType = null, forceRefresh = false) } returns Result.success(rwas)
+            coEvery { fxService.resolveUsdToQuoteRate("brl") } returns null
+
+            val result = fxUseCase.getRwaMarkets(page = 1)
+
+            val item = result.getOrThrow().single()
+            Assert.assertEquals("USD", item.quoteCurrencyCode)
+            Assert.assertEquals(2000.0, item.rawPrice, 0.001)
+            Assert.assertTrue(item.price.contains("$"))
+        } finally {
+            java.util.Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `WHEN getCachedRwaMarkets runs in pt-BR with cached FX rate THEN converts cached snapshot without network`() = runTest {
+        val originalLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("pt", "BR"))
+            val fxService: UsdFxRateService = mockk()
+            val realMapper = CoinsMapperImpl()
+            val fxUseCase = CoinsUseCaseImpl(repository, realMapper, fxService)
+            val rwas = listOf(RwaMarketResponse(id = "gold", symbol = "xau", name = "Gold", flatCurrentPrice = 2000.0))
+            coEvery { repository.getCachedRwaMarkets(page = 1, assetType = null) } returns rwas
+            coEvery { fxService.getCachedUsdToQuoteRate("brl") } returns 5.2
+
+            val result = fxUseCase.getCachedRwaMarkets(page = 1)!!
+
+            val item = result.single()
+            Assert.assertEquals("BRL", item.quoteCurrencyCode)
+            Assert.assertEquals(10_400.0, item.rawPrice, 0.001)
+            coVerify(exactly = 0) { fxService.resolveUsdToQuoteRate(any()) }
+        } finally {
+            java.util.Locale.setDefault(originalLocale)
+        }
     }
 }

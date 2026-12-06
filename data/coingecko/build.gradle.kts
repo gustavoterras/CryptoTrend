@@ -72,6 +72,7 @@ android {
 
 dependencies {
     implementation(project(":core:network"))
+    implementation(project(":core:database"))
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)
     testImplementation(libs.junit)

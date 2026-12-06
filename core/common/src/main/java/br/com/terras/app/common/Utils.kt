@@ -224,6 +224,19 @@ fun currentVsCurrency(locale: Locale = Locale.getDefault()): String =
         else -> "brl"
     }
 
+fun localeForVsCurrency(
+    vsCurrency: String,
+    deviceLocale: Locale = Locale.getDefault()
+): Locale = when (vsCurrency.trim().lowercase(Locale.US)) {
+    "usd" -> Locale.US
+    "brl" -> if (deviceLocale.language == "pt" && deviceLocale.country.equals("BR", ignoreCase = true)) {
+        deviceLocale
+    } else {
+        Locale("pt", "BR")
+    }
+    else -> deviceLocale
+}
+
 fun currentCurrencySymbol(locale: Locale = Locale.getDefault()): String =
     (cachedCurrencyFormatter(locale) as DecimalFormat)
         .decimalFormatSymbols

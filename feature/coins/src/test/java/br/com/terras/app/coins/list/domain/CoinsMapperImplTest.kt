@@ -340,4 +340,101 @@ class CoinsMapperImplTest {
         Assert.assertTrue(detail.tokens[0].perpsVolume24h.isNotBlank())
         Assert.assertEquals("pax-gold", detail.tokens[1].id)
     }
+
+    @Test
+    fun `WHEN toTrendingCoins uses BRL CurrencyDisplayConfig THEN converts price volume and selects brl change`() {
+        val response = TrendingCoinsResponse(
+            coins = listOf(
+                TrendingCoinWrapper(
+                    item = TrendingCoinItem(
+                        id = "bitcoin",
+                        symbol = "btc",
+                        name = "Bitcoin",
+                        marketCapRank = 1,
+                        data = TrendingCoinData(
+                            price = 100.0,
+                            priceChangePercentage24h = mapOf("usd" to 1.0, "brl" to 2.5),
+                            totalVolume = "$2,000,000"
+                        )
+                    )
+                )
+            )
+        )
+
+        val result = mapper.toTrendingCoins(
+            trendingResponse = response,
+            displayConfig = CurrencyDisplayConfig(
+                vsCurrency = "brl",
+                fxRateFromUsd = 5.5,
+                locale = Locale("pt", "BR")
+            )
+        )
+
+        val item = result.single()
+        Assert.assertEquals("BRL", item.quoteCurrencyCode)
+        Assert.assertEquals(550.0, item.rawPrice, 0.001)
+        Assert.assertEquals(11_000_000.0, item.rawVolume, 0.001)
+        Assert.assertTrue(item.price.contains("R$"))
+        Assert.assertTrue(item.volume.contains("R$"))
+        Assert.assertEquals("+2,5%", item.priceChangePercentage)
+        Assert.assertEquals(2.5, item.rawPriceChangePercentage, 0.001)
+    }
+
+    @Test
+    fun `WHEN toRwas and toRwaDetail use BRL CurrencyDisplayConfig THEN converts all metrics and avoids double multiplying fallback`() {
+        val marketResponse = br.com.terras.app.coins.list.data.model.RwaMarketResponse(
+            id = "gold",
+            symbol = "xau",
+            name = "Gold",
+            assetType = "commodity",
+            tokenizedMarketData = br.com.terras.app.coins.list.data.model.RwaTokenizedMarketDataResponse(
+                currentPrice = 2000.0,
+                marketCap = 1_000_000_000.0,
+                totalVolume = 50_000_000.0,
+                high24h = 2100.0,
+                low24h = 1900.0,
+                priceChangePercentage24h = 1.5,
+                sparklineIn7d = SparklineResponse(listOf(1900.0, 2000.0))
+            )
+        )
+        val brlConfig = CurrencyDisplayConfig(
+            vsCurrency = "brl",
+            fxRateFromUsd = 5.0,
+            locale = Locale("pt", "BR")
+        )
+
+        val rwas = mapper.toRwas(listOf(marketResponse), page = 1, pageSize = 20, displayConfig = brlConfig)
+        val overview = rwas.single()
+        Assert.assertEquals("BRL", overview.quoteCurrencyCode)
+        Assert.assertEquals(10_000.0, overview.rawPrice, 0.001)
+        Assert.assertEquals(250_000_000.0, overview.rawVolume, 0.001)
+        Assert.assertEquals(5_000_000_000.0, overview.rawMarketCap, 0.001)
+        Assert.assertTrue(overview.price.contains("R$"))
+        Assert.assertTrue(overview.marketCap.contains("R$"))
+        Assert.assertTrue(overview.high24h.contains("R$"))
+        Assert.assertEquals(listOf(9500.0, 10000.0), overview.sparklinePrices)
+
+        val detailResponse = br.com.terras.app.coins.list.data.model.RwaDetailResponse(
+            id = "gold",
+            symbol = "xau",
+            name = "Gold",
+            assetType = "commodity",
+            tokens = listOf(
+                br.com.terras.app.coins.list.data.model.RwaTokenItemResponse(
+                    id = "pax-gold",
+                    symbol = "paxg",
+                    name = "PAX Gold",
+                    perpsMarketData = br.com.terras.app.coins.list.data.model.RwaPerpsMarketDataResponse(
+                        volume24h = 10_000_000.0
+                    )
+                )
+            )
+        )
+
+        val detail = mapper.toRwaDetail(detailResponse, fallback = overview, displayConfig = brlConfig)
+        Assert.assertEquals("BRL", detail.overview.quoteCurrencyCode)
+        Assert.assertEquals(10_000.0, detail.overview.rawPrice, 0.001)
+        Assert.assertEquals(overview.price, detail.overview.price)
+        Assert.assertTrue(detail.tokens.single().perpsVolume24h.contains("R$"))
+    }
 }

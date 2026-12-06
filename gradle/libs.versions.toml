@@ -30,6 +30,7 @@ googleid = "1.1.1"
 dotlottie = "0.5.0"
 lottieCompose = "6.5.2"
 coreSplashscreen = "1.0.1"
+workManager = "2.9.1"
 
 [libraries]
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
@@ -83,6 +84,7 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 dotlottie-android = { group = "com.github.LottieFiles", name = "dotlottie-android", version.ref = "dotlottie" }
 lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottieCompose" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
 
 [plugins]
 kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "koverVersion" }

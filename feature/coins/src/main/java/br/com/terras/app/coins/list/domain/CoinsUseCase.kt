@@ -1,10 +1,16 @@
 package br.com.terras.app.coins.list.domain
 
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coins.list.data.CoinsRepository
 import br.com.terras.app.coins.list.domain.model.CoinVO
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
 import br.com.terras.app.coins.list.domain.model.RwaDetailVO
 import br.com.terras.app.coins.list.domain.model.RwaVO
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.localeForVsCurrency
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 
 interface CoinsUseCase {
@@ -41,7 +47,8 @@ interface CoinsUseCase {
 
 class CoinsUseCaseImpl @Inject constructor(
     private val repository: CoinsRepository,
-    private val mapper: CoinsMapper
+    private val mapper: CoinsMapper,
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : CoinsUseCase {
 
     override fun latestStaleSnapshotTimestampMillis(): Long? =
@@ -73,7 +80,12 @@ class CoinsUseCaseImpl @Inject constructor(
     override suspend fun getCachedTrendingCoins(page: Int): List<CoinVO>? {
         if (page.coerceAtLeast(1) > 1) return emptyList()
         val cachedTrending = repository.getCachedTrendingCoins() ?: return null
-        return mapper.toTrendingCoins(cachedTrending)
+        val displayConfig = resolveDisplayConfig(cacheOnly = true)
+        return if (displayConfig != null) {
+            mapper.toTrendingCoins(cachedTrending, displayConfig)
+        } else {
+            mapper.toTrendingCoins(cachedTrending)
+        }
     }
 
     override suspend fun getTrendingCoins(page: Int, forceRefresh: Boolean): Result<List<CoinVO>> {
@@ -81,13 +93,26 @@ class CoinsUseCaseImpl @Inject constructor(
         if (!forceRefresh && safePage > 1) {
             return Result.success(emptyList())
         }
-        val trendingResult = if (forceRefresh) {
-            repository.getTrendingCoins(forceRefresh = true)
-        } else {
-            repository.getTrendingCoins()
-        }
-        return trendingResult.map { trendingResponse ->
-            mapper.toTrendingCoins(trendingResponse)
+        return coroutineScope {
+            val trendingDeferred = async {
+                if (forceRefresh) {
+                    repository.getTrendingCoins(forceRefresh = true)
+                } else {
+                    repository.getTrendingCoins()
+                }
+            }
+            val displayConfigDeferred = async {
+                resolveDisplayConfig(cacheOnly = false)
+            }
+            val trendingResult = trendingDeferred.await()
+            val displayConfig = displayConfigDeferred.await()
+            trendingResult.map { trendingResponse ->
+                if (displayConfig != null) {
+                    mapper.toTrendingCoins(trendingResponse, displayConfig)
+                } else {
+                    mapper.toTrendingCoins(trendingResponse)
+                }
+            }
         }
     }
 
@@ -105,7 +130,12 @@ class CoinsUseCaseImpl @Inject constructor(
     override suspend fun getCachedRwaMarkets(page: Int, assetType: String?): List<RwaVO>? {
         val safePage = page.coerceAtLeast(1)
         val cached = repository.getCachedRwaMarkets(page = safePage, assetType = assetType) ?: return null
-        return mapper.toRwas(cached, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE)
+        val displayConfig = resolveDisplayConfig(cacheOnly = true)
+        return if (displayConfig != null) {
+            mapper.toRwas(cached, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE, displayConfig = displayConfig)
+        } else {
+            mapper.toRwas(cached, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE)
+        }
     }
 
     override suspend fun getRwaMarkets(
@@ -114,12 +144,26 @@ class CoinsUseCaseImpl @Inject constructor(
         forceRefresh: Boolean
     ): Result<List<RwaVO>> {
         val safePage = page.coerceAtLeast(1)
-        return repository.getRwaMarkets(
-            page = safePage,
-            assetType = assetType,
-            forceRefresh = forceRefresh
-        ).map { items ->
-            mapper.toRwas(items, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE)
+        return coroutineScope {
+            val rwasDeferred = async {
+                repository.getRwaMarkets(
+                    page = safePage,
+                    assetType = assetType,
+                    forceRefresh = forceRefresh
+                )
+            }
+            val displayConfigDeferred = async {
+                resolveDisplayConfig(cacheOnly = false)
+            }
+            val rwasResult = rwasDeferred.await()
+            val displayConfig = displayConfigDeferred.await()
+            rwasResult.map { items ->
+                if (displayConfig != null) {
+                    mapper.toRwas(items, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE, displayConfig = displayConfig)
+                } else {
+                    mapper.toRwas(items, page = safePage, pageSize = CoinsUseCase.RWA_PAGE_SIZE)
+                }
+            }
         }
     }
 
@@ -127,8 +171,34 @@ class CoinsUseCaseImpl @Inject constructor(
         rwaId: String,
         fallback: RwaVO?
     ): Result<RwaDetailVO> {
-        return repository.getRwaDetail(rwaId).map { response ->
-            mapper.toRwaDetail(response, fallback = fallback)
+        return coroutineScope {
+            val detailDeferred = async { repository.getRwaDetail(rwaId) }
+            val displayConfigDeferred = async { resolveDisplayConfig(cacheOnly = false) }
+            val detailResult = detailDeferred.await()
+            val displayConfig = displayConfigDeferred.await()
+            detailResult.map { response ->
+                if (displayConfig != null) {
+                    mapper.toRwaDetail(response, fallback = fallback, displayConfig = displayConfig)
+                } else {
+                    mapper.toRwaDetail(response, fallback = fallback)
+                }
+            }
         }
+    }
+
+    private suspend fun resolveDisplayConfig(cacheOnly: Boolean): CurrencyDisplayConfig? {
+        val targetCurrency = currentVsCurrency()
+        if (targetCurrency == "usd") return null
+        val rate = if (cacheOnly) {
+            fxRateService.getCachedUsdToQuoteRate(targetCurrency)
+        } else {
+            fxRateService.resolveUsdToQuoteRate(targetCurrency)
+        }
+        val validRate = rate?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+        return CurrencyDisplayConfig(
+            vsCurrency = targetCurrency,
+            fxRateFromUsd = validRate,
+            locale = localeForVsCurrency(targetCurrency)
+        )
     }
 }

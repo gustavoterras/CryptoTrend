@@ -6,6 +6,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import br.com.terras.app.coins.alerts.PriceAlertsScreenCompose
 import br.com.terras.app.coins.detail.presentation.DetailActivityCompose
 import br.com.terras.app.coins.list.presentation.CoinsActivityCompose
 import br.com.terras.app.dsm.ui.component.WebViewScreen
@@ -24,7 +25,18 @@ fun NavigationGraph(navController: NavHostController) {
                         navController.navigate(Screen.CoinDetail(id = coinId))
                     }
                 },
+                onOpenPriceAlerts = {
+                    navController.navigate(Screen.PriceAlerts)
+                },
                 onItemClick = { coinId ->
+                    navController.navigate(Screen.CoinDetail(id = coinId))
+                }
+            )
+        }
+        composable<Screen.PriceAlerts> {
+            PriceAlertsScreenCompose(
+                onBackPress = { navController.popBackStack() },
+                onOpenCoin = { coinId ->
                     navController.navigate(Screen.CoinDetail(id = coinId))
                 }
             )

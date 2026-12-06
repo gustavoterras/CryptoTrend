@@ -17,5 +17,6 @@ data class CoinVO(
     val rawVolume: Double = 0.0,
     val rawPrice: Double = 0.0,
     val rawPriceChangePercentage: Double = 0.0,
-    val sparklinePrices: List<Double> = emptyList()
+    val sparklinePrices: List<Double> = emptyList(),
+    val quoteCurrencyCode: String = ""
 )

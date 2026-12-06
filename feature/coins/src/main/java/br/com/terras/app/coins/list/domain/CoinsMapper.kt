@@ -23,19 +23,48 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
+data class CurrencyDisplayConfig(
+    val vsCurrency: String = "usd",
+    val fxRateFromUsd: Double = 1.0,
+    val locale: Locale = Locale.US
+) {
+    companion object {
+        val USD = CurrencyDisplayConfig(
+            vsCurrency = "usd",
+            fxRateFromUsd = 1.0,
+            locale = Locale.US
+        )
+    }
+}
+
 interface CoinsMapper {
     fun toCoins(coinsResponse: List<CoinsResponse>): List<CoinVO>
     fun toTrendingCoins(trendingResponse: TrendingCoinsResponse): List<CoinVO>
+    fun toTrendingCoins(
+        trendingResponse: TrendingCoinsResponse,
+        displayConfig: CurrencyDisplayConfig
+    ): List<CoinVO> = toTrendingCoins(trendingResponse)
     fun toGlobalMarket(response: GlobalMarketResponse): GlobalMarketVO
     fun toRwas(
         responses: List<RwaMarketResponse>,
         page: Int = 1,
         pageSize: Int = 20
     ): List<RwaVO> = emptyList()
+    fun toRwas(
+        responses: List<RwaMarketResponse>,
+        page: Int = 1,
+        pageSize: Int = 20,
+        displayConfig: CurrencyDisplayConfig
+    ): List<RwaVO> = toRwas(responses = responses, page = page, pageSize = pageSize)
     fun toRwaDetail(
         response: RwaDetailResponse,
         fallback: RwaVO? = null
     ): RwaDetailVO = throw UnsupportedOperationException("RWA detail mapping not implemented")
+    fun toRwaDetail(
+        response: RwaDetailResponse,
+        fallback: RwaVO? = null,
+        displayConfig: CurrencyDisplayConfig
+    ): RwaDetailVO = toRwaDetail(response = response, fallback = fallback)
 }
 
 class CoinsMapperImpl @Inject constructor() : CoinsMapper {
@@ -45,7 +74,18 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
         }
     }
 
-    override fun toTrendingCoins(trendingResponse: TrendingCoinsResponse): List<CoinVO> {
+    override fun toTrendingCoins(trendingResponse: TrendingCoinsResponse): List<CoinVO> =
+        toTrendingCoins(trendingResponse, CurrencyDisplayConfig.USD)
+
+    override fun toTrendingCoins(
+        trendingResponse: TrendingCoinsResponse,
+        displayConfig: CurrencyDisplayConfig
+    ): List<CoinVO> {
+        val safeMultiplier = displayConfig.fxRateFromUsd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val targetCurrency = displayConfig.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+        val targetLocale = displayConfig.locale
+        val quoteCode = targetCurrency.uppercase(Locale.US)
+
         return trendingResponse.coins
             .asSequence()
             .map { it.item }
@@ -53,17 +93,23 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
             .distinctBy { it.id }
             .take(20)
             .map { item ->
-                val rawPrice = item.data?.price ?: 0.0
-                val rawVolume = parseVolumeString(item.data?.totalVolume)
-                val resolvedChange = item.data?.priceChangePercentage24h?.get("usd")
-                    ?.takeIf { it.isFinite() }
-                    ?: item.data?.priceChangePercentage24h?.values
-                        ?.firstOrNull { it != null && it.isFinite() }
+                val basePriceUsd = item.data?.price?.takeIf { it.isFinite() }
+                val rawPrice = (basePriceUsd ?: 0.0) * safeMultiplier
+                val baseVolumeUsd = parseVolumeString(item.data?.totalVolume)
+                val rawVolume = if (baseVolumeUsd > 0.0) baseVolumeUsd * safeMultiplier else 0.0
+                val resolvedChange = resolveMapDouble(
+                    values = item.data?.priceChangePercentage24h.orEmpty(),
+                    key = targetCurrency
+                ) ?: resolveMapDouble(
+                    values = item.data?.priceChangePercentage24h.orEmpty(),
+                    key = "usd"
+                ) ?: item.data?.priceChangePercentage24h?.values
+                    ?.firstOrNull { it != null && it.isFinite() }
                 val rawChange = resolvedChange ?: 0.0
-                val hasPrice = item.data?.price != null
+                val hasPrice = basePriceUsd != null
                 val hasChange = resolvedChange != null
                 val formattedVolume = when {
-                    rawVolume > 0.0 -> rawVolume.formatShortMoney(Locale.US)
+                    rawVolume > 0.0 -> rawVolume.formatShortMoney(targetLocale)
                     !item.data?.totalVolume.isNullOrBlank() -> item.data?.totalVolume.orEmpty()
                     else -> ""
                 }
@@ -74,14 +120,15 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
                     name = item.name,
                     image = item.small.ifBlank { item.large.ifBlank { item.thumb } },
                     marketCapRank = item.marketCapRank?.toString().orEmpty(),
-                    price = if (hasPrice) rawPrice.formatMoney(Locale.US) else "",
-                    priceChangePercentage = if (hasChange) rawChange.formatPercentage() else "",
+                    price = if (hasPrice) rawPrice.formatMoney(targetLocale) else "",
+                    priceChangePercentage = if (hasChange) rawChange.formatPercentage(targetLocale) else "",
                     trendColor = if (hasChange) getTrendColor(rawChange) else TrendColor.NONE,
                     volume = formattedVolume,
                     rawVolume = rawVolume,
                     rawPrice = rawPrice,
                     rawPriceChangePercentage = rawChange,
-                    sparklinePrices = emptyList()
+                    sparklinePrices = emptyList(),
+                    quoteCurrencyCode = quoteCode
                 )
             }
             .toList()
@@ -258,20 +305,43 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
         responses: List<RwaMarketResponse>,
         page: Int,
         pageSize: Int
+    ): List<RwaVO> = toRwas(
+        responses = responses,
+        page = page,
+        pageSize = pageSize,
+        displayConfig = CurrencyDisplayConfig.USD
+    )
+
+    override fun toRwas(
+        responses: List<RwaMarketResponse>,
+        page: Int,
+        pageSize: Int,
+        displayConfig: CurrencyDisplayConfig
     ): List<RwaVO> {
+        val safeMultiplier = displayConfig.fxRateFromUsd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val targetLocale = displayConfig.locale
+        val quoteCode = displayConfig.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }.uppercase(Locale.US)
         val rankOffset = ((page.coerceAtLeast(1) - 1) * pageSize).coerceAtLeast(0)
         return responses
             .filter { it.id.isNotBlank() }
             .mapIndexed { index, response ->
                 val data = response.tokenizedMarketData
-                val rawPrice = data?.currentPrice ?: response.flatCurrentPrice ?: 0.0
-                val rawVolume = data?.totalVolume ?: response.flatTotalVolume ?: 0.0
-                val rawMarketCap = data?.marketCap ?: response.flatMarketCap ?: 0.0
+                val rawPrice = (data?.currentPrice ?: response.flatCurrentPrice ?: 0.0) * safeMultiplier
+                val rawVolume = (data?.totalVolume ?: response.flatTotalVolume ?: 0.0) * safeMultiplier
+                val rawMarketCap = (data?.marketCap ?: response.flatMarketCap ?: 0.0) * safeMultiplier
+                val rawHigh24h = (data?.high24h ?: 0.0) * safeMultiplier
+                val rawLow24h = (data?.low24h ?: 0.0) * safeMultiplier
                 val change24h = data?.priceChangePercentage24h
                     ?: data?.priceChangePercentage24hInCurrency
                     ?: response.flatPriceChangePercentage24h
                 val change7d = data?.priceChangePercentage7d
                 val change30d = data?.priceChangePercentage30d
+                val rawSparkline = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+                val convertedSparkline = if (safeMultiplier == 1.0) {
+                    rawSparkline
+                } else {
+                    rawSparkline.map { it * safeMultiplier }
+                }
 
                 RwaVO(
                     id = response.id,
@@ -280,22 +350,23 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
                     assetType = response.assetType.trim().lowercase(),
                     image = response.resolveImageUrl(),
                     rank = (rankOffset + index + 1).toString(),
-                    price = if (rawPrice > 0.0) rawPrice.formatMoney(Locale.US) else "",
-                    priceChangePercentage = change24h?.formatPercentage().orEmpty(),
+                    price = if (rawPrice > 0.0) rawPrice.formatMoney(targetLocale) else "",
+                    priceChangePercentage = change24h?.formatPercentage(targetLocale).orEmpty(),
                     trendColor = if (change24h != null) getTrendColor(change24h) else TrendColor.NONE,
-                    volume = rawVolume.takeIf { it > 0.0 }?.formatShortMoney(Locale.US).orEmpty(),
-                    marketCap = rawMarketCap.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US).orEmpty(),
-                    high24h = data?.high24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US).orEmpty(),
-                    low24h = data?.low24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US).orEmpty(),
-                    change7d = change7d?.formatPercentage().orEmpty(),
+                    volume = rawVolume.takeIf { it > 0.0 }?.formatShortMoney(targetLocale).orEmpty(),
+                    marketCap = rawMarketCap.takeIf { it > 0.0 }?.formatCompactMoney(targetLocale).orEmpty(),
+                    high24h = rawHigh24h.takeIf { it > 0.0 }?.formatMoney(targetLocale).orEmpty(),
+                    low24h = rawLow24h.takeIf { it > 0.0 }?.formatMoney(targetLocale).orEmpty(),
+                    change7d = change7d?.formatPercentage(targetLocale).orEmpty(),
                     change7dTrend = if (change7d != null) getTrendColor(change7d) else TrendColor.NONE,
-                    change30d = change30d?.formatPercentage().orEmpty(),
+                    change30d = change30d?.formatPercentage(targetLocale).orEmpty(),
                     change30dTrend = if (change30d != null) getTrendColor(change30d) else TrendColor.NONE,
                     rawVolume = rawVolume,
                     rawPrice = rawPrice,
                     rawMarketCap = rawMarketCap,
                     rawPriceChangePercentage = change24h ?: 0.0,
-                    sparklinePrices = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+                    sparklinePrices = convertedSparkline,
+                    quoteCurrencyCode = quoteCode
                 )
             }
     }
@@ -303,16 +374,47 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
     override fun toRwaDetail(
         response: RwaDetailResponse,
         fallback: RwaVO?
+    ): RwaDetailVO = toRwaDetail(
+        response = response,
+        fallback = fallback,
+        displayConfig = CurrencyDisplayConfig.USD
+    )
+
+    override fun toRwaDetail(
+        response: RwaDetailResponse,
+        fallback: RwaVO?,
+        displayConfig: CurrencyDisplayConfig
     ): RwaDetailVO {
+        val safeMultiplier = displayConfig.fxRateFromUsd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val targetLocale = displayConfig.locale
+        val quoteCode = displayConfig.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }.uppercase(Locale.US)
         val data = response.tokenizedMarketData
-        val rawPrice = data?.currentPrice ?: fallback?.rawPrice ?: 0.0
-        val rawVolume = data?.totalVolume ?: fallback?.rawVolume ?: 0.0
-        val rawMarketCap = data?.marketCap ?: fallback?.rawMarketCap ?: 0.0
+
+        val apiPrice = data?.currentPrice?.takeIf { it > 0.0 }?.let { it * safeMultiplier }
+        val apiVolume = data?.totalVolume?.takeIf { it > 0.0 }?.let { it * safeMultiplier }
+        val apiMarketCap = data?.marketCap?.takeIf { it > 0.0 }?.let { it * safeMultiplier }
+        val apiHigh24h = data?.high24h?.takeIf { it > 0.0 }?.let { it * safeMultiplier }
+        val apiLow24h = data?.low24h?.takeIf { it > 0.0 }?.let { it * safeMultiplier }
+
+        val rawPrice = apiPrice ?: fallback?.rawPrice ?: 0.0
+        val rawVolume = apiVolume ?: fallback?.rawVolume ?: 0.0
+        val rawMarketCap = apiMarketCap ?: fallback?.rawMarketCap ?: 0.0
         val change24h = data?.priceChangePercentage24h
             ?: data?.priceChangePercentage24hInCurrency
             ?: fallback?.rawPriceChangePercentage
         val change7d = data?.priceChangePercentage7d
         val change30d = data?.priceChangePercentage30d
+
+        val apiSparkline = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+            .let { points ->
+                if (safeMultiplier == 1.0) points else points.map { it * safeMultiplier }
+            }
+
+        val resolvedQuoteCode = if (apiPrice != null || apiVolume != null || apiMarketCap != null) {
+            quoteCode
+        } else {
+            fallback?.quoteCurrencyCode?.ifBlank { quoteCode } ?: quoteCode
+        }
 
         val overview = RwaVO(
             id = response.id.ifBlank { fallback?.id.orEmpty() },
@@ -321,23 +423,23 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
             assetType = response.assetType.ifBlank { fallback?.assetType.orEmpty() }.trim().lowercase(),
             image = response.resolveImageUrl().ifBlank { fallback?.image.orEmpty() },
             rank = fallback?.rank.orEmpty(),
-            price = if (rawPrice > 0.0) rawPrice.formatMoney(Locale.US) else fallback?.price.orEmpty(),
-            priceChangePercentage = change24h?.formatPercentage() ?: fallback?.priceChangePercentage.orEmpty(),
+            price = apiPrice?.formatMoney(targetLocale) ?: fallback?.price.orEmpty(),
+            priceChangePercentage = change24h?.formatPercentage(targetLocale) ?: fallback?.priceChangePercentage.orEmpty(),
             trendColor = if (change24h != null) getTrendColor(change24h) else (fallback?.trendColor ?: TrendColor.NONE),
-            volume = rawVolume.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US) ?: fallback?.volume.orEmpty(),
-            marketCap = rawMarketCap.takeIf { it > 0.0 }?.formatCompactMoney(Locale.US) ?: fallback?.marketCap.orEmpty(),
-            high24h = data?.high24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US) ?: fallback?.high24h.orEmpty(),
-            low24h = data?.low24h?.takeIf { it > 0.0 }?.formatMoney(Locale.US) ?: fallback?.low24h.orEmpty(),
-            change7d = change7d?.formatPercentage() ?: fallback?.change7d.orEmpty(),
+            volume = apiVolume?.formatCompactMoney(targetLocale) ?: fallback?.volume.orEmpty(),
+            marketCap = apiMarketCap?.formatCompactMoney(targetLocale) ?: fallback?.marketCap.orEmpty(),
+            high24h = apiHigh24h?.formatMoney(targetLocale) ?: fallback?.high24h.orEmpty(),
+            low24h = apiLow24h?.formatMoney(targetLocale) ?: fallback?.low24h.orEmpty(),
+            change7d = change7d?.formatPercentage(targetLocale) ?: fallback?.change7d.orEmpty(),
             change7dTrend = if (change7d != null) getTrendColor(change7d) else (fallback?.change7dTrend ?: TrendColor.NONE),
-            change30d = change30d?.formatPercentage() ?: fallback?.change30d.orEmpty(),
+            change30d = change30d?.formatPercentage(targetLocale) ?: fallback?.change30d.orEmpty(),
             change30dTrend = if (change30d != null) getTrendColor(change30d) else (fallback?.change30dTrend ?: TrendColor.NONE),
             rawVolume = rawVolume,
             rawPrice = rawPrice,
             rawMarketCap = rawMarketCap,
             rawPriceChangePercentage = change24h ?: 0.0,
-            sparklinePrices = data?.sparklineIn7d?.price.orEmpty().downsampleSparkline()
-                .ifEmpty { fallback?.sparklinePrices.orEmpty() }
+            sparklinePrices = apiSparkline.ifEmpty { fallback?.sparklinePrices.orEmpty() },
+            quoteCurrencyCode = resolvedQuoteCode
         )
 
         val mappedTokens = response.tokens
@@ -346,7 +448,7 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
             .map { token ->
                 val perpsVol = token.perpsMarketData?.volume24h
                     ?.takeIf { it > 0.0 }
-                    ?.formatCompactMoney(Locale.US)
+                    ?.let { (it * safeMultiplier).formatCompactMoney(targetLocale) }
                     .orEmpty()
                 RwaTokenVO(
                     id = token.id,

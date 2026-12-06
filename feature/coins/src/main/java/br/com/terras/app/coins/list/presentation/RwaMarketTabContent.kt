@@ -325,6 +325,8 @@ private fun RwaListSuccess(
             }
     }
 
+    val defaultQuoteCurrency = stringResource(R.string.currency_quote_code)
+
     LazyColumn(
         state = listState,
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -350,7 +352,7 @@ private fun RwaListSuccess(
                 trendColor = rwa.trendColor,
                 coinVolume = rwa.volume,
                 sparklinePrices = rwa.sparklinePrices,
-                quoteCurrency = "USD",
+                quoteCurrency = rwa.quoteCurrencyCode.ifBlank { defaultQuoteCurrency },
                 rawPrice = rwa.rawPrice,
                 rawPriceChangePercentage = rwa.rawPriceChangePercentage,
                 onItemClick = onClick
@@ -639,8 +641,11 @@ private fun RwaDetailSheetOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val quoteCode = overview.quoteCurrencyCode.ifBlank {
+                            stringResource(R.string.currency_quote_code)
+                        }
                         Text(
-                            text = "${overview.symbol} / USD",
+                            text = "${overview.symbol} / $quoteCode",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium

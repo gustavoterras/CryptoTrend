@@ -123,9 +123,16 @@ import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.L
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessChart
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessDetail
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessInsights
+import br.com.terras.app.coins.alerts.DetailAlertBellButton
+import br.com.terras.app.coins.alerts.PriceAlertQuickSheet
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.PriceAlertDirection
+import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.AiAnalysisTriggerBanner
 import br.com.terras.app.dsm.ui.component.AnimatedFavoriteButton
@@ -168,6 +175,7 @@ fun DetailActivityCompose(
     val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
     val chartIndicatorConfig by viewModel.chartIndicatorConfig.collectAsStateWithLifecycle()
     val isIndicatorSettingsVisible by viewModel.isIndicatorSettingsVisible.collectAsStateWithLifecycle()
+    val coinAlerts by viewModel.coinAlerts.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoinName = (coinDetailState as? SuccessDetail)?.coin?.name
 
@@ -397,6 +405,25 @@ fun DetailActivityCompose(
                         onDismiss = onDismiss
                     )
                 },
+                coinAlerts = coinAlerts,
+                onCreatePriceAlert = { direction, targetPrice ->
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.CreatePriceAlert(
+                            coinId = id,
+                            direction = direction,
+                            targetPrice = targetPrice
+                        )
+                    )
+                },
+                onTogglePriceAlert = { alertId, enabled ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.TogglePriceAlert(alertId, enabled))
+                },
+                onDeletePriceAlert = { alertId ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.DeletePriceAlert(alertId))
+                },
+                onNavigateToAlerts = {
+                    navHostController.navigate(Screen.PriceAlerts)
+                },
                 onNavigateToPortfolio = onNavigateToPortfolio
             ) { days ->
                 viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart(id, days))
@@ -452,6 +479,11 @@ fun OnCoinDetailSuccess(
     aiChartAnalysisState: AiAnalysisUiState<AiChartAnalysisReport> = AiAnalysisUiState.Idle,
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
     aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
+    coinAlerts: List<PriceAlertRecord> = emptyList(),
+    onCreatePriceAlert: (PriceAlertDirection, Double) -> Unit = { _, _ -> },
+    onTogglePriceAlert: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeletePriceAlert: (Long) -> Unit = {},
+    onNavigateToAlerts: () -> Unit = {},
     onNavigateToPortfolio: () -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
 ) {
@@ -469,6 +501,7 @@ fun OnCoinDetailSuccess(
 
     var isBarChart by remember { mutableStateOf(false) }
     var showAiChartSheet by remember { mutableStateOf(false) }
+    var showPriceAlertSheet by remember { mutableStateOf(false) }
     var currentSelectedDays by rememberSaveable { mutableIntStateOf(DaysOfChart.DAY.value) }
 
     LaunchedEffect(chartDetailState) {
@@ -591,7 +624,7 @@ fun OnCoinDetailSuccess(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AnimatedAiButton(
                         onClick = {
@@ -614,6 +647,11 @@ fun OnCoinDetailSuccess(
                             }
                         },
                         testTag = "favorite_button"
+                    )
+
+                    DetailAlertBellButton(
+                        hasActiveAlerts = coinAlerts.any { it.isEnabled },
+                        onClick = { showPriceAlertSheet = true }
                     )
                 }
             }
@@ -1716,6 +1754,42 @@ fun OnCoinDetailSuccess(
                 onApply = onApplyIndicatorConfig,
                 onResetDefaults = onResetIndicatorConfig,
                 onDismiss = onDismissIndicatorSettings
+            )
+        }
+
+        if (showPriceAlertSheet) {
+            val activeCurrency = remember { currentVsCurrency() }
+            val activeLocale = remember(activeCurrency) { localeForVsCurrency(activeCurrency) }
+            val aboveWord = stringResource(R.string.alert_direction_above)
+            val belowWord = stringResource(R.string.alert_direction_below)
+            PriceAlertQuickSheet(
+                coinName = state.coin.name,
+                coinSymbol = state.coin.symbol,
+                coinImageUrl = state.coin.image,
+                currentPrice = state.coin.rawPrice,
+                currentPriceFormatted = state.coin.price,
+                quoteCurrencyCode = quoteCurrency,
+                coinAlerts = coinAlerts,
+                onCreateAlert = { direction, targetPrice ->
+                    onCreatePriceAlert(direction, targetPrice)
+                    showPriceAlertSheet = false
+                    val directionLabel = if (direction == PriceAlertDirection.ABOVE) aboveWord else belowWord
+                    val formattedTarget = targetPrice.formatLivePrice(activeLocale)
+                    val snackbarMessage = context.getString(
+                        R.string.alert_created_snackbar,
+                        state.coin.symbol.uppercase(Locale.US),
+                        directionLabel,
+                        formattedTarget
+                    )
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(snackbarMessage)
+                    }
+                },
+                onToggleAlert = onTogglePriceAlert,
+                onDeleteAlert = onDeletePriceAlert,
+                onOpenAllAlerts = onNavigateToAlerts,
+                onDismiss = { showPriceAlertSheet = false }
             )
         }
     }

@@ -38,7 +38,8 @@ data class RwaVO(
     val rawPrice: Double = 0.0,
     val rawMarketCap: Double = 0.0,
     val rawPriceChangePercentage: Double = 0.0,
-    val sparklinePrices: List<Double> = emptyList()
+    val sparklinePrices: List<Double> = emptyList(),
+    val quoteCurrencyCode: String = ""
 )
 
 @Immutable

@@ -16,5 +16,8 @@ sealed interface Screen {
     data object Feeds : Screen
 
     @Serializable
+    data object PriceAlerts : Screen
+
+    @Serializable
     data class WebView(val url: String) : Screen
 }

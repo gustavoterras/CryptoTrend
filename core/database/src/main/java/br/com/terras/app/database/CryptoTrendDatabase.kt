@@ -5,6 +5,8 @@ import androidx.room.RoomDatabase
 import br.com.terras.app.database.ai.AiAnalysisHistoryDao
 import br.com.terras.app.database.ai.AiChartAnalysisHistoryEntity
 import br.com.terras.app.database.ai.AiPortfolioAnalysisHistoryEntity
+import br.com.terras.app.database.alerts.PriceAlertDao
+import br.com.terras.app.database.alerts.PriceAlertEntity
 import br.com.terras.app.database.cache.ListCacheDao
 import br.com.terras.app.database.cache.ListCacheEntity
 import br.com.terras.app.database.favorites.FavoriteCoinDao
@@ -18,9 +20,10 @@ import br.com.terras.app.database.portfolio.PortfolioTransactionEntity
         PortfolioTransactionEntity::class,
         ListCacheEntity::class,
         AiChartAnalysisHistoryEntity::class,
-        AiPortfolioAnalysisHistoryEntity::class
+        AiPortfolioAnalysisHistoryEntity::class,
+        PriceAlertEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class CryptoTrendDatabase : RoomDatabase() {
@@ -28,4 +31,5 @@ abstract class CryptoTrendDatabase : RoomDatabase() {
     abstract fun portfolioTransactionDao(): PortfolioTransactionDao
     abstract fun listCacheDao(): ListCacheDao
     abstract fun aiAnalysisHistoryDao(): AiAnalysisHistoryDao
+    abstract fun priceAlertDao(): PriceAlertDao
 }

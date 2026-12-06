@@ -30,12 +30,18 @@ import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiFollowUpAnswer
 import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
+import br.com.terras.app.database.alerts.CreatePriceAlertRequest
+import br.com.terras.app.database.alerts.NoOpPriceAlertLocalRepository
+import br.com.terras.app.database.alerts.PriceAlertDirection
+import br.com.terras.app.database.alerts.PriceAlertLocalRepository
+import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.component.DayTradeSetupUiState
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
@@ -79,7 +85,8 @@ class DetailViewModel @Inject constructor(
     private val aiAnalyzer: CryptoAiAnalyzer,
     private val aiHistoryRepository: AiAnalysisHistoryRepository,
     private val portfolioCalculator: CoinDetailPortfolioCalculator = CoinDetailPortfolioCalculator(),
-    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository
+    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository,
+    private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -115,6 +122,13 @@ class DetailViewModel @Inject constructor(
         data object DismissChartIndicatorSettings : DetailIntent
         data class ApplyChartIndicatorConfig(val config: ChartIndicatorConfig) : DetailIntent
         data object ResetChartIndicatorConfig : DetailIntent
+        data class CreatePriceAlert(
+            val coinId: String,
+            val direction: PriceAlertDirection,
+            val targetPrice: Double
+        ) : DetailIntent
+        data class TogglePriceAlert(val alertId: Long, val enabled: Boolean) : DetailIntent
+        data class DeletePriceAlert(val alertId: Long) : DetailIntent
     }
 
     sealed interface DetailState {
@@ -145,6 +159,20 @@ class DetailViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = false
+        )
+
+    val coinAlerts: StateFlow<List<PriceAlertRecord>> = currentCoinId
+        .flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                priceAlertRepository.observeAlertsForCoin(coinId)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
         )
 
     private val _detail: MutableStateFlow<DetailState> = MutableStateFlow(DetailState.Loading)
@@ -388,6 +416,13 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.ResetChartIndicatorConfig -> {
                 _chartIndicatorConfig.value = ChartIndicatorConfig()
             }
+            is DetailIntent.CreatePriceAlert -> createPriceAlert(
+                coinId = intent.coinId,
+                direction = intent.direction,
+                targetPrice = intent.targetPrice
+            )
+            is DetailIntent.TogglePriceAlert -> togglePriceAlert(intent.alertId, intent.enabled)
+            is DetailIntent.DeletePriceAlert -> deletePriceAlert(intent.alertId)
         }
     }
 
@@ -430,6 +465,45 @@ class DetailViewModel @Inject constructor(
         currentCoinId.value = coinId
         viewModelScope.launch {
             favoriteLocalRepository.toggleFavorite(coinId)
+        }
+    }
+
+    private fun createPriceAlert(
+        coinId: String,
+        direction: PriceAlertDirection,
+        targetPrice: Double
+    ) {
+        val cleanCoinId = coinId.trim()
+        if (cleanCoinId.isEmpty() || !targetPrice.isFinite() || targetPrice <= 0.0) return
+        val loadedCoin = (_detail.value as? DetailState.SuccessDetail)?.coin
+        val symbol = loadedCoin?.symbol?.trim().orEmpty().ifBlank { currentCoinSymbol }
+        val name = loadedCoin?.name?.trim().orEmpty().ifBlank { currentCoinName }
+        val image = loadedCoin?.image?.trim().orEmpty()
+        val vsCurrency = currentVsCurrency()
+        viewModelScope.launch {
+            priceAlertRepository.createAlert(
+                CreatePriceAlertRequest(
+                    coinId = cleanCoinId,
+                    coinSymbol = symbol,
+                    coinName = name,
+                    coinImageUrl = image,
+                    vsCurrency = vsCurrency,
+                    direction = direction,
+                    targetPrice = targetPrice
+                )
+            )
+        }
+    }
+
+    private fun togglePriceAlert(alertId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            priceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+        }
+    }
+
+    private fun deletePriceAlert(alertId: Long) {
+        viewModelScope.launch {
+            priceAlertRepository.deleteAlert(alertId = alertId)
         }
     }
 
