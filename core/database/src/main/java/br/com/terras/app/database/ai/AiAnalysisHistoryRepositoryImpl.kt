@@ -4,9 +4,12 @@ import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartHistoryEntry
 import br.com.terras.app.common.ai.AiDayTradeVerdict
+import br.com.terras.app.common.ai.AiEducationalPill
 import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
+import br.com.terras.app.common.ai.AiPortfolioComparisonHistoryEntry
+import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.ai.AiPortfolioHealth
 import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiTrendBias
@@ -203,6 +206,51 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
                 "assets=${entry.assetCount} | health=${entry.report.healthRating.name}$scorePart | " +
                 "note=$compactHeadline"
         }
+    }
+
+    override fun observeComparisonHistory(): Flow<List<AiPortfolioComparisonHistoryEntry>> {
+        return dao.observeComparisonHistory().map { entities ->
+            entities.mapNotNull { it.toDomainOrNull() }
+        }
+    }
+
+    override suspend fun getComparisonHistory(): List<AiPortfolioComparisonHistoryEntry> {
+        return dao.getComparisonHistory().mapNotNull { it.toDomainOrNull() }
+    }
+
+    override suspend fun saveComparisonAnalysis(
+        sideALabel: String,
+        sideBLabel: String,
+        sideBSubtitle: String,
+        sideATotalFormatted: String,
+        sideBTotalFormatted: String,
+        payloadSha256: String,
+        report: AiPortfolioComparisonReport,
+        createdAtMillis: Long
+    ): AiPortfolioComparisonHistoryEntry {
+        val entity = AiComparisonAnalysisHistoryEntity(
+            createdAtMillis = createdAtMillis,
+            sideALabel = sideALabel,
+            sideBLabel = sideBLabel,
+            sideBSubtitle = sideBSubtitle,
+            sideATotalFormatted = sideATotalFormatted,
+            sideBTotalFormatted = sideBTotalFormatted,
+            payloadSha256 = payloadSha256,
+            headline = report.headline,
+            reportJson = encodeComparisonReport(report)
+        )
+        val insertedId = dao.insertComparisonAnalysis(entity)
+        return AiPortfolioComparisonHistoryEntry(
+            id = insertedId,
+            createdAtMillis = entity.createdAtMillis,
+            sideALabel = entity.sideALabel,
+            sideBLabel = entity.sideBLabel,
+            sideBSubtitle = entity.sideBSubtitle,
+            sideATotalFormatted = entity.sideATotalFormatted,
+            sideBTotalFormatted = entity.sideBTotalFormatted,
+            payloadSha256 = entity.payloadSha256,
+            report = report
+        )
     }
 
     internal fun encodeChartReport(
@@ -466,6 +514,75 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             transactionCount = transactionCount,
             report = decoded,
             followUpTurns = turns
+        )
+    }
+
+    internal fun encodeComparisonReport(report: AiPortfolioComparisonReport): String {
+        val obj = buildJsonObject {
+            put("headline", report.headline)
+            put("structuralRiskDifference", report.structuralRiskDifference)
+            put("liquidityAndStablecoinDifference", report.liquidityAndStablecoinDifference)
+            put("sectorAndNetworkDifference", report.sectorAndNetworkDifference)
+            if (report.sideAStrengths.isNotEmpty()) {
+                putJsonArray("sideAStrengths") {
+                    report.sideAStrengths.forEach { add(JsonPrimitive(it)) }
+                }
+            }
+            if (report.sideBStrengths.isNotEmpty()) {
+                putJsonArray("sideBStrengths") {
+                    report.sideBStrengths.forEach { add(JsonPrimitive(it)) }
+                }
+            }
+            if (report.educationalPills.isNotEmpty()) {
+                putJsonArray("educationalPills") {
+                    report.educationalPills.forEach { pill ->
+                        add(
+                            buildJsonObject {
+                                put("title", pill.title)
+                                put("category", pill.category)
+                                put("explanation", pill.explanation)
+                            }
+                        )
+                    }
+                }
+            }
+            put("disclaimer", report.disclaimer)
+        }
+        return obj.toString()
+    }
+
+    private fun AiComparisonAnalysisHistoryEntity.toDomainOrNull(): AiPortfolioComparisonHistoryEntry? {
+        val obj = runCatching { json.parseToJsonElement(reportJson).jsonObject }.getOrNull() ?: return null
+        val pills = (obj["educationalPills"] as? JsonArray)?.mapNotNull { el ->
+            val pillObj = el as? JsonObject ?: return@mapNotNull null
+            val title = pillObj.optionalString("title") ?: return@mapNotNull null
+            val explanation = pillObj.optionalString("explanation") ?: return@mapNotNull null
+            AiEducationalPill(
+                title = title,
+                category = pillObj.optionalString("category") ?: "Web3",
+                explanation = explanation
+            )
+        }.orEmpty()
+        val report = AiPortfolioComparisonReport(
+            headline = obj.stringOrEmpty("headline").ifBlank { headline },
+            structuralRiskDifference = obj.stringOrEmpty("structuralRiskDifference"),
+            liquidityAndStablecoinDifference = obj.stringOrEmpty("liquidityAndStablecoinDifference"),
+            sectorAndNetworkDifference = obj.stringOrEmpty("sectorAndNetworkDifference"),
+            sideAStrengths = obj.stringList("sideAStrengths"),
+            sideBStrengths = obj.stringList("sideBStrengths"),
+            educationalPills = pills,
+            disclaimer = obj.stringOrEmpty("disclaimer")
+        )
+        return AiPortfolioComparisonHistoryEntry(
+            id = id,
+            createdAtMillis = createdAtMillis,
+            sideALabel = sideALabel,
+            sideBLabel = sideBLabel,
+            sideBSubtitle = sideBSubtitle,
+            sideATotalFormatted = sideATotalFormatted,
+            sideBTotalFormatted = sideBTotalFormatted,
+            payloadSha256 = payloadSha256,
+            report = report
         )
     }
 

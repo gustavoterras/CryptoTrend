@@ -16,6 +16,9 @@ sealed interface Screen {
     data object Feeds : Screen
 
     @Serializable
+    data object PortfolioComparison : Screen
+
+    @Serializable
     data object PriceAlerts : Screen
 
     @Serializable

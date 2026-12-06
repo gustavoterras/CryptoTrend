@@ -185,9 +185,17 @@ jobs:
           INPUT_RELEASE_NOTES: ${{ github.event.inputs.release_notes || '' }}
           INPUT_TESTER_GROUPS: ${{ github.event.inputs.tester_groups || '' }}
           INPUT_TESTERS: ${{ github.event.inputs.testers || '' }}
-          VAR_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || '' }}
-          VAR_TESTERS: ${{ vars.FIREBASE_TESTERS || '' }}
+          VAR_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || vars.FIREBASE_TESTER_GROUP || vars.FIREBASE_GROUPS || vars.TESTER_GROUPS || vars.FIREBASE_APP_DISTRIBUTION_GROUPS || vars.FIREBASE_DISTRIBUTION_GROUPS || '' }}
+          SECRET_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS || secrets.FIREBASE_TESTER_GROUP || secrets.FIREBASE_GROUPS || secrets.TESTER_GROUPS || secrets.FIREBASE_APP_DISTRIBUTION_GROUPS || secrets.FIREBASE_DISTRIBUTION_GROUPS || '' }}
+          VAR_TESTERS: ${{ vars.FIREBASE_TESTERS || vars.TESTERS || '' }}
+          SECRET_TESTERS: ${{ secrets.FIREBASE_TESTERS || secrets.TESTERS || '' }}
         run: |
+          normalize_csv() {
+            printf '%s' "$1" \
+              | tr '\r\n;' ',,,' \
+              | sed -E 's/^["'"'"'[:space:]]+//; s/["'"'"'[:space:]]+$//; s/[[:space:]]*,[[:space:]]*/,/g; s/,+/,/g; s/^,//; s/,$//'
+          }
+
           if [ -n "$INPUT_RELEASE_NOTES" ]; then
             export FIREBASE_RELEASE_NOTES="$INPUT_RELEASE_NOTES"
           else
@@ -196,24 +204,72 @@ jobs:
             export FIREBASE_RELEASE_NOTES="CryptoTrend (${GITHUB_REF_NAME}@${SHORT_SHA}): ${COMMIT_SUBJECT}"
           fi
 
-          export FIREBASE_TESTER_GROUPS="${INPUT_TESTER_GROUPS:-$VAR_TESTER_GROUPS}"
-          export FIREBASE_TESTERS="${INPUT_TESTERS:-$VAR_TESTERS}"
+          GROUPS_SOURCE=""
+          RAW_GROUPS=""
+          if [ -n "$(normalize_csv "$INPUT_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$INPUT_TESTER_GROUPS"
+            GROUPS_SOURCE="workflow_dispatch input (tester_groups)"
+          elif [ -n "$(normalize_csv "$VAR_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$VAR_TESTER_GROUPS"
+            GROUPS_SOURCE="GitHub Repository Variables"
+          elif [ -n "$(normalize_csv "$SECRET_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$SECRET_TESTER_GROUPS"
+            GROUPS_SOURCE="GitHub Repository Secrets"
+          fi
+
+          TESTERS_SOURCE=""
+          RAW_TESTERS=""
+          if [ -n "$(normalize_csv "$INPUT_TESTERS")" ]; then
+            RAW_TESTERS="$INPUT_TESTERS"
+            TESTERS_SOURCE="workflow_dispatch input (testers)"
+          elif [ -n "$(normalize_csv "$VAR_TESTERS")" ]; then
+            RAW_TESTERS="$VAR_TESTERS"
+            TESTERS_SOURCE="GitHub Repository Variables"
+          elif [ -n "$(normalize_csv "$SECRET_TESTERS")" ]; then
+            RAW_TESTERS="$SECRET_TESTERS"
+            TESTERS_SOURCE="GitHub Repository Secrets"
+          fi
+
+          export FIREBASE_TESTER_GROUPS="$(normalize_csv "$RAW_GROUPS")"
+          export FIREBASE_TESTERS="$(normalize_csv "$RAW_TESTERS")"
           export FIREBASE_ARTIFACT_TYPE="APK"
 
           CRED_FILE="$RUNNER_TEMP/firebase_credentials.json"
-          GRADLE_ARGS=(appDistributionUploadDebug --no-daemon --info)
+          GRADLE_ARGS=(--no-daemon --info)
+          TASK_ARGS=(
+            "--appId=1:942204810323:android:ef2eb8ae55a51e16fdc2a6"
+            "--artifactType=APK"
+            "--releaseNotes=$FIREBASE_RELEASE_NOTES"
+          )
+          GRADLE_ARGS+=("-PreleaseNotes=$FIREBASE_RELEASE_NOTES")
+
           if [ -f "$CRED_FILE" ]; then
             export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
             unset FIREBASE_TOKEN
             GRADLE_ARGS+=("-PserviceCredentialsFile=$CRED_FILE")
+            TASK_ARGS+=("--serviceCredentialsFile=$CRED_FILE")
             echo "Usando Service Account validada em $CRED_FILE"
           elif [ -n "$RAW_FIREBASE_TOKEN" ]; then
             export FIREBASE_TOKEN="$RAW_FIREBASE_TOKEN"
             echo "Usando FIREBASE_TOKEN"
           fi
 
+          if [ -n "$FIREBASE_TESTER_GROUPS" ]; then
+            GRADLE_ARGS+=("-Pgroups=$FIREBASE_TESTER_GROUPS")
+            TASK_ARGS+=("--groups=$FIREBASE_TESTER_GROUPS")
+            echo ">>> Grupo(s) de testadores carregados via ${GROUPS_SOURCE}."
+          else
+            echo "::warning title=Grupo de testadores não configurado::Nenhum grupo de testadores encontrado. Configure FIREBASE_TESTER_GROUPS em Settings > Secrets and variables > Actions (Variables ou Secrets) usando o alias do grupo no Firebase App Distribution, ou informe tester_groups na execução manual."
+          fi
+
+          if [ -n "$FIREBASE_TESTERS" ]; then
+            GRADLE_ARGS+=("-Ptesters=$FIREBASE_TESTERS")
+            TASK_ARGS+=("--testers=$FIREBASE_TESTERS")
+            echo ">>> Testadores individuais carregados via ${TESTERS_SOURCE}."
+          fi
+
           echo ">>> Enviando APK via plugin oficial do Firebase App Distribution (Gradle)..."
-          if ! ./gradlew "${GRADLE_ARGS[@]}"; then
+          if ! ./gradlew "${GRADLE_ARGS[@]}" :app:appDistributionUploadDebug "${TASK_ARGS[@]}"; then
             echo ">>> Fallback: enviando APK via Firebase CLI..."
             CLI_ARGS=(
               firebase-tools appdistribution:distribute

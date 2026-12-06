@@ -1,5 +1,7 @@
 package br.com.terras.app.portfolio.presentation
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -26,10 +29,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -91,6 +97,10 @@ import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioIntent
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioSubTab
 import br.com.terras.app.portfolio.presentation.PortfolioViewModel.PortfolioUiState
+import br.com.terras.app.portfolio.presentation.onchain.OnChainWalletViewModel
+import br.com.terras.app.portfolio.presentation.onchain.PortfolioEmptyImportSection
+import br.com.terras.app.portfolio.presentation.onchain.WatchOnlyMode
+import br.com.terras.app.portfolio.presentation.onchain.WatchOnlyUiState
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
@@ -111,9 +121,12 @@ private val MoneySpanStyle = SpanStyle(
 @Composable
 fun PortfolioActivityCompose(
     viewModel: PortfolioViewModel = hiltViewModel(),
+    onChainViewModel: OnChainWalletViewModel = hiltViewModel(),
+    onOpenComparison: () -> Unit = {},
     onCoinClick: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
     var showAiSheet by remember { mutableStateOf(false) }
 
     val onIntent = remember(viewModel) { viewModel::handleIntent }
@@ -126,9 +139,22 @@ fun PortfolioActivityCompose(
 
     PortfolioScreenContent(
         uiState = uiState,
+        watchOnlyState = watchOnlyState,
         onIntent = onIntent,
         onCoinClick = onCoinClick,
-        onOpenAiAnalysis = onOpenAiAnalysis
+        onOpenAiAnalysis = onOpenAiAnalysis,
+        onOpenComparison = onOpenComparison,
+        onStartEmptyImport = {
+            onChainViewModel.resetWatchOnlySession(WatchOnlyMode.IMPORT_FROM_SCRATCH)
+        },
+        onEmptyImportAddressChange = onChainViewModel::onWatchOnlyAddressChanged,
+        onEmptyImportQrError = onChainViewModel::onWatchOnlyQrError,
+        onEmptyImportFetch = onChainViewModel::fetchWatchOnlyWallet,
+        onEmptyImportRequestAi = { onChainViewModel.requestOnChainAiDiagnostic() },
+        onEmptyImportConfirm = { onChainViewModel.confirmImportFromScratch() },
+        onEmptyImportReset = {
+            onChainViewModel.resetWatchOnlySession(WatchOnlyMode.IMPORT_FROM_SCRATCH)
+        }
     )
 
     if (showAiSheet) {
@@ -298,7 +324,16 @@ fun PortfolioScreenContent(
     uiState: PortfolioUiState,
     onIntent: (PortfolioIntent) -> Unit,
     onCoinClick: (String) -> Unit,
-    onOpenAiAnalysis: () -> Unit = {}
+    onOpenAiAnalysis: () -> Unit = {},
+    onOpenComparison: () -> Unit = {},
+    watchOnlyState: WatchOnlyUiState = WatchOnlyUiState(),
+    onStartEmptyImport: () -> Unit = {},
+    onEmptyImportAddressChange: (String) -> Unit = {},
+    onEmptyImportQrError: (String?) -> Unit = {},
+    onEmptyImportFetch: () -> Unit = {},
+    onEmptyImportRequestAi: () -> Unit = {},
+    onEmptyImportConfirm: () -> Unit = {},
+    onEmptyImportReset: () -> Unit = {}
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -314,6 +349,19 @@ fun PortfolioScreenContent(
                                 onClick = onOpenAiAnalysis,
                                 testTag = "portfolio_ai_analysis_button"
                             )
+                            IconButton(
+                                onClick = onOpenComparison,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("portfolio_topbar_compare_btn")
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
+                                    contentDescription = stringResource(R.string.portfolio_shortcut_compare_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                             IconButton(
                                 onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
                                 modifier = Modifier
@@ -362,7 +410,15 @@ fun PortfolioScreenContent(
             is PortfolioUiState.Empty -> {
                 PortfolioEmptyView(
                     topPadding = innerPadding.calculateTopPadding(),
-                    onAddFirstOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) }
+                    watchOnlyState = watchOnlyState,
+                    onAddFirstOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) },
+                    onStartEmptyImport = onStartEmptyImport,
+                    onEmptyImportAddressChange = onEmptyImportAddressChange,
+                    onEmptyImportQrError = onEmptyImportQrError,
+                    onEmptyImportFetch = onEmptyImportFetch,
+                    onEmptyImportRequestAi = onEmptyImportRequestAi,
+                    onEmptyImportConfirm = onEmptyImportConfirm,
+                    onEmptyImportReset = onEmptyImportReset
                 )
             }
             is PortfolioUiState.Content -> {
@@ -488,122 +544,201 @@ private fun PortfolioLoadingView(topPadding: Dp) {
 @Composable
 private fun PortfolioEmptyView(
     topPadding: Dp,
-    onAddFirstOperation: () -> Unit
+    watchOnlyState: WatchOnlyUiState,
+    onAddFirstOperation: () -> Unit,
+    onStartEmptyImport: () -> Unit,
+    onEmptyImportAddressChange: (String) -> Unit,
+    onEmptyImportQrError: (String?) -> Unit,
+    onEmptyImportFetch: () -> Unit,
+    onEmptyImportRequestAi: () -> Unit,
+    onEmptyImportConfirm: () -> Unit,
+    onEmptyImportReset: () -> Unit
 ) {
+    var showInlineImport by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = topPadding, bottom = 96.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        AnimatedContent(
+            targetState = showInlineImport,
+            label = "portfolio_empty_mode_transition",
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-        val composition by rememberLottieComposition(
-            LottieCompositionSpec.RawRes(R.raw.portfolio_empty_yield)
-        )
-        val watermarkBaseArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-        val watermarkAccentArgb = MaterialTheme.colorScheme.scrim.toArgb()
-        val dynamicProperties = rememberLottieDynamicProperties(
-            rememberLottieDynamicProperty(
-                property = LottieProperty.COLOR,
-                value = watermarkBaseArgb,
-                keyPath = arrayOf("**", "YieldBaseFill")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.COLOR,
-                value = watermarkBaseArgb,
-                keyPath = arrayOf("**", "YieldSoftFill")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.COLOR,
-                value = watermarkBaseArgb,
-                keyPath = arrayOf("**", "YieldBaseStroke")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.STROKE_COLOR,
-                value = watermarkBaseArgb,
-                keyPath = arrayOf("**", "YieldBaseStroke")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.COLOR,
-                value = watermarkAccentArgb,
-                keyPath = arrayOf("**", "YieldAccentFill")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.COLOR,
-                value = watermarkAccentArgb,
-                keyPath = arrayOf("**", "YieldAccentStroke")
-            ),
-            rememberLottieDynamicProperty(
-                property = LottieProperty.STROKE_COLOR,
-                value = watermarkAccentArgb,
-                keyPath = arrayOf("**", "YieldAccentStroke")
-            )
-        )
-        val emptyContentDescription = stringResource(R.string.portfolio_empty_animation_cd)
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .widthIn(max = 460.dp)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = emptyContentDescription
-                }
-                .testTag("portfolio_empty_watermark"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            LottieAnimation(
-                composition = composition,
-                iterations = LottieConstants.IterateForever,
-                speed = 0.85f,
-                dynamicProperties = dynamicProperties,
-                modifier = Modifier
-                    .size(200.dp)
-                    .alpha(0.28f)
-                    .testTag("portfolio_empty_lottie")
-            )
-
-            Text(
-                text = stringResource(R.string.portfolio_empty_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = stringResource(R.string.portfolio_empty_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            androidx.compose.material3.FloatingActionButton(
-                onClick = onAddFirstOperation,
-                containerColor = MaterialTheme.colorScheme.scrim,
-                contentColor = Color.White,
-                shape = CircleShape,
-                modifier = Modifier
-                    .size(64.dp)
-                    .testTag("portfolio_empty_cta")
-            ) {
-                Icon(
-                    imageVector = androidx.compose.material.icons.Icons.Filled.Add,
-                    contentDescription = stringResource(R.string.portfolio_empty_cta),
-                    modifier = Modifier.size(28.dp)
+        ) { isImporting ->
+            if (isImporting) {
+                PortfolioEmptyImportSection(
+                    state = watchOnlyState,
+                    onAddressChange = onEmptyImportAddressChange,
+                    onQrError = onEmptyImportQrError,
+                    onFetchWallet = onEmptyImportFetch,
+                    onRequestAiDiagnostic = onEmptyImportRequestAi,
+                    onConfirmImport = onEmptyImportConfirm,
+                    onResetSession = onEmptyImportReset,
+                    onBack = {
+                        showInlineImport = false
+                        onEmptyImportReset()
+                    }
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PortfolioEmptyChoiceSection(
+                        onAddManually = onAddFirstOperation,
+                        onImportWallet = {
+                            onStartEmptyImport()
+                            showInlineImport = true
+                        }
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun PortfolioEmptyChoiceSection(
+    onAddManually: () -> Unit,
+    onImportWallet: () -> Unit
+) {
+    val composition by rememberLottieComposition(
+        LottieCompositionSpec.RawRes(R.raw.portfolio_empty_yield)
+    )
+    val watermarkBaseArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val watermarkAccentArgb = MaterialTheme.colorScheme.scrim.toArgb()
+    val dynamicProperties = rememberLottieDynamicProperties(
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "YieldBaseFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "YieldSoftFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "YieldBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "YieldBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "YieldAccentFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "YieldAccentStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "YieldAccentStroke")
+        )
+    )
+    val emptyContentDescription = stringResource(R.string.portfolio_empty_animation_cd)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("portfolio_empty_watermark"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        LottieAnimation(
+            composition = composition,
+            iterations = LottieConstants.IterateForever,
+            speed = 0.85f,
+            dynamicProperties = dynamicProperties,
+            modifier = Modifier
+                .size(180.dp)
+                .alpha(0.28f)
+                .semantics { contentDescription = emptyContentDescription }
+                .testTag("portfolio_empty_lottie")
+        )
+
+        Text(
+            text = stringResource(R.string.portfolio_empty_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.surface,
+            textAlign = TextAlign.Center
+        )
+
+        Text(
+            text = stringResource(R.string.portfolio_empty_description),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            lineHeight = 20.sp
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Button(
+            onClick = onAddManually,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.scrim,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .testTag("portfolio_empty_cta")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.size(8.dp))
+            Text(
+                text = stringResource(R.string.portfolio_empty_option_manual),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        OutlinedButton(
+            onClick = onImportWallet,
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.surface
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .testTag("portfolio_empty_import_btn")
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.scrim,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.size(8.dp))
+            Text(
+                text = stringResource(R.string.portfolio_empty_option_import),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
         }
     }
 }

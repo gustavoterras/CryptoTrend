@@ -1,3 +1,5 @@
+import com.google.firebase.appdistribution.gradle.AppDistributionExtension
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
@@ -42,6 +44,42 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
 
+        val configureAppDistribution: AppDistributionExtension.() -> Unit = {
+            appId = "1:942204810323:android:ef2eb8ae55a51e16fdc2a6"
+            artifactType = findProperty("artifactType")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("FIREBASE_ARTIFACT_TYPE")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "APK"
+            val customReleaseNotes = findProperty("releaseNotes")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("FIREBASE_RELEASE_NOTES")?.trim()?.takeIf { it.isNotEmpty() }
+            if (customReleaseNotes != null) {
+                releaseNotes = customReleaseNotes
+            }
+            val customGroups = listOf(
+                findProperty("groups")?.toString(),
+                System.getenv("FIREBASE_TESTER_GROUPS"),
+                System.getenv("FIREBASE_TESTER_GROUP"),
+                System.getenv("FIREBASE_GROUPS"),
+                System.getenv("TESTER_GROUPS"),
+                System.getenv("FIREBASE_APP_DISTRIBUTION_GROUPS")
+            ).firstNotNullOfOrNull { it?.trim()?.takeIf { value -> value.isNotEmpty() } }
+            if (customGroups != null) {
+                groups = customGroups
+            }
+            val customTesters = listOf(
+                findProperty("testers")?.toString(),
+                System.getenv("FIREBASE_TESTERS"),
+                System.getenv("TESTERS")
+            ).firstNotNullOfOrNull { it?.trim()?.takeIf { value -> value.isNotEmpty() } }
+            if (customTesters != null) {
+                testers = customTesters
+            }
+            val credentialsFile = findProperty("serviceCredentialsFile")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("GOOGLE_APPLICATION_CREDENTIALS")?.trim()?.takeIf { it.isNotEmpty() }
+            if (credentialsFile != null) {
+                serviceCredentialsFile = credentialsFile
+            }
+        }
+
         release {
             isMinifyEnabled = false
             buildConfigField("String", "CI_APP_CHECK_DEBUG_TOKEN", "\"\"")
@@ -49,10 +87,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            configure<AppDistributionExtension>(configureAppDistribution)
         }
         debug {
             signingConfig = signingConfigs.getByName("debugConfig")
             buildConfigField("String", "CI_APP_CHECK_DEBUG_TOKEN", "\"$ciAppCheckDebugToken\"")
+            configure<AppDistributionExtension>(configureAppDistribution)
         }
     }
 
@@ -75,33 +115,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-
-    firebaseAppDistribution {
-        appId = "1:942204810323:android:ef2eb8ae55a51e16fdc2a6"
-        artifactType = findProperty("artifactType")?.toString()
-            ?: System.getenv("FIREBASE_ARTIFACT_TYPE")
-            ?: "APK"
-        val customReleaseNotes = findProperty("releaseNotes")?.toString()
-            ?: System.getenv("FIREBASE_RELEASE_NOTES")
-        if (!customReleaseNotes.isNullOrBlank()) {
-            releaseNotes = customReleaseNotes
-        }
-        val customGroups = findProperty("groups")?.toString()
-            ?: System.getenv("FIREBASE_TESTER_GROUPS")
-        if (!customGroups.isNullOrBlank()) {
-            groups = customGroups
-        }
-        val customTesters = findProperty("testers")?.toString()
-            ?: System.getenv("FIREBASE_TESTERS")
-        if (!customTesters.isNullOrBlank()) {
-            testers = customTesters
-        }
-        val credentialsFile = findProperty("serviceCredentialsFile")?.toString()
-            ?: System.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-        if (!credentialsFile.isNullOrBlank()) {
-            serviceCredentialsFile = credentialsFile
-        }
-    }
 }
 
 dependencies {
@@ -122,6 +135,7 @@ dependencies {
     implementation(project(":data:coingecko"))
     implementation(project(":data:coinbase"))
     implementation(project(":data:rssfeeds"))
+    implementation(project(":data:onchain"))
     implementation(project(":feature:favorites"))
     implementation(project(":feature:feeds"))
     implementation(project(":feature:coins"))
@@ -133,6 +147,7 @@ dependencies {
     kover(project(":data:coingecko"))
     kover(project(":data:coinbase"))
     kover(project(":data:rssfeeds"))
+    kover(project(":data:onchain"))
     "kover"(project(":feature:favorites"))
     kover(project(":feature:feeds"))
     kover(project(":feature:coins"))
@@ -145,6 +160,8 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.play.services.code.scanner)
     implementation(libs.dotlottie.android)
 
     testImplementation(libs.junit)

@@ -14,6 +14,7 @@ import br.com.terras.app.favorites.presentation.FavoriteActivityCompose
 import br.com.terras.app.feeds.presentation.FeedsActivityCompose
 import br.com.terras.app.navigation.Screen
 import br.com.terras.app.portfolio.presentation.PortfolioActivityCompose
+import br.com.terras.app.portfolio.presentation.onchain.PortfolioComparisonScreenCompose
 
 @Composable
 fun NavigationGraph(navController: NavHostController) {
@@ -58,9 +59,27 @@ fun NavigationGraph(navController: NavHostController) {
             )
         }
         composable<Screen.Portfolio> {
-            PortfolioActivityCompose { coinId ->
-                navController.navigate(Screen.CoinDetail(id = coinId))
-            }
+            PortfolioActivityCompose(
+                onOpenComparison = {
+                    navController.navigate(Screen.PortfolioComparison) {
+                        launchSingleTop = true
+                    }
+                },
+                onCoinClick = { coinId ->
+                    navController.navigate(Screen.CoinDetail(id = coinId))
+                }
+            )
+        }
+        composable<Screen.PortfolioComparison> {
+            PortfolioComparisonScreenCompose(
+                onBackPress = {
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Screen.CoinsList) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            )
         }
         composable<Screen.Feeds> {
             FeedsActivityCompose { url ->

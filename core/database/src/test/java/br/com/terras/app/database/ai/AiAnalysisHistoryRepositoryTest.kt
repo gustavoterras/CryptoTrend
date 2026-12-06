@@ -21,8 +21,10 @@ import java.time.ZoneOffset
 private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
     private val chartRows = MutableStateFlow<List<AiChartAnalysisHistoryEntity>>(emptyList())
     private val portfolioRows = MutableStateFlow<List<AiPortfolioAnalysisHistoryEntity>>(emptyList())
+    private val comparisonRows = MutableStateFlow<List<AiComparisonAnalysisHistoryEntity>>(emptyList())
     private var nextChartId = 1L
     private var nextPortfolioId = 1L
+    private var nextComparisonId = 1L
 
     override fun observeChartHistoryForDay(
         coinId: String,
@@ -76,6 +78,19 @@ private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
         portfolioRows.value = portfolioRows.value.map { row ->
             if (row.id == id) row.copy(reportJson = reportJson) else row
         }
+    }
+
+    override fun observeComparisonHistory(): Flow<List<AiComparisonAnalysisHistoryEntity>> = comparisonRows.map { rows ->
+        rows.sortedWith(compareByDescending<AiComparisonAnalysisHistoryEntity> { it.createdAtMillis }.thenByDescending { it.id })
+    }
+
+    override suspend fun getComparisonHistory(): List<AiComparisonAnalysisHistoryEntity> =
+        observeComparisonHistory().first()
+
+    override suspend fun insertComparisonAnalysis(entity: AiComparisonAnalysisHistoryEntity): Long {
+        val id = nextComparisonId++
+        comparisonRows.value = comparisonRows.value + entity.copy(id = id)
+        return id
     }
 
     fun allChartRowsCount(): Int = chartRows.value.size

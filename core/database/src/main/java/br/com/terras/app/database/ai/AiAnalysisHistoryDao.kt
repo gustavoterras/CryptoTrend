@@ -69,4 +69,23 @@ interface AiAnalysisHistoryDao {
 
     @Query("UPDATE ai_portfolio_analysis_history SET reportJson = :reportJson WHERE id = :id")
     suspend fun updatePortfolioReportJson(id: Long, reportJson: String)
+
+    @Query(
+        """
+        SELECT * FROM ai_comparison_analysis_history
+        ORDER BY createdAtMillis DESC, id DESC
+        """
+    )
+    fun observeComparisonHistory(): Flow<List<AiComparisonAnalysisHistoryEntity>>
+
+    @Query(
+        """
+        SELECT * FROM ai_comparison_analysis_history
+        ORDER BY createdAtMillis DESC, id DESC
+        """
+    )
+    suspend fun getComparisonHistory(): List<AiComparisonAnalysisHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertComparisonAnalysis(entity: AiComparisonAnalysisHistoryEntity): Long
 }

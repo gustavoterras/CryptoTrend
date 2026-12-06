@@ -2,6 +2,7 @@ package br.com.terras.app.common.ai
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 
 sealed interface AiAnalysisUiState<out T> {
     data object Idle : AiAnalysisUiState<Nothing>
@@ -253,6 +254,72 @@ data class AiPortfolioHistoryEntry(
     val followUpTurns: List<AiFollowUpTurn> = emptyList()
 )
 
+data class AiEducationalPill(
+    val title: String,
+    val category: String,
+    val explanation: String
+)
+
+data class AiOnChainDiagnosticRequest(
+    val walletLabel: String,
+    val networkFamilyLabel: String,
+    val totalValueUsdFormatted: String,
+    val totalValueBrlFormatted: String,
+    val l1AllocationPercent: Double,
+    val l2AllocationPercent: Double,
+    val stablecoinPercent: Double,
+    val holdingsSummaryJson: String,
+    val chainAllocationsSummaryJson: String,
+    val recentTransactionCount: Int,
+    val estimatedFeesUsdFormatted: String,
+    val averageTxPerWeek: Double,
+    val payloadSha256: String,
+    val languageTag: String = "pt"
+)
+
+data class AiOnChainDiagnosticReport(
+    val headline: String,
+    val diversificationScore: Int,
+    val healthRating: AiPortfolioHealth,
+    val assetConcentrationSummary: String,
+    val omnichainDistributionSummary: String,
+    val behaviorAndGasSummary: String,
+    val structuralRisks: List<String>,
+    val educationalPills: List<AiEducationalPill>,
+    val disclaimer: String
+)
+
+data class AiPortfolioComparisonRequest(
+    val sideALabel: String,
+    val sideBLabel: String,
+    val comparisonSummaryJson: String,
+    val payloadSha256: String,
+    val languageTag: String = "pt"
+)
+
+data class AiPortfolioComparisonReport(
+    val headline: String,
+    val structuralRiskDifference: String,
+    val liquidityAndStablecoinDifference: String,
+    val sectorAndNetworkDifference: String,
+    val sideAStrengths: List<String>,
+    val sideBStrengths: List<String>,
+    val educationalPills: List<AiEducationalPill>,
+    val disclaimer: String
+)
+
+data class AiPortfolioComparisonHistoryEntry(
+    val id: Long,
+    val createdAtMillis: Long,
+    val sideALabel: String,
+    val sideBLabel: String,
+    val sideBSubtitle: String,
+    val sideATotalFormatted: String,
+    val sideBTotalFormatted: String,
+    val payloadSha256: String,
+    val report: AiPortfolioComparisonReport
+)
+
 interface CryptoAiAnalyzer {
     suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport
     suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport
@@ -310,6 +377,18 @@ interface CryptoAiAnalyzer {
             )
         )
     }
+
+    fun analyzeOnChainWalletStream(
+        request: AiOnChainDiagnosticRequest
+    ): Flow<AiAnalysisStreamEvent<AiOnChainDiagnosticReport>> = flow {
+        throw UnsupportedOperationException("On-chain AI diagnostic not configured.")
+    }
+
+    fun comparePortfoliosStream(
+        request: AiPortfolioComparisonRequest
+    ): Flow<AiAnalysisStreamEvent<AiPortfolioComparisonReport>> = flow {
+        throw UnsupportedOperationException("Portfolio comparison AI not configured.")
+    }
 }
 
 interface AiAnalysisHistoryRepository {
@@ -351,4 +430,29 @@ interface AiAnalysisHistoryRepository {
     )
 
     suspend fun buildPortfolioHistoricalSummary(maxEntries: Int = 6): List<String>
+
+    fun observeComparisonHistory(): Flow<List<AiPortfolioComparisonHistoryEntry>> = flowOf(emptyList())
+
+    suspend fun getComparisonHistory(): List<AiPortfolioComparisonHistoryEntry> = emptyList()
+
+    suspend fun saveComparisonAnalysis(
+        sideALabel: String,
+        sideBLabel: String,
+        sideBSubtitle: String,
+        sideATotalFormatted: String,
+        sideBTotalFormatted: String,
+        payloadSha256: String,
+        report: AiPortfolioComparisonReport,
+        createdAtMillis: Long = System.currentTimeMillis()
+    ): AiPortfolioComparisonHistoryEntry = AiPortfolioComparisonHistoryEntry(
+        id = 0L,
+        createdAtMillis = createdAtMillis,
+        sideALabel = sideALabel,
+        sideBLabel = sideBLabel,
+        sideBSubtitle = sideBSubtitle,
+        sideATotalFormatted = sideATotalFormatted,
+        sideBTotalFormatted = sideBTotalFormatted,
+        payloadSha256 = payloadSha256,
+        report = report
+    )
 }

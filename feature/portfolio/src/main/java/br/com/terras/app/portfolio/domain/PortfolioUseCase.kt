@@ -1,7 +1,9 @@
 package br.com.terras.app.portfolio.domain
 
+import br.com.terras.app.common.onchain.OnChainHolding
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
+import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.portfolio.data.PortfolioMarketRepository
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
@@ -46,6 +48,10 @@ interface PortfolioUseCase {
     suspend fun insertTransaction(record: PortfolioTransactionRecord): Long
     suspend fun updateTransaction(record: PortfolioTransactionRecord)
     suspend fun deleteTransaction(id: Long)
+    suspend fun replacePortfolioWithOnChainHoldings(
+        holdings: List<OnChainHolding>,
+        quotePerUsd: Double
+    )
 }
 
 class PortfolioUseCaseImpl @Inject constructor(
@@ -159,4 +165,38 @@ class PortfolioUseCaseImpl @Inject constructor(
 
     override suspend fun deleteTransaction(id: Long) =
         localRepository.deleteTransaction(id)
+
+    override suspend fun replacePortfolioWithOnChainHoldings(
+        holdings: List<OnChainHolding>,
+        quotePerUsd: Double
+    ) {
+        val fx = quotePerUsd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val now = System.currentTimeMillis()
+        // Merge duplicate assets across L1/L2 networks (e.g., ETH on Ethereum + Arbitrum + Base)
+        val mergedByCoinId = holdings
+            .filter { it.quantity > 0.0 && it.unitPriceUsd > 0.0 }
+            .groupBy { it.coinGeckoId.trim().lowercase() }
+
+        val records = mergedByCoinId.mapNotNull { (coinId, items) ->
+            if (coinId.isBlank()) return@mapNotNull null
+            val rep = items.maxByOrNull { it.valueUsd } ?: items.first()
+            val totalQty = items.sumOf { it.quantity }
+            if (totalQty <= 0.0) return@mapNotNull null
+            val unitPriceInQuote = rep.unitPriceUsd * fx
+            val networksLabel = items.map { it.network.displayName }.distinct().joinToString(", ")
+            PortfolioTransactionRecord(
+                id = 0L,
+                coinId = coinId,
+                coinSymbol = rep.symbol,
+                coinName = rep.name,
+                coinImageUrl = rep.imageUrl,
+                type = PortfolioTransactionType.BUY,
+                quantity = totalQty,
+                unitPrice = unitPriceInQuote,
+                timestamp = now,
+                note = "On-chain ($networksLabel)"
+            )
+        }
+        localRepository.replaceAllTransactions(records)
+    }
 }

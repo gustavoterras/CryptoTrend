@@ -45,6 +45,7 @@ interface PortfolioLocalRepository {
     suspend fun insertTransaction(record: PortfolioTransactionRecord): Long
     suspend fun updateTransaction(record: PortfolioTransactionRecord)
     suspend fun deleteTransaction(id: Long)
+    suspend fun replaceAllTransactions(records: List<PortfolioTransactionRecord>) {}
 }
 
 @Singleton
@@ -73,6 +74,10 @@ class PortfolioLocalRepositoryImpl @Inject constructor(
         if (id > 0L) {
             dao.deleteById(id)
         }
+    }
+
+    override suspend fun replaceAllTransactions(records: List<PortfolioTransactionRecord>) {
+        dao.replaceAll(records.map { it.toEntity(idOverride = 0L) })
     }
 
     private fun PortfolioTransactionEntity.toRecord(): PortfolioTransactionRecord =

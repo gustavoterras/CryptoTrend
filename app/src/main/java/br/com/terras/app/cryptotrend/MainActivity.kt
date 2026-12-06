@@ -217,7 +217,8 @@ class MainActivity : ComponentActivity() {
         val isFullScreenDestination = currentDestination?.hierarchy?.any {
             it.hasRoute<Screen.CoinDetail>() ||
                 it.hasRoute<Screen.WebView>() ||
-                it.hasRoute<Screen.PriceAlerts>()
+                it.hasRoute<Screen.PriceAlerts>() ||
+                it.hasRoute<Screen.PortfolioComparison>()
         } == true
         val showBottomBar = !isFullScreenDestination
         val currentShowBottomBar by rememberUpdatedState(showBottomBar)

@@ -8,8 +8,12 @@ import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiFollowUpAnswer
 import br.com.terras.app.common.ai.AiGroundingSource
 import br.com.terras.app.common.ai.AiMarkdownParser
+import br.com.terras.app.common.ai.AiOnChainDiagnosticReport
+import br.com.terras.app.common.ai.AiOnChainDiagnosticRequest
 import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
+import br.com.terras.app.common.ai.AiPortfolioComparisonReport
+import br.com.terras.app.common.ai.AiPortfolioComparisonRequest
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import com.google.firebase.Firebase
 import com.google.firebase.ai.TemplateGenerativeModel
@@ -36,11 +40,23 @@ private const val AI_TIMEOUT_MS = 60_000L
 
 @Singleton
 @OptIn(PublicPreviewAPI::class)
-class FirebaseCryptoAiAnalyzer @Inject constructor() : CryptoAiAnalyzer {
+class FirebaseCryptoAiAnalyzer @Inject constructor(
+    private val onChainAiEngine: OnChainAiStructuredEngine
+) : CryptoAiAnalyzer {
 
     private val templateModel: TemplateGenerativeModel by lazy {
         Firebase.ai.templateGenerativeModel()
     }
+
+    override fun analyzeOnChainWalletStream(
+        request: AiOnChainDiagnosticRequest
+    ): Flow<AiAnalysisStreamEvent<AiOnChainDiagnosticReport>> =
+        onChainAiEngine.analyzeOnChainWalletStream(request)
+
+    override fun comparePortfoliosStream(
+        request: AiPortfolioComparisonRequest
+    ): Flow<AiAnalysisStreamEvent<AiPortfolioComparisonReport>> =
+        onChainAiEngine.comparePortfoliosStream(request)
 
     override suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport {
         val inputs = buildChartInputs(request)

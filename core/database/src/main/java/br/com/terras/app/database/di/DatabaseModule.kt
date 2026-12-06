@@ -123,6 +123,33 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_comparison_analysis_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `sideALabel` TEXT NOT NULL,
+                    `sideBLabel` TEXT NOT NULL,
+                    `sideBSubtitle` TEXT NOT NULL,
+                    `sideATotalFormatted` TEXT NOT NULL,
+                    `sideBTotalFormatted` TEXT NOT NULL,
+                    `payloadSha256` TEXT NOT NULL,
+                    `headline` TEXT NOT NULL,
+                    `reportJson` TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_comparison_analysis_history_createdAtMillis` ON `ai_comparison_analysis_history` (`createdAtMillis`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_comparison_analysis_history_payloadSha256` ON `ai_comparison_analysis_history` (`payloadSha256`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -133,7 +160,7 @@ object DatabaseModule {
             CryptoTrendDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_1_2, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigration()
             .build()
     }
