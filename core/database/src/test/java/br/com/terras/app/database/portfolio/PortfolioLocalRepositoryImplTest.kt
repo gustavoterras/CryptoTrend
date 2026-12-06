@@ -30,6 +30,9 @@ class PortfolioLocalRepositoryImplTest {
             return assignedId
         }
 
+        override suspend fun insertAll(entities: List<PortfolioTransactionEntity>): List<Long> =
+            entities.map { insert(it) }
+
         override suspend fun update(entity: PortfolioTransactionEntity) {
             items.value = items.value.map { existing ->
                 if (existing.id == entity.id) entity else existing
@@ -38,6 +41,10 @@ class PortfolioLocalRepositoryImplTest {
 
         override suspend fun deleteById(id: Long) {
             items.value = items.value.filterNot { it.id == id }
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyList()
         }
 
         override suspend fun getSavedCoinIcons(): List<CoinSymbolIconRow> =

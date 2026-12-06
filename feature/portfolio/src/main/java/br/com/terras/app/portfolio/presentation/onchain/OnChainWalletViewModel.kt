@@ -37,8 +37,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.text.NumberFormat
 import java.util.Currency
 import java.util.Locale
@@ -626,10 +628,10 @@ class OnChainWalletViewModel @Inject constructor(
     }
 
     private fun buildOnChainDiagnosticRequest(portfolio: OnChainPortfolio): AiOnChainDiagnosticRequest {
-        val holdingsJson = JSONArray().apply {
+        val holdingsJson = buildJsonArray {
             portfolio.holdings.take(15).forEach { h ->
-                put(
-                    JSONObject().apply {
+                add(
+                    buildJsonObject {
                         put("symbol", h.symbol)
                         put("network", h.network.displayName)
                         put("layer", h.network.layer.name)
@@ -641,10 +643,10 @@ class OnChainWalletViewModel @Inject constructor(
             }
         }.toString()
 
-        val chainsJson = JSONArray().apply {
+        val chainsJson = buildJsonArray {
             portfolio.chainAllocations.forEach { c ->
-                put(
-                    JSONObject().apply {
+                add(
+                    buildJsonObject {
                         put("network", c.network.displayName)
                         put("layer", c.network.layer.name)
                         put("allocPct", round1(c.allocationPercent))
@@ -673,13 +675,13 @@ class OnChainWalletViewModel @Inject constructor(
     }
 
     private fun buildComparisonAiRequest(comparison: PortfolioComparison): AiPortfolioComparisonRequest {
-        val payload = JSONObject().apply {
+        val payload = buildJsonObject {
             put("sideA", sideToJson(comparison.sideA))
             put("sideB", sideToJson(comparison.sideB))
-            put("commonAssets", JSONArray().apply {
+            put("commonAssets", buildJsonArray {
                 comparison.commonAssets.take(10).forEach { c ->
-                    put(
-                        JSONObject().apply {
+                    add(
+                        buildJsonObject {
                             put("symbol", c.symbol)
                             put("pctA", round1(c.percentA))
                             put("pctB", round1(c.percentB))
@@ -687,10 +689,10 @@ class OnChainWalletViewModel @Inject constructor(
                     )
                 }
             })
-            put("topDivergences", JSONArray().apply {
+            put("topDivergences", buildJsonArray {
                 comparison.topDivergences.take(8).forEach { d ->
-                    put(
-                        JSONObject().apply {
+                    add(
+                        buildJsonObject {
                             put("symbol", d.symbol)
                             put("pctA", round1(d.percentA))
                             put("pctB", round1(d.percentB))
@@ -710,7 +712,7 @@ class OnChainWalletViewModel @Inject constructor(
         )
     }
 
-    private fun sideToJson(side: PortfolioComparisonSide): JSONObject = JSONObject().apply {
+    private fun sideToJson(side: PortfolioComparisonSide): JsonObject = buildJsonObject {
         put("title", side.title)
         put("totalUsd", round2(side.totalValueUsd))
         put("totalBrl", round2(side.totalValueBrl))
@@ -718,10 +720,10 @@ class OnChainWalletViewModel @Inject constructor(
         put("l1Pct", round1(side.l1Percent))
         put("l2Pct", round1(side.l2Percent))
         put("stablecoinPct", round1(side.stablecoinPercent))
-        put("topAssets", JSONArray().apply {
+        put("topAssets", buildJsonArray {
             side.topHoldings.take(8).forEach { h ->
-                put(
-                    JSONObject().apply {
+                add(
+                    buildJsonObject {
                         put("symbol", h.symbol)
                         put("category", h.category.name)
                         put("network", h.network.displayName)

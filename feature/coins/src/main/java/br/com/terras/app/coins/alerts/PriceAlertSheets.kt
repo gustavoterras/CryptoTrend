@@ -69,15 +69,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.airbnb.lottie.LottieProperty
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.airbnb.lottie.compose.rememberLottieDynamicProperties
+import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -209,49 +219,57 @@ fun AlertsHeaderButton(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = if (hasActive) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (hasActive) {
-                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                }
-            ),
+            color = Color.Transparent,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
+                .semantics { contentDescription = contentDesc }
                 .testTag("home_alerts_button")
         ) {
-            Row(
-                modifier = Modifier.padding(
-                    horizontal = if (hasActive) 12.dp else 10.dp,
-                    vertical = 8.dp
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier.padding(8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    painter = painterResource(
-                        id = if (hasActive) R.drawable.ic_notifications_active_24dp else R.drawable.ic_notifications_24dp
-                    ),
-                    contentDescription = contentDesc,
-                    tint = if (hasActive) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    modifier = Modifier.size(18.dp)
-                )
                 if (hasActive) {
-                    Text(
-                        text = activeCount.toString(),
-                        style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    val composition by rememberLottieComposition(
+                        LottieCompositionSpec.RawRes(R.raw.alert_bell_active)
+                    )
+                    val bellTintArgb = MaterialTheme.colorScheme.onSecondaryContainer.toArgb()
+                    val waveTintArgb = MaterialTheme.colorScheme.scrim.toArgb()
+                    val dynamicProperties = rememberLottieDynamicProperties(
+                        rememberLottieDynamicProperty(
+                            property = LottieProperty.COLOR,
+                            value = bellTintArgb,
+                            keyPath = arrayOf("**", "BellFill")
+                        ),
+                        rememberLottieDynamicProperty(
+                            property = LottieProperty.STROKE_COLOR,
+                            value = waveTintArgb,
+                            keyPath = arrayOf("**", "WaveStroke")
+                        )
+                    )
+                    if (composition != null) {
+                        LottieAnimation(
+                            composition = composition,
+                            iterations = LottieConstants.IterateForever,
+                            dynamicProperties = dynamicProperties,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .testTag("home_alerts_active_lottie")
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_notifications_active_24dp),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_notifications_24dp),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

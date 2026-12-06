@@ -54,19 +54,21 @@ class OnChainPortfolioRepositoryTest {
     }
 
     private class FakeFxService(private val rate: Double = 5.0) : UsdFxRateService {
-        override suspend fun resolveUsdToQuoteRate(targetCurrency: String): Double = rate
+        override suspend fun getCachedUsdToQuoteRate(vsCurrency: String): Double? = rate
+        override suspend fun resolveUsdToQuoteRate(vsCurrency: String): Double? = rate
     }
 
     @Test
     fun `partial omnichain failure on HTTP 429 does not abort other networks and filters spam plus dust`() = runTest {
         val evmClient = FakeEvmClient { network, _ ->
             when (network) {
-                BlockchainNetwork.ARBITRUM -> throw OnChainRateLimitException("Arbitrum")
+                BlockchainNetwork.ARBITRUM -> throw OnChainRateLimitException(BlockchainNetwork.ARBITRUM)
                 BlockchainNetwork.ETHEREUM -> RawChainSnapshot(
                     network = BlockchainNetwork.ETHEREUM,
                     holdings = listOf(
                         RawChainHolding(
                             network = BlockchainNetwork.ETHEREUM,
+                            contractAddress = null,
                             symbol = "ETH",
                             name = "Ethereum",
                             quantity = 1.0,
@@ -93,7 +95,6 @@ class OnChainPortfolioRepositoryTest {
                     ),
                     recentTransactions = listOf(
                         RawChainTransaction(
-                            network = BlockchainNetwork.ETHEREUM,
                             timestampMillis = 1_700_000_000_000L,
                             feeNativeAmount = 0.002
                         )
@@ -123,8 +124,8 @@ class OnChainPortfolioRepositoryTest {
             solanaClient = FakeSolanaClient(),
             coinGeckoPriceService = FakePriceService(
                 mapOf(
-                    "ethereum" to SimpleCoinPrice(price = 3_000.0),
-                    "usd-coin" to SimpleCoinPrice(price = 1.0)
+                    "ethereum" to SimpleCoinPrice(price = 3_000.0, change24h = null, lastUpdatedAtSeconds = null),
+                    "usd-coin" to SimpleCoinPrice(price = 1.0, change24h = null, lastUpdatedAtSeconds = null)
                 )
             ),
             usdFxRateService = FakeFxService(rate = 5.0)
@@ -148,12 +149,19 @@ class OnChainPortfolioRepositoryTest {
         var currentTime = 1_000_000L
 
         val evmClient = FakeEvmClient { network, _ ->
-            if (shouldFailAll) throw OnChainRateLimitException(network.displayName)
+            if (shouldFailAll) throw OnChainRateLimitException(network)
             if (network == BlockchainNetwork.ETHEREUM) {
                 RawChainSnapshot(
                     network = network,
                     holdings = listOf(
-                        RawChainHolding(network, "ETH", "Ethereum", quantity = 2.0, isNative = true)
+                        RawChainHolding(
+                            network = network,
+                            contractAddress = null,
+                            symbol = "ETH",
+                            name = "Ethereum",
+                            quantity = 2.0,
+                            isNative = true
+                        )
                     ),
                     recentTransactions = emptyList()
                 )
@@ -166,7 +174,9 @@ class OnChainPortfolioRepositoryTest {
             evmClient = evmClient,
             bitcoinClient = FakeBitcoinClient(),
             solanaClient = FakeSolanaClient(),
-            coinGeckoPriceService = FakePriceService(mapOf("ethereum" to SimpleCoinPrice(price = 2_000.0))),
+            coinGeckoPriceService = FakePriceService(
+                mapOf("ethereum" to SimpleCoinPrice(price = 2_000.0, change24h = null, lastUpdatedAtSeconds = null))
+            ),
             usdFxRateService = FakeFxService(rate = 5.0)
         ).apply {
             nowProvider = { currentTime }
