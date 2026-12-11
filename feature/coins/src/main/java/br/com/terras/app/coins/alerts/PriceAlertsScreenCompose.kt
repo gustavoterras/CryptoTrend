@@ -10,12 +10,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -46,6 +49,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -83,13 +88,24 @@ import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.ConfluenceAlertCondition
+import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
+import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
+import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import java.util.Locale
+
+internal enum class AlertFilterTab {
+    ALL,
+    PRICE,
+    CONFLUENCE
+}
 
 @Composable
 fun PriceAlertsScreenCompose(
@@ -98,18 +114,24 @@ fun PriceAlertsScreenCompose(
     viewModel: PriceAlertsViewModel = hiltViewModel()
 ) {
     val alerts by viewModel.alerts.collectAsStateWithLifecycle()
+    val confluenceAlerts by viewModel.confluenceAlerts.collectAsStateWithLifecycle()
     val livePrices by viewModel.livePrices.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     PriceAlertsScreenContent(
         alerts = alerts,
+        confluenceAlerts = confluenceAlerts,
         livePrices = livePrices,
         isRefreshing = isRefreshing,
         onRefresh = viewModel::refreshLivePrices,
         onBackPress = onBackPress,
         onOpenCoin = onOpenCoin,
+        onToggleAlert = viewModel::toggleAlert,
         onDeleteAlert = viewModel::deleteAlert,
         onUpdateAlert = viewModel::updateAlert,
+        onToggleConfluenceAlert = viewModel::toggleConfluenceAlert,
+        onDeleteConfluenceAlert = viewModel::deleteConfluenceAlert,
+        onUpdateConfluenceAlert = viewModel::updateConfluenceAlert,
         onClearTriggeredHistory = viewModel::clearTriggeredHistory
     )
 }
@@ -117,13 +139,23 @@ fun PriceAlertsScreenCompose(
 @Composable
 internal fun PriceAlertsScreenContent(
     alerts: List<PriceAlertRecord>,
+    confluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
     livePrices: Map<String, Double>,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onBackPress: () -> Unit,
     onOpenCoin: (coinId: String) -> Unit,
+    onToggleAlert: (alertId: Long, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteAlert: (alertId: Long) -> Unit,
-    onUpdateAlert: (alert: PriceAlertRecord, newDirection: PriceAlertDirection, newTargetPrice: Double) -> Unit,
+    onUpdateAlert: (
+        alert: PriceAlertRecord,
+        newDirection: PriceAlertDirection,
+        newTargetPrice: Double,
+        newFrequency: ConfluenceAlertFrequency
+    ) -> Unit,
+    onToggleConfluenceAlert: (alertId: Long, enabled: Boolean) -> Unit = { _, _ -> },
+    onDeleteConfluenceAlert: (alertId: Long) -> Unit = {},
+    onUpdateConfluenceAlert: (alertId: Long, submission: ConfluenceAlertFormSubmission) -> Unit = { _, _ -> },
     onClearTriggeredHistory: () -> Unit
 ) {
     BackHandler(onBack = onBackPress)
@@ -145,8 +177,27 @@ internal fun PriceAlertsScreenContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var selectedFilter by rememberSaveable { mutableStateOf(AlertFilterTab.ALL) }
     var editingAlert by remember { mutableStateOf<PriceAlertRecord?>(null) }
-    val triggeredCount = remember(alerts) { alerts.count { !it.isEnabled } }
+    var editingConfluenceAlert by remember { mutableStateOf<ConfluenceAlertRecord?>(null) }
+    val totalAlertsCount = alerts.size + confluenceAlerts.size
+    val triggeredCount = remember(alerts, confluenceAlerts) {
+        alerts.count { !it.isEnabled } +
+            confluenceAlerts.count { !it.isEnabled && it.triggeredAtMillis != null }
+    }
+
+    val visiblePriceAlerts = remember(alerts, selectedFilter) {
+        when (selectedFilter) {
+            AlertFilterTab.ALL, AlertFilterTab.PRICE -> alerts
+            AlertFilterTab.CONFLUENCE -> emptyList()
+        }
+    }
+    val visibleConfluenceAlerts = remember(confluenceAlerts, selectedFilter) {
+        when (selectedFilter) {
+            AlertFilterTab.ALL, AlertFilterTab.CONFLUENCE -> confluenceAlerts
+            AlertFilterTab.PRICE -> emptyList()
+        }
+    }
 
     Scaffold(
         modifier = Modifier
@@ -240,7 +291,7 @@ internal fun PriceAlertsScreenContent(
                     )
                 }
 
-                if (showPermissionWarning && alerts.isNotEmpty()) {
+                if (showPermissionWarning && totalAlertsCount > 0) {
                     item(key = "permission_warning") {
                         Column(
                             modifier = Modifier
@@ -258,18 +309,100 @@ internal fun PriceAlertsScreenContent(
                     }
                 }
 
-                if (alerts.isEmpty()) {
+                item(key = "filter_tabs") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .testTag("alerts_filter_tabs"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            AlertFilterTab.ALL to stringResource(R.string.alert_manager_tab_all, totalAlertsCount),
+                            AlertFilterTab.PRICE to stringResource(R.string.alert_manager_tab_price, alerts.size),
+                            AlertFilterTab.CONFLUENCE to stringResource(R.string.alert_manager_tab_confluence, confluenceAlerts.size)
+                        ).forEach { (tab, label) ->
+                            val selected = selectedFilter == tab
+                            val accent = MaterialTheme.colorScheme.scrim
+                            Surface(
+                                onClick = { selectedFilter = tab },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.tertiary,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("alerts_filter_${tab.name.lowercase(Locale.US)}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
+
+                if (visiblePriceAlerts.isEmpty() && visibleConfluenceAlerts.isEmpty()) {
                     item(key = "empty_state") {
                         AlertsEmptyStateSection()
                     }
                 } else {
                     items(
-                        items = alerts,
-                        key = { alert -> alert.id }
+                        items = visibleConfluenceAlerts,
+                        key = { alert -> "confluence_${alert.id}" }
+                    ) { alert ->
+                        DedicatedConfluenceAlertRowItem(
+                            alert = alert,
+                            onClick = { onOpenCoin(alert.coinId) },
+                            onToggleEnabled = { enabled ->
+                                if (enabled) {
+                                    requestNotificationPermission {
+                                        showPermissionWarning = false
+                                        onToggleConfluenceAlert(alert.id, true)
+                                    }
+                                } else {
+                                    onToggleConfluenceAlert(alert.id, false)
+                                }
+                            },
+                            onEdit = { editingConfluenceAlert = alert },
+                            onDelete = { onDeleteConfluenceAlert(alert.id) }
+                        )
+                    }
+
+                    items(
+                        items = visiblePriceAlerts,
+                        key = { alert -> "price_${alert.id}" }
                     ) { alert ->
                         DedicatedAlertRowItem(
                             alert = alert,
                             onClick = { onOpenCoin(alert.coinId) },
+                            onToggleEnabled = { enabled ->
+                                if (enabled) {
+                                    requestNotificationPermission {
+                                        showPermissionWarning = false
+                                        onToggleAlert(alert.id, true)
+                                    }
+                                } else {
+                                    onToggleAlert(alert.id, false)
+                                }
+                            },
                             onEdit = { editingAlert = alert },
                             onDelete = { onDeleteAlert(alert.id) }
                         )
@@ -288,14 +421,29 @@ internal fun PriceAlertsScreenContent(
         EditPriceAlertSheet(
             alert = currentEditing,
             currentSpotPrice = livePrices[lookupKey],
-            onSave = { direction, targetPrice ->
+            onSave = { direction, targetPrice, frequency ->
                 requestNotificationPermission {
                     showPermissionWarning = false
-                    onUpdateAlert(currentEditing, direction, targetPrice)
+                    onUpdateAlert(currentEditing, direction, targetPrice, frequency)
                     editingAlert = null
                 }
             },
             onDismiss = { editingAlert = null }
+        )
+    }
+
+    val currentEditingConfluence = editingConfluenceAlert
+    if (currentEditingConfluence != null) {
+        EditConfluenceAlertSheet(
+            alert = currentEditingConfluence,
+            onSave = { submission ->
+                requestNotificationPermission {
+                    showPermissionWarning = false
+                    onUpdateConfluenceAlert(currentEditingConfluence.id, submission)
+                    editingConfluenceAlert = null
+                }
+            },
+            onDismiss = { editingConfluenceAlert = null }
         )
     }
 }
@@ -335,6 +483,7 @@ private fun AlertsEmptyStateSection() {
 private fun DedicatedAlertRowItem(
     alert: PriceAlertRecord,
     onClick: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -347,15 +496,22 @@ private fun DedicatedAlertRowItem(
     } else {
         MaterialTheme.colorScheme.error
     }
-    val directionSymbol = if (alert.direction == PriceAlertDirection.ABOVE) "▲" else "▼"
-    val directionLabel = if (alert.direction == PriceAlertDirection.ABOVE) {
-        stringResource(R.string.alert_direction_above)
-    } else {
-        stringResource(R.string.alert_direction_below)
-    }
+    val directionBadge = if (alert.direction == PriceAlertDirection.ABOVE) "▲ ≥" else "▼ ≤"
+    val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
     val triggeredAt = alert.triggeredAtMillis
     val triggeredPrice = alert.lastTriggeredPrice
     val statusText = when {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredPrice != null -> {
+            stringResource(
+                R.string.alert_price_status_repeating_last,
+                frequencyLabel,
+                triggeredAt.toFormatDateTime(),
+                triggeredPrice.formatLivePrice(targetLocale)
+            )
+        }
+        alert.isEnabled && alert.repeatEnabled -> {
+            stringResource(R.string.alert_price_status_repeating, frequencyLabel)
+        }
         alert.isEnabled -> stringResource(R.string.alert_status_active)
         triggeredAt != null && triggeredPrice != null -> {
             stringResource(
@@ -364,7 +520,7 @@ private fun DedicatedAlertRowItem(
                 triggeredPrice.formatLivePrice(targetLocale)
             )
         }
-        else -> stringResource(R.string.alert_screen_filter_triggered, 1).substringBefore(" (")
+        else -> stringResource(R.string.alert_status_paused)
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -375,7 +531,7 @@ private fun DedicatedAlertRowItem(
                 .padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)
                 .testTag("manager_alert_card_${alert.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             GlideImage(
                 model = alert.coinImageUrl,
@@ -420,8 +576,8 @@ private fun DedicatedAlertRowItem(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "$directionSymbol $directionLabel",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = directionBadge,
+                            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = directionColor,
                             fontSize = 11.sp
@@ -447,6 +603,16 @@ private fun DedicatedAlertRowItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Switch(
+                checked = alert.isEnabled,
+                onCheckedChange = onToggleEnabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = MaterialTheme.colorScheme.secondary
+                ),
+                modifier = Modifier.testTag("manager_alert_toggle_${alert.id}")
+            )
 
             IconButton(
                 onClick = onEdit,
@@ -486,10 +652,188 @@ private fun DedicatedAlertRowItem(
 }
 
 @Composable
+private fun DedicatedConfluenceAlertRowItem(
+    alert: ConfluenceAlertRecord,
+    onClick: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val conditionColor = if (alert.condition == ConfluenceAlertCondition.ABOVE) {
+        TrendColor.UP.textColor
+    } else {
+        TrendColor.DOWN.textColor
+    }
+    val horizonLabel = stringResource(
+        if (alert.horizon == ConfluenceAlertHorizon.SHORT_TERM) {
+            R.string.analysis_confluence_horizon_short
+        } else {
+            R.string.analysis_confluence_horizon_swing
+        }
+    )
+    val conditionSymbol = if (alert.condition == ConfluenceAlertCondition.ABOVE) "▲ ≥" else "▼ ≤"
+    val targetText = "$conditionSymbol ${formatConfluenceSignedScore(alert.targetScore)}"
+    val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
+    val triggeredAt = alert.triggeredAtMillis
+    val triggeredScore = alert.lastTriggeredScore
+    val statusText = when {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredScore != null -> {
+            stringResource(
+                R.string.alert_confluence_status_repeating_last,
+                frequencyLabel,
+                triggeredAt.toFormatDateTime(),
+                formatConfluenceSignedScore(triggeredScore)
+            )
+        }
+        alert.isEnabled && alert.repeatEnabled -> {
+            stringResource(R.string.alert_confluence_status_repeating, frequencyLabel)
+        }
+        alert.isEnabled -> stringResource(R.string.alert_status_active)
+        triggeredAt != null && triggeredScore != null -> {
+            stringResource(
+                R.string.alert_confluence_status_triggered,
+                triggeredAt.toFormatDateTime(),
+                formatConfluenceSignedScore(triggeredScore)
+            )
+        }
+        else -> stringResource(R.string.alert_status_paused)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)
+                .testTag("manager_confluence_alert_card_${alert.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GlideImage(
+                model = alert.coinImageUrl,
+                contentDescription = alert.coinName,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = alert.coinSymbol,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface
+                    )
+                    Text(
+                        text = alert.coinName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(conditionColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = targetText,
+                            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                            fontWeight = FontWeight.Bold,
+                            color = conditionColor,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Text(
+                        text = horizonLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (alert.isEnabled) {
+                        MaterialTheme.colorScheme.scrim
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Switch(
+                checked = alert.isEnabled,
+                onCheckedChange = onToggleEnabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = MaterialTheme.colorScheme.secondary
+                ),
+                modifier = Modifier.testTag("manager_confluence_alert_toggle_${alert.id}")
+            )
+
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("manager_confluence_alert_edit_${alert.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = stringResource(R.string.alert_screen_edit_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("manager_confluence_alert_delete_${alert.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = stringResource(R.string.alert_delete_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 18.dp),
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+    }
+}
+
+@Composable
 private fun EditPriceAlertSheet(
     alert: PriceAlertRecord,
     currentSpotPrice: Double?,
-    onSave: (direction: PriceAlertDirection, targetPrice: Double) -> Unit,
+    onSave: (direction: PriceAlertDirection, targetPrice: Double, frequency: ConfluenceAlertFrequency) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -500,6 +844,7 @@ private fun EditPriceAlertSheet(
     var targetPriceInput by remember(alert.id) {
         mutableStateOf(formatEditableTargetPrice(alert.targetPrice))
     }
+    var selectedFrequency by remember(alert.id) { mutableStateOf(alert.frequency) }
     var showValidationError by remember { mutableStateOf(false) }
 
     val parsedTarget = remember(targetPriceInput) { parseAlertTargetPriceInput(targetPriceInput) }
@@ -581,7 +926,9 @@ private fun EditPriceAlertSheet(
                     color = MaterialTheme.colorScheme.surface
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     DirectionOptionChip(
@@ -591,6 +938,7 @@ private fun EditPriceAlertSheet(
                         onClick = { selectedDirection = PriceAlertDirection.ABOVE },
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .testTag("edit_alert_direction_above_chip")
                     )
                     DirectionOptionChip(
@@ -600,6 +948,7 @@ private fun EditPriceAlertSheet(
                         onClick = { selectedDirection = PriceAlertDirection.BELOW },
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .testTag("edit_alert_direction_below_chip")
                     )
                 }
@@ -663,23 +1012,31 @@ private fun EditPriceAlertSheet(
                 }
             }
 
+            AlertFrequencyDropdown(
+                selectedFrequency = selectedFrequency,
+                onSelectFrequency = { selectedFrequency = it },
+                testTagPrefix = "edit_price"
+            )
+
             Button(
                 onClick = {
                     val target = parseAlertTargetPriceInput(targetPriceInput)
                     if (target == null) {
                         showValidationError = true
                     } else {
-                        onSave(selectedDirection, target)
+                        onSave(selectedDirection, target, selectedFrequency)
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = Color.White
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("edit_alert_save_button")
             ) {
                 Text(

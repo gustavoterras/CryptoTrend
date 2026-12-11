@@ -69,7 +69,9 @@ fun FeedsActivityCompose(
             indicatorTestTag = "feeds_pull_to_refresh"
         ) {
             when (feedsState) {
-                is Loading -> FeedsItemShimmerCompose()
+                is Loading -> FeedsItemShimmerCompose(
+                    topPadding = innerPadding.calculateTopPadding()
+                )
                 is Success -> OnFeedsSuccess(
                     feeds = (feedsState as Success).coinsList,
                     topPadding = innerPadding.calculateTopPadding(),

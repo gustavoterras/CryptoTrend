@@ -1,7 +1,6 @@
 package br.com.terras.app.database.alerts
 
 import br.com.terras.app.database.CryptoTrendDatabase
-import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -10,18 +9,39 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class AlertsStorageModule {
+object AlertsStorageModule {
 
-    @Binds
+    @Provides
+    fun providePriceAlertDao(
+        database: CryptoTrendDatabase
+    ): PriceAlertDao = database.priceAlertDao()
+
+    @Provides
+    fun provideConfluenceAlertDao(
+        database: CryptoTrendDatabase
+    ): ConfluenceAlertDao = database.confluenceAlertDao()
+
+    @Provides
     @Singleton
-    abstract fun bindPriceAlertLocalRepository(
-        impl: RoomPriceAlertLocalRepository
-    ): PriceAlertLocalRepository
+    fun providePriceAlertLocalRepository(
+        priceAlertDao: PriceAlertDao,
+        confluenceAlertDao: ConfluenceAlertDao,
+        scheduler: PriceAlertScheduler
+    ): PriceAlertLocalRepository = RoomPriceAlertLocalRepository(
+        dao = priceAlertDao,
+        scheduler = scheduler,
+        otherActiveAlertsCount = { confluenceAlertDao.countActiveAlerts() }
+    )
 
-    companion object {
-        @Provides
-        fun providePriceAlertDao(
-            database: CryptoTrendDatabase
-        ): PriceAlertDao = database.priceAlertDao()
-    }
+    @Provides
+    @Singleton
+    fun provideConfluenceAlertLocalRepository(
+        confluenceAlertDao: ConfluenceAlertDao,
+        priceAlertDao: PriceAlertDao,
+        scheduler: PriceAlertScheduler
+    ): ConfluenceAlertLocalRepository = RoomConfluenceAlertLocalRepository(
+        dao = confluenceAlertDao,
+        scheduler = scheduler,
+        otherActiveAlertsCount = { priceAlertDao.countActiveAlerts() }
+    )
 }

@@ -376,20 +376,20 @@ class WhaleAnalysisViewModelTest {
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_000.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Tick 1s later is throttled (< 3s)
-        fakeClock = 11_000L
+        // Tick 8s later is throttled (< 15s)
+        fakeClock = 18_000L
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_500.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Tick 3.5s later applies cleanly
-        fakeClock = 13_500L
+        // Tick 15.5s later applies cleanly
+        fakeClock = 25_500L
         vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Pause freezes chart even after >3s
+        // Pause freezes chart even after >15s
         vm.toggleOrderBookPaused()
         assertTrue(vm.uiState.value.isOrderBookPaused)
-        fakeClock = 20_000L
+        fakeClock = 45_000L
         vm.updateExternalOrderBookSnapshot(bookWithBid(72_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
@@ -397,5 +397,79 @@ class WhaleAnalysisViewModelTest {
         vm.toggleOrderBookPaused()
         assertFalse(vm.uiState.value.isOrderBookPaused)
         assertEquals(72_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun orderBookRefreshInterval_updatesThrottleAndResumesWhenPaused() = runTest {
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+        var fakeClock = 10_000L
+        vm.clockMillis = { fakeClock }
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+
+        assertEquals(OrderBookRefreshInterval.SECONDS_15, vm.uiState.value.orderBookRefreshInterval)
+        assertEquals(
+            listOf(15, 10, 5, 3, 1),
+            OrderBookRefreshInterval.entries.map { it.seconds }
+        )
+
+        fun bookWithBid(bidPrice: Double): OrderBookSnapshotVO = OrderBookSnapshotVO(
+            pairSymbol = "BTC-USD",
+            bids = listOf(OrderBookEntryVO(bidPrice, "$$bidPrice", 5.0, "5", 5.0, 1f)),
+            asks = listOf(OrderBookEntryVO(bidPrice + 100.0, "$${bidPrice + 100.0}", 2.0, "2", 2.0, 1f)),
+            spreadAbsolute = 100.0,
+            spreadAbsoluteFormatted = "$100",
+            spreadPercentageFormatted = "0.14%",
+            isLive = true
+        )
+
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_000.0))
+        assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Switch to 3s interval while within 3s: keeps existing value until 3s elapses
+        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_3)
+        assertEquals(OrderBookRefreshInterval.SECONDS_3, vm.uiState.value.orderBookRefreshInterval)
+
+        fakeClock = 12_000L // +2s (< 3s) -> throttled
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_200.0))
+        assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        fakeClock = 13_100L // +3.1s (>= 3s) -> applied
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_300.0))
+        assertEquals(70_300.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Switch to 1s interval
+        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_1)
+        assertEquals(OrderBookRefreshInterval.SECONDS_1, vm.uiState.value.orderBookRefreshInterval)
+        fakeClock = 14_200L // +1.1s (>= 1s) -> applied
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_400.0))
+        assertEquals(70_400.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Pause, buffer a new snapshot, and switch to 5s -> unpauses and applies immediately
+        vm.toggleOrderBookPaused()
+        assertTrue(vm.uiState.value.isOrderBookPaused)
+        fakeClock = 16_000L
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_500.0))
+        assertEquals(70_400.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_5)
+        assertFalse(vm.uiState.value.isOrderBookPaused)
+        assertEquals(OrderBookRefreshInterval.SECONDS_5, vm.uiState.value.orderBookRefreshInterval)
+        assertEquals(70_500.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Also confirm 10s throttle behavior
+        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_10)
+        fakeClock = 25_000L // +9s (< 10s) -> throttled
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_900.0))
+        assertEquals(70_500.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        fakeClock = 26_100L // +10.1s (>= 10s) -> applied
+        vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
+        assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
     }
 }

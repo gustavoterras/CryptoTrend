@@ -17,6 +17,7 @@ class PriceAlertWorker(
     @InstallIn(SingletonComponent::class)
     interface PriceAlertWorkerEntryPoint {
         fun evaluator(): PriceAlertEvaluator
+        fun confluenceEvaluator(): ConfluenceAlertEvaluator
         fun notificationHelper(): PriceAlertNotificationHelper
     }
 
@@ -26,14 +27,18 @@ class PriceAlertWorker(
             PriceAlertWorkerEntryPoint::class.java
         )
         val evaluator = entryPoint.evaluator()
+        val confluenceEvaluator = entryPoint.confluenceEvaluator()
         val notificationHelper = entryPoint.notificationHelper()
 
-        val allSucceeded = evaluator.evaluateActiveAlerts { alert, currentPrice ->
+        val priceSucceeded = evaluator.evaluateActiveAlerts { alert, currentPrice ->
             notificationHelper.showTriggeredAlert(alert, currentPrice)
+        }
+        val confluenceSucceeded = confluenceEvaluator.evaluateActiveAlerts { alert, result ->
+            notificationHelper.showTriggeredConfluenceAlert(alert, result)
         }
 
         return when {
-            allSucceeded -> Result.success()
+            priceSucceeded && confluenceSucceeded -> Result.success()
             runAttemptCount < MAX_RETRY_ATTEMPTS -> Result.retry()
             else -> Result.failure()
         }

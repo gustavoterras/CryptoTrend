@@ -201,62 +201,236 @@ fun PortfolioEvolutionSection(
 @Composable
 private fun PortfolioEvolutionSkeleton() {
     val shimmer = ShimmerEffect()
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("portfolio_evolution_loading"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.55f)
-                .height(14.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(shimmer)
-        )
-        Box(
+        // Legend bar placeholder
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 76.dp, height = 12.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(shimmer)
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 120.dp, height = 12.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(shimmer)
+            )
+        }
+
+        // Evolution curve skeleton (192dp matching live chart)
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(164.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(shimmer)
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        repeat(3) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(shimmer)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(width = 96.dp, height = 14.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmer)
-                    )
-                }
+                .height(192.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+            listOf(0.15f, 0.5f, 0.85f).forEach { ratio ->
+                drawLine(
+                    color = gridColor,
+                    start = Offset(0f, h * ratio),
+                    end = Offset(w, h * ratio),
+                    strokeWidth = 0.8.dp.toPx(),
+                    pathEffect = dashEffect
+                )
+            }
+            val curve = Path().apply {
+                moveTo(0f, h * 0.72f)
+                cubicTo(w * 0.2f, h * 0.52f, w * 0.35f, h * 0.64f, w * 0.52f, h * 0.42f)
+                cubicTo(w * 0.7f, h * 0.22f, w * 0.85f, h * 0.38f, w, h * 0.28f)
+            }
+            drawPath(
+                path = curve,
+                brush = shimmer,
+                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // X-axis labels
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            repeat(3) {
                 Box(
                     modifier = Modifier
-                        .size(width = 76.dp, height = 14.dp)
+                        .size(width = 40.dp, height = 10.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(shimmer)
                 )
             }
         }
+
+        // PortfolioEvolutionMetricsRow skeleton
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf(Alignment.Start, Alignment.Start, Alignment.End).forEach { align ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = align,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 56.dp, height = 10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmer)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 76.dp, height = 14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmer)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        // Movers section header + tabs + rows skeleton
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 128.dp, height = 15.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(shimmer)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 18.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmer)
+                )
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(2) { index ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 86.dp, height = 14.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(shimmer)
+                            )
+                            if (index == 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth(0.76f)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                        .background(shimmer)
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            }
+
+            repeat(3) { index ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(shimmer)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 48.dp, height = 13.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(shimmer)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 82.dp, height = 10.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(shimmer)
+                            )
+                        }
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 72.dp, height = 13.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmer)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 50.dp, height = 16.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(shimmer)
+                        )
+                    }
+                }
+                if (index != 2) {
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
     }
 }
+
 
 @Composable
 private fun PortfolioEvolutionChartContent(

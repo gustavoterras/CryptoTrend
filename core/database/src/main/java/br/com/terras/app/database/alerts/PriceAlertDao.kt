@@ -38,6 +38,24 @@ interface PriceAlertDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAlert(entity: PriceAlertEntity): Long
 
+    @Query(
+        """
+        UPDATE price_alerts
+        SET direction = :direction,
+            targetPrice = :targetPrice,
+            repeatEnabled = :repeatEnabled,
+            repeatIntervalMinutes = :repeatIntervalMinutes
+        WHERE id = :id
+        """
+    )
+    suspend fun updateAlert(
+        id: Long,
+        direction: String,
+        targetPrice: Double,
+        repeatEnabled: Boolean,
+        repeatIntervalMinutes: Int
+    )
+
     @Query("UPDATE price_alerts SET isEnabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
@@ -48,7 +66,16 @@ interface PriceAlertDao {
         WHERE id = :id
         """
     )
-    suspend fun markTriggered(id: Long, triggeredAtMillis: Long, triggeredPrice: Double)
+    suspend fun markTriggeredOneShot(id: Long, triggeredAtMillis: Long, triggeredPrice: Double)
+
+    @Query(
+        """
+        UPDATE price_alerts
+        SET isEnabled = 1, triggeredAtMillis = :triggeredAtMillis, lastTriggeredPrice = :triggeredPrice
+        WHERE id = :id
+        """
+    )
+    suspend fun markTriggeredRepeating(id: Long, triggeredAtMillis: Long, triggeredPrice: Double)
 
     @Query("DELETE FROM price_alerts WHERE id = :id")
     suspend fun deleteById(id: Long)

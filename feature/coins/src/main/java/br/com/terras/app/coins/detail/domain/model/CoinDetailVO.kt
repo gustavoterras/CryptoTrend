@@ -28,7 +28,8 @@ data class CoinDetailVO(
 data class CoinDetailPricePercentageVO(
     val priceChangeTime: String,
     val priceChangeValue: String,
-    val trendColor: TrendColor
+    val trendColor: TrendColor,
+    val rawPercentage: Double? = null
 )
 
 @Immutable

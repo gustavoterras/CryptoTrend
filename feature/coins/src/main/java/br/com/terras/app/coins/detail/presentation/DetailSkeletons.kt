@@ -158,43 +158,11 @@ internal fun OnCoinDetailLoading(
 
             DetailContentTabBarSkeleton(brush = brush)
 
-            // Default active tab (Notícias): News carousel + Insights
+            // Default active tab (Notícias): Insights first, then News carousel
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(brush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(78.dp)
-                                .height(16.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                    }
-                    DetailNewsSkeleton(brush = brush)
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -220,6 +188,38 @@ internal fun OnCoinDetailLoading(
                         )
                     }
                     DetailInsightsSkeleton(brush = brush)
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(78.dp)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(brush)
+                        )
+                    }
+                    DetailNewsSkeleton(brush = brush)
                 }
             }
         }
@@ -318,11 +318,18 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
                 }
                 Box(
                     modifier = Modifier
-                        .width(96.dp)
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(brush)
-                )
+                        .fillMaxWidth()
+                        .height(24.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(104.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
             }
 
             Column(
@@ -640,7 +647,7 @@ internal fun DetailChartSkeleton(
         }
 
         if (showControlsPlaceholder) {
-            // Bottom indicator control row skeleton (MA, EMA, BOLL, VOL, RSI + settings button)
+                // Bottom indicator control row skeleton (MA, EMA, BOLL, VWAP, VOL, RSI + settings button)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -652,7 +659,7 @@ internal fun DetailChartSkeleton(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(24.dp, 28.dp, 34.dp, 26.dp, 24.dp).forEach { chipWidth ->
+                    listOf(24.dp, 28.dp, 34.dp, 34.dp, 26.dp, 24.dp).forEach { chipWidth ->
                         Box(
                             modifier = Modifier
                                 .width(chipWidth)

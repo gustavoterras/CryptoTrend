@@ -8,6 +8,7 @@ enum class ChartOverlayIndicator {
     MA,
     EMA,
     BOLL,
+    VWAP,
     VOL,
     RSI
 }
@@ -33,6 +34,11 @@ data class ChartIndicatorConfig(
     val bollUpperColorHex: Long = COLOR_AMBER,
     val bollMiddleColorHex: Long = COLOR_SKY,
     val bollLowerColorHex: Long = COLOR_ROSE,
+    val vwapDays: Int = DEFAULT_VWAP_DAYS,
+    val vwapLineColorHex: Long = COLOR_SKY,
+    val vwapShowBands: Boolean = false,
+    val vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
+    val vwapBandColorHex: Long = COLOR_INDIGO,
     val useCustomLineList: Boolean = false
 ) {
     fun isMaShortValid(): Boolean = maShortPeriod in MIN_SHORT_PERIOD..MAX_SHORT_PERIOD
@@ -50,6 +56,12 @@ data class ChartIndicatorConfig(
     fun isBollStdDevValid(): Boolean =
         bollStdDevMultiplier.isFinite() &&
             bollStdDevMultiplier in MIN_BOLL_STD_DEV..MAX_BOLL_STD_DEV
+
+    fun isVwapDaysValid(): Boolean = vwapDays in MIN_VWAP_DAYS..MAX_VWAP_DAYS
+
+    fun isVwapStdDevValid(): Boolean =
+        vwapStdDevMultiplier.isFinite() &&
+            vwapStdDevMultiplier in MIN_VWAP_STD_DEV..MAX_VWAP_STD_DEV
 
     fun areMaLinesValid(): Boolean =
         maLines.size in 1..MAX_INDICATOR_LINES &&
@@ -73,14 +85,21 @@ data class ChartIndicatorConfig(
 
     fun isValid(): Boolean {
         val bollValid = isBollPeriodValid() && isBollStdDevValid()
+        val vwapValid = isVwapDaysValid() && isVwapStdDevValid()
         return if (useCustomLineList) {
-            bollValid && areMaLinesValid() && areEmaLinesValid() && areVolMaLinesValid() && areRsiLinesValid()
+            bollValid &&
+                vwapValid &&
+                areMaLinesValid() &&
+                areEmaLinesValid() &&
+                areVolMaLinesValid() &&
+                areRsiLinesValid()
         } else {
             isMaShortValid() &&
                 isMaLongValid() &&
                 isEmaShortValid() &&
                 isEmaLongValid() &&
                 bollValid &&
+                vwapValid &&
                 areMaLinesValid() &&
                 areEmaLinesValid() &&
                 areVolMaLinesValid() &&
@@ -99,6 +118,8 @@ data class ChartIndicatorConfig(
         const val DEFAULT_RSI_LONG = 14
         const val DEFAULT_BOLL_PERIOD = 20
         const val DEFAULT_BOLL_STD_DEV = 2.0
+        const val DEFAULT_VWAP_DAYS = 1
+        const val DEFAULT_VWAP_STD_DEV = 1.0
 
         const val MIN_SHORT_PERIOD = 2
         const val MAX_SHORT_PERIOD = 100
@@ -108,6 +129,11 @@ data class ChartIndicatorConfig(
         const val MAX_BOLL_PERIOD = 100
         const val MIN_BOLL_STD_DEV = 0.5
         const val MAX_BOLL_STD_DEV = 4.0
+        const val MIN_VWAP_DAYS = 1
+        const val MAX_VWAP_DAYS = 365
+        const val MIN_VWAP_STD_DEV = 0.5
+        const val MAX_VWAP_STD_DEV = 4.0
+        const val DAY_MILLIS = 86_400_000L
         const val MAX_INDICATOR_LINES = 5
 
         const val COLOR_AMBER = 0xFFF5B731L
@@ -173,7 +199,12 @@ data class ChartIndicatorConfig(
             bollMiddleColorHex: Long = COLOR_SKY,
             bollLowerColorHex: Long = COLOR_ROSE,
             volMaLines: List<IndicatorLineSpec> = defaultVolMaLines(),
-            rsiLines: List<IndicatorLineSpec> = defaultRsiLines()
+            rsiLines: List<IndicatorLineSpec> = defaultRsiLines(),
+            vwapDays: Int = DEFAULT_VWAP_DAYS,
+            vwapLineColorHex: Long = COLOR_SKY,
+            vwapShowBands: Boolean = false,
+            vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
+            vwapBandColorHex: Long = COLOR_INDIGO
         ): ChartIndicatorConfig {
             val firstMa = maLines.firstOrNull()?.period ?: DEFAULT_MA_SHORT
             val secondMa = maLines.getOrNull(1)?.period ?: (firstMa + 18).coerceAtMost(MAX_LONG_PERIOD)
@@ -193,6 +224,11 @@ data class ChartIndicatorConfig(
                 bollUpperColorHex = bollUpperColorHex,
                 bollMiddleColorHex = bollMiddleColorHex,
                 bollLowerColorHex = bollLowerColorHex,
+                vwapDays = vwapDays,
+                vwapLineColorHex = vwapLineColorHex,
+                vwapShowBands = vwapShowBands,
+                vwapStdDevMultiplier = vwapStdDevMultiplier,
+                vwapBandColorHex = vwapBandColorHex,
                 useCustomLineList = true
             )
         }
@@ -204,7 +240,10 @@ enum class IndicatorLineRole {
     SLOW,
     BOLL_UPPER,
     BOLL_MIDDLE,
-    BOLL_LOWER
+    BOLL_LOWER,
+    VWAP,
+    VWAP_UPPER,
+    VWAP_LOWER
 }
 
 @Immutable
@@ -375,10 +414,182 @@ object ChartTechnicalIndicatorCalculator {
         return BollingerResult(upper = upper, middle = middle, lower = lower)
     }
 
+    data class VwapResult(
+        val vwap: List<Double?>,
+        val upper: List<Double?>,
+        val lower: List<Double?>
+    )
+
+    fun calculateVwapSeries(
+        prices: List<Double>,
+        volumes: List<Double>,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        timestamps: List<Long>? = null,
+        days: Int = ChartIndicatorConfig.DEFAULT_VWAP_DAYS,
+        stdDevMultiplier: Double = ChartIndicatorConfig.DEFAULT_VWAP_STD_DEV
+    ): VwapResult {
+        if (prices.isEmpty() || volumes.isEmpty()) {
+            val nulls = List<Double?>(prices.size) { null }
+            return VwapResult(vwap = nulls, upper = nulls, lower = nulls)
+        }
+
+        val vwapValues = ArrayList<Double?>(prices.size)
+        val upperValues = ArrayList<Double?>(prices.size)
+        val lowerValues = ArrayList<Double?>(prices.size)
+
+        val safeMultiplier = if (stdDevMultiplier.isFinite() && stdDevMultiplier > 0.0) {
+            stdDevMultiplier
+        } else {
+            ChartIndicatorConfig.DEFAULT_VWAP_STD_DEV
+        }
+        val effectiveDays = days.coerceAtLeast(ChartIndicatorConfig.MIN_VWAP_DAYS)
+        val windowMs = effectiveDays.toLong() * ChartIndicatorConfig.DAY_MILLIS
+
+        val typicalPrices = DoubleArray(prices.size) { Double.NaN }
+        val validVolumes = DoubleArray(prices.size) { 0.0 }
+        for (i in prices.indices) {
+            val close = prices[i]
+            val vol = volumes.getOrElse(i) { 0.0 }
+            val tp = if (highs != null && lows != null &&
+                i in highs.indices && i in lows.indices &&
+                highs[i].isFinite() && lows[i].isFinite() && close.isFinite()
+            ) {
+                (highs[i] + lows[i] + close) / 3.0
+            } else {
+                close
+            }
+            if (tp.isFinite() && vol.isFinite() && vol > 0.0) {
+                typicalPrices[i] = tp
+                validVolumes[i] = vol
+            }
+        }
+
+        var windowStart = 0
+        for (i in prices.indices) {
+            val currentTs = timestamps?.getOrNull(i) ?: 0L
+            if (currentTs > 0L) {
+                val cutoff = currentTs - windowMs
+                while (windowStart < i) {
+                    val startTs = timestamps?.getOrNull(windowStart) ?: 0L
+                    if (startTs > 0L && startTs < cutoff) {
+                        windowStart++
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            var sumPV = 0.0
+            var sumVol = 0.0
+            for (j in windowStart..i) {
+                val tp = typicalPrices[j]
+                val v = validVolumes[j]
+                if (v > 0.0 && tp.isFinite()) {
+                    sumPV += tp * v
+                    sumVol += v
+                }
+            }
+
+            if (sumVol > 0.0 && sumPV.isFinite()) {
+                val vwapVal = sumPV / sumVol
+                var weightedSqDiff = 0.0
+                for (j in windowStart..i) {
+                    val tp = typicalPrices[j]
+                    val v = validVolumes[j]
+                    if (v > 0.0 && tp.isFinite()) {
+                        val diff = tp - vwapVal
+                        weightedSqDiff += v * diff * diff
+                    }
+                }
+                val stdDev = sqrt((weightedSqDiff / sumVol).coerceAtLeast(0.0))
+                val offset = stdDev * safeMultiplier
+                vwapValues.add(vwapVal)
+                upperValues.add(vwapVal + offset)
+                lowerValues.add(vwapVal - offset)
+            } else {
+                vwapValues.add(null)
+                upperValues.add(null)
+                lowerValues.add(null)
+            }
+        }
+
+        return VwapResult(vwap = vwapValues, upper = upperValues, lower = lowerValues)
+    }
+
+    fun calculateVwap(
+        prices: List<Double>,
+        volumes: List<Double>,
+        config: ChartIndicatorConfig,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        timestamps: List<Long>? = null
+    ): ChartIndicatorOverlayData? {
+        if (prices.isEmpty() || volumes.isEmpty() || volumes.all { !it.isFinite() || it <= 0.0 }) {
+            return null
+        }
+
+        val result = calculateVwapSeries(
+            prices = prices,
+            volumes = volumes,
+            highs = highs,
+            lows = lows,
+            timestamps = timestamps,
+            days = config.vwapDays,
+            stdDevMultiplier = config.vwapStdDevMultiplier
+        )
+        if (result.vwap.none { it != null && it.isFinite() }) return null
+
+        val vwapSeries = IndicatorLineSeries(
+            label = "VWAP(${config.vwapDays}d)",
+            role = IndicatorLineRole.VWAP,
+            values = result.vwap,
+            colorHex = config.vwapLineColorHex
+        )
+
+        if (!config.vwapShowBands) {
+            return ChartIndicatorOverlayData(
+                indicator = ChartOverlayIndicator.VWAP,
+                lines = listOf(vwapSeries)
+            )
+        }
+
+        val stdTag = if (config.vwapStdDevMultiplier % 1.0 == 0.0) {
+            config.vwapStdDevMultiplier.toInt().toString()
+        } else {
+            String.format(java.util.Locale.US, "%.1f", config.vwapStdDevMultiplier)
+        }
+        return ChartIndicatorOverlayData(
+            indicator = ChartOverlayIndicator.VWAP,
+            lines = listOf(
+                vwapSeries,
+                IndicatorLineSeries(
+                    label = "+${stdTag}σ",
+                    role = IndicatorLineRole.VWAP_UPPER,
+                    values = result.upper,
+                    colorHex = config.vwapBandColorHex
+                ),
+                IndicatorLineSeries(
+                    label = "-${stdTag}σ",
+                    role = IndicatorLineRole.VWAP_LOWER,
+                    values = result.lower,
+                    colorHex = config.vwapBandColorHex
+                )
+            ),
+            bandUpper = result.upper,
+            bandLower = result.lower,
+            bandColorHex = config.vwapBandColorHex
+        )
+    }
+
     fun calculate(
         prices: List<Double>,
         indicator: ChartOverlayIndicator,
-        config: ChartIndicatorConfig
+        config: ChartIndicatorConfig,
+        volumes: List<Double> = emptyList(),
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        timestamps: List<Long>? = null
     ): ChartIndicatorOverlayData? {
         if (indicator == ChartOverlayIndicator.NONE ||
             indicator == ChartOverlayIndicator.VOL ||
@@ -455,6 +666,16 @@ object ChartTechnicalIndicatorCalculator {
                     bandUpper = boll.upper,
                     bandLower = boll.lower,
                     bandColorHex = config.bollMiddleColorHex
+                )
+            }
+            ChartOverlayIndicator.VWAP -> {
+                calculateVwap(
+                    prices = prices,
+                    volumes = volumes,
+                    config = config,
+                    highs = highs,
+                    lows = lows,
+                    timestamps = timestamps
                 )
             }
         }

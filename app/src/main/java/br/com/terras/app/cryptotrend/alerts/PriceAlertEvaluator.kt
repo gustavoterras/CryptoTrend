@@ -1,6 +1,8 @@
 package br.com.terras.app.cryptotrend.alerts
 
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
+import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository
+import br.com.terras.app.database.alerts.NoOpConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertScheduler
@@ -16,7 +18,8 @@ class PriceAlertEvaluator @Inject constructor(
     private val alertRepository: PriceAlertLocalRepository,
     private val simplePriceService: CoinGeckoSimplePriceService,
     private val circuitBreaker: NetworkCircuitBreaker,
-    private val scheduler: PriceAlertScheduler
+    private val scheduler: PriceAlertScheduler,
+    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository
 ) {
     suspend fun evaluateActiveAlerts(
         nowMillis: Long = System.currentTimeMillis(),
@@ -24,7 +27,7 @@ class PriceAlertEvaluator @Inject constructor(
     ): Boolean {
         val activeAlerts = alertRepository.getActiveAlerts()
         if (activeAlerts.isEmpty()) {
-            scheduler.syncSchedule(hasActiveAlerts = false)
+            scheduler.syncSchedule(hasActiveAlerts = confluenceAlertRepository.hasActiveAlerts())
             return true
         }
 
@@ -34,7 +37,10 @@ class PriceAlertEvaluator @Inject constructor(
         }
 
         alertsByCurrency.forEach { (currency, alertsInCurrency) ->
-            val coinIds = alertsInCurrency
+            val eligibleAlerts = alertsInCurrency.filter { it.canTriggerAt(nowMillis) }
+            if (eligibleAlerts.isEmpty()) return@forEach
+
+            val coinIds = eligibleAlerts
                 .asSequence()
                 .map { it.coinId.trim() }
                 .filter { it.isNotEmpty() }
@@ -53,12 +59,13 @@ class PriceAlertEvaluator @Inject constructor(
                 return@forEach
             }
 
-            alertsInCurrency.forEach { alert ->
+            eligibleAlerts.forEach { alert ->
                 val currentPrice = quotes[alert.coinId]?.price ?: return@forEach
                 if (alert.isSatisfiedBy(currentPrice)) {
                     alertRepository.markTriggered(
                         alertId = alert.id,
                         triggeredPrice = currentPrice,
+                        repeating = alert.repeatEnabled,
                         triggeredAtMillis = nowMillis
                     )
                     onTriggered(alert, currentPrice)

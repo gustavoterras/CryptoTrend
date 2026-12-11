@@ -53,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
+import br.com.terras.app.coins.detail.presentation.AnalysisHelpTopic
+import br.com.terras.app.coins.detail.presentation.AnalysisSectionHeader
 import br.com.terras.app.coins.detail.presentation.OrderBookSection
 import br.com.terras.app.common.onchain.WhaleDirection
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
@@ -79,8 +81,10 @@ fun WhaleAnalysisSection(
     onDeleteCustomWallet: (Long) -> Unit,
     onOpenAiAnalysis: () -> Unit,
     onToggleOrderBookPaused: () -> Unit = {},
+    onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
+    onHelpClick: (AnalysisHelpTopic) -> Unit = {},
     embeddedInTab: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -113,7 +117,7 @@ fun WhaleAnalysisSection(
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
                 .testTag("whale_analysis_section"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             WhaleAnalysisFlatContent(
                 state = state,
@@ -123,8 +127,9 @@ fun WhaleAnalysisSection(
                 onOpenExplorerUrl = onOpenExplorerUrl,
                 onOpenAddWallet = onOpenAddWallet,
                 onDeleteCustomWallet = onDeleteCustomWallet,
-                onOpenAiAnalysis = onOpenAiAnalysis,
-                onToggleOrderBookPaused = onToggleOrderBookPaused
+                onToggleOrderBookPaused = onToggleOrderBookPaused,
+                onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
+                onHelpClick = onHelpClick
             )
         }
         return
@@ -221,6 +226,7 @@ fun WhaleAnalysisSection(
                     onDeleteCustomWallet = onDeleteCustomWallet,
                     onOpenAiAnalysis = onOpenAiAnalysis,
                     onToggleOrderBookPaused = onToggleOrderBookPaused,
+                    onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
                     showNetworkStrip = true
                 )
             }
@@ -237,8 +243,9 @@ private fun WhaleAnalysisFlatContent(
     onOpenExplorerUrl: (String) -> Unit,
     onOpenAddWallet: () -> Unit,
     onDeleteCustomWallet: (Long) -> Unit,
-    onOpenAiAnalysis: () -> Unit,
-    onToggleOrderBookPaused: () -> Unit
+    onToggleOrderBookPaused: () -> Unit,
+    onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit,
+    onHelpClick: (AnalysisHelpTopic) -> Unit
 ) {
     val isInitialOnChainLoading = state.isLoading && !state.hasLoadedOnce
     val orderBookPairSymbol = when (orderBookState) {
@@ -250,62 +257,13 @@ private fun WhaleAnalysisFlatContent(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (orderBookPairSymbol != null) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.scrim,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.detail_order_book_title, orderBookPairSymbol),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OrderBookSection(
-                    state = orderBookState,
-                    onToggleExpand = {},
-                    onSelectMultiplier = onSelectOrderBookMultiplier,
-                    embeddedInTab = true
-                )
-            }
-
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-        }
-
-        WhaleOrderBookDepthSection(
-            walls = state.orderBookWalls,
-            isLoading = state.isOrderBookWallsLoading,
-            isUnavailable = state.isOrderBookUnavailable,
-            isPaused = state.isOrderBookPaused,
-            onTogglePaused = onToggleOrderBookPaused
-        )
-
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-
         if (isInitialOnChainLoading) {
-            WhaleAnalysisSkeleton(showTabsPlaceholder = false)
+            WhaleAnalysisSkeleton(
+                showTabsPlaceholder = false,
+                showTransactionsPreview = false
+            )
         } else {
             if (state.failedNetworks.isNotEmpty()) {
                 WhaleInlineNotice(
@@ -323,19 +281,67 @@ private fun WhaleAnalysisFlatContent(
 
             WhaleExchangeFlowSection(
                 flow = state.exchangeFlow,
-                transactions = state.transactions
+                transactions = state.transactions,
+                onHelpClick = onHelpClick
             )
         }
 
-        if (!isInitialOnChainLoading) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+
+        if (orderBookPairSymbol != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnalysisSectionHeader(
+                    title = stringResource(R.string.detail_order_book_title, orderBookPairSymbol),
+                    helpTopic = AnalysisHelpTopic.ORDER_BOOK,
+                    onHelpClick = onHelpClick,
+                    iconRes = R.drawable.ic_bar_chart_24dp
+                )
+
+                OrderBookSection(
+                    state = orderBookState,
+                    onToggleExpand = {},
+                    onSelectMultiplier = onSelectOrderBookMultiplier,
+                    embeddedInTab = true,
+                    showPressureBar = false,
+                    onHelpClick = onHelpClick
+                )
+            }
+
             HorizontalDivider(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant
             )
+        }
 
+        WhaleOrderBookDepthSection(
+            walls = state.orderBookWalls,
+            isLoading = state.isOrderBookWallsLoading,
+            isUnavailable = state.isOrderBookUnavailable,
+            isPaused = state.isOrderBookPaused,
+            selectedRefreshInterval = state.orderBookRefreshInterval,
+            onSelectRefreshInterval = onSelectOrderBookRefreshInterval,
+            onTogglePaused = onToggleOrderBookPaused,
+            onHelpClick = onHelpClick
+        )
+
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+
+        if (isInitialOnChainLoading) {
+            WhaleTransactionsPreviewSkeleton()
+        } else {
             WhaleTransactionsInlineSection(
                 state = state,
-                onOpenExplorerUrl = onOpenExplorerUrl
+                onOpenExplorerUrl = onOpenExplorerUrl,
+                onHelpClick = onHelpClick
             )
 
             HorizontalDivider(
@@ -349,7 +355,8 @@ private fun WhaleAnalysisFlatContent(
                 coinSymbol = state.coinSymbol,
                 onOpenAddWallet = onOpenAddWallet,
                 onDeleteCustomWallet = onDeleteCustomWallet,
-                onOpenExplorerUrl = onOpenExplorerUrl
+                onOpenExplorerUrl = onOpenExplorerUrl,
+                onHelpClick = onHelpClick
             )
         }
     }
@@ -358,7 +365,8 @@ private fun WhaleAnalysisFlatContent(
 @Composable
 private fun WhaleTransactionsInlineSection(
     state: WhaleAnalysisUiState,
-    onOpenExplorerUrl: (String) -> Unit
+    onOpenExplorerUrl: (String) -> Unit,
+    onHelpClick: (AnalysisHelpTopic) -> Unit
 ) {
     var showAll by rememberSaveable(state.coinId) { mutableStateOf(false) }
     val previewLimit = 5
@@ -374,27 +382,25 @@ private fun WhaleTransactionsInlineSection(
             .testTag("whale_transactions_list"),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.whale_tab_transactions),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface
-            )
-            if (state.transactions.isNotEmpty()) {
-                Text(
-                    text = state.transactions.size.toString(),
-                    style = MaterialTheme.typography.labelMedium.merge(
-                        TextStyle(fontFeatureSettings = "tnum")
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        AnalysisSectionHeader(
+            title = stringResource(R.string.whale_tab_transactions),
+            helpTopic = AnalysisHelpTopic.WHALE_TRANSACTIONS,
+            onHelpClick = onHelpClick,
+            iconRes = R.drawable.ic_swap_vert_24dp,
+            trailing = if (state.transactions.isNotEmpty()) {
+                {
+                    Text(
+                        text = state.transactions.size.toString(),
+                        style = MaterialTheme.typography.labelMedium.merge(
+                            TextStyle(fontFeatureSettings = "tnum")
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                null
             }
-        }
+        )
 
         when {
             state.supportedNetworks.isEmpty() -> {
@@ -448,7 +454,8 @@ private fun WhaleWatchlistInlineSection(
     coinSymbol: String,
     onOpenAddWallet: () -> Unit,
     onDeleteCustomWallet: (Long) -> Unit,
-    onOpenExplorerUrl: (String) -> Unit
+    onOpenExplorerUrl: (String) -> Unit,
+    onHelpClick: (AnalysisHelpTopic) -> Unit
 ) {
     var showAll by rememberSaveable(coinId) { mutableStateOf(false) }
     val previewLimit = 4
@@ -464,56 +471,41 @@ private fun WhaleWatchlistInlineSection(
             .testTag("whale_watchlist_tab"),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.whale_tab_wallets),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                if (items.isNotEmpty()) {
+        AnalysisSectionHeader(
+            title = if (items.isNotEmpty()) {
+                "${stringResource(R.string.whale_tab_wallets)} (${items.size})"
+            } else {
+                stringResource(R.string.whale_tab_wallets)
+            },
+            helpTopic = AnalysisHelpTopic.WHALE_WALLETS,
+            onHelpClick = onHelpClick,
+            iconRes = R.drawable.ic_portfolio_24dp,
+            trailing = {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onOpenAddWallet)
+                        .padding(horizontal = 6.dp)
+                        .testTag("whale_add_wallet_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.scrim,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
-                        text = items.size.toString(),
-                        style = MaterialTheme.typography.labelMedium.merge(
-                            TextStyle(fontFeatureSettings = "tnum")
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.whale_watchlist_add_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.scrim
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClick = onOpenAddWallet)
-                    .padding(horizontal = 6.dp)
-                    .testTag("whale_add_wallet_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.scrim,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = stringResource(R.string.whale_watchlist_add_button),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.scrim
-                )
-            }
-        }
+        )
 
         if (items.isEmpty()) {
             WhaleEmptyInline(text = stringResource(R.string.whale_watchlist_empty))
@@ -574,6 +566,7 @@ private fun WhaleAnalysisBodyContent(
     onDeleteCustomWallet: (Long) -> Unit,
     onOpenAiAnalysis: () -> Unit,
     onToggleOrderBookPaused: () -> Unit,
+    onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     showNetworkStrip: Boolean
 ) {
     val tabLabels = availableTabs.map { tab ->
@@ -641,7 +634,8 @@ private fun WhaleAnalysisBodyContent(
         WhaleAnalysisTab.OVERVIEW -> WhaleOverviewTab(
             state = state,
             onOpenAiAnalysis = onOpenAiAnalysis,
-            onToggleOrderBookPaused = onToggleOrderBookPaused
+            onToggleOrderBookPaused = onToggleOrderBookPaused,
+            onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval
         )
         WhaleAnalysisTab.ORDER_BOOK -> Unit
         WhaleAnalysisTab.TRANSACTIONS -> WhaleTransactionsTab(
@@ -723,7 +717,8 @@ private fun WhaleInlineNotice(
 private fun WhaleOverviewTab(
     state: WhaleAnalysisUiState,
     onOpenAiAnalysis: () -> Unit,
-    onToggleOrderBookPaused: () -> Unit
+    onToggleOrderBookPaused: () -> Unit,
+    onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -744,6 +739,8 @@ private fun WhaleOverviewTab(
             isLoading = state.isOrderBookWallsLoading,
             isUnavailable = state.isOrderBookUnavailable,
             isPaused = state.isOrderBookPaused,
+            selectedRefreshInterval = state.orderBookRefreshInterval,
+            onSelectRefreshInterval = onSelectOrderBookRefreshInterval,
             onTogglePaused = onToggleOrderBookPaused
         )
     }
@@ -1105,7 +1102,8 @@ private fun WhaleEmptyInline(
 
 @Composable
 private fun WhaleAnalysisSkeleton(
-    showTabsPlaceholder: Boolean = true
+    showTabsPlaceholder: Boolean = true,
+    showTransactionsPreview: Boolean = !showTabsPlaceholder
 ) {
     val brush = ShimmerEffect()
     Column(
@@ -1175,81 +1173,111 @@ private fun WhaleAnalysisSkeleton(
                 .clip(RoundedCornerShape(999.dp))
                 .background(brush)
         )
-        // Flow chart bars matching WhaleExchangeFlowCharts 148dp height
+        // Grouped Outflow/Inflow bar pairs matching WhaleGroupedFlowChart 152dp height
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp),
+                .height(152.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            listOf(0.58f, 0.82f, 0.44f, 0.72f, 0.90f, 0.50f, 0.66f).forEach { heightFrac ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(heightFrac)
-                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                        .background(brush)
-                )
+            listOf(
+                0.76f to 0.42f,
+                0.54f to 0.80f,
+                0.88f to 0.48f,
+                0.62f to 0.56f,
+                0.82f to 0.36f,
+                0.68f to 0.72f
+            ).forEach { (outFrac, inFrac) ->
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(outFrac)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(inFrac)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(brush)
+                    )
+                }
             }
         }
 
-        if (!showTabsPlaceholder) {
+        if (showTransactionsPreview) {
             HorizontalDivider(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant
             )
-            // Inline whale transactions preview skeleton
-            Box(
+            WhaleTransactionsPreviewSkeleton()
+        }
+    }
+}
+
+@Composable
+private fun WhaleTransactionsPreviewSkeleton() {
+    val brush = ShimmerEffect()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(120.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(brush)
+        )
+        repeat(3) {
+            Row(
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(brush)
-            )
-            repeat(3) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(136.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(92.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .width(136.dp)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(92.dp)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(68.dp)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(42.dp)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .width(68.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
                 }
             }
         }

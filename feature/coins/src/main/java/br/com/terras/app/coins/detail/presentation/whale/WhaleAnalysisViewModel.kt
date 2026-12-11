@@ -56,6 +56,18 @@ enum class WhaleAnalysisTab {
     WATCHLIST
 }
 
+enum class OrderBookRefreshInterval(
+    val seconds: Int,
+    val throttleMillis: Long,
+    val label: String
+) {
+    SECONDS_15(seconds = 15, throttleMillis = 15_000L, label = "15s"),
+    SECONDS_10(seconds = 10, throttleMillis = 10_000L, label = "10s"),
+    SECONDS_5(seconds = 5, throttleMillis = 5_000L, label = "5s"),
+    SECONDS_3(seconds = 3, throttleMillis = 3_000L, label = "3s"),
+    SECONDS_1(seconds = 1, throttleMillis = 1_000L, label = "1s")
+}
+
 data class WhaleAnalysisUiState(
     val coinId: String = "",
     val coinName: String = "",
@@ -78,6 +90,7 @@ data class WhaleAnalysisUiState(
     val isOrderBookWallsLoading: Boolean = false,
     val isOrderBookUnavailable: Boolean = false,
     val isOrderBookPaused: Boolean = false,
+    val orderBookRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_15,
     val watchlistItems: List<WhaleWalletWatchItem> = emptyList(),
     val isAddWalletModalVisible: Boolean = false,
     val addWalletAddressInput: String = "",
@@ -196,6 +209,22 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
+    fun selectOrderBookRefreshInterval(interval: OrderBookRefreshInterval) {
+        val wasPaused = _uiState.value.isOrderBookPaused
+        _uiState.update {
+            it.copy(
+                orderBookRefreshInterval = interval,
+                isOrderBookPaused = false
+            )
+        }
+        latestOrderBookSnapshot?.let { snap ->
+            val elapsed = clockMillis() - lastOrderBookAppliedAtMillis
+            if (wasPaused || _uiState.value.orderBookWalls == null || elapsed >= interval.throttleMillis) {
+                applyOrderBookSnapshot(snapshot = snap, force = true)
+            }
+        }
+    }
+
     private fun applyOrderBookSnapshot(snapshot: OrderBookSnapshotVO, force: Boolean) {
         latestOrderBookSnapshot = snapshot
         val state = _uiState.value
@@ -203,7 +232,7 @@ class WhaleAnalysisViewModel @Inject constructor(
 
         val now = clockMillis()
         val hasExisting = state.orderBookWalls != null
-        if (!force && hasExisting && now - lastOrderBookAppliedAtMillis < ORDER_BOOK_CHART_THROTTLE_MS) {
+        if (!force && hasExisting && now - lastOrderBookAppliedAtMillis < state.orderBookRefreshInterval.throttleMillis) {
             return
         }
         lastOrderBookAppliedAtMillis = now
@@ -740,7 +769,6 @@ class WhaleAnalysisViewModel @Inject constructor(
     }
 
     private companion object {
-        const val ORDER_BOOK_CHART_THROTTLE_MS = 3_000L
         const val AUTO_ANALYSIS_BASELINE_USD = 0.0
     }
 }

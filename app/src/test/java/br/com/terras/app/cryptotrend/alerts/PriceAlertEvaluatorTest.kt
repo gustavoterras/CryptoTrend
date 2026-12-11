@@ -7,6 +7,7 @@ import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertScheduler
+import br.com.terras.app.database.alerts.UpdatePriceAlertRequest
 import br.com.terras.app.network.resilience.NoOpNetworkCircuitBreaker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,9 +108,73 @@ class PriceAlertEvaluatorTest {
         assertEquals(listOf(1L to 412_000.0, 3L to 115.0), triggered)
         assertEquals(
             listOf(
-                Triple(1L, 412_000.0, 9_999L),
-                Triple(3L, 115.0, 9_999L)
+                MarkedTriggeredCall(1L, 412_000.0, false, 9_999L),
+                MarkedTriggeredCall(3L, 115.0, false, 9_999L)
             ),
+            repository.markedTriggeredCalls
+        )
+    }
+
+    @Test
+    fun `evaluateActiveAlerts skips alerts in cooldown and keeps repeating flag when triggering`() = runTest {
+        val t0 = 5_000_000L
+        val coolingDown = PriceAlertRecord(
+            id = 21L,
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            vsCurrency = "usd",
+            direction = PriceAlertDirection.ABOVE,
+            targetPrice = 80_000.0,
+            repeatEnabled = true,
+            repeatIntervalMinutes = 1440,
+            isEnabled = true,
+            createdAtMillis = 100L,
+            triggeredAtMillis = t0 - 60_000L,
+            lastTriggeredPrice = 81_000.0
+        )
+        val readyRepeating = PriceAlertRecord(
+            id = 22L,
+            coinId = "ethereum",
+            coinSymbol = "ETH",
+            coinName = "Ethereum",
+            coinImageUrl = "",
+            vsCurrency = "usd",
+            direction = PriceAlertDirection.BELOW,
+            targetPrice = 2_000.0,
+            repeatEnabled = true,
+            repeatIntervalMinutes = 15,
+            isEnabled = true,
+            createdAtMillis = 100L,
+            triggeredAtMillis = t0 - 20 * 60_000L,
+            lastTriggeredPrice = 1_990.0
+        )
+        val repository = FakeAlertRepository(listOf(coolingDown, readyRepeating))
+        val priceService = FakeSimplePriceService(
+            responses = mapOf(
+                (listOf("ethereum") to "usd") to mapOf(
+                    "ethereum" to SimpleCoinPrice(price = 2_000.0, change24h = -1.0, lastUpdatedAtSeconds = 1L)
+                )
+            )
+        )
+        val evaluator = PriceAlertEvaluator(
+            alertRepository = repository,
+            simplePriceService = priceService,
+            circuitBreaker = NoOpNetworkCircuitBreaker,
+            scheduler = RecordingScheduler()
+        )
+
+        val triggered = mutableListOf<Long>()
+        val result = evaluator.evaluateActiveAlerts(nowMillis = t0) { alert, _ ->
+            triggered += alert.id
+        }
+
+        assertTrue(result)
+        assertEquals(listOf(22L), triggered)
+        assertEquals(listOf(listOf("ethereum") to "usd"), priceService.requestedBatches)
+        assertEquals(
+            listOf(MarkedTriggeredCall(22L, 2_000.0, true, t0)),
             repository.markedTriggeredCalls
         )
     }
@@ -167,9 +232,16 @@ class PriceAlertEvaluatorTest {
         }
     }
 
+    private data class MarkedTriggeredCall(
+        val alertId: Long,
+        val triggeredPrice: Double,
+        val repeating: Boolean,
+        val triggeredAtMillis: Long
+    )
+
     private class FakeAlertRepository(initialAlerts: List<PriceAlertRecord>) : PriceAlertLocalRepository {
         private val state = MutableStateFlow(initialAlerts)
-        val markedTriggeredCalls = mutableListOf<Triple<Long, Double, Long>>()
+        val markedTriggeredCalls = mutableListOf<MarkedTriggeredCall>()
 
         override fun observeAllAlerts(): Flow<List<PriceAlertRecord>> = state
 
@@ -185,10 +257,17 @@ class PriceAlertEvaluatorTest {
 
         override suspend fun createAlert(request: CreatePriceAlertRequest): Long = 1L
 
+        override suspend fun updateAlert(request: UpdatePriceAlertRequest) = Unit
+
         override suspend fun setEnabled(alertId: Long, enabled: Boolean) = Unit
 
-        override suspend fun markTriggered(alertId: Long, triggeredPrice: Double, triggeredAtMillis: Long) {
-            markedTriggeredCalls += Triple(alertId, triggeredPrice, triggeredAtMillis)
+        override suspend fun markTriggered(
+            alertId: Long,
+            triggeredPrice: Double,
+            repeating: Boolean,
+            triggeredAtMillis: Long
+        ) {
+            markedTriggeredCalls += MarkedTriggeredCall(alertId, triggeredPrice, repeating, triggeredAtMillis)
         }
 
         override suspend fun deleteAlert(alertId: Long) = Unit

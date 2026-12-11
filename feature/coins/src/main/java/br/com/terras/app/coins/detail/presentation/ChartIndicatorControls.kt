@@ -55,6 +55,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -115,6 +117,9 @@ object ChartIndicatorPalette {
             IndicatorLineRole.BOLL_UPPER -> if (isDark) Color(0xFFF5B731) else Color(0xFFD97706)
             IndicatorLineRole.BOLL_MIDDLE -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
             IndicatorLineRole.BOLL_LOWER -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
+            IndicatorLineRole.VWAP -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+            IndicatorLineRole.VWAP_UPPER,
+            IndicatorLineRole.VWAP_LOWER -> if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
         }
     }
 
@@ -725,12 +730,22 @@ fun ChartIndicatorControlRow(
     onToggleIndicator: (ChartOverlayIndicator) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    isVwapEnabled: Boolean = false,
     isVolumeEnabled: Boolean = false,
     isRsiEnabled: Boolean = false
 ) {
-    val activePeriodSummary = remember(activeIndicator, isVolumeEnabled, isRsiEnabled, config) {
+    val activePeriodSummary = remember(
+        activeIndicator,
+        isVwapEnabled,
+        isVolumeEnabled,
+        isRsiEnabled,
+        config
+    ) {
         val overlayPart = when (activeIndicator) {
-            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> null
+            ChartOverlayIndicator.NONE,
+            ChartOverlayIndicator.VWAP,
+            ChartOverlayIndicator.VOL,
+            ChartOverlayIndicator.RSI -> null
             ChartOverlayIndicator.MA -> {
                 val specs = config.maLines.ifEmpty {
                     ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
@@ -748,6 +763,15 @@ fun ChartIndicatorControlRow(
                 "${config.bollPeriod}, ${stdText}σ"
             }
         }
+        val vwapPart = if (isVwapEnabled || activeIndicator == ChartOverlayIndicator.VWAP) {
+            if (config.vwapShowBands) {
+                "${config.vwapDays}d, ±${formatStdDevCompact(config.vwapStdDevMultiplier)}σ"
+            } else {
+                "${config.vwapDays}d"
+            }
+        } else {
+            null
+        }
         val volPart = if (isVolumeEnabled || activeIndicator == ChartOverlayIndicator.VOL) {
             val specs = config.volMaLines.ifEmpty { ChartIndicatorConfig.defaultVolMaLines() }
             specs.joinToString("/") { it.period.toString() }
@@ -760,7 +784,9 @@ fun ChartIndicatorControlRow(
         } else {
             null
         }
-        listOfNotNull(overlayPart, volPart, rsiPart).takeIf { it.isNotEmpty() }?.joinToString(" • ")
+        listOfNotNull(overlayPart, vwapPart, volPart, rsiPart)
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(" • ")
     }
 
     Row(
@@ -771,6 +797,10 @@ fun ChartIndicatorControlRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 6.dp)
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -791,6 +821,12 @@ fun ChartIndicatorControlRow(
                 selected = activeIndicator == ChartOverlayIndicator.BOLL,
                 onClick = { onToggleIndicator(ChartOverlayIndicator.BOLL) },
                 modifier = Modifier.testTag("chart_indicator_boll")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_vwap),
+                selected = isVwapEnabled || activeIndicator == ChartOverlayIndicator.VWAP,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.VWAP) },
+                modifier = Modifier.testTag("chart_indicator_vwap")
             )
             IndicatorToggleChip(
                 label = stringResource(R.string.chart_indicator_vol),
@@ -896,6 +932,7 @@ fun ChartIndicatorReadoutStrip(
     overlayData: ChartIndicatorOverlayData?,
     inspectedIndex: Int?,
     modifier: Modifier = Modifier,
+    vwapData: ChartIndicatorOverlayData? = null,
     volumeData: ChartVolumeOverlayData? = null,
     rsiData: ChartRsiOverlayData? = null
 ) {
@@ -906,13 +943,15 @@ fun ChartIndicatorReadoutStrip(
 
     var lastOverlayData by remember { mutableStateOf(overlayData) }
     if (overlayData != null) lastOverlayData = overlayData
+    var lastVwapData by remember { mutableStateOf(vwapData) }
+    if (vwapData != null) lastVwapData = vwapData
     var lastVolumeData by remember { mutableStateOf(volumeData) }
     if (volumeData != null) lastVolumeData = volumeData
     var lastRsiData by remember { mutableStateOf(rsiData) }
     if (rsiData != null) lastRsiData = rsiData
 
     AnimatedVisibility(
-        visible = overlayData != null || volumeData != null || rsiData != null,
+        visible = overlayData != null || vwapData != null || volumeData != null || rsiData != null,
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
             expandVertically(tween(240, easing = FastOutSlowInEasing)),
         exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
@@ -945,50 +984,29 @@ fun ChartIndicatorReadoutStrip(
                     },
                     label = "overlayReadoutTransition"
                 ) { currentOverlay ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        currentOverlay?.lines?.forEach { series ->
-                            val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
-                            val value = series.valueAtOrLatest(inspectedIndex)
-                            val formattedValue = remember(value, unavailableLabel) {
-                                value?.takeIf { it.isFinite() }?.formatLivePrice() ?: unavailableLabel
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Text(
-                                    text = "${series.label}:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = dotColor,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Text(
-                                    text = formattedValue,
-                                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    OverlaySeriesReadoutGroup(
+                        overlay = currentOverlay,
+                        inspectedIndex = inspectedIndex,
+                        isDark = isDark,
+                        unavailableLabel = unavailableLabel
+                    )
                 }
+            }
+
+            AnimatedVisibility(
+                visible = vwapData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeVwap = vwapData ?: lastVwapData
+                OverlaySeriesReadoutGroup(
+                    overlay = activeVwap,
+                    inspectedIndex = inspectedIndex,
+                    isDark = isDark,
+                    unavailableLabel = unavailableLabel
+                )
             }
 
             AnimatedVisibility(
@@ -1143,6 +1161,58 @@ fun ChartIndicatorReadoutStrip(
     }
 }
 
+@Composable
+private fun OverlaySeriesReadoutGroup(
+    overlay: ChartIndicatorOverlayData?,
+    inspectedIndex: Int?,
+    isDark: Boolean,
+    unavailableLabel: String
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        overlay?.lines?.forEach { series ->
+            val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
+            val value = series.valueAtOrLatest(inspectedIndex)
+            val formattedValue = remember(value, unavailableLabel) {
+                value?.takeIf { it.isFinite() }?.formatLivePrice() ?: unavailableLabel
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Text(
+                    text = "${series.label}:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = dotColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = formattedValue,
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 private data class EditableIndicatorLine(
     val periodText: String,
     val colorHex: Long
@@ -1221,6 +1291,14 @@ fun ChartIndicatorSettingsSheet(
     var bollMiddleColorHex by remember(config) { mutableLongStateOf(config.bollMiddleColorHex) }
     var bollLowerColorHex by remember(config) { mutableLongStateOf(config.bollLowerColorHex) }
 
+    var vwapDaysText by remember(config) { mutableStateOf(config.vwapDays.toString()) }
+    var vwapLineColorHex by remember(config) { mutableLongStateOf(config.vwapLineColorHex) }
+    var vwapShowBands by remember(config) { mutableStateOf(config.vwapShowBands) }
+    var vwapStdDevText by remember(config) {
+        mutableStateOf(formatStdDevCompact(config.vwapStdDevMultiplier))
+    }
+    var vwapBandColorHex by remember(config) { mutableLongStateOf(config.vwapBandColorHex) }
+
     val rangeErrorText = stringResource(R.string.chart_indicator_period_range_error)
     val duplicateErrorText = stringResource(R.string.chart_indicator_duplicate_period_error)
 
@@ -1270,6 +1348,8 @@ fun ChartIndicatorSettingsSheet(
 
     val parsedBollPeriod = bollPeriodText.trim().toIntOrNull()
     val parsedBollStdDev = bollStdDevText.trim().replace(',', '.').toDoubleOrNull()
+    val parsedVwapDays = vwapDaysText.trim().toIntOrNull()
+    val parsedVwapStdDev = vwapStdDevText.trim().replace(',', '.').toDoubleOrNull()
 
     val bollPeriodError = when {
         parsedBollPeriod == null || parsedBollPeriod !in ChartIndicatorConfig.MIN_BOLL_PERIOD..ChartIndicatorConfig.MAX_BOLL_PERIOD ->
@@ -1282,6 +1362,26 @@ fun ChartIndicatorSettingsSheet(
             stringResource(R.string.chart_indicator_error_boll_stddev)
         else -> null
     }
+    val vwapDaysError = when {
+        parsedVwapDays == null || parsedVwapDays !in ChartIndicatorConfig.MIN_VWAP_DAYS..ChartIndicatorConfig.MAX_VWAP_DAYS ->
+            stringResource(R.string.chart_indicator_vwap_error_days)
+        else -> null
+    }
+    val vwapStdDevError = when {
+        !vwapShowBands -> null
+        parsedVwapStdDev == null || !parsedVwapStdDev.isFinite() ||
+            parsedVwapStdDev !in ChartIndicatorConfig.MIN_VWAP_STD_DEV..ChartIndicatorConfig.MAX_VWAP_STD_DEV ->
+            stringResource(R.string.chart_indicator_error_boll_stddev)
+        else -> null
+    }
+
+    val resolvedVwapStdDev = if (vwapShowBands) {
+        parsedVwapStdDev
+    } else {
+        parsedVwapStdDev?.takeIf {
+            it.isFinite() && it in ChartIndicatorConfig.MIN_VWAP_STD_DEV..ChartIndicatorConfig.MAX_VWAP_STD_DEV
+        } ?: config.vwapStdDevMultiplier
+    }
 
     val draftConfig = if (
         maLineErrors.all { it == null } &&
@@ -1290,8 +1390,12 @@ fun ChartIndicatorSettingsSheet(
         rsiLineErrors.all { it == null } &&
         bollPeriodError == null &&
         bollStdDevError == null &&
+        vwapDaysError == null &&
+        vwapStdDevError == null &&
         parsedBollPeriod != null &&
         parsedBollStdDev != null &&
+        parsedVwapDays != null &&
+        resolvedVwapStdDev != null &&
         maDraftLines.isNotEmpty() &&
         emaDraftLines.isNotEmpty() &&
         volDraftLines.isNotEmpty() &&
@@ -1322,7 +1426,12 @@ fun ChartIndicatorSettingsSheet(
             bollMiddleColorHex = bollMiddleColorHex,
             bollLowerColorHex = bollLowerColorHex,
             volMaLines = volSpecs,
-            rsiLines = rsiSpecs
+            rsiLines = rsiSpecs,
+            vwapDays = parsedVwapDays,
+            vwapLineColorHex = vwapLineColorHex,
+            vwapShowBands = vwapShowBands,
+            vwapStdDevMultiplier = resolvedVwapStdDev,
+            vwapBandColorHex = vwapBandColorHex
         ).takeIf { it.isValid() }
     } else {
         null
@@ -1419,6 +1528,31 @@ fun ChartIndicatorSettingsSheet(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
 
+                    val vwapDaysLabel = "${vwapDaysText.ifBlank { "—" }}d"
+                    val vwapSummary = if (vwapShowBands) {
+                        "$vwapDaysLabel • ±${vwapStdDevText.ifBlank { "—" }}σ"
+                    } else {
+                        vwapDaysLabel
+                    }
+                    val vwapPreviewColors = if (vwapShowBands) {
+                        listOf(vwapLineColorHex, vwapBandColorHex)
+                    } else {
+                        listOf(vwapLineColorHex)
+                    }
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_vwap),
+                        title = stringResource(R.string.chart_indicator_section_vwap),
+                        summary = vwapSummary,
+                        colorHexes = vwapPreviewColors,
+                        onClick = { selectedIndicator = ChartOverlayIndicator.VWAP },
+                        testTag = "indicator_select_vwap"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
                     IndicatorSelectorRow(
                         code = stringResource(R.string.chart_indicator_vol),
                         title = stringResource(R.string.chart_indicator_section_vol),
@@ -1448,6 +1582,7 @@ fun ChartIndicatorSettingsSheet(
                     ChartOverlayIndicator.MA -> stringResource(R.string.chart_indicator_section_ma)
                     ChartOverlayIndicator.EMA -> stringResource(R.string.chart_indicator_section_ema)
                     ChartOverlayIndicator.BOLL -> stringResource(R.string.chart_indicator_section_boll)
+                    ChartOverlayIndicator.VWAP -> stringResource(R.string.chart_indicator_section_vwap)
                     ChartOverlayIndicator.VOL -> stringResource(R.string.chart_indicator_section_vol)
                     ChartOverlayIndicator.RSI -> stringResource(R.string.chart_indicator_section_rsi)
                     ChartOverlayIndicator.NONE -> stringResource(R.string.chart_indicator_settings_title)
@@ -1698,6 +1833,103 @@ fun ChartIndicatorSettingsSheet(
                         )
                     }
 
+                    ChartOverlayIndicator.VWAP -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chart_indicator_vwap_description),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                IndicatorNumericField(
+                                    value = vwapDaysText,
+                                    onValueChange = { input ->
+                                        vwapDaysText = input.filter { it.isDigit() }.take(3)
+                                    },
+                                    label = stringResource(R.string.chart_indicator_vwap_line_days_label),
+                                    errorMessage = vwapDaysError,
+                                    dotColor = Color(vwapLineColorHex),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("indicator_vwap_days_input")
+                                )
+
+                                IndicatorColorDropdown(
+                                    selectedColorHex = vwapLineColorHex,
+                                    onSelectColor = { vwapLineColorHex = it },
+                                    tagPrefix = "indicator_vwap_line_color",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(top = 8.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_vwap_bands_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = vwapShowBands,
+                                    onCheckedChange = { vwapShowBands = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_vwap_bands_switch")
+                                )
+                            }
+
+                            AnimatedVisibility(visible = vwapShowBands) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    IndicatorNumericField(
+                                        value = vwapStdDevText,
+                                        onValueChange = { input ->
+                                            val filtered = input.filter { it.isDigit() || it == '.' || it == ',' }
+                                            val sepCount = filtered.count { it == '.' || it == ',' }
+                                            if (sepCount <= 1 && filtered.length <= 4) {
+                                                vwapStdDevText = filtered
+                                            }
+                                        },
+                                        label = stringResource(R.string.chart_indicator_vwap_stddev_label),
+                                        errorMessage = vwapStdDevError,
+                                        dotColor = Color(vwapBandColorHex),
+                                        keyboardType = KeyboardType.Decimal,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("indicator_vwap_stddev_input")
+                                    )
+
+                                    BollBandColorRow(
+                                        label = stringResource(R.string.chart_indicator_vwap_band_color),
+                                        selectedColorHex = vwapBandColorHex,
+                                        onSelectColor = { vwapBandColorHex = it },
+                                        tagPrefix = "indicator_vwap_band_color"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     ChartOverlayIndicator.NONE -> Unit
                 }
             }
@@ -1735,6 +1967,13 @@ fun ChartIndicatorSettingsSheet(
                                 bollMiddleColorHex = defaults.bollMiddleColorHex
                                 bollLowerColorHex = defaults.bollLowerColorHex
                             }
+                            ChartOverlayIndicator.VWAP -> {
+                                vwapDaysText = defaults.vwapDays.toString()
+                                vwapLineColorHex = defaults.vwapLineColorHex
+                                vwapShowBands = defaults.vwapShowBands
+                                vwapStdDevText = formatStdDevCompact(defaults.vwapStdDevMultiplier)
+                                vwapBandColorHex = defaults.vwapBandColorHex
+                            }
                             ChartOverlayIndicator.VOL -> {
                                 volDraftLines.clear()
                                 volDraftLines.addAll(
@@ -1769,6 +2008,11 @@ fun ChartIndicatorSettingsSheet(
                                 bollUpperColorHex = defaults.bollUpperColorHex
                                 bollMiddleColorHex = defaults.bollMiddleColorHex
                                 bollLowerColorHex = defaults.bollLowerColorHex
+                                vwapDaysText = defaults.vwapDays.toString()
+                                vwapLineColorHex = defaults.vwapLineColorHex
+                                vwapShowBands = defaults.vwapShowBands
+                                vwapStdDevText = formatStdDevCompact(defaults.vwapStdDevMultiplier)
+                                vwapBandColorHex = defaults.vwapBandColorHex
                                 onResetDefaults()
                             }
                         }

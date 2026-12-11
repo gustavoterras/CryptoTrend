@@ -533,7 +533,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
 
     companion object {
         private const val QUOTE_USD = "USD"
-        private const val EMIT_THROTTLE_MS = 100L
+        private const val EMIT_THROTTLE_MS = 500L
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
         private const val MAX_INITIAL_CONNECT_FAILURES = 2

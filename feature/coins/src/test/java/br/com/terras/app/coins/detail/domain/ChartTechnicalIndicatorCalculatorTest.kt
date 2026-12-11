@@ -156,8 +156,128 @@ class ChartTechnicalIndicatorCalculatorTest {
                 emaShortPeriod = 12,
                 emaLongPeriod = 26,
                 bollPeriod = 20,
-                bollStdDevMultiplier = 2.5
+                bollStdDevMultiplier = 2.5,
+                vwapDays = 14,
+                vwapShowBands = true,
+                vwapStdDevMultiplier = 1.5
             ).isValid()
         )
+        assertFalse(ChartIndicatorConfig(vwapDays = 0).isValid())
+        assertFalse(ChartIndicatorConfig(vwapDays = 366).isValid())
+        assertFalse(ChartIndicatorConfig(vwapStdDevMultiplier = 0.4).isValid())
+        assertFalse(ChartIndicatorConfig(vwapStdDevMultiplier = 4.5).isValid())
+    }
+
+    @Test
+    fun `calculateVwapSeries computes cumulative typical-price weighted VWAP and deviation bands`() {
+        val closes = listOf(10.0, 20.0)
+        val highs = listOf(12.0, 24.0)
+        val lows = listOf(8.0, 16.0)
+        val volumes = listOf(100.0, 300.0)
+
+        val result = ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+            prices = closes,
+            volumes = volumes,
+            highs = highs,
+            lows = lows,
+            stdDevMultiplier = 2.0
+        )
+
+        assertEquals(2, result.vwap.size)
+        // Bar 0: TP = 10, vol = 100 -> VWAP = 10.0, std = 0
+        assertEquals(10.0, result.vwap[0]!!, 1e-6)
+        assertEquals(10.0, result.upper[0]!!, 1e-6)
+        assertEquals(10.0, result.lower[0]!!, 1e-6)
+
+        // Bar 1: TP = 20, vol = 300 -> cumPV = 7000, cumVol = 400 -> VWAP = 17.5
+        // var = ((10-17.5)^2 * 100 + (20-17.5)^2 * 300) / 400 = (5625 + 1875)/400 = 18.75
+        val expectedStd = sqrt(18.75)
+        assertEquals(17.5, result.vwap[1]!!, 1e-6)
+        assertEquals(17.5 + 2.0 * expectedStd, result.upper[1]!!, 1e-6)
+        assertEquals(17.5 - 2.0 * expectedStd, result.lower[1]!!, 1e-6)
+    }
+
+    @Test
+    fun `calculateVwapSeries applies rolling N-day window when timestamps are provided`() {
+        val dayMs = ChartIndicatorConfig.DAY_MILLIS
+        val baseTs = 1_700_000_000_000L
+        val timestamps = listOf(baseTs, baseTs + dayMs, baseTs + 2L * dayMs)
+        val prices = listOf(10.0, 20.0, 40.0)
+        val volumes = listOf(100.0, 100.0, 100.0)
+
+        val oneDayWindow = ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+            prices = prices,
+            volumes = volumes,
+            timestamps = timestamps,
+            days = 1,
+            stdDevMultiplier = 1.0
+        )
+        // Bar 0: 10.0
+        assertEquals(10.0, oneDayWindow.vwap[0]!!, 1e-6)
+        // Bar 1 (t = 1d, cutoff = 0d inclusive): bars 0 & 1 -> (10 + 20)/2 = 15.0
+        assertEquals(15.0, oneDayWindow.vwap[1]!!, 1e-6)
+        // Bar 2 (t = 2d, cutoff = 1d inclusive): excludes bar 0 -> bars 1 & 2 -> (20 + 40)/2 = 30.0
+        assertEquals(30.0, oneDayWindow.vwap[2]!!, 1e-6)
+
+        val threeDayWindow = ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+            prices = prices,
+            volumes = volumes,
+            timestamps = timestamps,
+            days = 3,
+            stdDevMultiplier = 1.0
+        )
+        // Includes all 3 bars: (10 + 20 + 40) / 3 = 23.3333...
+        assertEquals(70.0 / 3.0, threeDayWindow.vwap[2]!!, 1e-6)
+    }
+
+    @Test
+    fun `calculateVwap handles leading zero volume and returns null when all volumes invalid`() {
+        val noVol = ChartTechnicalIndicatorCalculator.calculateVwap(
+            prices = listOf(100.0, 105.0, 110.0),
+            volumes = listOf(0.0, 0.0, 0.0),
+            config = ChartIndicatorConfig()
+        )
+        assertNull(noVol)
+
+        val overlay = ChartTechnicalIndicatorCalculator.calculateVwap(
+            prices = listOf(100.0, 120.0, 150.0),
+            volumes = listOf(0.0, 10.0, 30.0),
+            config = ChartIndicatorConfig()
+        )
+        assertNotNull(overlay)
+        assertEquals(ChartOverlayIndicator.VWAP, overlay!!.indicator)
+        assertEquals(1, overlay.lines.size)
+        assertEquals("VWAP(1d)", overlay.lines[0].label)
+        assertNull(overlay.lines[0].values[0])
+        assertEquals(120.0, overlay.lines[0].values[1]!!, 1e-6)
+        // (120*10 + 150*30) / 40 = 5700 / 40 = 142.5
+        assertEquals(142.5, overlay.lines[0].values[2]!!, 1e-6)
+        assertNull(overlay.bandUpper)
+        assertNull(overlay.bandLower)
+    }
+
+    @Test
+    fun `calculate builds VWAP bands with configured day label when vwapShowBands is enabled`() {
+        val config = ChartIndicatorConfig(
+            vwapDays = 7,
+            vwapShowBands = true,
+            vwapStdDevMultiplier = 1.5
+        )
+        val overlay = ChartTechnicalIndicatorCalculator.calculate(
+            prices = listOf(100.0, 110.0, 120.0),
+            indicator = ChartOverlayIndicator.VWAP,
+            config = config,
+            volumes = listOf(50.0, 100.0, 150.0)
+        )
+
+        assertNotNull(overlay)
+        assertEquals(3, overlay!!.lines.size)
+        assertEquals("VWAP(7d)", overlay.lines[0].label)
+        assertEquals("+1.5σ", overlay.lines[1].label)
+        assertEquals("-1.5σ", overlay.lines[2].label)
+        assertNotNull(overlay.bandUpper)
+        assertNotNull(overlay.bandLower)
+        assertTrue(overlay.lines[1].values.last()!! > overlay.lines[0].values.last()!!)
+        assertTrue(overlay.lines[2].values.last()!! < overlay.lines[0].values.last()!!)
     }
 }

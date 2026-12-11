@@ -76,7 +76,12 @@ class RoomPriceAlertLocalRepositoryTest {
         )
         scheduler.syncCalls.clear()
 
-        repository.markTriggered(alertId = id, triggeredPrice = 95_000.0, triggeredAtMillis = 1_234L)
+        repository.markTriggered(
+            alertId = id,
+            triggeredPrice = 95_000.0,
+            repeating = false,
+            triggeredAtMillis = 1_234L
+        )
         val triggered = dao.currentEntities().single()
         assertFalse(triggered.isEnabled)
         assertEquals(1_234L, triggered.triggeredAtMillis)
@@ -86,6 +91,54 @@ class RoomPriceAlertLocalRepositoryTest {
         repository.deleteAlert(alertId = id)
         assertTrue(dao.currentEntities().isEmpty())
         assertEquals(listOf(false, false), scheduler.syncCalls)
+    }
+
+    @Test
+    fun `repeating frequency keeps alert enabled on markTriggered and enforces cooldown`() = runTest {
+        val dailyId = repository.createAlert(
+            CreatePriceAlertRequest(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                vsCurrency = "usd",
+                direction = PriceAlertDirection.ABOVE,
+                targetPrice = 90_000.0,
+                repeatEnabled = true,
+                repeatIntervalMinutes = 1440
+            )
+        )
+        scheduler.syncCalls.clear()
+
+        val t0 = 1_000_000_000L
+        repository.markTriggered(
+            alertId = dailyId,
+            triggeredPrice = 91_500.0,
+            repeating = true,
+            triggeredAtMillis = t0
+        )
+
+        val storedAfterTrigger = repository.observeAllAlerts().first().single()
+        assertTrue(storedAfterTrigger.isEnabled)
+        assertEquals(ConfluenceAlertFrequency.ONCE_A_DAY, storedAfterTrigger.frequency)
+        assertFalse(storedAfterTrigger.canTriggerAt(t0 + 60 * 60_000L))
+        assertTrue(storedAfterTrigger.canTriggerAt(t0 + 24 * 60 * 60_000L))
+        assertEquals(listOf(true), scheduler.syncCalls)
+
+        repository.updateAlert(
+            UpdatePriceAlertRequest(
+                alertId = dailyId,
+                direction = PriceAlertDirection.BELOW,
+                targetPrice = 85_000.0,
+                repeatEnabled = true,
+                repeatIntervalMinutes = 15
+            )
+        )
+        val updated = repository.observeAllAlerts().first().single()
+        assertEquals(PriceAlertDirection.BELOW, updated.direction)
+        assertEquals(85_000.0, updated.targetPrice, 0.0)
+        assertEquals(ConfluenceAlertFrequency.ALWAYS, updated.frequency)
+        assertTrue(updated.canTriggerAt(t0 + 15 * 60_000L - 60_000L))
     }
 
     @Test
@@ -149,15 +202,50 @@ class RoomPriceAlertLocalRepositoryTest {
             return assignedId
         }
 
+        override suspend fun updateAlert(
+            id: Long,
+            direction: String,
+            targetPrice: Double,
+            repeatEnabled: Boolean,
+            repeatIntervalMinutes: Int
+        ) {
+            state.value = state.value.map {
+                if (it.id == id) {
+                    it.copy(
+                        direction = direction,
+                        targetPrice = targetPrice,
+                        repeatEnabled = repeatEnabled,
+                        repeatIntervalMinutes = repeatIntervalMinutes
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+
         override suspend fun setEnabled(id: Long, enabled: Boolean) {
             state.value = state.value.map { if (it.id == id) it.copy(isEnabled = enabled) else it }
         }
 
-        override suspend fun markTriggered(id: Long, triggeredAtMillis: Long, triggeredPrice: Double) {
+        override suspend fun markTriggeredOneShot(id: Long, triggeredAtMillis: Long, triggeredPrice: Double) {
             state.value = state.value.map {
                 if (it.id == id) {
                     it.copy(
                         isEnabled = false,
+                        triggeredAtMillis = triggeredAtMillis,
+                        lastTriggeredPrice = triggeredPrice
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+
+        override suspend fun markTriggeredRepeating(id: Long, triggeredAtMillis: Long, triggeredPrice: Double) {
+            state.value = state.value.map {
+                if (it.id == id) {
+                    it.copy(
+                        isEnabled = true,
                         triggeredAtMillis = triggeredAtMillis,
                         lastTriggeredPrice = triggeredPrice
                     )

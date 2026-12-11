@@ -66,6 +66,7 @@ import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 internal fun PriceChangePeriodStrip(
     primaryPeriods: List<CoinDetailPricePercentageVO>,
     extraPeriods: List<CoinDetailPricePercentageVO>,
+    onHelpClick: ((AnalysisHelpTopic) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val allPeriods = remember(primaryPeriods, extraPeriods) {
@@ -73,22 +74,38 @@ internal fun PriceChangePeriodStrip(
     }
     if (allPeriods.isEmpty()) return
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight()
-            .testTag("price_change_period_strip")
+            .testTag("price_change_period_strip"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
+        if (onHelpClick != null) {
+            AnalysisSectionHeader(
+                title = stringResource(R.string.analysis_section_performance),
+                helpTopic = AnalysisHelpTopic.PERFORMANCE,
+                onHelpClick = onHelpClick,
+                iconRes = R.drawable.ic_trending_up_24dp,
+                modifier = Modifier.padding(horizontal = 18.dp)
+            )
+        }
+
+        BoxWithConstraints(
             modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .widthIn(min = maxWidth)
-                .padding(horizontal = 18.dp)
+                .fillMaxWidth()
+                .wrapContentHeight()
         ) {
-            allPeriods.forEach { item ->
-                PriceChangeStatColumn(item = item)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .widthIn(min = maxWidth)
+                    .padding(horizontal = 18.dp)
+            ) {
+                allPeriods.forEach { item ->
+                    PriceChangeStatColumn(item = item)
+                }
             }
         }
     }
@@ -102,7 +119,7 @@ private fun PriceChangeStatColumn(
         modifier = Modifier
             .testTag("price_change_item_${item.priceChangeTime}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(
             text = item.priceChangeTime,
@@ -114,8 +131,8 @@ private fun PriceChangeStatColumn(
         )
         Text(
             text = item.priceChangeValue,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+            fontWeight = FontWeight.Bold,
             color = item.trendColor.textColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -127,18 +144,24 @@ private fun PriceChangeStatColumn(
 @Composable
 internal fun CommunitySentimentSection(
     sentiment: CoinDetailSentimentVO,
+    onHelpClick: ((AnalysisHelpTopic) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val total = (sentiment.upPercentage + sentiment.downPercentage).coerceAtLeast(1.0)
     val upWeight = (sentiment.upPercentage / total).toFloat().coerceIn(0.05f, 0.95f)
     val downWeight = (1f - upWeight).coerceIn(0.05f, 0.95f)
+    val statusRes = when {
+        sentiment.upPercentage >= 60.0 -> R.string.analysis_sentiment_status_bullish
+        sentiment.upPercentage <= 40.0 -> R.string.analysis_sentiment_status_bearish
+        else -> R.string.analysis_sentiment_status_mixed
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
             .testTag("coin_sentiment_section"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -147,40 +170,48 @@ internal fun CommunitySentimentSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f, fill = false)
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_sentiment_24dp),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.scrim,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.detail_section_sentiment),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-            }
-
-            sentiment.watchlistUsersLabel?.let { count ->
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Text(
-                        text = stringResource(R.string.detail_sentiment_watching, count),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                if (onHelpClick != null) {
+                    AnalysisHelpIconButton(
+                        topic = AnalysisHelpTopic.SENTIMENT,
+                        titleForAccessibility = stringResource(R.string.detail_section_sentiment),
+                        onClick = onHelpClick
                     )
                 }
             }
+
+            sentiment.watchlistUsersLabel?.let { count ->
+                Text(
+                    text = stringResource(R.string.detail_sentiment_watching, count),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
+
+        Text(
+            text = stringResource(statusRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Row(
             modifier = Modifier

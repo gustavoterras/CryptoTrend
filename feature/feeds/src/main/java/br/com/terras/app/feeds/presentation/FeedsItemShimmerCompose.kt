@@ -18,17 +18,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 
 @Composable
-fun FeedsItemShimmerCompose() {
+fun FeedsItemShimmerCompose(
+    topPadding: Dp = 92.dp
+) {
     val brush = ShimmerEffect()
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(top = 96.dp, bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 112.dp),
         modifier = Modifier.testTag("feeds_list_skeleton")
     ) {
         items(count = 3) { index ->
@@ -45,24 +48,26 @@ fun FeedsItemShimmerCompose() {
                             .height(190.dp)
                             .background(brush = brush, shape = RoundedCornerShape(14.dp))
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(if (index % 2 == 0) 0.90f else 0.82f)
-                            .height(16.dp)
-                            .background(brush = brush, shape = RoundedCornerShape(4.dp))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(12.dp)
-                            .background(brush = brush, shape = RoundedCornerShape(4.dp))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.52f)
-                            .height(12.dp)
-                            .background(brush = brush, shape = RoundedCornerShape(4.dp))
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(if (index % 2 == 0) 0.90f else 0.82f)
+                                .height(16.dp)
+                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(12.dp)
+                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.54f)
+                                .height(12.dp)
+                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.End)

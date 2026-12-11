@@ -1,12 +1,12 @@
 package br.com.terras.app.coins.detail.presentation.whale
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +20,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,12 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.terras.app.coins.detail.presentation.AnalysisHelpTopic
+import br.com.terras.app.coins.detail.presentation.AnalysisSectionHeader
 import br.com.terras.app.common.onchain.OrderBookDepthPoint
 import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.OrderBookWhaleWall
@@ -61,17 +64,146 @@ import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Flat, cardless Market Depth Mountain Chart + Whale Wall spike markers for Coinbase Order Book.
- *
- * Designed for calm readability:
- * - Always renders the full cumulative Bid (green, left) vs. Ask (red, right) liquidity curve
- *   around Spot Price so the visual never collapses or flickers when individual ticks fluctuate.
- * - Highlights institutional Whale Walls directly on the curve with vertical liquidity spikes + pins.
- * - Supports tap & horizontal scrub crosshair inspection + a one-tap Pause/3s Live toggle.
+ * Single cumulative price zone above (Resistance) or below (Support) the current Spot price.
+ */
+data class OrderBookPriceZone(
+    val id: String,
+    val side: OrderBookWallSide,
+    val targetPrice: Double,
+    val targetPriceFormatted: String,
+    val distancePercentFromSpot: Double,
+    val cumulativeUsd: Double,
+    val levelCount: Int,
+    val hasWhaleWall: Boolean,
+    val highlightedWallPriceFormatted: String?,
+    val highlightedWallUsd: Double?
+)
+
+data class OrderBookPriceZoneMap(
+    val resistanceZones: List<OrderBookPriceZone>,
+    val supportZones: List<OrderBookPriceZone>,
+    val maxCumulativeUsd: Double
+) {
+    val isEmpty: Boolean
+        get() = resistanceZones.isEmpty() && supportZones.isEmpty()
+}
+
+/**
+ * Pure JVM builder creating a natural vertical price axis:
+ * - Resistance Zones (Asks above Spot): ordered highest price -> closest above Spot
+ * - Support Zones (Bids below Spot): ordered closest below Spot -> lowest price
+ * Every bar shares [maxCumulativeUsd] so buyers vs sellers compare directly on one dollar scale.
+ */
+object OrderBookPriceZoneBuilder {
+
+    fun buildZones(
+        bidPoints: List<OrderBookDepthPoint>,
+        askPoints: List<OrderBookDepthPoint>,
+        maxZonesPerSide: Int = 3
+    ): OrderBookPriceZoneMap {
+        val zoneCount = maxZonesPerSide.coerceIn(1, 5)
+        // Sort near-to-far from Spot price so cumulative slices naturally expand outward
+        val bidsNearToFar = bidPoints.sortedBy { abs(it.distancePercentFromSpot) }
+        val asksNearToFar = askPoints.sortedBy { abs(it.distancePercentFromSpot) }
+
+        val supportZones = buildSideZones(
+            side = OrderBookWallSide.BID,
+            nearToFar = bidsNearToFar,
+            zoneCount = zoneCount
+        )
+        // Resistance goes ABOVE Spot, so reverse order puts highest price at the top
+        val resistanceZones = buildSideZones(
+            side = OrderBookWallSide.ASK,
+            nearToFar = asksNearToFar,
+            zoneCount = zoneCount
+        ).asReversed()
+
+        val maxUsd = max(
+            resistanceZones.maxOfOrNull { it.cumulativeUsd } ?: 0.0,
+            supportZones.maxOfOrNull { it.cumulativeUsd } ?: 0.0
+        ).coerceAtLeast(1.0)
+
+        return OrderBookPriceZoneMap(
+            resistanceZones = resistanceZones,
+            supportZones = supportZones,
+            maxCumulativeUsd = maxUsd
+        )
+    }
+
+    private fun buildSideZones(
+        side: OrderBookWallSide,
+        nearToFar: List<OrderBookDepthPoint>,
+        zoneCount: Int
+    ): List<OrderBookPriceZone> {
+        if (nearToFar.isEmpty()) return emptyList()
+
+        val lastIdx = nearToFar.lastIndex
+        val rawEndIndices = LinkedHashSet<Int>()
+        for (step in 1..zoneCount) {
+            val idx = if (step == zoneCount) {
+                lastIdx
+            } else {
+                ((nearToFar.size * step) / zoneCount.toFloat()).roundToInt()
+                    .minus(1)
+                    .coerceIn(0, lastIdx)
+            }
+            rawEndIndices.add(idx)
+        }
+
+        val zones = mutableListOf<OrderBookPriceZone>()
+        var prevEndIdx = -1
+        var prevCumulativeUsd = -1.0
+
+        val sortedEndIndices = rawEndIndices.sorted()
+        sortedEndIndices.forEachIndexed { idxPos, endIdx ->
+            val cumulativeSlice = nearToFar.subList(0, endIdx + 1)
+            val cumulativeUsd = cumulativeSlice.maxOfOrNull { it.cumulativeUsd } ?: 0.0
+            val isLast = idxPos == sortedEndIndices.lastIndex
+
+            // Skip redundant slice if no extra USD depth was added unless it's the final zone
+            if (cumulativeUsd <= prevCumulativeUsd + 1e-3 && !isLast) {
+                return@forEachIndexed
+            }
+
+            val edgePoint = nearToFar[endIdx]
+            val ringSlice = nearToFar.subList(prevEndIdx + 1, endIdx + 1)
+            val strongestRingWall = ringSlice
+                .filter { it.isWhaleWall }
+                .maxByOrNull { it.levelNotionalUsd }
+
+            zones.add(
+                OrderBookPriceZone(
+                    id = "${side.name}_$endIdx",
+                    side = side,
+                    targetPrice = edgePoint.price,
+                    targetPriceFormatted = edgePoint.priceFormatted,
+                    distancePercentFromSpot = edgePoint.distancePercentFromSpot,
+                    cumulativeUsd = cumulativeUsd,
+                    levelCount = endIdx + 1,
+                    hasWhaleWall = strongestRingWall != null,
+                    highlightedWallPriceFormatted = strongestRingWall?.priceFormatted,
+                    highlightedWallUsd = strongestRingWall?.levelNotionalUsd
+                )
+            )
+            prevEndIdx = endIdx
+            prevCumulativeUsd = cumulativeUsd
+        }
+
+        return zones
+    }
+}
+
+/**
+ * Flat, cardless Vertical Price Zone Liquidity Map:
+ * - Red Resistance zones ABOVE Current Price (selling walls to break upward)
+ * - Highlighted Current Price divider in the center
+ * - Green Support zones BELOW Current Price (buying liquidity cushioning drops)
+ * - Auto-refreshes every 15 seconds (with Pause toggle)
  */
 @Composable
 internal fun WhaleOrderBookDepthSection(
@@ -79,93 +211,168 @@ internal fun WhaleOrderBookDepthSection(
     isLoading: Boolean,
     isUnavailable: Boolean,
     isPaused: Boolean,
+    selectedRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_15,
+    onSelectRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     onTogglePaused: () -> Unit,
+    onHelpClick: (AnalysisHelpTopic) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val bidColor = TrendColor.UP.textColor
     val askColor = TrendColor.DOWN.textColor
-    val wallAccentColor = MaterialTheme.colorScheme.scrim
 
-    // Combine Bid (left) + Ask (right) depth points into one continuous scrub index
-    val combinedPoints = remember(walls?.bidDepthPoints, walls?.askDepthPoints) {
-        if (walls == null) emptyList() else walls.bidDepthPoints + walls.askDepthPoints
+    val zoneMap = remember(walls?.bidDepthPoints, walls?.askDepthPoints) {
+        if (walls == null) {
+            OrderBookPriceZoneMap(emptyList(), emptyList(), 1.0)
+        } else {
+            OrderBookPriceZoneBuilder.buildZones(
+                bidPoints = walls.bidDepthPoints,
+                askPoints = walls.askDepthPoints,
+                maxZonesPerSide = 3
+            )
+        }
     }
-    var inspectedIndex by remember(walls?.pairSymbol) { mutableStateOf<Int?>(null) }
-    val activePoint = inspectedIndex?.let { idx -> combinedPoints.getOrNull(idx) }
+
+    var selectedZoneId by remember(walls?.pairSymbol) { mutableStateOf<String?>(null) }
+    var refreshMenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("whale_orderbook_depth_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header + Pause / 3s Live toggle
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.whale_walls_card_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (walls != null) {
-                    Text(
-                        text = "${WhaleFlowCalculator.formatCompactUsd(walls.totalBidDepthUsd)} Bid · ${WhaleFlowCalculator.formatCompactUsd(walls.totalAskDepthUsd)} Ask",
-                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
+        AnalysisSectionHeader(
+            title = stringResource(R.string.analysis_depth_title),
+            helpTopic = AnalysisHelpTopic.LIQUIDITY_DEPTH,
+            onHelpClick = onHelpClick,
+            iconRes = R.drawable.ic_show_chart_24dp,
+            trailing = if (walls != null) {
+                {
+                    Box {
+                        val activeTint = if (isPaused) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            bidColor
+                        }
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    role = Role.DropdownList,
+                                    onClickLabel = stringResource(R.string.whale_depth_interval_cd),
+                                    onClick = { refreshMenuExpanded = true }
+                                )
+                                .padding(horizontal = 8.dp)
+                                .testTag("whale_depth_refresh_dropdown"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(activeTint)
+                            )
+                            Text(
+                                text = if (isPaused) {
+                                    stringResource(R.string.whale_depth_paused_badge)
+                                } else {
+                                    selectedRefreshInterval.label
+                                },
+                                style = MaterialTheme.typography.labelSmall.merge(
+                                    TextStyle(fontFeatureSettings = "tnum")
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = activeTint
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.whale_depth_interval_cd),
+                                tint = activeTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
 
-            if (walls != null) {
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(
-                            role = Role.Switch,
-                            onClickLabel = stringResource(
-                                if (isPaused) R.string.whale_depth_resume_cd
-                                else R.string.whale_depth_pause_cd
-                            ),
-                            onClick = onTogglePaused
-                        )
-                        .padding(horizontal = 8.dp)
-                        .testTag("whale_depth_pause_toggle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else bidColor)
-                    )
-                    Text(
-                        text = stringResource(
-                            if (isPaused) R.string.whale_depth_paused_badge
-                            else R.string.whale_depth_live_badge
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else bidColor
-                    )
+                        DropdownMenu(
+                            expanded = refreshMenuExpanded,
+                            onDismissRequest = { refreshMenuExpanded = false },
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.background)
+                                .testTag("whale_depth_refresh_menu")
+                        ) {
+                            OrderBookRefreshInterval.entries.forEach { interval ->
+                                val isSelected = !isPaused && interval == selectedRefreshInterval
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = interval.label,
+                                            style = MaterialTheme.typography.labelLarge.merge(
+                                                TextStyle(fontFeatureSettings = "tnum")
+                                            ),
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.scrim
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            }
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.scrim,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        refreshMenuExpanded = false
+                                        onSelectRefreshInterval(interval)
+                                    },
+                                    modifier = Modifier.testTag("whale_depth_interval_option_${interval.seconds}s")
+                                )
+                            }
+
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(
+                                            if (isPaused) R.string.whale_depth_resume_action
+                                            else R.string.whale_depth_pause_action
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    refreshMenuExpanded = false
+                                    onTogglePaused()
+                                },
+                                modifier = Modifier.testTag("whale_depth_pause_toggle")
+                            )
+                        }
+                    }
                 }
+            } else {
+                null
             }
-        }
+        )
 
         when {
             isLoading && walls == null -> {
                 WhaleOrderBookDepthSkeleton()
             }
-            isUnavailable || walls == null || combinedPoints.isEmpty() -> {
+            isUnavailable || walls == null || zoneMap.isEmpty -> {
                 Text(
                     text = stringResource(R.string.whale_walls_unavailable),
                     style = MaterialTheme.typography.bodySmall,
@@ -174,18 +381,75 @@ internal fun WhaleOrderBookDepthSection(
                 )
             }
             else -> {
-                // Dominance bar (smoothly animated, never flickers)
+                // Plain-language bias summary
+                val biasText = when {
+                    walls.bidDominancePercent >= 55 -> stringResource(
+                        R.string.analysis_depth_bias_buy,
+                        walls.bidDominancePercent,
+                        walls.askDominancePercent
+                    )
+                    walls.askDominancePercent >= 55 -> stringResource(
+                        R.string.analysis_depth_bias_sell,
+                        walls.askDominancePercent,
+                        walls.bidDominancePercent
+                    )
+                    else -> stringResource(R.string.analysis_depth_bias_balanced)
+                }
+                Text(
+                    text = biasText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Clean 2-column Buy vs Sell cumulative totals
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "▲ ${stringResource(R.string.analysis_depth_buy_liquidity)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${WhaleFlowCalculator.formatCompactUsd(walls.totalBidDepthUsd)} (${walls.bidDominancePercent}%)",
+                            style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
+                            fontWeight = FontWeight.Bold,
+                            color = bidColor
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.analysis_depth_sell_liquidity)} ▼",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "(${walls.askDominancePercent}%) ${WhaleFlowCalculator.formatCompactUsd(walls.totalAskDepthUsd)}",
+                            style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
+                            fontWeight = FontWeight.Bold,
+                            color = askColor
+                        )
+                    }
+                }
+
+                // Smooth dominance split bar
                 val bidRatio by animateFloatAsState(
                     targetValue = (walls.bidDominancePercent / 100f).coerceIn(0.05f, 0.95f),
-                    animationSpec = tween(durationMillis = 320),
+                    animationSpec = tween(durationMillis = 360),
                     label = "whaleDepthDominanceRatio"
                 )
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(7.dp)
                 ) {
-                    val gapPx = 2.dp.toPx()
+                    val gapPx = 3.dp.toPx()
                     val usable = (size.width - gapPx).coerceAtLeast(0f)
                     val bidW = usable * bidRatio
                     val askW = (usable - bidW).coerceAtLeast(0f)
@@ -206,96 +470,26 @@ internal fun WhaleOrderBookDepthSection(
                     }
                 }
 
-                // Fixed-height interactive readout / legend strip (zero layout jump)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 20.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (activePoint != null) {
-                        val sideLabel = stringResource(
-                            if (activePoint.side == OrderBookWallSide.BID) R.string.whale_depth_bid_side
-                            else R.string.whale_depth_ask_side
-                        )
-                        val sideColor = if (activePoint.side == OrderBookWallSide.BID) bidColor else askColor
-                        val distSign = if (activePoint.distancePercentFromSpot >= 0.0) "+" else ""
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("whale_depth_inspected_readout"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$sideLabel ${activePoint.priceFormatted} (${String.format(Locale.US, "%s%.2f%%", distSign, activePoint.distancePercentFromSpot)})",
-                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                                fontWeight = FontWeight.Bold,
-                                color = sideColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${stringResource(R.string.whale_depth_cumulative_short, WhaleFlowCalculator.formatCompactUsd(activePoint.cumulativeUsd))} · ${stringResource(R.string.whale_depth_level_short, WhaleFlowCalculator.formatCompactUsd(activePoint.levelNotionalUsd))}",
-                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                                color = MaterialTheme.colorScheme.surface,
-                                maxLines = 1
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.whale_walls_dominance,
-                                    walls.bidDominancePercent,
-                                    walls.askDominancePercent
-                                ),
-                                style = MaterialTheme.typography.labelSmall.merge(
-                                    TextStyle(fontFeatureSettings = "tnum")
-                                ),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(wallAccentColor)
-                                )
-                                Text(
-                                    text = stringResource(R.string.whale_depth_wall_legend),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Split Market Depth Mountain Chart + Whale Wall Vertical Spikes
-                MarketDepthWallCanvas(
-                    bidPoints = walls.bidDepthPoints,
-                    askPoints = walls.askDepthPoints,
-                    spotPriceFormatted = walls.spotPriceFormatted,
-                    inspectedIndex = inspectedIndex,
-                    onInspectIndex = { idx -> inspectedIndex = idx },
-                    bidColor = bidColor,
-                    askColor = askColor,
-                    wallAccentColor = wallAccentColor,
-                    gridColor = MaterialTheme.colorScheme.outlineVariant
+                Text(
+                    text = stringResource(R.string.analysis_depth_zone_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 )
 
-                // Strongest Bid Support & Ask Resistance flat one-line callouts (tap to highlight on chart)
+                // Vertical Price Zone Map: Resistance (Top) -> Current Price -> Support (Bottom)
+                VerticalPriceLiquidityMap(
+                    zoneMap = zoneMap,
+                    spotPriceFormatted = walls.spotPriceFormatted,
+                    selectedZoneId = selectedZoneId,
+                    onSelectZone = { id ->
+                        selectedZoneId = if (selectedZoneId == id) null else id
+                    },
+                    bidColor = bidColor,
+                    askColor = askColor
+                )
+
+                // Strongest Bid Support & Ask Resistance callouts
                 val strongestBid = walls.strongestBidWall
                 val strongestAsk = walls.strongestAskWall
                 if (strongestBid != null || strongestAsk != null) {
@@ -305,14 +499,14 @@ internal fun WhaleOrderBookDepthSection(
                     ) {
                         if (strongestBid != null) {
                             WhaleKeyWallLine(
-                                title = stringResource(R.string.whale_depth_strongest_bid),
+                                title = stringResource(R.string.analysis_depth_wall_bid_title),
                                 wall = strongestBid,
                                 accentColor = bidColor,
                                 prefix = "▲",
                                 onClick = {
-                                    val idx = walls.bidDepthPoints.indexOfFirst { it.price == strongestBid.price }
-                                    if (idx >= 0) {
-                                        inspectedIndex = if (inspectedIndex == idx) null else idx
+                                    val matchingId = findZoneIdForWall(zoneMap.supportZones, strongestBid)
+                                    if (matchingId != null) {
+                                        selectedZoneId = if (selectedZoneId == matchingId) null else matchingId
                                     }
                                 }
                             )
@@ -325,15 +519,14 @@ internal fun WhaleOrderBookDepthSection(
                         }
                         if (strongestAsk != null) {
                             WhaleKeyWallLine(
-                                title = stringResource(R.string.whale_depth_strongest_ask),
+                                title = stringResource(R.string.analysis_depth_wall_ask_title),
                                 wall = strongestAsk,
                                 accentColor = askColor,
                                 prefix = "▼",
                                 onClick = {
-                                    val askIdx = walls.askDepthPoints.indexOfFirst { it.price == strongestAsk.price }
-                                    if (askIdx >= 0) {
-                                        val globalIdx = walls.bidDepthPoints.size + askIdx
-                                        inspectedIndex = if (inspectedIndex == globalIdx) null else globalIdx
+                                    val matchingId = findZoneIdForWall(zoneMap.resistanceZones, strongestAsk)
+                                    if (matchingId != null) {
+                                        selectedZoneId = if (selectedZoneId == matchingId) null else matchingId
                                     }
                                 }
                             )
@@ -345,349 +538,260 @@ internal fun WhaleOrderBookDepthSection(
     }
 }
 
+private fun findZoneIdForWall(
+    zones: List<OrderBookPriceZone>,
+    wall: OrderBookWhaleWall
+): String? {
+    if (zones.isEmpty()) return null
+    val absDist = abs(wall.distancePercentFromSpot)
+    // Zones can be ascending or descending by distance; pick tightest zone covering this wall
+    return zones
+        .filter { abs(it.distancePercentFromSpot) + 1e-6 >= absDist }
+        .minByOrNull { abs(it.distancePercentFromSpot) }
+        ?.id
+        ?: zones.maxByOrNull { abs(it.distancePercentFromSpot) }?.id
+}
+
 @Composable
-private fun MarketDepthWallCanvas(
-    bidPoints: List<OrderBookDepthPoint>,
-    askPoints: List<OrderBookDepthPoint>,
+private fun VerticalPriceLiquidityMap(
+    zoneMap: OrderBookPriceZoneMap,
     spotPriceFormatted: String,
-    inspectedIndex: Int?,
-    onInspectIndex: (Int?) -> Unit,
+    selectedZoneId: String?,
+    onSelectZone: (String) -> Unit,
     bidColor: Color,
-    askColor: Color,
-    wallAccentColor: Color,
-    gridColor: Color
+    askColor: Color
 ) {
-    val maxCumulative = remember(bidPoints, askPoints) {
-        val bidMax = bidPoints.maxOfOrNull { it.cumulativeUsd } ?: 0.0
-        val askMax = askPoints.maxOfOrNull { it.cumulativeUsd } ?: 0.0
-        max(bidMax, askMax).coerceAtLeast(1.0)
-    }
-    val maxLevelNotional = remember(bidPoints, askPoints) {
-        val bidLevelMax = bidPoints.maxOfOrNull { it.levelNotionalUsd } ?: 0.0
-        val askLevelMax = askPoints.maxOfOrNull { it.levelNotionalUsd } ?: 0.0
-        max(bidLevelMax, askLevelMax).coerceAtLeast(1.0)
-    }
-
-    val totalCount = bidPoints.size + askPoints.size
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("whale_depth_canvas"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Compact Y-axis depth scale
-            Column(
-                modifier = Modifier
-                    .width(44.dp)
-                    .height(144.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End
-            ) {
-                Text(
-                    text = WhaleFlowCalculator.formatCompactUsd(maxCumulative),
-                    style = MaterialTheme.typography.labelSmall.merge(
-                        TextStyle(fontFeatureSettings = "tnum")
-                    ),
-                    fontSize = 9.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+        if (zoneMap.resistanceZones.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.analysis_depth_zone_resistance_header),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                color = askColor.copy(alpha = 0.9f),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            zoneMap.resistanceZones.forEach { zone ->
+                PriceZoneRow(
+                    zone = zone,
+                    maxCumulativeUsd = zoneMap.maxCumulativeUsd,
+                    isSelected = selectedZoneId == zone.id,
+                    onClick = { onSelectZone(zone.id) },
+                    accentColor = askColor
                 )
-                Text(
-                    text = WhaleFlowCalculator.formatCompactUsd(maxCumulative / 2.0),
-                    style = MaterialTheme.typography.labelSmall.merge(
-                        TextStyle(fontFeatureSettings = "tnum")
-                    ),
-                    fontSize = 9.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                Text(
-                    text = "$0",
-                    style = MaterialTheme.typography.labelSmall.merge(
-                        TextStyle(fontFeatureSettings = "tnum")
-                    ),
-                    fontSize = 9.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Canvas(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(144.dp)
-                    .pointerInput(bidPoints.size, askPoints.size) {
-                        fun mapXToIndex(x: Float): Int? {
-                            if (totalCount == 0 || size.width <= 0) return null
-                            val midX = size.width / 2f
-                            return if (x < midX && bidPoints.isNotEmpty()) {
-                                val frac = (x / midX).coerceIn(0f, 1f)
-                                (frac * (bidPoints.lastIndex)).roundToInt().coerceIn(0, bidPoints.lastIndex)
-                            } else if (askPoints.isNotEmpty()) {
-                                val frac = ((x - midX) / midX).coerceIn(0f, 1f)
-                                bidPoints.size + (frac * (askPoints.lastIndex)).roundToInt().coerceIn(0, askPoints.lastIndex)
-                            } else {
-                                null
-                            }
-                        }
-
-                        detectTapGestures { offset ->
-                            val tapped = mapXToIndex(offset.x)
-                            onInspectIndex(if (inspectedIndex == tapped) null else tapped)
-                        }
-                    }
-                    .pointerInput(bidPoints.size, askPoints.size) {
-                        fun mapXToIndex(x: Float): Int? {
-                            if (totalCount == 0 || size.width <= 0) return null
-                            val midX = size.width / 2f
-                            return if (x < midX && bidPoints.isNotEmpty()) {
-                                val frac = (x / midX).coerceIn(0f, 1f)
-                                (frac * (bidPoints.lastIndex)).roundToInt().coerceIn(0, bidPoints.lastIndex)
-                            } else if (askPoints.isNotEmpty()) {
-                                val frac = ((x - midX) / midX).coerceIn(0f, 1f)
-                                bidPoints.size + (frac * (askPoints.lastIndex)).roundToInt().coerceIn(0, askPoints.lastIndex)
-                            } else {
-                                null
-                            }
-                        }
-
-                        detectHorizontalDragGestures(
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                onInspectIndex(mapXToIndex(change.position.x))
-                            }
-                        )
-                    }
-            ) {
-                val topPad = 10.dp.toPx()
-                val bottomY = size.height - 4.dp.toPx()
-                val plotHeight = (bottomY - topPad).coerceAtLeast(1f)
-                val centerGap = 6.dp.toPx()
-                val halfWidth = ((size.width - centerGap) / 2f).coerceAtLeast(1f)
-                val centerX = size.width / 2f
-                val dashed = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-
-                // Horizontal grid lines (top, mid, baseline)
-                drawLine(
-                    color = gridColor.copy(alpha = 0.4f),
-                    start = Offset(0f, topPad),
-                    end = Offset(size.width, topPad),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashed
-                )
-                drawLine(
-                    color = gridColor.copy(alpha = 0.4f),
-                    start = Offset(0f, topPad + plotHeight / 2f),
-                    end = Offset(size.width, topPad + plotHeight / 2f),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashed
-                )
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, bottomY),
-                    end = Offset(size.width, bottomY),
-                    strokeWidth = 1.dp.toPx()
-                )
-                // Vertical Spot Price centerline
-                drawLine(
-                    color = gridColor.copy(alpha = 0.8f),
-                    start = Offset(centerX, topPad),
-                    end = Offset(centerX, bottomY),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashed
-                )
-
-                fun yForCumulative(usd: Double): Float {
-                    val frac = (usd / maxCumulative).toFloat().coerceIn(0f, 1f)
-                    return bottomY - plotHeight * frac
-                }
-
-                // 1. Draw BID Depth Mountain (left side: 0 .. halfWidth)
-                val bidCoords = ArrayList<Offset>(bidPoints.size)
-                if (bidPoints.isNotEmpty()) {
-                    val step = if (bidPoints.size > 1) halfWidth / (bidPoints.size - 1).toFloat() else 0f
-                    bidPoints.forEachIndexed { idx, pt ->
-                        val x = if (bidPoints.size == 1) halfWidth * 0.5f else idx * step
-                        bidCoords.add(Offset(x, yForCumulative(pt.cumulativeUsd)))
-                    }
-                    val strokePath = Path().apply {
-                        moveTo(bidCoords.first().x, bidCoords.first().y)
-                        for (i in 1 until bidCoords.size) {
-                            lineTo(bidCoords[i].x, bidCoords[i - 1].y)
-                            lineTo(bidCoords[i].x, bidCoords[i].y)
-                        }
-                    }
-                    val fillPath = Path().apply {
-                        addPath(strokePath)
-                        lineTo(bidCoords.last().x, bottomY)
-                        lineTo(bidCoords.first().x, bottomY)
-                        close()
-                    }
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(bidColor.copy(alpha = 0.30f), bidColor.copy(alpha = 0.03f)),
-                            startY = topPad,
-                            endY = bottomY
-                        )
-                    )
-                    drawPath(
-                        path = strokePath,
-                        color = bidColor,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-
-                    // Overlay individual level liquidity bars + Whale Wall markers
-                    bidPoints.forEachIndexed { idx, pt ->
-                        val coord = bidCoords[idx]
-                        val barH = plotHeight * 0.45f * (pt.levelNotionalUsd / maxLevelNotional).toFloat().coerceIn(0.05f, 1f)
-                        val barW = if (pt.isWhaleWall) 4.dp.toPx() else 2.dp.toPx()
-                        drawRoundRect(
-                            color = if (pt.isWhaleWall) wallAccentColor.copy(alpha = 0.85f) else bidColor.copy(alpha = 0.25f),
-                            topLeft = Offset(coord.x - barW / 2f, bottomY - barH),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                        )
-                        if (pt.isWhaleWall) {
-                            drawCircle(
-                                color = wallAccentColor,
-                                radius = 4.dp.toPx(),
-                                center = coord
-                            )
-                        }
-                    }
-                }
-
-                // 2. Draw ASK Depth Mountain (right side: centerX + centerGap/2 .. size.width)
-                val askStartX = centerX + centerGap / 2f
-                val askCoords = ArrayList<Offset>(askPoints.size)
-                if (askPoints.isNotEmpty()) {
-                    val step = if (askPoints.size > 1) halfWidth / (askPoints.size - 1).toFloat() else 0f
-                    askPoints.forEachIndexed { idx, pt ->
-                        val x = if (askPoints.size == 1) askStartX + halfWidth * 0.5f else askStartX + idx * step
-                        askCoords.add(Offset(x, yForCumulative(pt.cumulativeUsd)))
-                    }
-                    val strokePath = Path().apply {
-                        moveTo(askCoords.first().x, askCoords.first().y)
-                        for (i in 1 until askCoords.size) {
-                            lineTo(askCoords[i].x, askCoords[i - 1].y)
-                            lineTo(askCoords[i].x, askCoords[i].y)
-                        }
-                    }
-                    val fillPath = Path().apply {
-                        addPath(strokePath)
-                        lineTo(askCoords.last().x, bottomY)
-                        lineTo(askCoords.first().x, bottomY)
-                        close()
-                    }
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(askColor.copy(alpha = 0.30f), askColor.copy(alpha = 0.03f)),
-                            startY = topPad,
-                            endY = bottomY
-                        )
-                    )
-                    drawPath(
-                        path = strokePath,
-                        color = askColor,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-
-                    askPoints.forEachIndexed { idx, pt ->
-                        val coord = askCoords[idx]
-                        val barH = plotHeight * 0.45f * (pt.levelNotionalUsd / maxLevelNotional).toFloat().coerceIn(0.05f, 1f)
-                        val barW = if (pt.isWhaleWall) 4.dp.toPx() else 2.dp.toPx()
-                        drawRoundRect(
-                            color = if (pt.isWhaleWall) wallAccentColor.copy(alpha = 0.85f) else askColor.copy(alpha = 0.25f),
-                            topLeft = Offset(coord.x - barW / 2f, bottomY - barH),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                        )
-                        if (pt.isWhaleWall) {
-                            drawCircle(
-                                color = wallAccentColor,
-                                radius = 4.dp.toPx(),
-                                center = coord
-                            )
-                        }
-                    }
-                }
-
-                // 3. Draw active crosshair when inspecting
-                if (inspectedIndex != null) {
-                    val isBid = inspectedIndex < bidCoords.size
-                    val targetCoord = if (isBid) {
-                        bidCoords.getOrNull(inspectedIndex)
-                    } else {
-                        askCoords.getOrNull(inspectedIndex - bidCoords.size)
-                    }
-                    if (targetCoord != null) {
-                        val indicatorColor = if (isBid) bidColor else askColor
-                        drawLine(
-                            color = indicatorColor.copy(alpha = 0.7f),
-                            start = Offset(targetCoord.x, topPad),
-                            end = Offset(targetCoord.x, bottomY),
-                            strokeWidth = 1.2.dp.toPx(),
-                            pathEffect = dashed
-                        )
-                        drawCircle(
-                            color = indicatorColor.copy(alpha = 0.25f),
-                            radius = 8.dp.toPx(),
-                            center = targetCoord
-                        )
-                        drawCircle(
-                            color = indicatorColor,
-                            radius = 4.dp.toPx(),
-                            center = targetCoord
-                        )
-                    }
-                }
             }
         }
 
-        // X-axis price anchors (Farthest Bid | Spot | Farthest Ask)
+        // Current Spot Price Divider
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 50.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = bidPoints.firstOrNull()?.priceFormatted.orEmpty(),
-                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                fontSize = 9.5.sp,
-                color = bidColor.copy(alpha = 0.85f),
-                maxLines = 1
+            HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
             )
-            Text(
-                text = if (spotPriceFormatted.isNotBlank()) {
-                    "${stringResource(R.string.whale_depth_spot_label)} $spotPriceFormatted"
-                } else {
-                    stringResource(R.string.whale_depth_spot_label)
-                },
-                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = if (spotPriceFormatted.isNotBlank()) {
+                        stringResource(R.string.analysis_depth_zone_spot_divider, spotPriceFormatted)
+                    } else {
+                        stringResource(R.string.whale_depth_spot_label)
+                    },
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+            HorizontalDivider(
+                modifier = Modifier.weight(1f),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
             )
+        }
+
+        if (zoneMap.supportZones.isNotEmpty()) {
+            zoneMap.supportZones.forEach { zone ->
+                PriceZoneRow(
+                    zone = zone,
+                    maxCumulativeUsd = zoneMap.maxCumulativeUsd,
+                    isSelected = selectedZoneId == zone.id,
+                    onClick = { onSelectZone(zone.id) },
+                    accentColor = bidColor
+                )
+            }
             Text(
-                text = askPoints.lastOrNull()?.priceFormatted.orEmpty(),
+                text = stringResource(R.string.analysis_depth_zone_support_header),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                color = bidColor.copy(alpha = 0.9f),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PriceZoneRow(
+    zone: OrderBookPriceZone,
+    maxCumulativeUsd: Double,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    accentColor: Color
+) {
+    val targetFrac = (zone.cumulativeUsd / maxCumulativeUsd).toFloat().coerceIn(0.06f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = targetFrac,
+        animationSpec = tween(durationMillis = 360),
+        label = "zoneBar_${zone.id}"
+    )
+    val distFormatted = remember(zone.distancePercentFromSpot) {
+        val sign = if (zone.distancePercentFromSpot >= 0.0) "+" else ""
+        String.format(Locale.US, "%s%.1f%%", sign, zone.distancePercentFromSpot)
+    }
+    val wallAccentColor = MaterialTheme.colorScheme.scrim
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.surface.copy(alpha = 0.07f)
+                else Color.Transparent
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Left: Price target + % distance from current price
+            Column(
+                modifier = Modifier.width(104.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.analysis_depth_zone_up_to, zone.targetPriceFormatted),
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = distFormatted,
+                        style = MaterialTheme.typography.labelSmall.merge(
+                            TextStyle(fontFeatureSettings = "tnum")
+                        ),
+                        fontSize = 10.sp,
+                        color = accentColor.copy(alpha = 0.9f),
+                        maxLines = 1
+                    )
+                    if (zone.hasWhaleWall) {
+                        Text(
+                            text = "• ${stringResource(R.string.analysis_depth_zone_whale_tag)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = wallAccentColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Middle: Shared-scale horizontal cumulative bar
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(14.dp)
+            ) {
+                val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                drawRoundRect(
+                    color = accentColor.copy(alpha = 0.10f),
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = radius
+                )
+                val barW = (size.width * animatedFrac).coerceAtLeast(6.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = if (isSelected) 0.92f else 0.58f),
+                            accentColor
+                        ),
+                        startX = 0f,
+                        endX = barW
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(barW, size.height),
+                    cornerRadius = radius
+                )
+            }
+
+            // Right: Exact cumulative USD value
+            Text(
+                text = WhaleFlowCalculator.formatCompactUsd(zone.cumulativeUsd),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                fontSize = 9.5.sp,
-                color = askColor.copy(alpha = 0.85f),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
                 textAlign = TextAlign.End,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.width(62.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = isSelected) {
+            val detailText = if (zone.highlightedWallPriceFormatted != null && zone.highlightedWallUsd != null) {
+                stringResource(
+                    R.string.analysis_depth_zone_detail,
+                    zone.levelCount,
+                    "${zone.highlightedWallPriceFormatted} (${WhaleFlowCalculator.formatCompactUsd(zone.highlightedWallUsd)})"
+                )
+            } else {
+                stringResource(
+                    R.string.analysis_depth_zone_detail_plain,
+                    zone.levelCount,
+                    zone.targetPriceFormatted
+                )
+            }
+            Text(
+                text = detailText,
+                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .testTag("whale_depth_inspected_readout")
             )
         }
     }
@@ -712,10 +816,11 @@ private fun WhaleKeyWallLine(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = "$prefix $title",
@@ -724,21 +829,26 @@ private fun WhaleKeyWallLine(
                 color = accentColor,
                 maxLines = 1
             )
-            Text(
-                text = wall.priceFormatted,
-                style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface,
-                maxLines = 1
-            )
-            Text(
-                text = String.format(Locale.US, "(%s%.2f%%)", distSign, wall.distancePercentFromSpot),
-                style = MaterialTheme.typography.labelSmall.merge(
-                    TextStyle(fontFeatureSettings = "tnum")
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = wall.priceFormatted,
+                    style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1
+                )
+                Text(
+                    text = String.format(Locale.US, "(%s%.2f%%)", distSign, wall.distancePercentFromSpot),
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
 
         Text(
@@ -754,7 +864,6 @@ private fun WhaleKeyWallLine(
 @Composable
 private fun WhaleOrderBookDepthSkeleton() {
     val brush = ShimmerEffect()
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -763,71 +872,126 @@ private fun WhaleOrderBookDepthSkeleton() {
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .fillMaxWidth(0.76f)
+                .height(12.dp)
+                .clip(RoundedCornerShape(4.dp))
                 .background(brush)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .width(92.dp)
-                    .height(11.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(brush)
-            )
-            Box(
-                modifier = Modifier
-                    .width(92.dp)
-                    .height(11.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(brush)
-            )
-        }
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(144.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            val midX = w * 0.5f
-            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-            listOf(0.25f, 0.55f, 0.85f).forEach { ratio ->
-                val y = h * ratio
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashEffect
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(82.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
                 )
             }
-            val bidPath = Path().apply {
-                moveTo(0f, h)
-                lineTo(0f, h * 0.24f)
-                lineTo(w * 0.14f, h * 0.36f)
-                lineTo(w * 0.28f, h * 0.58f)
-                lineTo(w * 0.40f, h * 0.78f)
-                lineTo(midX - 4.dp.toPx(), h * 0.94f)
-                lineTo(midX - 4.dp.toPx(), h)
-                close()
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(82.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
             }
-            val askPath = Path().apply {
-                moveTo(midX + 4.dp.toPx(), h)
-                lineTo(midX + 4.dp.toPx(), h * 0.92f)
-                lineTo(w * 0.62f, h * 0.74f)
-                lineTo(w * 0.76f, h * 0.52f)
-                lineTo(w * 0.88f, h * 0.32f)
-                lineTo(w, h * 0.20f)
-                lineTo(w, h)
-                close()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(brush)
+        )
+        // Top resistance rows + spot divider + bottom support rows
+        listOf(0.85f, 0.45f).forEach { frac ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(frac)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
             }
-            drawPath(path = bidPath, brush = brush)
-            drawPath(path = askPath, brush = brush)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.45f)
+                .height(20.dp)
+                .align(Alignment.CenterHorizontally)
+                .clip(RoundedCornerShape(999.dp))
+                .background(brush)
+        )
+        listOf(0.42f, 0.92f).forEach { frac ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(frac)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(brush)
+                    )
+                }
+            }
         }
     }
 }

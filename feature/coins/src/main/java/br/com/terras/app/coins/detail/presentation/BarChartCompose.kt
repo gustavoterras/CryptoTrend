@@ -224,6 +224,7 @@ fun BarChartCompose(
     onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null,
     candlesOverride: List<CandlePoint>? = null,
     indicatorOverlay: ChartIndicatorOverlayData? = null,
+    vwapOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     onSelectedCandleIndexChange: ((Int?) -> Unit)? = null,
@@ -283,6 +284,28 @@ fun BarChartCompose(
         }
     }
 
+    var displayedVwapOverlay by remember { mutableStateOf(vwapOverlay) }
+    if (vwapOverlay != null) displayedVwapOverlay = vwapOverlay
+    val vwapRevealAnim = remember { Animatable(if (vwapOverlay != null) 1f else 0f) }
+    LaunchedEffect(
+        vwapOverlay?.lines?.map { "${it.label}:${it.colorHex}" },
+        vwapOverlay != null
+    ) {
+        if (vwapOverlay != null) {
+            vwapRevealAnim.snapTo(0f)
+            vwapRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+            )
+        } else {
+            vwapRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            displayedVwapOverlay = null
+        }
+    }
+
     var displayedVolumeOverlay by remember { mutableStateOf(volumeOverlay) }
     if (volumeOverlay != null) displayedVolumeOverlay = volumeOverlay
     val isVolumeTargetActive = volumeOverlay != null && volumeOverlay.volumes.isNotEmpty()
@@ -316,11 +339,20 @@ fun BarChartCompose(
     val rawCandlesMin = remember(candles) { candles.minOf { it.low } }
     val rawCandlesMax = remember(candles) { candles.maxOf { it.high } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
-    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds) {
-        if (overlayOverallBounds != null) minOf(rawCandlesMin, overlayOverallBounds.first) else rawCandlesMin
+    val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
+    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds, vwapOverallBounds) {
+        listOfNotNull(
+            rawCandlesMin,
+            overlayOverallBounds?.first,
+            vwapOverallBounds?.first
+        ).min()
     }
-    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds) {
-        if (overlayOverallBounds != null) maxOf(rawCandlesMax, overlayOverallBounds.second) else rawCandlesMax
+    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds, vwapOverallBounds) {
+        listOfNotNull(
+            rawCandlesMax,
+            overlayOverallBounds?.second,
+            vwapOverallBounds?.second
+        ).max()
     }
     val overallRange = remember(allCandlesMin, allCandlesMax) {
         (allCandlesMax - allCandlesMin).let { if (it <= 0.0) 1.0 else it }
@@ -481,16 +513,19 @@ fun BarChartCompose(
     val visibleOverlayBounds = remember(indicatorOverlay, visibleCandleRange) {
         indicatorOverlay?.minMaxInRange(visibleCandleRange.first, visibleCandleRange.last)
     }
-    val visibleMinForScale = if (visibleOverlayBounds != null) {
-        minOf(overallMin, visibleOverlayBounds.first)
-    } else {
-        overallMin
+    val visibleVwapBounds = remember(vwapOverlay, visibleCandleRange) {
+        vwapOverlay?.minMaxInRange(visibleCandleRange.first, visibleCandleRange.last)
     }
-    val visibleMaxForScale = if (visibleOverlayBounds != null) {
-        maxOf(overallMax, visibleOverlayBounds.second)
-    } else {
-        overallMax
-    }
+    val visibleMinForScale = listOfNotNull(
+        overallMin,
+        visibleOverlayBounds?.first,
+        visibleVwapBounds?.first
+    ).min()
+    val visibleMaxForScale = listOfNotNull(
+        overallMax,
+        visibleOverlayBounds?.second,
+        visibleVwapBounds?.second
+    ).max()
 
     val targetMinNorm = ((visibleMinForScale - allCandlesMin) / overallRange).toFloat().coerceIn(0f, 1f)
     val targetMaxNorm = ((visibleMaxForScale - allCandlesMin) / overallRange).toFloat().coerceIn(0f, 1f)
@@ -775,6 +810,8 @@ fun BarChartCompose(
             val drawEnd = (visibleCandleRange.last + 1).coerceAtMost(candles.lastIndex)
             val activeOverlay = displayedIndicatorOverlay
             val overlayProgress = overlayRevealAnim.value
+            val activeVwapOverlay = displayedVwapOverlay
+            val vwapProgress = vwapRevealAnim.value
             clipRect(
                 left = chartLeftPx,
                 top = 0f,
@@ -791,6 +828,20 @@ fun BarChartCompose(
                         priceToY = ::priceToY,
                         isDark = isDark,
                         revealProgress = overlayProgress,
+                        drawBandFill = true,
+                        drawLines = false
+                    )
+                }
+
+                if (activeVwapOverlay != null && vwapProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeVwapOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        revealProgress = vwapProgress,
                         drawBandFill = true,
                         drawLines = false
                     )
@@ -848,6 +899,20 @@ fun BarChartCompose(
                         priceToY = ::priceToY,
                         isDark = isDark,
                         revealProgress = overlayProgress,
+                        drawBandFill = false,
+                        drawLines = true
+                    )
+                }
+
+                if (activeVwapOverlay != null && vwapProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeVwapOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
                     )

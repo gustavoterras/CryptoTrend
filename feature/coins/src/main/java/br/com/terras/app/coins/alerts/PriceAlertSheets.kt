@@ -91,11 +91,17 @@ import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
+import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.ConfluenceAlertCondition
+import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
+import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -325,20 +331,47 @@ fun PriceAlertQuickSheet(
     currentPriceFormatted: String,
     quoteCurrencyCode: String,
     coinAlerts: List<PriceAlertRecord>,
-    onCreateAlert: (direction: PriceAlertDirection, targetPrice: Double) -> Unit,
+    onCreateAlert: (direction: PriceAlertDirection, targetPrice: Double, frequency: ConfluenceAlertFrequency) -> Unit,
     onToggleAlert: (alertId: Long, enabled: Boolean) -> Unit,
     onDeleteAlert: (alertId: Long) -> Unit,
     onOpenAllAlerts: (() -> Unit)? = null,
+    initialMode: QuickAlertMode = QuickAlertMode.PRICE,
+    confluenceResult: TradingConfluenceResult? = null,
+    selectedTradingHorizon: TradingHorizon = TradingHorizon.SHORT_TERM,
+    coinConfluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
+    onCreateConfluenceAlert: (ConfluenceAlertFormSubmission) -> Unit = {},
+    onToggleConfluenceAlert: (alertId: Long, enabled: Boolean) -> Unit = { _, _ -> },
+    onDeleteConfluenceAlert: (alertId: Long) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var activeMode by remember(initialMode) { mutableStateOf(initialMode) }
+
+    // Price alert state
     var selectedDirection by remember { mutableStateOf(PriceAlertDirection.ABOVE) }
     var targetPriceInput by remember(currentPrice) {
         val suggested = if (currentPrice > 0.0) currentPrice * 1.05 else 0.0
         mutableStateOf(formatEditableTargetPrice(suggested))
     }
     var showValidationError by remember { mutableStateOf(false) }
+    var priceAlertFrequency by remember { mutableStateOf(ConfluenceAlertFrequency.ONCE) }
+
+    // Confluence alert state
+    var confluenceHorizon by remember(selectedTradingHorizon) {
+        mutableStateOf(
+            if (selectedTradingHorizon == TradingHorizon.SWING) {
+                ConfluenceAlertHorizon.SWING
+            } else {
+                ConfluenceAlertHorizon.SHORT_TERM
+            }
+        )
+    }
+    var confluenceCondition by remember { mutableStateOf(ConfluenceAlertCondition.ABOVE) }
+    var confluenceScoreInput by remember { mutableStateOf("55") }
+    var showConfluenceValidationError by remember { mutableStateOf(false) }
+    var confluenceFrequency by remember { mutableStateOf(ConfluenceAlertFrequency.ONCE) }
+
     var showPermissionWarning by remember { mutableStateOf(false) }
 
     val requestNotificationPermission = rememberNotificationPermissionRequester {
@@ -394,7 +427,13 @@ fun PriceAlertQuickSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.alert_sheet_title),
+                        text = stringResource(
+                            if (activeMode == QuickAlertMode.PRICE) {
+                                R.string.alert_sheet_title
+                            } else {
+                                R.string.alert_confluence_sheet_title
+                            }
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface
@@ -411,242 +450,413 @@ fun PriceAlertQuickSheet(
                 }
             }
 
+            // Mode selector: Price vs Confluence
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.tertiary)
+                    .padding(3.dp)
+                    .testTag("quick_alert_mode_selector"),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    QuickAlertMode.PRICE to stringResource(R.string.alert_mode_price),
+                    QuickAlertMode.CONFLUENCE to stringResource(R.string.alert_mode_confluence)
+                ).forEach { (mode, label) ->
+                    val selected = activeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.background else Color.Transparent)
+                            .clickable { activeMode = mode }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("quick_alert_mode_${mode.name.lowercase(Locale.US)}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.scrim
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = showPermissionWarning) {
                 NotificationPermissionWarningCard(
                     onOpenSettings = { openAppNotificationSettings(context) }
                 )
             }
 
-            // Direction toggle
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.alert_direction_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    DirectionOptionChip(
-                        label = "▲ ${stringResource(R.string.alert_direction_above)}",
-                        selected = selectedDirection == PriceAlertDirection.ABOVE,
-                        accentColor = MaterialTheme.colorScheme.scrim,
-                        onClick = { selectedDirection = PriceAlertDirection.ABOVE },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("alert_direction_above_chip")
+            if (activeMode == QuickAlertMode.PRICE) {
+                // Direction toggle
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.alert_direction_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.surface
                     )
-                    DirectionOptionChip(
-                        label = "▼ ${stringResource(R.string.alert_direction_below)}",
-                        selected = selectedDirection == PriceAlertDirection.BELOW,
-                        accentColor = MaterialTheme.colorScheme.error,
-                        onClick = { selectedDirection = PriceAlertDirection.BELOW },
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("alert_direction_below_chip")
-                    )
-                }
-            }
-
-            // Quick percentage chips when currentPrice > 0
-            if (currentPrice > 0.0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(-10, -5, 5, 10).forEach { pct ->
-                        val label = if (pct > 0) "+$pct%" else "$pct%"
-                        Surface(
-                            onClick = {
-                                val computed = currentPrice * (1.0 + pct / 100.0)
-                                selectedDirection = if (pct >= 0) PriceAlertDirection.ABOVE else PriceAlertDirection.BELOW
-                                targetPriceInput = formatEditableTargetPrice(computed)
-                                showValidationError = false
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DirectionOptionChip(
+                            label = "▲ ${stringResource(R.string.alert_direction_above)}",
+                            selected = selectedDirection == PriceAlertDirection.ABOVE,
+                            accentColor = MaterialTheme.colorScheme.scrim,
+                            onClick = { selectedDirection = PriceAlertDirection.ABOVE },
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .testTag("alert_preset_${pct}_chip")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (pct >= 0) {
-                                        MaterialTheme.colorScheme.scrim
+                                .fillMaxHeight()
+                                .testTag("alert_direction_above_chip")
+                        )
+                        DirectionOptionChip(
+                            label = "▼ ${stringResource(R.string.alert_direction_below)}",
+                            selected = selectedDirection == PriceAlertDirection.BELOW,
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = { selectedDirection = PriceAlertDirection.BELOW },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .testTag("alert_direction_below_chip")
+                        )
+                    }
+                }
+
+                // Quick percentage chips when currentPrice > 0
+                if (currentPrice > 0.0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(-10, -5, 5, 10).forEach { pct ->
+                            val label = if (pct > 0) "+$pct%" else "$pct%"
+                            Surface(
+                                onClick = {
+                                    val computed = currentPrice * (1.0 + pct / 100.0)
+                                    selectedDirection = if (pct >= 0) PriceAlertDirection.ABOVE else PriceAlertDirection.BELOW
+                                    targetPriceInput = formatEditableTargetPrice(computed)
+                                    showValidationError = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("alert_preset_${pct}_chip")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (pct >= 0) {
+                                            MaterialTheme.colorScheme.scrim
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Target price input
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = targetPriceInput,
+                        onValueChange = { updated ->
+                            targetPriceInput = updated
+                            showValidationError = false
+                        },
+                        label = {
+                            Text(stringResource(R.string.alert_target_price_label, quoteCurrencyCode))
+                        },
+                        placeholder = {
+                            Text(stringResource(R.string.alert_target_price_placeholder))
+                        },
+                        singleLine = true,
+                        isError = showValidationError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.surface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = MaterialTheme.colorScheme.scrim,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            focusedLabelColor = MaterialTheme.colorScheme.scrim,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            cursorColor = MaterialTheme.colorScheme.scrim
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("alert_target_price_input")
+                    )
+
+                    if (showValidationError) {
+                        Text(
+                            text = stringResource(R.string.alert_error_invalid_price),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (distancePercent != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.alert_distance_from_current,
+                                distancePercent.formatPercentage()
+                            ),
+                            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                            color = if (distancePercent >= 0.0) {
+                                MaterialTheme.colorScheme.scrim
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            }
+                        )
+                    }
+                }
+
+                AlertFrequencyDropdown(
+                    selectedFrequency = priceAlertFrequency,
+                    onSelectFrequency = { priceAlertFrequency = it },
+                    testTagPrefix = "price"
+                )
+
+                // Existing price alerts for this coin (flat, cardless list)
+                if (coinAlerts.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = stringResource(
+                            R.string.alert_coin_existing_title,
+                            coinSymbol.uppercase(Locale.US),
+                            coinAlerts.size
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface
+                    )
+                    Column {
+                        coinAlerts.forEachIndexed { index, alert ->
+                            CoinAlertRowItem(
+                                alert = alert,
+                                onToggleEnabled = { enabled ->
+                                    if (enabled) {
+                                        requestNotificationPermission {
+                                            showPermissionWarning = false
+                                            onToggleAlert(alert.id, true)
+                                        }
                                     } else {
-                                        MaterialTheme.colorScheme.error
+                                        onToggleAlert(alert.id, false)
                                     }
+                                },
+                                onDelete = { onDeleteAlert(alert.id) }
+                            )
+                            if (index < coinAlerts.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            // Target price input
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = targetPriceInput,
-                    onValueChange = { updated ->
-                        targetPriceInput = updated
-                        showValidationError = false
-                    },
-                    label = {
-                        Text(stringResource(R.string.alert_target_price_label, quoteCurrencyCode))
-                    },
-                    placeholder = {
-                        Text(stringResource(R.string.alert_target_price_placeholder))
-                    },
-                    singleLine = true,
-                    isError = showValidationError,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.surface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        cursorColor = MaterialTheme.colorScheme.scrim
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("alert_target_price_input")
-                )
-
-                if (showValidationError) {
-                    Text(
-                        text = stringResource(R.string.alert_error_invalid_price),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                } else if (distancePercent != null) {
-                    Text(
-                        text = stringResource(
-                            R.string.alert_distance_from_current,
-                            distancePercent.formatPercentage()
-                        ),
-                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                        color = if (distancePercent >= 0.0) {
-                            MaterialTheme.colorScheme.scrim
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        }
-                    )
-                }
-            }
-
-            // Existing alerts for this coin (flat, cardless list)
-            if (coinAlerts.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = stringResource(
-                        R.string.alert_coin_existing_title,
-                        coinSymbol.uppercase(Locale.US),
-                        coinAlerts.size
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                Column {
-                    coinAlerts.forEachIndexed { index, alert ->
-                        CoinAlertRowItem(
-                            alert = alert,
-                            onToggleEnabled = { enabled ->
-                                if (enabled) {
-                                    requestNotificationPermission {
-                                        showPermissionWarning = false
-                                        onToggleAlert(alert.id, true)
-                                    }
-                                } else {
-                                    onToggleAlert(alert.id, false)
-                                }
-                            },
-                            onDelete = { onDeleteAlert(alert.id) }
-                        )
-                        if (index < coinAlerts.lastIndex) {
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onOpenAllAlerts != null) {
-                    OutlinedButton(
-                        onClick = {
+                QuickAlertBottomActions(
+                    onOpenAllAlerts = onOpenAllAlerts?.let { openAll ->
+                        {
                             onDismiss()
-                            onOpenAllAlerts()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .heightIn(min = 48.dp)
-                            .testTag("alert_open_all_screen_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.alert_screen_open_all_cta),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.surface,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
+                            openAll()
+                        }
+                    },
+                    onCreateClick = {
                         val target = parseAlertTargetPriceInput(targetPriceInput)
                         if (target == null) {
                             showValidationError = true
                         } else {
                             requestNotificationPermission {
                                 showPermissionWarning = false
-                                onCreateAlert(selectedDirection, target)
+                                onCreateAlert(selectedDirection, target, priceAlertFrequency)
                             }
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 48.dp)
-                        .testTag("alert_create_submit_button")
-                ) {
+                    createButtonTestTag = "alert_create_submit_button"
+                )
+            } else {
+                val liveScoreForSelectedHorizon = confluenceResult
+                    ?.takeIf {
+                        !it.isLoadingInitial &&
+                            ((confluenceHorizon == ConfluenceAlertHorizon.SHORT_TERM &&
+                                it.horizon == TradingHorizon.SHORT_TERM) ||
+                                (confluenceHorizon == ConfluenceAlertHorizon.SWING &&
+                                    it.horizon == TradingHorizon.SWING))
+                    }
+                    ?.score
+
+                ConfluenceAlertFormFields(
+                    selectedHorizon = confluenceHorizon,
+                    onSelectHorizon = { confluenceHorizon = it },
+                    selectedCondition = confluenceCondition,
+                    onSelectCondition = { condition ->
+                        confluenceCondition = condition
+                        val currentVal = parseConfluenceTargetScoreInput(confluenceScoreInput)
+                        if (condition == ConfluenceAlertCondition.ABOVE && currentVal != null && currentVal < 0) {
+                            confluenceScoreInput = (-currentVal).toString()
+                        } else if (condition == ConfluenceAlertCondition.BELOW && currentVal != null && currentVal > 0) {
+                            confluenceScoreInput = (-currentVal).toString()
+                        }
+                    },
+                    targetScoreInput = confluenceScoreInput,
+                    onTargetScoreInputChange = { confluenceScoreInput = it },
+                    showValidationError = showConfluenceValidationError,
+                    onClearValidationError = { showConfluenceValidationError = false },
+                    selectedFrequency = confluenceFrequency,
+                    onSelectFrequency = { confluenceFrequency = it },
+                    currentLiveScore = liveScoreForSelectedHorizon
+                )
+
+                if (coinConfluenceAlerts.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
-                        text = stringResource(R.string.alert_create_cta),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(
+                            R.string.alert_confluence_coin_existing_title,
+                            coinSymbol.uppercase(Locale.US),
+                            coinConfluenceAlerts.size
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        color = MaterialTheme.colorScheme.surface
                     )
+                    Column {
+                        coinConfluenceAlerts.forEachIndexed { index, alert ->
+                            CoinConfluenceAlertRowItem(
+                                alert = alert,
+                                onToggleEnabled = { enabled ->
+                                    if (enabled) {
+                                        requestNotificationPermission {
+                                            showPermissionWarning = false
+                                            onToggleConfluenceAlert(alert.id, true)
+                                        }
+                                    } else {
+                                        onToggleConfluenceAlert(alert.id, false)
+                                    }
+                                },
+                                onDelete = { onDeleteConfluenceAlert(alert.id) }
+                            )
+                            if (index < coinConfluenceAlerts.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+                    }
                 }
+
+                QuickAlertBottomActions(
+                    onOpenAllAlerts = onOpenAllAlerts?.let { openAll ->
+                        {
+                            onDismiss()
+                            openAll()
+                        }
+                    },
+                    onCreateClick = {
+                        val parsedScore = parseConfluenceTargetScoreInput(confluenceScoreInput)
+                        if (parsedScore == null) {
+                            showConfluenceValidationError = true
+                        } else {
+                            requestNotificationPermission {
+                                showPermissionWarning = false
+                                onCreateConfluenceAlert(
+                                    ConfluenceAlertFormSubmission(
+                                        horizon = confluenceHorizon,
+                                        condition = confluenceCondition,
+                                        targetScore = parsedScore,
+                                        frequency = confluenceFrequency
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    createButtonTestTag = "confluence_alert_create_submit_button"
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickAlertBottomActions(
+    onOpenAllAlerts: (() -> Unit)?,
+    onCreateClick: () -> Unit,
+    createButtonTestTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp)
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onOpenAllAlerts != null) {
+            OutlinedButton(
+                onClick = onOpenAllAlerts,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = 52.dp)
+                    .testTag("alert_open_all_screen_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.alert_screen_open_all_cta),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.surface,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Button(
+            onClick = onCreateClick,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .heightIn(min = 52.dp)
+                .testTag(createButtonTestTag)
+        ) {
+            Text(
+                text = stringResource(R.string.alert_create_cta),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -874,17 +1084,21 @@ internal fun DirectionOptionChip(
             width = 1.dp,
             color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier.heightIn(min = 50.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -936,19 +1150,27 @@ private fun CoinAlertRowItem(
     val formattedTarget = remember(alert.targetPrice, targetLocale) {
         alert.targetPrice.formatLivePrice(targetLocale)
     }
-    val directionPrefix = if (alert.direction == PriceAlertDirection.ABOVE) {
-        "▲ ${stringResource(R.string.alert_direction_above)}"
-    } else {
-        "▼ ${stringResource(R.string.alert_direction_below)}"
-    }
+    val directionPrefix = if (alert.direction == PriceAlertDirection.ABOVE) "▲ ≥" else "▼ ≤"
     val directionColor = if (alert.direction == PriceAlertDirection.ABOVE) {
         MaterialTheme.colorScheme.scrim
     } else {
         MaterialTheme.colorScheme.error
     }
+    val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
     val triggeredAt = alert.triggeredAtMillis
     val triggeredPrice = alert.lastTriggeredPrice
     val statusText = when {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredPrice != null -> {
+            stringResource(
+                R.string.alert_price_status_repeating_last,
+                frequencyLabel,
+                triggeredAt.toFormatDateTime(),
+                triggeredPrice.formatLivePrice(targetLocale)
+            )
+        }
+        alert.isEnabled && alert.repeatEnabled -> {
+            stringResource(R.string.alert_price_status_repeating, frequencyLabel)
+        }
         alert.isEnabled -> stringResource(R.string.alert_status_active)
         triggeredAt != null && triggeredPrice != null -> {
             stringResource(
@@ -984,7 +1206,7 @@ private fun CoinAlertRowItem(
                 ) {
                     Text(
                         text = directionPrefix,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         fontWeight = FontWeight.Bold,
                         color = directionColor,
                         fontSize = 11.sp
@@ -1005,6 +1227,16 @@ private fun CoinAlertRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
+
+        Switch(
+            checked = alert.isEnabled,
+            onCheckedChange = onToggleEnabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.secondary
+            ),
+            modifier = Modifier.testTag("coin_alert_toggle_${alert.id}")
+        )
 
         IconButton(
             onClick = onDelete,
@@ -1044,9 +1276,21 @@ private fun AlertManagerItemRow(
     } else {
         stringResource(R.string.alert_direction_below)
     }
+    val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
     val triggeredAt = alert.triggeredAtMillis
     val triggeredPrice = alert.lastTriggeredPrice
     val statusText = when {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredPrice != null -> {
+            stringResource(
+                R.string.alert_price_status_repeating_last,
+                frequencyLabel,
+                triggeredAt.toFormatDateTime(),
+                triggeredPrice.formatLivePrice(targetLocale)
+            )
+        }
+        alert.isEnabled && alert.repeatEnabled -> {
+            stringResource(R.string.alert_price_status_repeating, frequencyLabel)
+        }
         alert.isEnabled -> stringResource(R.string.alert_status_active)
         triggeredAt != null && triggeredPrice != null -> {
             stringResource(

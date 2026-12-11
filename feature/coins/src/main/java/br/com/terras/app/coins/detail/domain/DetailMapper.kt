@@ -529,7 +529,8 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
         return CoinDetailPricePercentageVO(
             priceChangeTime = name,
             priceChangeValue = percentage.formatPercentage(),
-            trendColor = getTrendColor(percentage)
+            trendColor = getTrendColor(percentage),
+            rawPercentage = percentage
         )
     }
 }

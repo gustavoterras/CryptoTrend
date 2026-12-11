@@ -11,6 +11,7 @@ import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.DetailUseCase
+import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
@@ -45,7 +46,15 @@ import br.com.terras.app.common.onchain.WhaleWatchlistRepository
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
+import br.com.terras.app.database.alerts.ConfluenceAlertCondition
+import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
+import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
+import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
+import br.com.terras.app.database.alerts.ConfluenceTradeType
+import br.com.terras.app.database.alerts.CreateConfluenceAlertRequest
 import br.com.terras.app.database.alerts.CreatePriceAlertRequest
+import br.com.terras.app.database.alerts.NoOpConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.NoOpPriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
@@ -102,7 +111,8 @@ class DetailViewModel @Inject constructor(
     private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository,
     private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository,
     private val whaleActivityRepository: WhaleActivityRepository = NoOpWhaleActivityRepository,
-    private val whaleWatchlistRepository: WhaleWatchlistRepository = NoOpWhaleWatchlistRepository
+    private val whaleWatchlistRepository: WhaleWatchlistRepository = NoOpWhaleWatchlistRepository,
+    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -143,10 +153,23 @@ class DetailViewModel @Inject constructor(
         data class CreatePriceAlert(
             val coinId: String,
             val direction: PriceAlertDirection,
-            val targetPrice: Double
+            val targetPrice: Double,
+            val frequency: ConfluenceAlertFrequency = ConfluenceAlertFrequency.ONCE
         ) : DetailIntent
         data class TogglePriceAlert(val alertId: Long, val enabled: Boolean) : DetailIntent
         data class DeletePriceAlert(val alertId: Long) : DetailIntent
+        data class CreateConfluenceAlert(
+            val coinId: String,
+            val tradeType: ConfluenceTradeType,
+            val horizon: ConfluenceAlertHorizon,
+            val condition: ConfluenceAlertCondition,
+            val targetScore: Int,
+            val repeatEnabled: Boolean,
+            val repeatIntervalMinutes: Int
+        ) : DetailIntent
+        data class ToggleConfluenceAlert(val alertId: Long, val enabled: Boolean) : DetailIntent
+        data class DeleteConfluenceAlert(val alertId: Long) : DetailIntent
+        data class SelectTradingHorizon(val horizon: TradingHorizon) : DetailIntent
     }
 
     sealed interface DetailState {
@@ -185,6 +208,20 @@ class DetailViewModel @Inject constructor(
                 flowOf(emptyList())
             } else {
                 priceAlertRepository.observeAlertsForCoin(coinId)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val coinConfluenceAlerts: StateFlow<List<ConfluenceAlertRecord>> = currentCoinId
+        .flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                confluenceAlertRepository.observeAlertsForCoin(coinId)
             }
         }
         .stateIn(
@@ -364,6 +401,9 @@ class DetailViewModel @Inject constructor(
         MutableStateFlow(ChartOverlayIndicator.NONE)
     val activeChartIndicator: StateFlow<ChartOverlayIndicator> = _activeChartIndicator.asStateFlow()
 
+    private val _isVwapIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isVwapIndicatorEnabled: StateFlow<Boolean> = _isVwapIndicatorEnabled.asStateFlow()
+
     private val _isVolumeIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isVolumeIndicatorEnabled: StateFlow<Boolean> = _isVolumeIndicatorEnabled.asStateFlow()
 
@@ -376,6 +416,10 @@ class DetailViewModel @Inject constructor(
 
     private val _isIndicatorSettingsVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isIndicatorSettingsVisible: StateFlow<Boolean> = _isIndicatorSettingsVisible.asStateFlow()
+
+    private val _tradingHorizon: MutableStateFlow<TradingHorizon> =
+        MutableStateFlow(TradingHorizon.SHORT_TERM)
+    val tradingHorizon: StateFlow<TradingHorizon> = _tradingHorizon.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -448,14 +492,33 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.CreatePriceAlert -> createPriceAlert(
                 coinId = intent.coinId,
                 direction = intent.direction,
-                targetPrice = intent.targetPrice
+                targetPrice = intent.targetPrice,
+                frequency = intent.frequency
             )
             is DetailIntent.TogglePriceAlert -> togglePriceAlert(intent.alertId, intent.enabled)
             is DetailIntent.DeletePriceAlert -> deletePriceAlert(intent.alertId)
+            is DetailIntent.CreateConfluenceAlert -> createConfluenceAlert(
+                coinId = intent.coinId,
+                tradeType = intent.tradeType,
+                horizon = intent.horizon,
+                condition = intent.condition,
+                targetScore = intent.targetScore,
+                repeatEnabled = intent.repeatEnabled,
+                repeatIntervalMinutes = intent.repeatIntervalMinutes
+            )
+            is DetailIntent.ToggleConfluenceAlert -> toggleConfluenceAlert(intent.alertId, intent.enabled)
+            is DetailIntent.DeleteConfluenceAlert -> deleteConfluenceAlert(intent.alertId)
+            is DetailIntent.SelectTradingHorizon -> {
+                _tradingHorizon.value = intent.horizon
+            }
         }
     }
 
     private fun toggleChartIndicator(indicator: ChartOverlayIndicator) {
+        if (indicator == ChartOverlayIndicator.VWAP) {
+            _isVwapIndicatorEnabled.update { !it }
+            return
+        }
         if (indicator == ChartOverlayIndicator.VOL) {
             _isVolumeIndicatorEnabled.update { !it }
             return
@@ -502,7 +565,8 @@ class DetailViewModel @Inject constructor(
     private fun createPriceAlert(
         coinId: String,
         direction: PriceAlertDirection,
-        targetPrice: Double
+        targetPrice: Double,
+        frequency: ConfluenceAlertFrequency = ConfluenceAlertFrequency.ONCE
     ) {
         val cleanCoinId = coinId.trim()
         if (cleanCoinId.isEmpty() || !targetPrice.isFinite() || targetPrice <= 0.0) return
@@ -520,7 +584,9 @@ class DetailViewModel @Inject constructor(
                     coinImageUrl = image,
                     vsCurrency = vsCurrency,
                     direction = direction,
-                    targetPrice = targetPrice
+                    targetPrice = targetPrice,
+                    repeatEnabled = frequency.repeatEnabled,
+                    repeatIntervalMinutes = frequency.intervalMinutes
                 )
             )
         }
@@ -535,6 +601,55 @@ class DetailViewModel @Inject constructor(
     private fun deletePriceAlert(alertId: Long) {
         viewModelScope.launch {
             priceAlertRepository.deleteAlert(alertId = alertId)
+        }
+    }
+
+    private fun createConfluenceAlert(
+        coinId: String,
+        tradeType: ConfluenceTradeType,
+        horizon: ConfluenceAlertHorizon,
+        condition: ConfluenceAlertCondition,
+        targetScore: Int,
+        repeatEnabled: Boolean,
+        repeatIntervalMinutes: Int
+    ) {
+        val cleanCoinId = coinId.trim()
+        if (cleanCoinId.isEmpty() ||
+            targetScore !in ConfluenceAlertRecord.MIN_SCORE..ConfluenceAlertRecord.MAX_SCORE
+        ) {
+            return
+        }
+        val loadedCoin = (_detail.value as? DetailState.SuccessDetail)?.coin
+        val symbol = loadedCoin?.symbol?.trim().orEmpty().ifBlank { currentCoinSymbol }
+        val name = loadedCoin?.name?.trim().orEmpty().ifBlank { currentCoinName }
+        val image = loadedCoin?.image?.trim().orEmpty()
+        viewModelScope.launch {
+            confluenceAlertRepository.createAlert(
+                CreateConfluenceAlertRequest(
+                    coinId = cleanCoinId,
+                    coinSymbol = symbol,
+                    coinName = name,
+                    coinImageUrl = image,
+                    tradeType = tradeType,
+                    horizon = horizon,
+                    condition = condition,
+                    targetScore = targetScore,
+                    repeatEnabled = repeatEnabled,
+                    repeatIntervalMinutes = repeatIntervalMinutes
+                )
+            )
+        }
+    }
+
+    private fun toggleConfluenceAlert(alertId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            confluenceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+        }
+    }
+
+    private fun deleteConfluenceAlert(alertId: Long) {
+        viewModelScope.launch {
+            confluenceAlertRepository.deleteAlert(alertId = alertId)
         }
     }
 
@@ -555,6 +670,7 @@ class DetailViewModel @Inject constructor(
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
             _activeChartIndicator.value = ChartOverlayIndicator.NONE
+            _isVwapIndicatorEnabled.value = false
             _isVolumeIndicatorEnabled.value = false
             _isRsiIndicatorEnabled.value = false
             _isIndicatorSettingsVisible.value = false
@@ -891,9 +1007,14 @@ class DetailViewModel @Inject constructor(
         locale: Locale
     ): Pair<List<String>, String?> {
         val activeOverlay = _activeChartIndicator.value
+        val isVwapEnabled = _isVwapIndicatorEnabled.value
         val isVolumeEnabled = _isVolumeIndicatorEnabled.value
         val isRsiEnabled = _isRsiIndicatorEnabled.value
-        if (activeOverlay == ChartOverlayIndicator.NONE && !isVolumeEnabled && !isRsiEnabled) {
+        if (activeOverlay == ChartOverlayIndicator.NONE &&
+            !isVwapEnabled &&
+            !isVolumeEnabled &&
+            !isRsiEnabled
+        ) {
             return emptyList<String>() to null
         }
 
@@ -907,6 +1028,24 @@ class DetailViewModel @Inject constructor(
             points.map { it.y }
         }
         val latestPrice = seriesPrices.lastOrNull() ?: fallbackLatestPrice
+
+        val (volumes, isUpFlags) = if (isBarChart && candles.isNotEmpty()) {
+            candles.map { it.volume } to candles.map { it.isUp }
+        } else {
+            val computedVolumes = points.mapIndexed { idx, dp ->
+                if (dp.volume > 0.0 && dp.volume.isFinite()) {
+                    dp.volume
+                } else {
+                    val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
+                    (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
+                }
+            }
+            val flags = points.mapIndexed { idx, dp ->
+                val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
+                dp.y >= prevY
+            }
+            computedVolumes to flags
+        }
 
         val labels = mutableListOf<String>()
         val summaryLines = mutableListOf<String>()
@@ -1011,30 +1150,69 @@ class DetailViewModel @Inject constructor(
                 }
             }
 
-            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VWAP, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+        }
+
+        if (isVwapEnabled) {
+            val stdText = formatPlainInputDecimal(config.vwapStdDevMultiplier)
+            labels += if (config.vwapShowBands) {
+                "VWAP(${config.vwapDays}d,±${stdText}σ)"
+            } else {
+                "VWAP(${config.vwapDays}d)"
+            }
+
+            val highs = if (isBarChart && candles.isNotEmpty()) candles.map { it.high } else null
+            val lows = if (isBarChart && candles.isNotEmpty()) candles.map { it.low } else null
+            val timestamps = if (isBarChart && candles.isNotEmpty()) {
+                candles.map { it.endTimestampMillis.takeIf { ts -> ts > 0L } ?: it.startTimestampMillis }
+            } else {
+                points.map { it.timestampMillis }
+            }
+            val vwapResult = ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+                prices = seriesPrices,
+                volumes = volumes,
+                highs = highs,
+                lows = lows,
+                timestamps = timestamps,
+                days = config.vwapDays,
+                stdDevMultiplier = config.vwapStdDevMultiplier
+            )
+            val validVwap = vwapResult.vwap.filterNotNull().filter { it.isFinite() }
+            val latestVwap = validVwap.lastOrNull()
+            if (latestVwap != null) {
+                val prevVwap = validVwap.getOrNull(validVwap.lastIndex - 1)
+                val diffPct = if (latestVwap > 0.0) ((latestPrice - latestVwap) / latestVwap) * 100.0 else 0.0
+                val positionText = if (latestPrice >= latestVwap) {
+                    if (pt) "preço +${String.format(Locale.US, "%.2f", diffPct)}% acima (viés comprador)"
+                    else "price +${String.format(Locale.US, "%.2f", diffPct)}% above (bullish bias)"
+                } else {
+                    if (pt) "preço ${String.format(Locale.US, "%.2f", diffPct)}% abaixo (viés vendedor)"
+                    else "price ${String.format(Locale.US, "%.2f", diffPct)}% below (bearish bias)"
+                }
+                val slopeText = when {
+                    prevVwap == null -> ""
+                    latestVwap > prevVwap -> if (pt) ", inclinação ascendente" else ", rising slope"
+                    latestVwap < prevVwap -> if (pt) ", inclinação descendente" else ", falling slope"
+                    else -> ""
+                }
+                val bandsText = if (config.vwapShowBands) {
+                    val upperBand = vwapResult.upper.lastOrNull { it != null && it.isFinite() }
+                    val lowerBand = vwapResult.lower.lastOrNull { it != null && it.isFinite() }
+                    if (upperBand != null && lowerBand != null) {
+                        " | ±${stdText}σ: [${lowerBand.formatLivePrice(locale)} .. ${upperBand.formatLivePrice(locale)}]"
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                }
+                summaryLines += "- VWAP(${config.vwapDays}d)=${latestVwap.formatLivePrice(locale)} ($positionText$slopeText)$bandsText"
+            }
         }
 
         if (isVolumeEnabled) {
             val volSpecs = config.volMaLines.ifEmpty { ChartIndicatorConfig.defaultVolMaLines() }
             labels += "VOL(${volSpecs.joinToString(",") { it.period.toString() }})"
-
-            val (volumes, isUpFlags) = if (isBarChart && candles.isNotEmpty()) {
-                candles.map { it.volume } to candles.map { it.isUp }
-            } else {
-                val computedVolumes = points.mapIndexed { idx, dp ->
-                    if (dp.volume > 0.0 && dp.volume.isFinite()) {
-                        dp.volume
-                    } else {
-                        val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
-                        (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
-                    }
-                }
-                val flags = points.mapIndexed { idx, dp ->
-                    val prevY = points.getOrNull(idx - 1)?.y ?: dp.y
-                    dp.y >= prevY
-                }
-                computedVolumes to flags
-            }
 
             val validVolumes = volumes.filter { it.isFinite() && it > 0.0 }
             if (validVolumes.isNotEmpty()) {

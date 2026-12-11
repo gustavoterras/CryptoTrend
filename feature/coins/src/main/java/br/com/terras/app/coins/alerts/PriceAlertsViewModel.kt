@@ -4,15 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.price.NoOpCoinGeckoSimplePriceService
+import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
+import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.CreatePriceAlertRequest
+import br.com.terras.app.database.alerts.NoOpConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertRecord
+import br.com.terras.app.database.alerts.UpdateConfluenceAlertRequest
+import br.com.terras.app.database.alerts.UpdatePriceAlertRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -23,7 +30,8 @@ import javax.inject.Inject
 @HiltViewModel
 class PriceAlertsViewModel @Inject constructor(
     private val alertRepository: PriceAlertLocalRepository,
-    private val simplePriceService: CoinGeckoSimplePriceService = NoOpCoinGeckoSimplePriceService
+    private val simplePriceService: CoinGeckoSimplePriceService = NoOpCoinGeckoSimplePriceService,
+    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository
 ) : ViewModel() {
 
     val alerts: StateFlow<List<PriceAlertRecord>> = alertRepository.observeAllAlerts()
@@ -33,12 +41,23 @@ class PriceAlertsViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
-    val activeAlertsCount: StateFlow<Int> = alertRepository.observeActiveAlertsCount()
+    val confluenceAlerts: StateFlow<List<ConfluenceAlertRecord>> = confluenceAlertRepository.observeAllAlerts()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = 0
+            initialValue = emptyList()
         )
+
+    val activeAlertsCount: StateFlow<Int> = combine(
+        alertRepository.observeActiveAlertsCount(),
+        confluenceAlertRepository.observeActiveAlertsCount()
+    ) { priceCount, confluenceCount ->
+        priceCount + confluenceCount
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = 0
+    )
 
     private val _livePrices = MutableStateFlow<Map<String, Double>>(emptyMap())
     val livePrices: StateFlow<Map<String, Double>> = _livePrices.asStateFlow()
@@ -89,31 +108,61 @@ class PriceAlertsViewModel @Inject constructor(
         }
     }
 
+    fun toggleConfluenceAlert(alertId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            confluenceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+        }
+    }
+
+    fun deleteConfluenceAlert(alertId: Long) {
+        viewModelScope.launch {
+            confluenceAlertRepository.deleteAlert(alertId = alertId)
+        }
+    }
+
+    fun updateConfluenceAlert(
+        alertId: Long,
+        submission: ConfluenceAlertFormSubmission
+    ) {
+        viewModelScope.launch {
+            confluenceAlertRepository.updateAlert(
+                UpdateConfluenceAlertRequest(
+                    alertId = alertId,
+                    tradeType = submission.tradeType,
+                    horizon = submission.horizon,
+                    condition = submission.condition,
+                    targetScore = submission.targetScore,
+                    repeatEnabled = submission.repeatEnabled,
+                    repeatIntervalMinutes = submission.repeatIntervalMinutes
+                )
+            )
+        }
+    }
+
     fun clearTriggeredHistory() {
         viewModelScope.launch {
             alertRepository.clearTriggeredHistory()
+            confluenceAlertRepository.clearTriggeredHistory()
         }
     }
 
     fun updateAlert(
         alert: PriceAlertRecord,
         newDirection: PriceAlertDirection,
-        newTargetPrice: Double
+        newTargetPrice: Double,
+        newFrequency: ConfluenceAlertFrequency = alert.frequency
     ) {
         if (!newTargetPrice.isFinite() || newTargetPrice <= 0.0) return
         viewModelScope.launch {
-            alertRepository.createAlert(
-                CreatePriceAlertRequest(
-                    coinId = alert.coinId,
-                    coinSymbol = alert.coinSymbol,
-                    coinName = alert.coinName,
-                    coinImageUrl = alert.coinImageUrl,
-                    vsCurrency = alert.vsCurrency,
+            alertRepository.updateAlert(
+                UpdatePriceAlertRequest(
+                    alertId = alert.id,
                     direction = newDirection,
-                    targetPrice = newTargetPrice
+                    targetPrice = newTargetPrice,
+                    repeatEnabled = newFrequency.repeatEnabled,
+                    repeatIntervalMinutes = newFrequency.intervalMinutes
                 )
             )
-            alertRepository.deleteAlert(alertId = alert.id)
         }
     }
 
@@ -122,6 +171,10 @@ class PriceAlertsViewModel @Inject constructor(
             val targetAlerts = alerts.value.filter { it.isEnabled != enabled }
             targetAlerts.forEach { record ->
                 alertRepository.setEnabled(alertId = record.id, enabled = enabled)
+            }
+            val targetConfluenceAlerts = confluenceAlerts.value.filter { it.isEnabled != enabled }
+            targetConfluenceAlerts.forEach { record ->
+                confluenceAlertRepository.setEnabled(alertId = record.id, enabled = enabled)
             }
         }
     }

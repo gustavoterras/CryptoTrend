@@ -100,6 +100,7 @@ fun LineChartCompose(
     selectedMarkerId: Long? = null,
     onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null,
     indicatorOverlay: ChartIndicatorOverlayData? = null,
+    vwapOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     selectedDays: Int? = null,
@@ -156,6 +157,28 @@ fun LineChartCompose(
         }
     }
 
+    var displayedVwapOverlay by remember { mutableStateOf(vwapOverlay) }
+    if (vwapOverlay != null) displayedVwapOverlay = vwapOverlay
+    val vwapRevealAnim = remember { Animatable(if (vwapOverlay != null) 1f else 0f) }
+    LaunchedEffect(
+        vwapOverlay?.lines?.map { "${it.label}:${it.colorHex}" },
+        vwapOverlay != null
+    ) {
+        if (vwapOverlay != null) {
+            vwapRevealAnim.snapTo(0f)
+            vwapRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+            )
+        } else {
+            vwapRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            displayedVwapOverlay = null
+        }
+    }
+
     var displayedVolumeOverlay by remember { mutableStateOf(volumeOverlay) }
     if (volumeOverlay != null) displayedVolumeOverlay = volumeOverlay
     val isVolumeTargetActive = volumeOverlay != null && volumeOverlay.volumes.isNotEmpty()
@@ -189,11 +212,20 @@ fun LineChartCompose(
     val priceOverallMin = remember(data) { data.minOf { it.y } }
     val priceOverallMax = remember(data) { data.maxOf { it.y } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
-    val overallMin = remember(priceOverallMin, overlayOverallBounds) {
-        if (overlayOverallBounds != null) minOf(priceOverallMin, overlayOverallBounds.first) else priceOverallMin
+    val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
+    val overallMin = remember(priceOverallMin, overlayOverallBounds, vwapOverallBounds) {
+        listOfNotNull(
+            priceOverallMin,
+            overlayOverallBounds?.first,
+            vwapOverallBounds?.first
+        ).min()
     }
-    val overallMax = remember(priceOverallMax, overlayOverallBounds) {
-        if (overlayOverallBounds != null) maxOf(priceOverallMax, overlayOverallBounds.second) else priceOverallMax
+    val overallMax = remember(priceOverallMax, overlayOverallBounds, vwapOverallBounds) {
+        listOfNotNull(
+            priceOverallMax,
+            overlayOverallBounds?.second,
+            vwapOverallBounds?.second
+        ).max()
     }
     val overallRange = remember(overallMin, overallMax) {
         (overallMax - overallMin).let { if (it <= 0.0) 1.0 else it }
@@ -384,16 +416,19 @@ fun LineChartCompose(
     val visibleOverlayBounds = remember(indicatorOverlay, visibleIndexRange) {
         indicatorOverlay?.minMaxInRange(visibleIndexRange.first, visibleIndexRange.last)
     }
-    val visibleMinForScale = if (visibleOverlayBounds != null) {
-        minOf(lowerValue.y, visibleOverlayBounds.first)
-    } else {
-        lowerValue.y
+    val visibleVwapBounds = remember(vwapOverlay, visibleIndexRange) {
+        vwapOverlay?.minMaxInRange(visibleIndexRange.first, visibleIndexRange.last)
     }
-    val visibleMaxForScale = if (visibleOverlayBounds != null) {
-        maxOf(upperValue.y, visibleOverlayBounds.second)
-    } else {
-        upperValue.y
-    }
+    val visibleMinForScale = listOfNotNull(
+        lowerValue.y,
+        visibleOverlayBounds?.first,
+        visibleVwapBounds?.first
+    ).min()
+    val visibleMaxForScale = listOfNotNull(
+        upperValue.y,
+        visibleOverlayBounds?.second,
+        visibleVwapBounds?.second
+    ).max()
 
     val targetMinNorm = ((visibleMinForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
     val targetMaxNorm = ((visibleMaxForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
@@ -706,6 +741,8 @@ fun LineChartCompose(
                 val drawEnd = (visibleIndexRange.last + 1).coerceAtMost(data.lastIndex)
                 val startX = indexToX(drawStart)
                 val endX = indexToX(drawEnd)
+                val activeVwapOverlay = displayedVwapOverlay
+                val vwapProgress = vwapRevealAnim.value
 
                 if (activeOverlay != null && overlayProgress > 0.01f) {
                     drawChartIndicatorOverlay(
@@ -717,6 +754,21 @@ fun LineChartCompose(
                         isDark = isDark,
                         alpha = enterProgress.coerceIn(0f, 1f),
                         revealProgress = overlayProgress,
+                        drawBandFill = true,
+                        drawLines = false
+                    )
+                }
+
+                if (activeVwapOverlay != null && vwapProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeVwapOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = vwapProgress,
                         drawBandFill = true,
                         drawLines = false
                     )
@@ -768,6 +820,21 @@ fun LineChartCompose(
                         isDark = isDark,
                         alpha = enterProgress.coerceIn(0f, 1f),
                         revealProgress = overlayProgress,
+                        drawBandFill = false,
+                        drawLines = true
+                    )
+                }
+
+                if (activeVwapOverlay != null && vwapProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeVwapOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
                     )

@@ -85,6 +85,8 @@ fun OrderBookSection(
     onToggleExpand: (Boolean) -> Unit,
     onSelectMultiplier: (OrderBookMultiplier) -> Unit = {},
     embeddedInTab: Boolean = false,
+    showPressureBar: Boolean = true,
+    onHelpClick: ((AnalysisHelpTopic) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val pairSymbol = when (state) {
@@ -104,11 +106,12 @@ fun OrderBookSection(
         ) {
             when (state) {
                 is OrderBookUiState.Loading,
-                is OrderBookUiState.Collapsed -> OrderBookSkeleton()
+                is OrderBookUiState.Collapsed -> OrderBookSkeleton(showPressureBar = showPressureBar)
                 is OrderBookUiState.Visible -> OrderBookContent(
                     snapshot = state.snapshot,
                     bidColor = bidColor,
                     askColor = askColor,
+                    showPressureBar = showPressureBar,
                     onSelectMultiplier = onSelectMultiplier
                 )
                 is OrderBookUiState.Hidden -> Unit
@@ -187,6 +190,7 @@ fun OrderBookSection(
                     snapshot = state.snapshot,
                     bidColor = bidColor,
                     askColor = askColor,
+                    showPressureBar = showPressureBar,
                     onSelectMultiplier = onSelectMultiplier
                 )
                 is OrderBookUiState.Collapsed,
@@ -196,19 +200,24 @@ fun OrderBookSection(
     }
 }
 
+private const val DEFAULT_VISIBLE_ORDER_BOOK_ROWS = 8
+
 @Composable
 private fun OrderBookContent(
     snapshot: OrderBookSnapshotVO,
     bidColor: Color,
     askColor: Color,
+    showPressureBar: Boolean,
     onSelectMultiplier: (OrderBookMultiplier) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var showAllLevels by remember(snapshot.pairSymbol) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("order_book_table")
+            .testTag("order_book_table"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -380,19 +389,30 @@ private fun OrderBookContent(
         }
         val askPct = 100 - bidPct
 
+        val totalRowCount = max(snapshot.bids.size, snapshot.asks.size)
+        val visibleRowCount = if (showAllLevels || totalRowCount <= DEFAULT_VISIBLE_ORDER_BOOK_ROWS) {
+            totalRowCount
+        } else {
+            DEFAULT_VISIBLE_ORDER_BOOK_ROWS
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth()
         ) {
-            OrderBookPressureHeader(
-                bidRatioState = animatedBidRatioState,
-                bidPct = bidPct,
-                askPct = askPct,
-                bidColor = bidColor,
-                askColor = askColor
-            )
+            if (showPressureBar) {
+                OrderBookPressureHeader(
+                    bidRatioState = animatedBidRatioState,
+                    bidPct = bidPct,
+                    askPct = askPct,
+                    bidColor = bidColor,
+                    askColor = askColor
+                )
+            }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -405,9 +425,10 @@ private fun OrderBookContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = stringResource(R.string.detail_order_book_price),
+                        text = "${stringResource(R.string.detail_order_book_bids)} · ${stringResource(R.string.detail_order_book_price)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = bidColor.copy(alpha = 0.9f),
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
                 Row(
@@ -415,9 +436,10 @@ private fun OrderBookContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = stringResource(R.string.detail_order_book_price),
+                        text = "${stringResource(R.string.detail_order_book_price)} · ${stringResource(R.string.detail_order_book_asks)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = askColor.copy(alpha = 0.9f),
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = stringResource(R.string.detail_order_book_amount),
@@ -432,8 +454,7 @@ private fun OrderBookContent(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
-            val rowCount = max(snapshot.bids.size, snapshot.asks.size)
-            for (index in 0 until rowCount) {
+            for (index in 0 until visibleRowCount) {
                 val bid = snapshot.bids.getOrNull(index)
                 val ask = snapshot.asks.getOrNull(index)
                 Row(
@@ -463,6 +484,29 @@ private fun OrderBookContent(
                             )
                         }
                     }
+                }
+            }
+
+            if (totalRowCount > DEFAULT_VISIBLE_ORDER_BOOK_ROWS) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) { showAllLevels = !showAllLevels }
+                        .testTag("order_book_toggle_levels"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (showAllLevels) {
+                            stringResource(R.string.analysis_order_book_show_less)
+                        } else {
+                            stringResource(R.string.analysis_order_book_show_more, totalRowCount)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.scrim
+                    )
                 }
             }
         }
@@ -573,13 +617,15 @@ private fun OrderBookPressureHeader(
 
 @Composable
 private fun OrderBookSkeleton(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showPressureBar: Boolean = true
 ) {
     val brush = ShimmerEffect()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("order_book_skeleton")
+            .testTag("order_book_skeleton"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier
@@ -604,34 +650,36 @@ private fun OrderBookSkeleton(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        if (showPressureBar) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(brush)
+                )
+            }
+
             Box(
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(brush)
-            )
-            Box(
-                modifier = Modifier
-                    .width(96.dp)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
                     .background(brush)
             )
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp)
-                .height(5.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(brush)
-        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),

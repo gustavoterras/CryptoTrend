@@ -1160,8 +1160,9 @@ class DetailViewModelTest {
         Assert.assertTrue(aiAnalyzer.lastChartRequest?.activeIndicatorLabels.isNullOrEmpty())
         Assert.assertNull(aiAnalyzer.lastChartRequest?.activeIndicatorsSummary)
 
-        // 2. Enable EMA, VOL, and RSI -> must trigger a fresh AI analysis with calculated values
+        // 2. Enable EMA, VWAP, VOL, and RSI -> must trigger a fresh AI analysis with calculated values
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.EMA))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VWAP))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VOL))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.RSI))
         viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
@@ -1170,16 +1171,61 @@ class DetailViewModelTest {
         Assert.assertEquals(2, aiAnalyzer.chartCallCount)
         val requestWithIndicators = aiAnalyzer.lastChartRequest
         Assert.assertNotNull(requestWithIndicators)
-        Assert.assertEquals(listOf("EMA(7,25)", "VOL(5,10)", "RSI(6,14)"), requestWithIndicators!!.activeIndicatorLabels)
+        Assert.assertEquals(
+            listOf("EMA(7,25)", "VWAP(1d)", "VOL(5,10)", "RSI(6,14)"),
+            requestWithIndicators!!.activeIndicatorLabels
+        )
         Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("EMA(7,25)"))
+        Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("VWAP(1d)"))
         Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("VOL(5,10)"))
         Assert.assertTrue(requestWithIndicators.chartTypeLabel.contains("RSI(6,14)"))
         val summary = requestWithIndicators.activeIndicatorsSummary.orEmpty()
         Assert.assertTrue(summary.contains("EMA(7)"))
         Assert.assertTrue(summary.contains("EMA(25)"))
+        Assert.assertTrue(summary.contains("VWAP(1d)="))
         Assert.assertTrue(summary.contains("VOL"))
         Assert.assertTrue(summary.contains("RSI(6)"))
         Assert.assertTrue(summary.contains("RSI(14)"))
+
+        // 3. Customize VWAP days -> must update config and send VWAP(14d) in AI analysis
+        val updatedConfig = viewModel.chartIndicatorConfig.value.copy(vwapDays = 14)
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ApplyChartIndicatorConfig(updatedConfig))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.AnalyzeChartWithAi(isBarChart = true))
+        advanceUntilIdle()
+
+        Assert.assertEquals(14, viewModel.chartIndicatorConfig.value.vwapDays)
+        val customVwapRequest = aiAnalyzer.lastChartRequest
+        Assert.assertNotNull(customVwapRequest)
+        Assert.assertTrue(customVwapRequest!!.activeIndicatorLabels.contains("VWAP(14d)"))
+        Assert.assertTrue(customVwapRequest.activeIndicatorsSummary.orEmpty().contains("VWAP(14d)="))
+    }
+
+    @Test
+    fun `WHEN VWAP is toggled THEN toggles independently from MA EMA BOLL and resets on coin switch`() = runTest {
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(mockCoinDetailVOStub)
+        coEvery { userCase.getDetailById("ethereum") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Ethereum", symbol = "eth")
+        )
+
+        Assert.assertFalse(viewModel.isVwapIndicatorEnabled.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.MA))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VWAP))
+
+        Assert.assertEquals(ChartOverlayIndicator.MA, viewModel.activeChartIndicator.value)
+        Assert.assertTrue(viewModel.isVwapIndicatorEnabled.value)
+
+        // Switching exclusive overlay keeps VWAP enabled
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.EMA))
+        Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
+        Assert.assertTrue(viewModel.isVwapIndicatorEnabled.value)
+
+        // Switching coins resets VWAP back to disabled
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        advanceUntilIdle()
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("ethereum"))
+        advanceUntilIdle()
+        Assert.assertFalse(viewModel.isVwapIndicatorEnabled.value)
     }
 
     @Test

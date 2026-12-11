@@ -12,10 +12,14 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.MainActivity
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.ConfluenceAlertCondition
+import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -99,7 +103,68 @@ class PriceAlertNotificationHelper @Inject constructor(
         NotificationManagerCompat.from(context).notify(requestCode, notification)
     }
 
+    @SuppressLint("MissingPermission")
+    fun showTriggeredConfluenceAlert(
+        alert: ConfluenceAlertRecord,
+        result: TradingConfluenceResult
+    ) {
+        ensureChannel()
+        if (!canPostNotifications()) return
+
+        val symbolUpper = alert.coinSymbol.uppercase(Locale.US)
+        val signedScore = if (result.score > 0) "+${result.score}" else result.score.toString()
+        val signedTarget = if (alert.targetScore > 0) "+${alert.targetScore}" else alert.targetScore.toString()
+        val conditionText = when (alert.condition) {
+            ConfluenceAlertCondition.ABOVE -> "≥ $signedTarget"
+            ConfluenceAlertCondition.BELOW -> "≤ $signedTarget"
+        }
+        val horizonText = when (alert.horizon) {
+            ConfluenceAlertHorizon.SHORT_TERM -> context.getString(R.string.analysis_confluence_horizon_short)
+            ConfluenceAlertHorizon.SWING -> context.getString(R.string.analysis_confluence_horizon_swing)
+        }
+        val title = context.getString(
+            R.string.alert_confluence_notification_title,
+            alert.coinName,
+            symbolUpper,
+            signedScore
+        )
+        val body = context.getString(
+            R.string.alert_confluence_notification_body,
+            signedScore,
+            horizonText,
+            result.agreementPercent,
+            conditionText
+        )
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_ALERT_COIN_ID, alert.coinId)
+        }
+        val notificationId = CONFLUENCE_NOTIFICATION_ID_OFFSET +
+            (alert.id.toInt().takeIf { it != 0 } ?: (alert.coinId.hashCode() and 0x7FFF))
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notifications_active_24dp)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+    }
+
     companion object {
         const val CHANNEL_ID = "cryptotrend_price_alerts"
+        private const val CONFLUENCE_NOTIFICATION_ID_OFFSET = 1_000_000
     }
 }

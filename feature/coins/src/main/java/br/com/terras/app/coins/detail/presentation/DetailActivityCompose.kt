@@ -111,6 +111,9 @@ import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
+import br.com.terras.app.coins.detail.domain.TradingConfluenceCalculator
+import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
+import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
@@ -123,8 +126,12 @@ import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.L
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessChart
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessDetail
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessInsights
+import br.com.terras.app.coins.alerts.ConfluenceAlertFormSubmission
 import br.com.terras.app.coins.alerts.DetailAlertBellButton
 import br.com.terras.app.coins.alerts.PriceAlertQuickSheet
+import br.com.terras.app.coins.alerts.QuickAlertMode
+import br.com.terras.app.coins.alerts.formatConfluenceSignedScore
+import br.com.terras.app.coins.detail.presentation.whale.OrderBookRefreshInterval
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAddWalletModal
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisSection
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
@@ -136,6 +143,10 @@ import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.database.alerts.ConfluenceAlertCondition
+import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
+import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
+import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -178,11 +189,14 @@ fun DetailActivityCompose(
     val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
     val whaleUiState by whaleViewModel.uiState.collectAsStateWithLifecycle()
     val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
+    val isVwapIndicatorEnabled by viewModel.isVwapIndicatorEnabled.collectAsStateWithLifecycle()
     val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
     val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
     val chartIndicatorConfig by viewModel.chartIndicatorConfig.collectAsStateWithLifecycle()
     val isIndicatorSettingsVisible by viewModel.isIndicatorSettingsVisible.collectAsStateWithLifecycle()
     val coinAlerts by viewModel.coinAlerts.collectAsStateWithLifecycle()
+    val coinConfluenceAlerts by viewModel.coinConfluenceAlerts.collectAsStateWithLifecycle()
+    val tradingHorizon by viewModel.tradingHorizon.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
@@ -258,6 +272,7 @@ fun DetailActivityCompose(
                 onDeleteWhaleCustomWallet = whaleViewModel::deleteCustomWallet,
                 onOpenWhaleAiAnalysis = { whaleViewModel.openAiAnalysisSheet(forceRefresh = false) },
                 onToggleWhaleOrderBookPaused = whaleViewModel::toggleOrderBookPaused,
+                onSelectWhaleOrderBookRefreshInterval = whaleViewModel::selectOrderBookRefreshInterval,
                 isRefreshing = isRefreshing,
                 lastUpdatedAtMillis = lastUpdatedAtMillis,
                 refreshErrorMessage = refreshErrorMessage,
@@ -296,7 +311,12 @@ fun DetailActivityCompose(
                 onSelectOrderBookMultiplier = { multiplier ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectOrderBookMultiplier(multiplier))
                 },
+                selectedTradingHorizon = tradingHorizon,
+                onSelectTradingHorizon = { horizon ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.SelectTradingHorizon(horizon))
+                },
                 activeChartIndicator = activeChartIndicator,
+                isVwapIndicatorEnabled = isVwapIndicatorEnabled,
                 isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
                 isRsiIndicatorEnabled = isRsiIndicatorEnabled,
                 chartIndicatorConfig = chartIndicatorConfig,
@@ -334,6 +354,7 @@ fun DetailActivityCompose(
                     val coinIconsBySymbol by viewModel.coinIconsBySymbol.collectAsStateWithLifecycle()
                     val currentActiveIndicatorLabels = remember(
                         activeChartIndicator,
+                        isVwapIndicatorEnabled,
                         isVolumeIndicatorEnabled,
                         isRsiIndicatorEnabled,
                         chartIndicatorConfig
@@ -364,7 +385,19 @@ fun DetailActivityCompose(
                                         .trimEnd('.')
                                     add("BOLL(${chartIndicatorConfig.bollPeriod},$stdStr)")
                                 }
-                                ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+                                ChartOverlayIndicator.NONE, ChartOverlayIndicator.VWAP, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+                            }
+                            if (isVwapIndicatorEnabled) {
+                                val stdStr = String.format(Locale.US, "%.2f", chartIndicatorConfig.vwapStdDevMultiplier)
+                                    .trimEnd('0')
+                                    .trimEnd('.')
+                                add(
+                                    if (chartIndicatorConfig.vwapShowBands) {
+                                        "VWAP(${chartIndicatorConfig.vwapDays}d,±${stdStr}σ)"
+                                    } else {
+                                        "VWAP(${chartIndicatorConfig.vwapDays}d)"
+                                    }
+                                )
                             }
                             if (isVolumeIndicatorEnabled) {
                                 val volSpecs = chartIndicatorConfig.volMaLines.ifEmpty {
@@ -454,12 +487,14 @@ fun DetailActivityCompose(
                     )
                 },
                 coinAlerts = coinAlerts,
-                onCreatePriceAlert = { direction, targetPrice ->
+                coinConfluenceAlerts = coinConfluenceAlerts,
+                onCreatePriceAlert = { direction, targetPrice, frequency ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.CreatePriceAlert(
                             coinId = id,
                             direction = direction,
-                            targetPrice = targetPrice
+                            targetPrice = targetPrice,
+                            frequency = frequency
                         )
                     )
                 },
@@ -468,6 +503,25 @@ fun DetailActivityCompose(
                 },
                 onDeletePriceAlert = { alertId ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.DeletePriceAlert(alertId))
+                },
+                onCreateConfluenceAlert = { submission ->
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.CreateConfluenceAlert(
+                            coinId = id,
+                            tradeType = submission.tradeType,
+                            horizon = submission.horizon,
+                            condition = submission.condition,
+                            targetScore = submission.targetScore,
+                            repeatEnabled = submission.repeatEnabled,
+                            repeatIntervalMinutes = submission.repeatIntervalMinutes
+                        )
+                    )
+                },
+                onToggleConfluenceAlert = { alertId, enabled ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleConfluenceAlert(alertId, enabled))
+                },
+                onDeleteConfluenceAlert = { alertId ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.DeleteConfluenceAlert(alertId))
                 },
                 onNavigateToAlerts = {
                     navHostController.navigate(Screen.PriceAlerts)
@@ -520,6 +574,7 @@ fun OnCoinDetailSuccess(
     onDeleteWhaleCustomWallet: (Long) -> Unit = {},
     onOpenWhaleAiAnalysis: () -> Unit = {},
     onToggleWhaleOrderBookPaused: () -> Unit = {},
+    onSelectWhaleOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     isRefreshing: Boolean = false,
     lastUpdatedAtMillis: Long? = null,
     refreshErrorMessage: String? = null,
@@ -535,7 +590,10 @@ fun OnCoinDetailSuccess(
     onToggleFavorite: () -> Unit = {},
     onToggleOrderBook: (Boolean) -> Unit = {},
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
+    selectedTradingHorizon: TradingHorizon = TradingHorizon.SHORT_TERM,
+    onSelectTradingHorizon: (TradingHorizon) -> Unit = {},
     activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
+    isVwapIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
     isRsiIndicatorEnabled: Boolean = false,
     chartIndicatorConfig: ChartIndicatorConfig = ChartIndicatorConfig(),
@@ -549,9 +607,13 @@ fun OnCoinDetailSuccess(
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
     aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
     coinAlerts: List<PriceAlertRecord> = emptyList(),
-    onCreatePriceAlert: (PriceAlertDirection, Double) -> Unit = { _, _ -> },
+    coinConfluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
+    onCreatePriceAlert: (PriceAlertDirection, Double, ConfluenceAlertFrequency) -> Unit = { _, _, _ -> },
     onTogglePriceAlert: (Long, Boolean) -> Unit = { _, _ -> },
     onDeletePriceAlert: (Long) -> Unit = {},
+    onCreateConfluenceAlert: (ConfluenceAlertFormSubmission) -> Unit = {},
+    onToggleConfluenceAlert: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteConfluenceAlert: (Long) -> Unit = {},
     onNavigateToAlerts: () -> Unit = {},
     onNavigateToPortfolio: () -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
@@ -571,11 +633,47 @@ fun OnCoinDetailSuccess(
     var isBarChart by remember { mutableStateOf(false) }
     var showAiChartSheet by remember { mutableStateOf(false) }
     var showPriceAlertSheet by remember { mutableStateOf(false) }
+    var quickAlertInitialMode by remember { mutableStateOf(QuickAlertMode.PRICE) }
+    var activeHelpTopic by remember { mutableStateOf<AnalysisHelpTopic?>(null) }
     var currentSelectedDays by rememberSaveable { mutableIntStateOf(DaysOfChart.DAY.value) }
     var selectedDetailTab by rememberSaveable(state.coin.symbol) {
         mutableStateOf(DetailContentTab.NEWS)
     }
     val isOrderBookAvailable = orderBookState !is OrderBookUiState.Hidden
+    val confluenceResult = remember(
+        selectedTradingHorizon,
+        chartDetailState,
+        whaleUiState.orderBookWalls,
+        whaleUiState.isOrderBookWallsLoading,
+        whaleUiState.isOrderBookUnavailable,
+        orderBookState,
+        whaleUiState.exchangeFlow,
+        whaleUiState.hasLoadedOnce,
+        whaleUiState.isLoading,
+        whaleUiState.supportedNetworks,
+        state.coin
+    ) {
+        val chartPoints = (chartDetailState as? SuccessChart)?.chart?.chartData.orEmpty()
+        val isObUnavailable = whaleUiState.isOrderBookUnavailable || orderBookState is OrderBookUiState.Hidden
+        val isObLoading = !isObUnavailable &&
+            (whaleUiState.orderBookWalls == null || whaleUiState.isOrderBookWallsLoading || orderBookState is OrderBookUiState.Loading)
+        TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = selectedTradingHorizon,
+                chartPrices = chartPoints.map { it.y },
+                chartVolumes = chartPoints.map { it.volume },
+                isChartLoading = chartDetailState is Loading,
+                orderBookWalls = whaleUiState.orderBookWalls,
+                isOrderBookLoading = isObLoading,
+                isOrderBookUnavailable = isObUnavailable,
+                exchangeFlow = whaleUiState.exchangeFlow,
+                hasLoadedWhaleData = whaleUiState.hasLoadedOnce,
+                isWhaleLoading = whaleUiState.isLoading,
+                supportedNetworks = whaleUiState.supportedNetworks,
+                coinDetail = state.coin
+            )
+        )
+    }
 
     LaunchedEffect(selectedDetailTab, isOrderBookAvailable) {
         val isAnalysisTab = selectedDetailTab == DetailContentTab.ANALYSIS
@@ -729,8 +827,11 @@ fun OnCoinDetailSuccess(
                     )
 
                     DetailAlertBellButton(
-                        hasActiveAlerts = coinAlerts.any { it.isEnabled },
-                        onClick = { showPriceAlertSheet = true }
+                        hasActiveAlerts = coinAlerts.any { it.isEnabled } || coinConfluenceAlerts.any { it.isEnabled },
+                        onClick = {
+                            quickAlertInitialMode = QuickAlertMode.PRICE
+                            showPriceAlertSheet = true
+                        }
                     )
                 }
             }
@@ -1212,6 +1313,44 @@ fun OnCoinDetailSuccess(
                                     }
                                 }
 
+                                val vwapOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    isVwapIndicatorEnabled,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (!isVwapIndicatorEnabled) {
+                                        null
+                                    } else if (isBarChart) {
+                                        ChartTechnicalIndicatorCalculator.calculateVwap(
+                                            prices = candles.map { it.close },
+                                            volumes = candles.map { it.volume },
+                                            config = chartIndicatorConfig,
+                                            highs = candles.map { it.high },
+                                            lows = candles.map { it.low },
+                                            timestamps = candles.map {
+                                                it.endTimestampMillis.takeIf { ts -> ts > 0L } ?: it.startTimestampMillis
+                                            }
+                                        )
+                                    } else {
+                                        val volumes = chartData.mapIndexed { idx, dp ->
+                                            if (dp.volume > 0.0 && dp.volume.isFinite()) {
+                                                dp.volume
+                                            } else {
+                                                val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
+                                                (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
+                                            }
+                                        }
+                                        ChartTechnicalIndicatorCalculator.calculateVwap(
+                                            prices = chartData.map { it.y },
+                                            volumes = volumes,
+                                            config = chartIndicatorConfig,
+                                            timestamps = chartData.map { it.timestampMillis }
+                                        )
+                                    }
+                                }
+
                                 val volumeOverlay = remember(
                                     chartData,
                                     candles,
@@ -1275,12 +1414,14 @@ fun OnCoinDetailSuccess(
                                 ) {
                                     ChartIndicatorReadoutStrip(
                                         overlayData = indicatorOverlay,
+                                        inspectedIndex = if (isBarChart) selectedCandleIndex else null,
+                                        vwapData = vwapOverlay,
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
-                                        inspectedIndex = if (isBarChart) selectedCandleIndex else null,
                                         modifier = Modifier.padding(
                                             bottom = if (
                                                 indicatorOverlay != null ||
+                                                vwapOverlay != null ||
                                                 volumeOverlay != null ||
                                                 rsiOverlay != null
                                             ) 4.dp else 0.dp
@@ -1316,6 +1457,7 @@ fun OnCoinDetailSuccess(
                                             onMarkerClick = { selectedTradeMarker = it },
                                             candlesOverride = candles,
                                             indicatorOverlay = indicatorOverlay,
+                                            vwapOverlay = vwapOverlay,
                                             volumeOverlay = volumeOverlay,
                                             rsiOverlay = rsiOverlay,
                                             onSelectedCandleIndexChange = { selectedCandleIndex = it },
@@ -1336,6 +1478,7 @@ fun OnCoinDetailSuccess(
                                             selectedMarkerId = selectedTradeMarker?.transactionId,
                                             onMarkerClick = { selectedTradeMarker = it },
                                             indicatorOverlay = indicatorOverlay,
+                                            vwapOverlay = vwapOverlay,
                                             volumeOverlay = volumeOverlay,
                                             rsiOverlay = rsiOverlay,
                                             selectedDays = currentChartState.days,
@@ -1358,6 +1501,7 @@ fun OnCoinDetailSuccess(
 
                     ChartIndicatorControlRow(
                         activeIndicator = activeChartIndicator,
+                        isVwapEnabled = isVwapIndicatorEnabled,
                         isVolumeEnabled = isVolumeIndicatorEnabled,
                         isRsiEnabled = isRsiIndicatorEnabled,
                         config = chartIndicatorConfig,
@@ -1411,20 +1555,7 @@ fun OnCoinDetailSuccess(
                 }
             }
 
-            AnimatedContent(
-                targetState = selectedDetailTab,
-                transitionSpec = {
-                    fadeIn(
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-                    ).togetherWith(
-                        fadeOut(
-                            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
-                        )
-                    )
-                },
-                label = "detailContentTabTransition"
-            ) { activeTab ->
-                when (activeTab) {
+            when (selectedDetailTab) {
                     DetailContentTab.MARKET -> {
                         Column(
                             modifier = Modifier
@@ -1498,12 +1629,31 @@ fun OnCoinDetailSuccess(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("detail_tab_content_analysis"),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
+                            TradingConfluenceSection(
+                                result = confluenceResult,
+                                selectedHorizon = selectedTradingHorizon,
+                                onSelectHorizon = onSelectTradingHorizon,
+                                onHelpClick = { activeHelpTopic = it },
+                                hasActiveConfluenceAlerts = coinConfluenceAlerts.any { it.isEnabled },
+                                onCreateAlertClick = {
+                                    quickAlertInitialMode = QuickAlertMode.CONFLUENCE
+                                    showPriceAlertSheet = true
+                                }
+                            )
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
                             if (hasPeriodChanges) {
                                 PriceChangePeriodStrip(
                                     primaryPeriods = state.coin.priceChangePercentageList,
-                                    extraPeriods = state.coin.extraPriceChangePercentageList
+                                    extraPeriods = state.coin.extraPriceChangePercentageList,
+                                    onHelpClick = { activeHelpTopic = it }
                                 )
 
                                 HorizontalDivider(
@@ -1514,7 +1664,10 @@ fun OnCoinDetailSuccess(
                             }
 
                             state.coin.sentiment?.let { sentiment ->
-                                CommunitySentimentSection(sentiment = sentiment)
+                                CommunitySentimentSection(
+                                    sentiment = sentiment,
+                                    onHelpClick = { activeHelpTopic = it }
+                                )
 
                                 HorizontalDivider(
                                     modifier = Modifier.padding(horizontal = 18.dp),
@@ -1533,8 +1686,10 @@ fun OnCoinDetailSuccess(
                                 onDeleteCustomWallet = onDeleteWhaleCustomWallet,
                                 onOpenAiAnalysis = onOpenWhaleAiAnalysis,
                                 onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
+                                onSelectOrderBookRefreshInterval = onSelectWhaleOrderBookRefreshInterval,
                                 orderBookState = orderBookState,
                                 onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
+                                onHelpClick = { activeHelpTopic = it },
                                 embeddedInTab = true
                             )
                         }
@@ -1547,6 +1702,119 @@ fun OnCoinDetailSuccess(
                                 .testTag("detail_tab_content_news"),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
+                            // CoinGecko Insights Section
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp)
+                                    .testTag("coin_insights_section"),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
+                                        contentDescription = "Insights",
+                                        tint = MaterialTheme.colorScheme.scrim,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.detail_section_insights),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.surface
+                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = insightsState,
+                                    contentKey = { current ->
+                                        when (current) {
+                                            is SuccessInsights -> "insights_success"
+                                            is InsightsError -> "insights_error"
+                                            else -> "insights_loading"
+                                        }
+                                    },
+                                    transitionSpec = {
+                                        fadeIn(
+                                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                        ).togetherWith(
+                                            fadeOut(
+                                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                            )
+                                        )
+                                    },
+                                    label = "detailInsightsStateTransition"
+                                ) { currentInsightsState ->
+                                    when (currentInsightsState) {
+                                        is SuccessInsights -> {
+                                            if (currentInsightsState.insights.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.detail_insights_empty, state.coin.name),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    currentInsightsState.insights.forEachIndexed { index, insight ->
+                                                        Column(
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            if (insight.title.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.title,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = MaterialTheme.colorScheme.surface
+                                                                )
+                                                            }
+                                                            if (insight.description.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.description,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            if (insight.postedAt.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.postedAt,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                                                )
+                                                            }
+                                                        }
+                                                        if (index != currentInsightsState.insights.lastIndex) {
+                                                            HorizontalDivider(
+                                                                thickness = 1.dp,
+                                                                color = MaterialTheme.colorScheme.outlineVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        is InsightsError -> {
+                                            Text(
+                                                text = currentInsightsState.message,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        else -> {
+                                            DetailInsightsSkeleton()
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
                             // News Section Filtered by Token in Horizontal Grid
                             Column(
                                 modifier = Modifier
@@ -1661,119 +1929,6 @@ fun OnCoinDetailSuccess(
                                     }
                                 }
                             }
-
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 18.dp),
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-
-                            // CoinGecko Insights Section
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp)
-                                    .testTag("coin_insights_section"),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
-                                        contentDescription = "Insights",
-                                        tint = MaterialTheme.colorScheme.scrim,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.detail_section_insights),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.surface
-                                    )
-                                }
-
-                                AnimatedContent(
-                                    targetState = insightsState,
-                                    contentKey = { current ->
-                                        when (current) {
-                                            is SuccessInsights -> "insights_success"
-                                            is InsightsError -> "insights_error"
-                                            else -> "insights_loading"
-                                        }
-                                    },
-                                    transitionSpec = {
-                                        fadeIn(
-                                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                                        ).togetherWith(
-                                            fadeOut(
-                                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                                            )
-                                        )
-                                    },
-                                    label = "detailInsightsStateTransition"
-                                ) { currentInsightsState ->
-                                    when (currentInsightsState) {
-                                        is SuccessInsights -> {
-                                            if (currentInsightsState.insights.isEmpty()) {
-                                                Text(
-                                                    text = stringResource(R.string.detail_insights_empty, state.coin.name),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            } else {
-                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                    currentInsightsState.insights.forEachIndexed { index, insight ->
-                                                        Column(
-                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                        ) {
-                                                            if (insight.title.isNotBlank()) {
-                                                                Text(
-                                                                    text = insight.title,
-                                                                    style = MaterialTheme.typography.bodyMedium,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    color = MaterialTheme.colorScheme.surface
-                                                                )
-                                                            }
-                                                            if (insight.description.isNotBlank()) {
-                                                                Text(
-                                                                    text = insight.description,
-                                                                    style = MaterialTheme.typography.bodySmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                )
-                                                            }
-                                                            if (insight.postedAt.isNotBlank()) {
-                                                                Text(
-                                                                    text = insight.postedAt,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                                                )
-                                                            }
-                                                        }
-                                                        if (index != currentInsightsState.insights.lastIndex) {
-                                                            HorizontalDivider(
-                                                                thickness = 1.dp,
-                                                                color = MaterialTheme.colorScheme.outlineVariant
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        is InsightsError -> {
-                                            Text(
-                                                text = currentInsightsState.message,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        else -> {
-                                            DetailInsightsSkeleton()
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
 
@@ -1839,6 +1994,12 @@ fun OnCoinDetailSuccess(
                 }
             }
         }
+
+        activeHelpTopic?.let { topic ->
+            AnalysisHelpDialog(
+                topic = topic,
+                onDismiss = { activeHelpTopic = null }
+            )
         }
 
         if (showAiChartSheet) {
@@ -1877,6 +2038,8 @@ fun OnCoinDetailSuccess(
             val activeLocale = remember(activeCurrency) { localeForVsCurrency(activeCurrency) }
             val aboveWord = stringResource(R.string.alert_direction_above)
             val belowWord = stringResource(R.string.alert_direction_below)
+            val shortHorizonWord = stringResource(R.string.analysis_confluence_horizon_short)
+            val swingHorizonWord = stringResource(R.string.analysis_confluence_horizon_swing)
             PriceAlertQuickSheet(
                 coinName = state.coin.name,
                 coinSymbol = state.coin.symbol,
@@ -1885,8 +2048,8 @@ fun OnCoinDetailSuccess(
                 currentPriceFormatted = state.coin.price,
                 quoteCurrencyCode = quoteCurrency,
                 coinAlerts = coinAlerts,
-                onCreateAlert = { direction, targetPrice ->
-                    onCreatePriceAlert(direction, targetPrice)
+                onCreateAlert = { direction, targetPrice, frequency ->
+                    onCreatePriceAlert(direction, targetPrice, frequency)
                     showPriceAlertSheet = false
                     val directionLabel = if (direction == PriceAlertDirection.ABOVE) aboveWord else belowWord
                     val formattedTarget = targetPrice.formatLivePrice(activeLocale)
@@ -1904,6 +2067,33 @@ fun OnCoinDetailSuccess(
                 onToggleAlert = onTogglePriceAlert,
                 onDeleteAlert = onDeletePriceAlert,
                 onOpenAllAlerts = onNavigateToAlerts,
+                initialMode = quickAlertInitialMode,
+                confluenceResult = confluenceResult,
+                selectedTradingHorizon = selectedTradingHorizon,
+                coinConfluenceAlerts = coinConfluenceAlerts,
+                onCreateConfluenceAlert = { submission ->
+                    onCreateConfluenceAlert(submission)
+                    showPriceAlertSheet = false
+                    val horizonLabel = if (submission.horizon == ConfluenceAlertHorizon.SHORT_TERM) {
+                        shortHorizonWord
+                    } else {
+                        swingHorizonWord
+                    }
+                    val conditionSymbol = if (submission.condition == ConfluenceAlertCondition.ABOVE) "≥" else "≤"
+                    val snackbarMessage = context.getString(
+                        R.string.alert_confluence_created_snackbar,
+                        state.coin.symbol.uppercase(Locale.US),
+                        horizonLabel,
+                        conditionSymbol,
+                        formatConfluenceSignedScore(submission.targetScore)
+                    )
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(snackbarMessage)
+                    }
+                },
+                onToggleConfluenceAlert = onToggleConfluenceAlert,
+                onDeleteConfluenceAlert = onDeleteConfluenceAlert,
                 onDismiss = { showPriceAlertSheet = false }
             )
         }

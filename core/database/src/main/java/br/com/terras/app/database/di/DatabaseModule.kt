@@ -195,6 +195,50 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `confluence_alerts` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `coinId` TEXT NOT NULL,
+                    `coinSymbol` TEXT NOT NULL,
+                    `coinName` TEXT NOT NULL,
+                    `coinImageUrl` TEXT NOT NULL,
+                    `tradeType` TEXT NOT NULL,
+                    `horizon` TEXT NOT NULL,
+                    `condition` TEXT NOT NULL,
+                    `targetScore` INTEGER NOT NULL,
+                    `repeatEnabled` INTEGER NOT NULL,
+                    `repeatIntervalMinutes` INTEGER NOT NULL,
+                    `isEnabled` INTEGER NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `triggeredAtMillis` INTEGER,
+                    `lastTriggeredScore` INTEGER,
+                    `triggerCount` INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_confluence_alerts_coinId` ON `confluence_alerts` (`coinId`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_confluence_alerts_isEnabled_createdAtMillis` ON `confluence_alerts` (`isEnabled`, `createdAtMillis`)"
+            )
+        }
+    }
+
+    private val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `price_alerts` ADD COLUMN `repeatEnabled` INTEGER NOT NULL DEFAULT 0"
+            )
+            db.execSQL(
+                "ALTER TABLE `price_alerts` ADD COLUMN `repeatIntervalMinutes` INTEGER NOT NULL DEFAULT 15"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -205,7 +249,15 @@ object DatabaseModule {
             CryptoTrendDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(
+                MIGRATION_1_2,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+                MIGRATION_8_9
+            )
             .fallbackToDestructiveMigration()
             .build()
     }

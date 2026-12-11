@@ -4,8 +4,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.Locale
-import javax.inject.Inject
-import javax.inject.Singleton
 
 interface PriceAlertScheduler {
     fun syncSchedule(hasActiveAlerts: Boolean)
@@ -22,7 +20,17 @@ data class CreatePriceAlertRequest(
     val coinImageUrl: String,
     val vsCurrency: String,
     val direction: PriceAlertDirection,
-    val targetPrice: Double
+    val targetPrice: Double,
+    val repeatEnabled: Boolean = false,
+    val repeatIntervalMinutes: Int = PriceAlertRecord.MIN_REPEAT_MINUTES
+)
+
+data class UpdatePriceAlertRequest(
+    val alertId: Long,
+    val direction: PriceAlertDirection,
+    val targetPrice: Double,
+    val repeatEnabled: Boolean,
+    val repeatIntervalMinutes: Int
 )
 
 interface PriceAlertLocalRepository {
@@ -31,8 +39,14 @@ interface PriceAlertLocalRepository {
     fun observeActiveAlertsCount(): Flow<Int>
     suspend fun getActiveAlerts(): List<PriceAlertRecord>
     suspend fun createAlert(request: CreatePriceAlertRequest): Long
+    suspend fun updateAlert(request: UpdatePriceAlertRequest)
     suspend fun setEnabled(alertId: Long, enabled: Boolean)
-    suspend fun markTriggered(alertId: Long, triggeredPrice: Double, triggeredAtMillis: Long = System.currentTimeMillis())
+    suspend fun markTriggered(
+        alertId: Long,
+        triggeredPrice: Double,
+        repeating: Boolean = false,
+        triggeredAtMillis: Long = System.currentTimeMillis()
+    )
     suspend fun deleteAlert(alertId: Long)
     suspend fun clearTriggeredHistory()
     suspend fun hasActiveAlerts(): Boolean
@@ -44,17 +58,23 @@ object NoOpPriceAlertLocalRepository : PriceAlertLocalRepository {
     override fun observeActiveAlertsCount(): Flow<Int> = flowOf(0)
     override suspend fun getActiveAlerts(): List<PriceAlertRecord> = emptyList()
     override suspend fun createAlert(request: CreatePriceAlertRequest): Long = -1L
+    override suspend fun updateAlert(request: UpdatePriceAlertRequest) = Unit
     override suspend fun setEnabled(alertId: Long, enabled: Boolean) = Unit
-    override suspend fun markTriggered(alertId: Long, triggeredPrice: Double, triggeredAtMillis: Long) = Unit
+    override suspend fun markTriggered(
+        alertId: Long,
+        triggeredPrice: Double,
+        repeating: Boolean,
+        triggeredAtMillis: Long
+    ) = Unit
     override suspend fun deleteAlert(alertId: Long) = Unit
     override suspend fun clearTriggeredHistory() = Unit
     override suspend fun hasActiveAlerts(): Boolean = false
 }
 
-@Singleton
-class RoomPriceAlertLocalRepository @Inject constructor(
+class RoomPriceAlertLocalRepository(
     private val dao: PriceAlertDao,
-    private val scheduler: PriceAlertScheduler
+    private val scheduler: PriceAlertScheduler,
+    private val otherActiveAlertsCount: suspend () -> Int = { 0 }
 ) : PriceAlertLocalRepository {
 
     override fun observeAllAlerts(): Flow<List<PriceAlertRecord>> =
@@ -84,6 +104,8 @@ class RoomPriceAlertLocalRepository @Inject constructor(
                 vsCurrency = request.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" },
                 direction = request.direction.name,
                 targetPrice = request.targetPrice,
+                repeatEnabled = request.repeatEnabled,
+                repeatIntervalMinutes = request.repeatIntervalMinutes.coerceAtLeast(PriceAlertRecord.MIN_REPEAT_MINUTES),
                 isEnabled = true,
                 createdAtMillis = System.currentTimeMillis()
             )
@@ -92,27 +114,48 @@ class RoomPriceAlertLocalRepository @Inject constructor(
         return insertedId
     }
 
+    override suspend fun updateAlert(request: UpdatePriceAlertRequest) {
+        if (!request.targetPrice.isFinite() || request.targetPrice <= 0.0) return
+        dao.updateAlert(
+            id = request.alertId,
+            direction = request.direction.name,
+            targetPrice = request.targetPrice,
+            repeatEnabled = request.repeatEnabled,
+            repeatIntervalMinutes = request.repeatIntervalMinutes.coerceAtLeast(PriceAlertRecord.MIN_REPEAT_MINUTES)
+        )
+        scheduler.syncSchedule(hasActiveAlerts = (dao.countActiveAlerts() + otherActiveAlertsCount()) > 0)
+    }
+
     override suspend fun setEnabled(alertId: Long, enabled: Boolean) {
         dao.setEnabled(alertId, enabled)
-        scheduler.syncSchedule(hasActiveAlerts = dao.countActiveAlerts() > 0)
+        scheduler.syncSchedule(hasActiveAlerts = (dao.countActiveAlerts() + otherActiveAlertsCount()) > 0)
     }
 
     override suspend fun markTriggered(
         alertId: Long,
         triggeredPrice: Double,
+        repeating: Boolean,
         triggeredAtMillis: Long
     ) {
-        dao.markTriggered(
-            id = alertId,
-            triggeredAtMillis = triggeredAtMillis,
-            triggeredPrice = triggeredPrice
-        )
-        scheduler.syncSchedule(hasActiveAlerts = dao.countActiveAlerts() > 0)
+        if (repeating) {
+            dao.markTriggeredRepeating(
+                id = alertId,
+                triggeredAtMillis = triggeredAtMillis,
+                triggeredPrice = triggeredPrice
+            )
+        } else {
+            dao.markTriggeredOneShot(
+                id = alertId,
+                triggeredAtMillis = triggeredAtMillis,
+                triggeredPrice = triggeredPrice
+            )
+        }
+        scheduler.syncSchedule(hasActiveAlerts = (dao.countActiveAlerts() + otherActiveAlertsCount()) > 0)
     }
 
     override suspend fun deleteAlert(alertId: Long) {
         dao.deleteById(alertId)
-        scheduler.syncSchedule(hasActiveAlerts = dao.countActiveAlerts() > 0)
+        scheduler.syncSchedule(hasActiveAlerts = (dao.countActiveAlerts() + otherActiveAlertsCount()) > 0)
     }
 
     override suspend fun clearTriggeredHistory() {
