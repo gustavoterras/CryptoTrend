@@ -9,6 +9,9 @@ import br.com.terras.app.common.ai.AiOnChainDiagnosticRequest
 import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.ai.AiPortfolioComparisonRequest
 import br.com.terras.app.common.ai.AiPortfolioHealth
+import br.com.terras.app.common.ai.AiWhaleAnalysisReport
+import br.com.terras.app.common.ai.AiWhaleAnalysisRequest
+import br.com.terras.app.common.ai.AiWhaleBias
 import com.google.firebase.Firebase
 import com.google.firebase.ai.TemplateGenerativeModel
 import com.google.firebase.ai.ai
@@ -28,6 +31,7 @@ import javax.inject.Singleton
 private const val TAG_ONCHAIN_AI = "OnChainAiEngine"
 private const val ONCHAIN_DIAGNOSTIC_TEMPLATE_ID = "onchain-diagnostic-v1"
 private const val PORTFOLIO_COMPARISON_TEMPLATE_ID = "portfolio-comparison-v1"
+private const val WHALE_ANALYSIS_TEMPLATE_ID = "whale-analysis-v1"
 private const val AI_TIMEOUT_MS = 60_000L
 
 /**
@@ -50,6 +54,7 @@ class OnChainAiStructuredEngine @Inject constructor() {
 
     private val diagnosticCache = ConcurrentHashMap<String, AiOnChainDiagnosticReport>()
     private val comparisonCache = ConcurrentHashMap<String, AiPortfolioComparisonReport>()
+    private val whaleCache = ConcurrentHashMap<String, AiWhaleAnalysisReport>()
 
     fun analyzeOnChainWalletStream(
         request: AiOnChainDiagnosticRequest
@@ -98,6 +103,31 @@ class OnChainAiStructuredEngine @Inject constructor() {
             comparisonCache.clear()
         }
         comparisonCache[cacheKey] = parsed
+        emit(AiAnalysisStreamEvent.Completed(parsed))
+    }
+
+    fun analyzeWhaleActivityStream(
+        request: AiWhaleAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiWhaleAnalysisReport>> = flow {
+        val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
+        val cacheKey = "${request.coinId}|${request.payloadSha256}|${if (isPt) "pt" else "en"}"
+        whaleCache[cacheKey]?.let { cached ->
+            emit(AiAnalysisStreamEvent.Completed(cached))
+            return@flow
+        }
+
+        val inputs = buildWhaleInputs(request, isPt)
+        val rawJson = executeTemplateStream(
+            templateId = WHALE_ANALYSIS_TEMPLATE_ID,
+            inputs = inputs,
+            isPt = isPt,
+            operationLabel = "whale analysis"
+        )
+        val parsed = parseWhaleReport(rawJson, isPt)
+        if (whaleCache.size > 32) {
+            whaleCache.clear()
+        }
+        whaleCache[cacheKey] = parsed
         emit(AiAnalysisStreamEvent.Completed(parsed))
     }
 
@@ -159,6 +189,21 @@ class OnChainAiStructuredEngine @Inject constructor() {
         "comparisonSummaryJson" to request.comparisonSummaryJson
     )
 
+    internal fun buildWhaleInputs(
+        request: AiWhaleAnalysisRequest,
+        isPt: Boolean
+    ): Map<String, Any> = mapOf(
+        "responseLanguage" to if (isPt) "Portuguese (Brazil)" else "English",
+        "coinName" to request.coinName,
+        "coinSymbol" to request.coinSymbol.uppercase(Locale.US),
+        "spotPriceFormatted" to request.spotPriceFormatted,
+        "minThresholdUsd" to String.format(Locale.US, "%.0f", request.minThresholdUsd),
+        "exchangeFlowSummaryJson" to request.exchangeFlowSummaryJson,
+        "orderBookWallsJson" to request.orderBookWallsJson,
+        "topWhaleMovesJson" to request.topWhaleMovesJson,
+        "watchlistSummaryJson" to request.watchlistSummaryJson
+    )
+
     private fun parseDiagnosticReport(
         rawResponse: String,
         isPt: Boolean
@@ -195,6 +240,29 @@ class OnChainAiStructuredEngine @Inject constructor() {
             sectorAndNetworkDifference = json.optString("sectorAndNetworkDifference").trim(),
             sideAStrengths = parseStringList(json.optJSONArray("sideAStrengths")),
             sideBStrengths = parseStringList(json.optJSONArray("sideBStrengths")),
+            educationalPills = parseEducationalPills(json.optJSONArray("educationalPills")),
+            disclaimer = json.optString("disclaimer").trim().ifEmpty {
+                defaultDisclaimer(isPt)
+            }
+        )
+    }
+
+    internal fun parseWhaleReport(
+        rawResponse: String,
+        isPt: Boolean
+    ): AiWhaleAnalysisReport {
+        val json = extractJsonObject(rawResponse)
+        return AiWhaleAnalysisReport(
+            headline = json.optString("headline").trim().ifEmpty {
+                if (isPt) "Leitura institucional e fluxo de baleias" else "Institutional whale flow reading"
+            },
+            institutionalBias = AiWhaleBias.fromRaw(json.optString("institutionalBias", "NEUTRAL")),
+            confidenceScore = json.optInt("confidenceScore", 5).coerceIn(0, 10),
+            exchangeFlowAnalysis = json.optString("exchangeFlowAnalysis").trim(),
+            orderBookWallAnalysis = json.optString("orderBookWallAnalysis").trim(),
+            onChainActivitySummary = json.optString("onChainActivitySummary").trim(),
+            keySignals = parseStringList(json.optJSONArray("keySignals")),
+            riskNotes = parseStringList(json.optJSONArray("riskNotes")),
             educationalPills = parseEducationalPills(json.optJSONArray("educationalPills")),
             disclaimer = json.optString("disclaimer").trim().ifEmpty {
                 defaultDisclaimer(isPt)

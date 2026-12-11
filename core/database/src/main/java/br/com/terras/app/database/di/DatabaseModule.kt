@@ -150,6 +150,51 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `whale_watchlist_entries` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `address` TEXT NOT NULL,
+                    `maskedAddress` TEXT NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `network` TEXT NOT NULL,
+                    `coinId` TEXT,
+                    `createdAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_whale_watchlist_entries_coinId` ON `whale_watchlist_entries` (`coinId`)"
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_whale_watchlist_entries_address_network` ON `whale_watchlist_entries` (`address`, `network`)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_whale_analysis_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `coinId` TEXT NOT NULL,
+                    `coinSymbol` TEXT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `minThresholdUsd` REAL NOT NULL,
+                    `spotPriceFormatted` TEXT NOT NULL,
+                    `payloadSha256` TEXT NOT NULL,
+                    `headline` TEXT NOT NULL,
+                    `reportJson` TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_whale_analysis_history_coinId_createdAtMillis` ON `ai_whale_analysis_history` (`coinId`, `createdAtMillis`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_whale_analysis_history_payloadSha256` ON `ai_whale_analysis_history` (`payloadSha256`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -160,7 +205,7 @@ object DatabaseModule {
             CryptoTrendDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .fallbackToDestructiveMigration()
             .build()
     }

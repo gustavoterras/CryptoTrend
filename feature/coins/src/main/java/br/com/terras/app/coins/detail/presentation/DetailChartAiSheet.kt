@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentPhase
+import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentUiState
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.ai.AiChartHistoryEntry
@@ -86,9 +88,12 @@ fun DetailChartAiSheet(
     selectedHistoryId: Long? = null,
     followUpTurns: List<AiFollowUpTurn> = emptyList(),
     dayTradeSetupState: DayTradeSetupUiState = DayTradeSetupUiState(),
+    macroEnrichmentState: ChartMacroEnrichmentUiState = ChartMacroEnrichmentUiState(),
     activeIndicatorLabels: List<String> = emptyList(),
     onSelectHistory: (Long) -> Unit = {},
     onAskFollowUp: (String) -> Unit = {},
+    onEnrichWithMacro: () -> Unit = {},
+    onDismissMacroPrompt: () -> Unit = {},
     onOpenDayTradeSetup: () -> Unit = {},
     onDismissDayTradeSetup: () -> Unit = {},
     onDayTradeCapitalChange: (String) -> Unit = {},
@@ -109,7 +114,7 @@ fun DetailChartAiSheet(
     val isAnsweringFollowUp = remember(followUpTurns) {
         followUpTurns.any { it.isStreaming }
     }
-    val isWaveActive = isAnsweringFollowUp || when (state) {
+    val isWaveActive = isAnsweringFollowUp || macroEnrichmentState.isBusy || when (state) {
         is AiAnalysisUiState.Idle,
         is AiAnalysisUiState.Loading,
         is AiAnalysisUiState.Streaming -> true
@@ -193,7 +198,12 @@ fun DetailChartAiSheet(
         upperSymbol,
         displayedTimeframe
     )
-    val shareReportData = if (state is AiAnalysisUiState.Success && !isAnsweringFollowUp) {
+    val macroBadgeLabel = stringResource(R.string.ai_chart_macro_badge)
+    val shareReportData = if (
+        state is AiAnalysisUiState.Success &&
+        !isAnsweringFollowUp &&
+        !macroEnrichmentState.isBusy
+    ) {
         val report = state.data
         val biasLabel = when (report.trendBias) {
             AiTrendBias.BULLISH -> stringResource(R.string.ai_chart_bias_bullish)
@@ -203,8 +213,9 @@ fun DetailChartAiSheet(
         val savedMeta = state.analyzedAtMillis?.let {
             stringResource(R.string.ai_saved_at_label, formatChartHistoryTime(it))
         }
-        val metaLabels = remember(savedMeta, displayedIndicatorLabels) {
+        val metaLabels = remember(savedMeta, displayedIndicatorLabels, report.isMacroEnriched, macroBadgeLabel) {
             buildList {
+                if (report.isMacroEnriched) add(macroBadgeLabel)
                 if (!savedMeta.isNullOrBlank()) add(savedMeta)
                 addAll(displayedIndicatorLabels)
             }
@@ -242,12 +253,14 @@ fun DetailChartAiSheet(
                     )
                 }
                 is AiAnalysisUiState.Success -> {
-                    AiRefreshButton(
-                        label = stringResource(R.string.ai_chart_reanalyze_button),
-                        onClick = onRetry,
-                        testTag = "detail_ai_chart_reanalyze_button",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    )
+                    if (!macroEnrichmentState.isBusy) {
+                        AiRefreshButton(
+                            label = stringResource(R.string.ai_chart_reanalyze_button),
+                            onClick = onRetry,
+                            testTag = "detail_ai_chart_reanalyze_button",
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        )
+                    }
                 }
                 else -> Unit
             }
@@ -405,6 +418,12 @@ fun DetailChartAiSheet(
                                 containerColor = singleColor.copy(alpha = 0.09f),
                                 contentColor = singleColor
                             )
+                            if (report.isMacroEnriched) {
+                                AiMetaPill(
+                                    label = macroBadgeLabel,
+                                    highlighted = true
+                                )
+                            }
                             if (isStreaming) {
                                 AiMetaPill(
                                     label = stringResource(R.string.ai_streaming_badge),
@@ -464,7 +483,7 @@ fun DetailChartAiSheet(
                                 }
                             }
                             val resolvedDayTradePrompt = when {
-                                dayTradeSetupState.isVisible -> null
+                                dayTradeSetupState.isVisible || macroEnrichmentState.isBusy -> null
                                 hasCompletedDayTrade -> stringResource(R.string.ai_daytrade_reconfigure_prompt)
                                 !report.dayTradePrompt.isNullOrBlank() -> report.dayTradePrompt
                                 else -> stringResource(
@@ -473,18 +492,32 @@ fun DetailChartAiSheet(
                                     displayedTimeframe
                                 )
                             }
+                            val resolvedMacroPrompt = if (
+                                !report.isMacroEnriched &&
+                                !macroEnrichmentState.isPromptDismissed &&
+                                !macroEnrichmentState.isBusy
+                            ) {
+                                stringResource(R.string.ai_chart_macro_suggestion_prompt)
+                            } else {
+                                null
+                            }
+                            val resolvedMacroLoadingText = when (macroEnrichmentState.phase) {
+                                ChartMacroEnrichmentPhase.FETCHING_DATA -> stringResource(R.string.ai_chart_macro_fetching)
+                                ChartMacroEnrichmentPhase.GENERATING -> stringResource(R.string.ai_chart_macro_generating)
+                                ChartMacroEnrichmentPhase.IDLE -> null
+                            }
 
                             AiFollowUpSection(
                                 turns = followUpUiTurns,
                                 suggestedQuestions = suggestedQuestions,
-                                isAnswering = isAnsweringFollowUp,
+                                isAnswering = isAnsweringFollowUp || macroEnrichmentState.isBusy,
                                 onAskQuestion = onAskFollowUp,
                                 dayTradePrompt = resolvedDayTradePrompt,
                                 onTriggerDayTrade = onOpenDayTradeSetup,
                                 dayTradeSetupContent = {
                                     DayTradeParamsCard(
                                         state = dayTradeSetupState,
-                                        isSubmitting = isAnsweringFollowUp,
+                                        isSubmitting = isAnsweringFollowUp || macroEnrichmentState.isBusy,
                                         onCapitalChange = onDayTradeCapitalChange,
                                         onRiskChange = onDayTradeRiskChange,
                                         onSelectRiskMode = onSelectDayTradeRiskMode,
@@ -493,6 +526,11 @@ fun DetailChartAiSheet(
                                         onDismiss = onDismissDayTradeSetup
                                     )
                                 },
+                                macroAnalysisPrompt = resolvedMacroPrompt,
+                                macroAnalysisBadgeLabel = macroBadgeLabel,
+                                macroAnalysisErrorText = macroEnrichmentState.errorMessage,
+                                streamingStatusText = resolvedMacroLoadingText,
+                                onTriggerMacroAnalysis = onEnrichWithMacro,
                                 checkedItemKeys = checkedItemKeys,
                                 onToggleChecklistItem = { key ->
                                     checkedItemKeys = if (key in checkedItemKeys) {

@@ -3,16 +3,21 @@ package br.com.terras.app.coins.detail.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartMacroContextBuilder
+import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentPhase
+import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentUiState
 import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.DetailUseCase
+import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
+import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
@@ -34,6 +39,9 @@ import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.onchain.CoinPlatformContract
+import br.com.terras.app.common.onchain.NoOpWhaleWatchlistRepository
+import br.com.terras.app.common.onchain.WhaleWatchlistRepository
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
@@ -48,6 +56,8 @@ import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
+import br.com.terras.app.onchain.repository.NoOpWhaleActivityRepository
+import br.com.terras.app.onchain.repository.WhaleActivityRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
@@ -63,6 +73,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -70,6 +82,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import javax.inject.Inject
 
@@ -86,7 +100,9 @@ class DetailViewModel @Inject constructor(
     private val aiHistoryRepository: AiAnalysisHistoryRepository,
     private val portfolioCalculator: CoinDetailPortfolioCalculator = CoinDetailPortfolioCalculator(),
     private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository,
-    private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository
+    private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository,
+    private val whaleActivityRepository: WhaleActivityRepository = NoOpWhaleActivityRepository,
+    private val whaleWatchlistRepository: WhaleWatchlistRepository = NoOpWhaleWatchlistRepository
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -107,6 +123,8 @@ class DetailViewModel @Inject constructor(
             val isBarChart: Boolean,
             val forceRefresh: Boolean = false
         ) : DetailIntent
+        data object EnrichChartAnalysisWithMacro : DetailIntent
+        data object DismissMacroEnrichmentPrompt : DetailIntent
         data class SelectChartHistory(val historyId: Long) : DetailIntent
         data class AskChartFollowUp(val question: String) : DetailIntent
         data object OpenDayTradeSetup : DetailIntent
@@ -335,6 +353,10 @@ class DetailViewModel @Inject constructor(
         MutableStateFlow(defaultDayTradeSetupState())
     val dayTradeSetupState: StateFlow<DayTradeSetupUiState> = _dayTradeSetupState.asStateFlow()
 
+    private val _macroEnrichmentState: MutableStateFlow<ChartMacroEnrichmentUiState> =
+        MutableStateFlow(ChartMacroEnrichmentUiState())
+    val macroEnrichmentState: StateFlow<ChartMacroEnrichmentUiState> = _macroEnrichmentState.asStateFlow()
+
     private val _coinIconsBySymbol: MutableStateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
     val coinIconsBySymbol: StateFlow<Map<String, String>> = _coinIconsBySymbol.asStateFlow()
 
@@ -371,6 +393,7 @@ class DetailViewModel @Inject constructor(
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
     private var lastDayTradeTurnRequest: Pair<String, AiDayTradeAnalysisRequest>? = null
+    private var lastMacroTurnQuestion: String? = null
 
     fun handleIntent(intent: DetailIntent) {
         when (intent) {
@@ -395,6 +418,12 @@ class DetailViewModel @Inject constructor(
                 isBarChart = intent.isBarChart,
                 forceRefresh = intent.forceRefresh
             )
+            is DetailIntent.EnrichChartAnalysisWithMacro -> enrichChartAnalysisWithMacro()
+            is DetailIntent.DismissMacroEnrichmentPrompt -> {
+                _macroEnrichmentState.update {
+                    it.copy(isPromptDismissed = true, errorMessage = null)
+                }
+            }
             is DetailIntent.SelectChartHistory -> selectChartHistory(intent.historyId)
             is DetailIntent.AskChartFollowUp -> askChartFollowUp(intent.question)
             is DetailIntent.OpenDayTradeSetup -> openDayTradeSetup()
@@ -453,7 +482,9 @@ class DetailViewModel @Inject constructor(
         _aiChartFollowUps.value = emptyList()
         _selectedChartHistoryId.value = null
         lastDayTradeTurnRequest = null
+        lastMacroTurnQuestion = null
         _dayTradeSetupState.value = defaultDayTradeSetupState()
+        _macroEnrichmentState.value = ChartMacroEnrichmentUiState()
     }
 
     fun consumeRefreshErrorMessage() {
@@ -517,7 +548,9 @@ class DetailViewModel @Inject constructor(
             _aiChartFollowUps.value = emptyList()
             _selectedChartHistoryId.value = null
             lastDayTradeTurnRequest = null
+            lastMacroTurnQuestion = null
             _dayTradeSetupState.value = defaultDayTradeSetupState()
+            _macroEnrichmentState.value = ChartMacroEnrichmentUiState()
             _isOrderBookExpanded.value = false
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
@@ -716,7 +749,9 @@ class DetailViewModel @Inject constructor(
         chartFollowUpJob?.cancel()
         _aiChartFollowUps.value = emptyList()
         lastDayTradeTurnRequest = null
+        lastMacroTurnQuestion = null
         _dayTradeSetupState.update { it.copy(isVisible = false) }
+        _macroEnrichmentState.value = ChartMacroEnrichmentUiState()
         val cachedInMemory = aiChartHistoryToday.value.firstOrNull { it.id == historyId }
         if (cachedInMemory != null) {
             _selectedChartHistoryId.value = cachedInMemory.id
@@ -747,7 +782,9 @@ class DetailViewModel @Inject constructor(
     private fun buildChartAnalysisRequest(
         isBarChart: Boolean,
         followUpQuestion: String? = null,
-        conversationHistory: String? = null
+        conversationHistory: String? = null,
+        orderBookSummaryOverride: String? = null,
+        macroContextSummary: String? = null
     ): AiChartAnalysisRequest? {
         val detailSuccess = _detail.value as? DetailState.SuccessDetail ?: return null
         val chartSuccess = _chart.value as? DetailState.SuccessChart ?: return null
@@ -837,8 +874,9 @@ class DetailViewModel @Inject constructor(
             sampledPointsSummary = sampledSummary,
             activeIndicatorLabels = activeIndicatorLabels,
             activeIndicatorsSummary = activeIndicatorsSummary,
-            orderBookSummary = orderBookSummary,
+            orderBookSummary = orderBookSummaryOverride ?: orderBookSummary,
             portfolioPositionSummary = positionSummary,
+            macroContextSummary = macroContextSummary,
             languageTag = locale.language,
             followUpQuestion = followUpQuestion,
             conversationHistory = conversationHistory
@@ -1102,7 +1140,9 @@ class DetailViewModel @Inject constructor(
         chartFollowUpJob?.cancel()
         _aiChartFollowUps.value = emptyList()
         lastDayTradeTurnRequest = null
+        lastMacroTurnQuestion = null
         _dayTradeSetupState.update { it.copy(isVisible = false) }
+        _macroEnrichmentState.value = ChartMacroEnrichmentUiState()
         chartAiJob = viewModelScope.launch {
             runCatching { aiHistoryRepository.purgeExpiredChartHistory() }
 
@@ -1181,6 +1221,229 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    private fun enrichChartAnalysisWithMacro() {
+        if (_macroEnrichmentState.value.isBusy) return
+        if (_aiChartFollowUps.value.any { it.isStreaming }) return
+        val currentSuccess = _aiChartAnalysis.value as? AiAnalysisUiState.Success ?: return
+        val baseReport = currentSuccess.data
+        if (baseReport.isMacroEnriched) return
+        val detailSuccess = _detail.value as? DetailState.SuccessDetail ?: return
+        val coin = detailSuccess.coin
+        val coinId = currentCoinId.value.ifBlank { coin.symbol.lowercase(Locale.US) }
+        val targetHistoryId = _selectedChartHistoryId.value
+        val conversationHistory = buildChartConversationHistory(baseReport)
+
+        val macroQuestion = if (isPortuguese) {
+            "Adicionar análise detalhada com fluxo de baleias, livro de ordens, sentimento e notícias para uma visão macro."
+        } else {
+            "Add a deeper analysis combining whale flows, order book depth, community sentiment, and recent news for a unified macro view."
+        }
+        val turnId = "chart_macro_turn_${++nextFollowUpTurnSeq}"
+        val pendingTurn = AiFollowUpTurn(
+            id = turnId,
+            question = macroQuestion,
+            isStreaming = true
+        )
+        lastMacroTurnQuestion = macroQuestion
+        _dayTradeSetupState.update { it.copy(isVisible = false) }
+        _aiChartFollowUps.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.errorMessage != null && last.question == macroQuestion) {
+                current.dropLast(1) + pendingTurn
+            } else {
+                current + pendingTurn
+            }
+        }
+
+        chartFollowUpJob?.cancel()
+        chartFollowUpJob = viewModelScope.launch {
+            _macroEnrichmentState.value = ChartMacroEnrichmentUiState(
+                phase = ChartMacroEnrichmentPhase.FETCHING_DATA,
+                isPromptDismissed = false,
+                errorMessage = null
+            )
+            try {
+                val platforms = coin.platforms.map {
+                    CoinPlatformContract(networkName = it.network, contractAddress = it.contractAddress)
+                }
+                val macroData = supervisorScope {
+                    val whaleDeferred = async {
+                        withTimeoutOrNull(MACRO_ONCHAIN_TIMEOUT_MS) {
+                            val customWallets = runCatching {
+                                whaleWatchlistRepository.getCustomWallets(coinId)
+                            }.getOrDefault(emptyList())
+                            whaleActivityRepository.fetchWhaleSnapshot(
+                                coinId = coinId,
+                                coinSymbol = coin.symbol,
+                                spotPriceUsd = coin.rawPrice,
+                                platforms = platforms,
+                                customWatchlist = customWallets,
+                                forceRefresh = false
+                            ).getOrNull()
+                        }
+                    }
+                    val orderBookDeferred = async<OrderBookSnapshotVO?> {
+                        val existingSnapshot = (orderBookState.value as? OrderBookUiState.Visible)?.snapshot
+                        if (existingSnapshot != null) {
+                            existingSnapshot
+                        } else {
+                            withTimeoutOrNull(MACRO_ORDERBOOK_TIMEOUT_MS) {
+                                val available = runCatching {
+                                    orderBookService.isPairAvailable(coin.symbol)
+                                }.getOrDefault(false)
+                                if (!available) {
+                                    null
+                                } else {
+                                    orderBookService.observeOrderBook(
+                                        coinSymbol = coin.symbol,
+                                        multiplier = MutableStateFlow(OrderBookMultiplier.X100)
+                                    )
+                                        .catch { }
+                                        .filterIsInstance<OrderBookStreamEvent.Snapshot>()
+                                        .firstOrNull()
+                                        ?.data
+                                }
+                            }
+                        }
+                    }
+                    val newsDeferred = async {
+                        withTimeoutOrNull(6_000L) {
+                            runCatching {
+                                resolveRecentNewsSummary(
+                                    coinName = coin.name,
+                                    coinSymbol = coin.symbol
+                                )
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    }
+                    Triple(
+                        whaleDeferred.await(),
+                        orderBookDeferred.await(),
+                        newsDeferred.await()
+                    )
+                }
+                val (whaleSnapshot, orderBookSnapshot, recentNewsHeadlines) = macroData
+
+                val orderBookWalls = orderBookSnapshot?.let { snap ->
+                    WhaleOrderBookAnalyzer.analyze(
+                        snapshot = snap,
+                        spotPriceUsd = coin.rawPrice
+                    )
+                }
+
+                val macroContextSummary = ChartMacroContextBuilder.buildMacroContextSummary(
+                    previousReport = baseReport,
+                    coin = coin,
+                    whaleSnapshot = whaleSnapshot,
+                    orderBookWalls = orderBookWalls,
+                    recentNewsHeadlines = recentNewsHeadlines,
+                    isPortuguese = isPortuguese
+                )
+                val enrichedOrderBookSummary = ChartMacroContextBuilder.buildEnrichedOrderBookSummary(
+                    snapshot = orderBookSnapshot,
+                    walls = orderBookWalls
+                )
+                val enrichedRequest = buildChartAnalysisRequest(
+                    isBarChart = lastChartIsBar,
+                    followUpQuestion = macroQuestion,
+                    conversationHistory = conversationHistory,
+                    orderBookSummaryOverride = enrichedOrderBookSummary,
+                    macroContextSummary = macroContextSummary
+                ) ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível preparar os dados para a análise macro."
+                    } else {
+                        "Unable to prepare data for macro analysis."
+                    }
+                )
+
+                _macroEnrichmentState.value = ChartMacroEnrichmentUiState(
+                    phase = ChartMacroEnrichmentPhase.GENERATING,
+                    isPromptDismissed = false,
+                    errorMessage = null
+                )
+
+                var finalAnswer: AiFollowUpAnswer? = null
+                aiAnalyzer.askChartFollowUpStream(enrichedRequest).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            updateChartFollowUpTurn(turnId) { turn ->
+                                turn.copy(
+                                    answerMarkdown = event.partialData.markdown,
+                                    suggestedQuestions = event.partialData.suggestedQuestions,
+                                    isStreaming = true,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            finalAnswer = event.data
+                        }
+                    }
+                }
+                val completedAnswer = finalAnswer ?: throw IllegalStateException(
+                    if (isPortuguese) {
+                        "Não foi possível gerar a visão macro unificada."
+                    } else {
+                        "Unable to generate the unified macro view."
+                    }
+                )
+
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        answerMarkdown = completedAnswer.markdown,
+                        suggestedQuestions = completedAnswer.suggestedQuestions,
+                        isStreaming = false,
+                        errorMessage = null
+                    )
+                }
+
+                val updatedReport = baseReport.copy(isMacroEnriched = true)
+                _aiChartAnalysis.value = currentSuccess.copy(data = updatedReport)
+
+                if (targetHistoryId != null) {
+                    runCatching {
+                        aiHistoryRepository.updateChartReport(
+                            historyId = targetHistoryId,
+                            report = updatedReport,
+                            followUpTurns = _aiChartFollowUps.value
+                        )
+                    }
+                }
+                _macroEnrichmentState.value = ChartMacroEnrichmentUiState(
+                    phase = ChartMacroEnrichmentPhase.IDLE,
+                    isPromptDismissed = true,
+                    errorMessage = null
+                )
+            } catch (e: CancellationException) {
+                _macroEnrichmentState.value = ChartMacroEnrichmentUiState(
+                    phase = ChartMacroEnrichmentPhase.IDLE,
+                    isPromptDismissed = false,
+                    errorMessage = null
+                )
+                throw e
+            } catch (e: Exception) {
+                val message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: if (isPortuguese) {
+                        "Não foi possível gerar a visão macro agora. Tente novamente."
+                    } else {
+                        "Unable to generate the macro view right now. Please try again."
+                    }
+                updateChartFollowUpTurn(turnId) { turn ->
+                    turn.copy(
+                        isStreaming = false,
+                        errorMessage = message
+                    )
+                }
+                _macroEnrichmentState.value = ChartMacroEnrichmentUiState(
+                    phase = ChartMacroEnrichmentPhase.IDLE,
+                    isPromptDismissed = false,
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
     private fun buildChartConversationHistory(baseReport: AiChartAnalysisReport): String {
         val previousCompleted = _aiChartFollowUps.value
             .filter { !it.isStreaming && it.errorMessage == null && it.answerMarkdown.isNotBlank() }
@@ -1200,6 +1463,11 @@ class DetailViewModel @Inject constructor(
         val question = rawQuestion.trim()
         if (question.isEmpty()) return
         if (_aiChartFollowUps.value.any { it.isStreaming }) return
+
+        if (lastMacroTurnQuestion != null && lastMacroTurnQuestion == question) {
+            enrichChartAnalysisWithMacro()
+            return
+        }
 
         val retryDayTrade = lastDayTradeTurnRequest
         if (retryDayTrade != null && retryDayTrade.first == question) {
@@ -1511,12 +1779,21 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    private suspend fun resolveRecentNewsSummary(chartRequest: AiChartAnalysisRequest): List<String> {
+    private suspend fun resolveRecentNewsSummary(chartRequest: AiChartAnalysisRequest): List<String> =
+        resolveRecentNewsSummary(
+            coinName = chartRequest.coinName,
+            coinSymbol = chartRequest.coinSymbol
+        )
+
+    private suspend fun resolveRecentNewsSummary(
+        coinName: String,
+        coinSymbol: String
+    ): List<String> {
         var articles = (_news.value as? DetailState.SuccessNews)?.articles.orEmpty()
         if (articles.isEmpty()) {
-            val query = chartRequest.coinName
+            val query = coinName
                 .ifBlank { currentCoinName }
-                .ifBlank { chartRequest.coinSymbol }
+                .ifBlank { coinSymbol }
             if (query.isNotBlank()) {
                 val fetched = runCatching { feedsUseCase.getFeeds(query).getOrNull() }.getOrNull().orEmpty()
                 if (fetched.isNotEmpty()) {
@@ -1887,5 +2164,7 @@ class DetailViewModel @Inject constructor(
         private const val MAX_HISTORY_TURNS = 4
         private const val MAX_DAY_TRADE_NEWS = 5
         private const val DEFAULT_DAY_TRADE_RISK_PERCENT = "1.5"
+        private const val MACRO_ONCHAIN_TIMEOUT_MS = 12_000L
+        private const val MACRO_ORDERBOOK_TIMEOUT_MS = 6_000L
     }
 }

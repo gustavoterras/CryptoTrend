@@ -13,6 +13,9 @@ import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.ai.AiPortfolioHealth
 import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiTrendBias
+import br.com.terras.app.common.ai.AiWhaleAnalysisReport
+import br.com.terras.app.common.ai.AiWhaleBias
+import br.com.terras.app.common.ai.AiWhaleHistoryEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -117,6 +120,19 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
     ) {
         val existing = dao.getChartAnalysisById(historyId) ?: return
         val report = decodeChartReport(existing.reportJson) ?: return
+        val completedTurns = sanitizePersistableFollowUps(followUpTurns)
+        dao.updateChartReportJson(
+            id = historyId,
+            reportJson = encodeChartReport(report, completedTurns)
+        )
+    }
+
+    override suspend fun updateChartReport(
+        historyId: Long,
+        report: AiChartAnalysisReport,
+        followUpTurns: List<AiFollowUpTurn>
+    ) {
+        dao.getChartAnalysisById(historyId) ?: return
         val completedTurns = sanitizePersistableFollowUps(followUpTurns)
         dao.updateChartReportJson(
             id = historyId,
@@ -253,6 +269,52 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
         )
     }
 
+    override fun observeWhaleHistory(coinId: String): Flow<List<AiWhaleHistoryEntry>> {
+        val normalizedCoinId = coinId.trim().lowercase(Locale.US)
+        return dao.observeWhaleHistory(normalizedCoinId).map { entities ->
+            entities.mapNotNull { it.toDomainOrNull() }
+        }
+    }
+
+    override suspend fun getWhaleHistory(coinId: String): List<AiWhaleHistoryEntry> {
+        val normalizedCoinId = coinId.trim().lowercase(Locale.US)
+        return dao.getWhaleHistory(normalizedCoinId).mapNotNull { it.toDomainOrNull() }
+    }
+
+    override suspend fun saveWhaleAnalysis(
+        coinId: String,
+        coinSymbol: String,
+        minThresholdUsd: Double,
+        spotPriceFormatted: String,
+        payloadSha256: String,
+        report: AiWhaleAnalysisReport,
+        createdAtMillis: Long
+    ): AiWhaleHistoryEntry {
+        val normalizedCoinId = coinId.trim().lowercase(Locale.US)
+        val normalizedSymbol = coinSymbol.trim().uppercase(Locale.US)
+        val entity = AiWhaleAnalysisHistoryEntity(
+            coinId = normalizedCoinId,
+            coinSymbol = normalizedSymbol,
+            createdAtMillis = createdAtMillis,
+            minThresholdUsd = minThresholdUsd,
+            spotPriceFormatted = spotPriceFormatted,
+            payloadSha256 = payloadSha256,
+            headline = report.headline,
+            reportJson = encodeWhaleReport(report)
+        )
+        val insertedId = dao.insertWhaleAnalysis(entity)
+        return AiWhaleHistoryEntry(
+            id = insertedId,
+            coinId = normalizedCoinId,
+            coinSymbol = normalizedSymbol,
+            createdAtMillis = createdAtMillis,
+            minThresholdUsd = minThresholdUsd,
+            spotPriceFormatted = spotPriceFormatted,
+            payloadSha256 = payloadSha256,
+            report = report
+        )
+    }
+
     internal fun encodeChartReport(
         report: AiChartAnalysisReport,
         followUpTurns: List<AiFollowUpTurn> = emptyList()
@@ -268,6 +330,9 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             }
             report.dayTradePrompt?.takeIf { it.isNotBlank() }?.let {
                 put("dayTradePrompt", it)
+            }
+            if (report.isMacroEnriched) {
+                put("isMacroEnriched", true)
             }
             putFollowUpTurns(followUpTurns)
         }
@@ -288,7 +353,8 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
             trendBias = AiTrendBias.fromRaw(obj.stringOrEmpty("trendBias")),
             markdown = markdown,
             suggestedQuestions = obj.stringList("suggestedQuestions"),
-            dayTradePrompt = obj.optionalString("dayTradePrompt")
+            dayTradePrompt = obj.optionalString("dayTradePrompt"),
+            isMacroEnriched = obj.optionalBoolean("isMacroEnriched") == true
         )
     }
 
@@ -586,6 +652,78 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
         )
     }
 
+    internal fun encodeWhaleReport(report: AiWhaleAnalysisReport): String {
+        val obj = buildJsonObject {
+            put("headline", report.headline)
+            put("institutionalBias", report.institutionalBias.name)
+            put("confidenceScore", report.confidenceScore)
+            put("exchangeFlowAnalysis", report.exchangeFlowAnalysis)
+            put("orderBookWallAnalysis", report.orderBookWallAnalysis)
+            put("onChainActivitySummary", report.onChainActivitySummary)
+            if (report.keySignals.isNotEmpty()) {
+                putJsonArray("keySignals") {
+                    report.keySignals.forEach { add(JsonPrimitive(it)) }
+                }
+            }
+            if (report.riskNotes.isNotEmpty()) {
+                putJsonArray("riskNotes") {
+                    report.riskNotes.forEach { add(JsonPrimitive(it)) }
+                }
+            }
+            if (report.educationalPills.isNotEmpty()) {
+                putJsonArray("educationalPills") {
+                    report.educationalPills.forEach { pill ->
+                        add(
+                            buildJsonObject {
+                                put("title", pill.title)
+                                put("category", pill.category)
+                                put("explanation", pill.explanation)
+                            }
+                        )
+                    }
+                }
+            }
+            put("disclaimer", report.disclaimer)
+        }
+        return obj.toString()
+    }
+
+    private fun AiWhaleAnalysisHistoryEntity.toDomainOrNull(): AiWhaleHistoryEntry? {
+        val obj = runCatching { json.parseToJsonElement(reportJson).jsonObject }.getOrNull() ?: return null
+        val pills = (obj["educationalPills"] as? JsonArray)?.mapNotNull { el ->
+            val pillObj = el as? JsonObject ?: return@mapNotNull null
+            val title = pillObj.optionalString("title") ?: return@mapNotNull null
+            val explanation = pillObj.optionalString("explanation") ?: return@mapNotNull null
+            AiEducationalPill(
+                title = title,
+                category = pillObj.optionalString("category") ?: "On-Chain",
+                explanation = explanation
+            )
+        }.orEmpty()
+        val report = AiWhaleAnalysisReport(
+            headline = obj.stringOrEmpty("headline").ifBlank { headline },
+            institutionalBias = AiWhaleBias.fromRaw(obj.stringOrEmpty("institutionalBias")),
+            confidenceScore = (obj.optionalInt("confidenceScore") ?: 5).coerceIn(0, 10),
+            exchangeFlowAnalysis = obj.stringOrEmpty("exchangeFlowAnalysis"),
+            orderBookWallAnalysis = obj.stringOrEmpty("orderBookWallAnalysis"),
+            onChainActivitySummary = obj.stringOrEmpty("onChainActivitySummary"),
+            keySignals = obj.stringList("keySignals"),
+            riskNotes = obj.stringList("riskNotes"),
+            educationalPills = pills,
+            disclaimer = obj.stringOrEmpty("disclaimer")
+        )
+        return AiWhaleHistoryEntry(
+            id = id,
+            coinId = coinId,
+            coinSymbol = coinSymbol,
+            createdAtMillis = createdAtMillis,
+            minThresholdUsd = minThresholdUsd,
+            spotPriceFormatted = spotPriceFormatted,
+            payloadSha256 = payloadSha256,
+            report = report
+        )
+    }
+
     private fun JsonObject.stringOrEmpty(key: String): String {
         val primitive = this[key] as? JsonPrimitive ?: return ""
         return primitive.contentOrNull.orEmpty()
@@ -599,6 +737,11 @@ class AiAnalysisHistoryRepositoryImpl internal constructor(
     private fun JsonObject.optionalInt(key: String): Int? {
         val primitive = this[key] as? JsonPrimitive ?: return null
         return primitive.intOrNull ?: primitive.doubleOrNull?.toInt()
+    }
+
+    private fun JsonObject.optionalBoolean(key: String): Boolean? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        return primitive.contentOrNull?.toBooleanStrictOrNull()
     }
 
     private fun JsonObject.stringList(key: String): List<String> {

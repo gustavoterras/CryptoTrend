@@ -10,6 +10,8 @@ import br.com.terras.app.onchain.client.SolanaChainClient
 import br.com.terras.app.onchain.client.SolanaRpcClient
 import br.com.terras.app.onchain.repository.OnChainPortfolioRepository
 import br.com.terras.app.onchain.repository.OnChainPortfolioRepositoryImpl
+import br.com.terras.app.onchain.repository.WhaleActivityRepository
+import br.com.terras.app.onchain.repository.WhaleActivityRepositoryImpl
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -64,4 +66,10 @@ abstract class OnChainBindingsModule {
     abstract fun bindOnChainPortfolioRepository(
         impl: OnChainPortfolioRepositoryImpl
     ): OnChainPortfolioRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindWhaleActivityRepository(
+        impl: WhaleActivityRepositoryImpl
+    ): WhaleActivityRepository
 }

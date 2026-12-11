@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import br.com.terras.app.cryptotrend.core.dsm.R
 
 enum class AiDayTradeVerdictUi {
@@ -97,6 +99,12 @@ fun AiFollowUpSection(
     dayTradePrompt: String? = null,
     onTriggerDayTrade: (() -> Unit)? = null,
     dayTradeSetupContent: (@Composable () -> Unit)? = null,
+    macroAnalysisPrompt: String? = null,
+    macroAnalysisBadgeLabel: String? = null,
+    macroAnalysisLoadingText: String? = null,
+    macroAnalysisErrorText: String? = null,
+    streamingStatusText: String? = null,
+    onTriggerMacroAnalysis: (() -> Unit)? = null,
     checkedItemKeys: Set<String> = emptySet(),
     onToggleChecklistItem: (String) -> Unit = {},
     activeActionUrls: Set<String> = emptySet(),
@@ -104,6 +112,7 @@ fun AiFollowUpSection(
     coinAvatarSlot: (@Composable (symbol: String) -> Unit)? = null
 ) {
     val singleColor = MaterialTheme.colorScheme.surface
+    val accentColor = MaterialTheme.colorScheme.scrim
     val accentContainer = MaterialTheme.colorScheme.secondaryContainer
     val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
     val cursorAlpha = if (isAnswering) rememberAiCursorAlpha() else 0f
@@ -137,6 +146,7 @@ fun AiFollowUpSection(
                     turn = turn,
                     turnIndex = turnIndex,
                     cursorAlpha = cursorAlpha,
+                    streamingStatusText = if (turn.isStreaming) streamingStatusText else null,
                     checkedItemKeys = checkedItemKeys,
                     onToggleChecklistItem = onToggleChecklistItem,
                     activeActionUrls = activeActionUrls,
@@ -160,7 +170,7 @@ fun AiFollowUpSection(
             Icon(
                 painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
                 contentDescription = null,
-                tint = accentContainer,
+                tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )
             Text(
@@ -172,109 +182,176 @@ fun AiFollowUpSection(
         }
 
         val hasDayTradeAction = !dayTradePrompt.isNullOrBlank() && onTriggerDayTrade != null
-        if (hasDayTradeAction || suggestedQuestions.isNotEmpty()) {
+        val isMacroLoading = !macroAnalysisLoadingText.isNullOrBlank()
+        val hasMacroAction = (!macroAnalysisPrompt.isNullOrBlank() && onTriggerMacroAnalysis != null) || isMacroLoading
+        val rowDividerColor = singleColor.copy(alpha = 0.09f)
+        if (hasMacroAction || hasDayTradeAction || suggestedQuestions.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (hasDayTradeAction) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = accentContainer.copy(alpha = if (isAnswering) 0.10f else 0.24f),
-                        border = BorderStroke(
-                            1.dp,
-                            accentContainer.copy(alpha = if (isAnswering) 0.22f else 0.72f)
-                        ),
+                if (hasMacroAction) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !isAnswering && !isMacroLoading) {
+                                keyboardController?.hide()
+                                onTriggerMacroAnalysis?.invoke()
+                            }
+                            .padding(vertical = 10.dp)
+                            .semantics { role = Role.Button }
+                            .testTag(
+                                if (isMacroLoading) "detail_ai_chart_macro_loading"
+                                else "detail_ai_chart_macro_confirm_button"
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isMacroLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = accentColor
+                            )
+                            Text(
+                                text = macroAnalysisLoadingText.orEmpty(),
+                                style = AiSheetTextStyles.normal,
+                                fontWeight = FontWeight.Medium,
+                                color = singleColor.copy(alpha = 0.90f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = macroAnalysisPrompt.orEmpty(),
+                                    style = AiSheetTextStyles.normalBold,
+                                    color = singleColor.copy(alpha = if (isAnswering) 0.45f else 0.96f),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!macroAnalysisBadgeLabel.isNullOrBlank()) {
+                                    AiSuggestionMinimalTag(
+                                        label = macroAnalysisBadgeLabel,
+                                        containerColor = accentContainer,
+                                        contentColor = onAccentContainer,
+                                        borderColor = accentColor,
+                                        enabled = !isAnswering
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = accentColor.copy(alpha = if (isAnswering) 0.35f else 0.90f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (!isMacroLoading && !macroAnalysisErrorText.isNullOrBlank()) {
+                        Text(
+                            text = macroAnalysisErrorText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .testTag("detail_ai_chart_macro_error")
+                        )
+                    }
+
+                    if (hasDayTradeAction || suggestedQuestions.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = rowDividerColor)
+                    }
+                }
+
+                if (hasDayTradeAction) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = !isAnswering) {
                                 keyboardController?.hide()
                                 onTriggerDayTrade?.invoke()
                             }
+                            .padding(vertical = 10.dp)
                             .semantics { role = Role.Button }
-                            .testTag("ai_followup_daytrade_suggestion")
+                            .testTag("ai_followup_daytrade_suggestion"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = accentContainer
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.ai_daytrade_badge_label),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = onAccentContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
                             Text(
                                 text = dayTradePrompt.orEmpty(),
                                 style = AiSheetTextStyles.normalBold,
                                 color = singleColor.copy(alpha = if (isAnswering) 0.45f else 0.96f),
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = singleColor.copy(alpha = if (isAnswering) 0.3f else 0.85f),
-                                modifier = Modifier.size(18.dp)
+                            AiSuggestionMinimalTag(
+                                label = stringResource(R.string.ai_daytrade_badge_label),
+                                containerColor = accentContainer,
+                                contentColor = onAccentContainer,
+                                borderColor = accentColor,
+                                enabled = !isAnswering
                             )
                         }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = accentColor.copy(alpha = if (isAnswering) 0.35f else 0.90f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    if (suggestedQuestions.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = rowDividerColor)
                     }
                 }
 
                 suggestedQuestions.forEachIndexed { idx, question ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = accentContainer.copy(alpha = if (isAnswering) 0.06f else 0.13f),
-                        border = BorderStroke(
-                            1.dp,
-                            accentContainer.copy(alpha = if (isAnswering) 0.16f else 0.36f)
-                        ),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = !isAnswering) {
                                 keyboardController?.hide()
                                 onAskQuestion(question)
                             }
+                            .padding(vertical = 10.dp)
                             .semantics { role = Role.Button }
-                            .testTag("ai_followup_suggestion_$idx")
+                            .testTag("ai_followup_suggestion_$idx"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = question,
-                                style = AiSheetTextStyles.normal,
-                                fontWeight = FontWeight.Medium,
-                                color = singleColor.copy(alpha = if (isAnswering) 0.45f else 0.94f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = singleColor.copy(alpha = if (isAnswering) 0.3f else 0.78f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Text(
+                            text = question,
+                            style = AiSheetTextStyles.normal,
+                            fontWeight = FontWeight.Medium,
+                            color = singleColor.copy(alpha = if (isAnswering) 0.45f else 0.92f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = singleColor.copy(alpha = if (isAnswering) 0.28f else 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (idx != suggestedQuestions.lastIndex) {
+                        HorizontalDivider(thickness = 1.dp, color = rowDividerColor)
                     }
                 }
             }
@@ -350,6 +427,7 @@ private fun AiFollowUpTurnBlock(
     turn: AiFollowUpTurnUi,
     turnIndex: Int,
     cursorAlpha: Float,
+    streamingStatusText: String?,
     checkedItemKeys: Set<String>,
     onToggleChecklistItem: (String) -> Unit,
     activeActionUrls: Set<String>,
@@ -476,11 +554,11 @@ private fun AiFollowUpTurnBlock(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
                         contentDescription = null,
-                        tint = accentContainer,
+                        tint = MaterialTheme.colorScheme.scrim,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = stringResource(R.string.ai_followup_thinking),
+                        text = streamingStatusText ?: stringResource(R.string.ai_followup_thinking),
                         style = AiSheetTextStyles.normalItalic,
                         color = singleColor.copy(alpha = 0.78f)
                     )
@@ -625,5 +703,33 @@ private fun GroundingSourcesBlock(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AiSuggestionMinimalTag(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    enabled: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor.copy(alpha = if (enabled) 0.92f else 0.40f),
+        border = BorderStroke(0.75.dp, borderColor.copy(alpha = if (enabled) 0.45f else 0.18f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                letterSpacing = 0.2.sp
+            ),
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor.copy(alpha = if (enabled) 1f else 0.45f),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }

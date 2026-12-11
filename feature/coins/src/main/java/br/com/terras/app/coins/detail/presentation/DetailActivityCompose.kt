@@ -125,6 +125,11 @@ import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.S
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessInsights
 import br.com.terras.app.coins.alerts.DetailAlertBellButton
 import br.com.terras.app.coins.alerts.PriceAlertQuickSheet
+import br.com.terras.app.coins.detail.presentation.whale.WhaleAddWalletModal
+import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisSection
+import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
+import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisUiState
+import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisViewModel
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.currentVsCurrency
@@ -155,6 +160,7 @@ fun DetailActivityCompose(
     id: String,
     navHostController: NavHostController,
     viewModel: DetailViewModel = hiltViewModel(),
+    whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {}
 ) {
     val coinDetailState by viewModel.detail.collectAsStateWithLifecycle()
@@ -170,6 +176,7 @@ fun DetailActivityCompose(
     val isRealTimeAvailable by viewModel.isRealTimeAvailable.collectAsStateWithLifecycle()
     val staleSnapshotTimestampMillis by viewModel.staleSnapshotTimestampMillis.collectAsStateWithLifecycle()
     val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
+    val whaleUiState by whaleViewModel.uiState.collectAsStateWithLifecycle()
     val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
     val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
     val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
@@ -177,7 +184,8 @@ fun DetailActivityCompose(
     val isIndicatorSettingsVisible by viewModel.isIndicatorSettingsVisible.collectAsStateWithLifecycle()
     val coinAlerts by viewModel.coinAlerts.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
-    val loadedCoinName = (coinDetailState as? SuccessDetail)?.coin?.name
+    val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
+    val loadedCoinName = loadedCoin?.name
 
     LaunchedEffect(id) {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail(id))
@@ -189,6 +197,24 @@ fun DetailActivityCompose(
         if (!loadedCoinName.isNullOrBlank()) {
             viewModel.handleIntent(DetailViewModel.DetailIntent.LoadNews(loadedCoinName))
         }
+    }
+
+    LaunchedEffect(id, loadedCoin?.name, loadedCoin?.symbol, loadedCoin?.rawPrice, loadedCoin?.platforms) {
+        val coin = loadedCoin ?: return@LaunchedEffect
+        whaleViewModel.bindCoinContext(
+            coinId = id,
+            coinName = coin.name,
+            coinSymbol = coin.symbol,
+            spotPriceUsd = coin.rawPrice,
+            spotPriceFormatted = coin.price,
+            platforms = coin.platforms
+        )
+    }
+
+    LaunchedEffect(orderBookState) {
+        whaleViewModel.updateExternalOrderBookSnapshot(
+            (orderBookState as? OrderBookUiState.Visible)?.snapshot
+        )
     }
 
     AnimatedContent(
@@ -223,12 +249,22 @@ fun DetailActivityCompose(
                 insightsState = insightsState,
                 portfolioInsight = portfolioInsight,
                 orderBookState = orderBookState,
+                whaleUiState = whaleUiState,
+                onToggleWhaleSection = whaleViewModel::toggleExpanded,
+                onSetWhaleExpanded = whaleViewModel::setExpanded,
+                onRefreshWhaleSection = { whaleViewModel.refresh(force = true) },
+                onSelectWhaleTab = whaleViewModel::selectTab,
+                onOpenWhaleAddWallet = whaleViewModel::openAddWalletModal,
+                onDeleteWhaleCustomWallet = whaleViewModel::deleteCustomWallet,
+                onOpenWhaleAiAnalysis = { whaleViewModel.openAiAnalysisSheet(forceRefresh = false) },
+                onToggleWhaleOrderBookPaused = whaleViewModel::toggleOrderBookPaused,
                 isRefreshing = isRefreshing,
                 lastUpdatedAtMillis = lastUpdatedAtMillis,
                 refreshErrorMessage = refreshErrorMessage,
                 onConsumeRefreshError = viewModel::consumeRefreshErrorMessage,
                 onRefresh = {
                     viewModel.handleIntent(DetailViewModel.DetailIntent.Refresh(id, activeDays))
+                    whaleViewModel.refresh(force = false)
                 },
                 onBackPress = {
                     navHostController.popBackStack()
@@ -294,6 +330,7 @@ fun DetailActivityCompose(
                     val selectedHistoryId by viewModel.selectedChartHistoryId.collectAsStateWithLifecycle()
                     val followUpTurns by viewModel.aiChartFollowUps.collectAsStateWithLifecycle()
                     val dayTradeSetupState by viewModel.dayTradeSetupState.collectAsStateWithLifecycle()
+                    val macroEnrichmentState by viewModel.macroEnrichmentState.collectAsStateWithLifecycle()
                     val coinIconsBySymbol by viewModel.coinIconsBySymbol.collectAsStateWithLifecycle()
                     val currentActiveIndicatorLabels = remember(
                         activeChartIndicator,
@@ -354,6 +391,7 @@ fun DetailActivityCompose(
                         selectedHistoryId = selectedHistoryId,
                         followUpTurns = followUpTurns,
                         dayTradeSetupState = dayTradeSetupState,
+                        macroEnrichmentState = macroEnrichmentState,
                         activeIndicatorLabels = currentActiveIndicatorLabels,
                         onSelectHistory = { historyId ->
                             viewModel.handleIntent(
@@ -363,6 +401,16 @@ fun DetailActivityCompose(
                         onAskFollowUp = { question ->
                             viewModel.handleIntent(
                                 DetailViewModel.DetailIntent.AskChartFollowUp(question)
+                            )
+                        },
+                        onEnrichWithMacro = {
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.EnrichChartAnalysisWithMacro
+                            )
+                        },
+                        onDismissMacroPrompt = {
+                            viewModel.handleIntent(
+                                DetailViewModel.DetailIntent.DismissMacroEnrichmentPrompt
                             )
                         },
                         onOpenDayTradeSetup = {
@@ -439,6 +487,18 @@ fun DetailActivityCompose(
             else -> {}
         }
     }
+
+    if (whaleUiState.isAddWalletModalVisible) {
+        WhaleAddWalletModal(
+            state = whaleUiState,
+            onAddressChange = whaleViewModel::onAddWalletAddressChange,
+            onLabelChange = whaleViewModel::onAddWalletLabelChange,
+            onNetworkSelected = whaleViewModel::onAddWalletNetworkSelected,
+            onScopeChanged = whaleViewModel::onAddWalletScopeChanged,
+            onSave = whaleViewModel::saveCustomWallet,
+            onDismiss = whaleViewModel::dismissAddWalletModal
+        )
+    }
 }
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
@@ -451,6 +511,15 @@ fun OnCoinDetailSuccess(
     insightsState: DetailViewModel.DetailState,
     portfolioInsight: CoinPortfolioInsightVO? = null,
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
+    whaleUiState: WhaleAnalysisUiState = WhaleAnalysisUiState(),
+    onToggleWhaleSection: () -> Unit = {},
+    onSetWhaleExpanded: (Boolean) -> Unit = {},
+    onRefreshWhaleSection: () -> Unit = {},
+    onSelectWhaleTab: (WhaleAnalysisTab) -> Unit = {},
+    onOpenWhaleAddWallet: () -> Unit = {},
+    onDeleteWhaleCustomWallet: (Long) -> Unit = {},
+    onOpenWhaleAiAnalysis: () -> Unit = {},
+    onToggleWhaleOrderBookPaused: () -> Unit = {},
     isRefreshing: Boolean = false,
     lastUpdatedAtMillis: Long? = null,
     refreshErrorMessage: String? = null,
@@ -503,6 +572,16 @@ fun OnCoinDetailSuccess(
     var showAiChartSheet by remember { mutableStateOf(false) }
     var showPriceAlertSheet by remember { mutableStateOf(false) }
     var currentSelectedDays by rememberSaveable { mutableIntStateOf(DaysOfChart.DAY.value) }
+    var selectedDetailTab by rememberSaveable(state.coin.symbol) {
+        mutableStateOf(DetailContentTab.NEWS)
+    }
+    val isOrderBookAvailable = orderBookState !is OrderBookUiState.Hidden
+
+    LaunchedEffect(selectedDetailTab, isOrderBookAvailable) {
+        val isAnalysisTab = selectedDetailTab == DetailContentTab.ANALYSIS
+        onSetWhaleExpanded(isAnalysisTab)
+        onToggleOrderBook(isAnalysisTab && isOrderBookAvailable)
+    }
 
     LaunchedEffect(chartDetailState) {
         if (chartDetailState is SuccessChart) {
@@ -675,24 +754,26 @@ fun OnCoinDetailSuccess(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(
-                        top = 8.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 24.dp
+                        top = 4.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 20.dp
                     ),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StaleCacheBanner(
-                    staleTimestampMillis = staleSnapshotTimestampMillis,
-                    onRetry = onRefresh,
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
-
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (staleSnapshotTimestampMillis != null) {
+                        StaleCacheBanner(
+                            staleTimestampMillis = staleSnapshotTimestampMillis,
+                            onRetry = onRefresh,
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val isDark = isSystemInDarkTheme()
                         val upFlashColor = MaterialTheme.colorScheme.scrim
@@ -856,8 +937,7 @@ fun OnCoinDetailSuccess(
                 }
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1031,7 +1111,7 @@ fun OnCoinDetailSuccess(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp)
+                                .padding(start = 18.dp, end = 18.dp, top = 6.dp)
                                 .testTag("chart_timeframe_more_panel"),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1078,7 +1158,7 @@ fun OnCoinDetailSuccess(
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     AnimatedContent(
                         targetState = chartDetailState,
@@ -1191,23 +1271,29 @@ fun OnCoinDetailSuccess(
                                 }
 
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     ChartIndicatorReadoutStrip(
                                         overlayData = indicatorOverlay,
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
-                                        inspectedIndex = if (isBarChart) selectedCandleIndex else null
+                                        inspectedIndex = if (isBarChart) selectedCandleIndex else null,
+                                        modifier = Modifier.padding(
+                                            bottom = if (
+                                                indicatorOverlay != null ||
+                                                volumeOverlay != null ||
+                                                rsiOverlay != null
+                                            ) 4.dp else 0.dp
+                                        )
                                     )
 
                                     val chartMarkers = portfolioInsight?.tradeMarkers.orEmpty()
                                     val activeSubPanesCount = (if (isVolumeIndicatorEnabled) 1 else 0) +
                                         (if (isRsiIndicatorEnabled) 1 else 0)
                                     val targetChartHeight = when (activeSubPanesCount) {
-                                        2 -> 345.dp
-                                        1 -> 305.dp
-                                        else -> 265.dp
+                                        2 -> DETAIL_CHART_HEIGHT_TWO_PANES
+                                        1 -> DETAIL_CHART_HEIGHT_ONE_PANE
+                                        else -> DETAIL_CHART_HEIGHT_BASE
                                     }
                                     val chartHeight by animateDpAsState(
                                         targetValue = targetChartHeight,
@@ -1297,428 +1383,457 @@ fun OnCoinDetailSuccess(
                 }
             }
 
-            val hasPeriodChanges = state.coin.priceChangePercentageList.isNotEmpty() ||
-                state.coin.extraPriceChangePercentageList.isNotEmpty()
-            if (hasPeriodChanges) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-
-                    PriceChangePeriodStrip(
-                        primaryPeriods = state.coin.priceChangePercentageList,
-                        extraPeriods = state.coin.extraPriceChangePercentageList
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                }
-            } else {
+            if (portfolioInsight != null) {
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 18.dp),
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
-            }
 
-            if (portfolioInsight != null) {
                 CoinPortfolioSummaryCard(
                     insight = portfolioInsight,
                     onNavigateToPortfolio = onNavigateToPortfolio
                 )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
             }
 
-            if (orderBookState !is OrderBookUiState.Hidden) {
-                OrderBookSection(
-                    state = orderBookState,
-                    onToggleExpand = onToggleOrderBook,
-                    onSelectMultiplier = onSelectOrderBookMultiplier
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
-
-            state.coin.sentiment?.let { sentiment ->
-                CommunitySentimentSection(sentiment = sentiment)
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.scrim,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.detail_section_about),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                }
-
-                val aboutMarketData = remember(state.coin.marketDataList) {
-                    state.coin.marketDataList.filterNot { (key, _) ->
-                        key == "Trading Volume 24h" ||
-                            key == "Highest Price 24h" ||
-                            key == "Lowest Price 24h"
-                    }
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    aboutMarketData.forEach { pair ->
-                        SectionInfoItem(
-                            name = localizedMarketDataLabel(pair.first),
-                            value = pair.second,
-                            showDivider = false,
-                            verticalPadding = 0.dp,
-                            valueColor = state.coin.marketDataTrends[pair.first]?.textColor
-                                ?: MaterialTheme.colorScheme.surface,
-                            isMonetary = isMonetaryMarketDataKey(pair.first)
-                        )
-                    }
-                }
-
-                if (state.coin.categories.isEmpty() &&
-                    (state.coin.description.isNotBlank() || state.coin.platforms.isNotEmpty())
-                ) {
-                    CoinAboutExtrasContent(
-                        categories = state.coin.categories,
-                        description = state.coin.description,
-                        platforms = state.coin.platforms,
-                        onCopyContract = { platform ->
-                            clipboardManager.setText(AnnotatedString(platform.contractAddress))
-                            coroutineScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar(
-                                    context.getString(R.string.detail_contract_copied, platform.network)
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-
-            if (state.coin.categories.isNotEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CoinAboutExtrasContent(
-                        categories = state.coin.categories,
-                        description = state.coin.description,
-                        platforms = state.coin.platforms,
-                        onCopyContract = { platform ->
-                            clipboardManager.setText(AnnotatedString(platform.contractAddress))
-                            coroutineScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar(
-                                    context.getString(R.string.detail_contract_copied, platform.network)
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 18.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
+            DetailContentTabBar(
+                selectedTab = selectedDetailTab,
+                onSelectTab = { selectedDetailTab = it }
             )
 
-            if (state.coin.links.isNotEmpty()) {
-                OfficialLinksSection(
-                    links = state.coin.links,
-                    onLinkClick = onArticleClick
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
-
-            if (state.coin.tickers.isNotEmpty()) {
-                WhereToTradeSection(
-                    tickers = state.coin.tickers,
-                    onTickerClick = onArticleClick
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-            }
-
-            // CoinGecko Insights Section
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .testTag("coin_insights_section"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
-                        contentDescription = "Insights",
-                        tint = MaterialTheme.colorScheme.scrim,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.detail_section_insights),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
+            val hasPeriodChanges = state.coin.priceChangePercentageList.isNotEmpty() ||
+                state.coin.extraPriceChangePercentageList.isNotEmpty()
+            val aboutMarketData = remember(state.coin.marketDataList) {
+                state.coin.marketDataList.filterNot { (key, _) ->
+                    key == "Trading Volume 24h" ||
+                        key == "Highest Price 24h" ||
+                        key == "Lowest Price 24h"
                 }
+            }
 
-                AnimatedContent(
-                    targetState = insightsState,
-                    contentKey = { current ->
-                        when (current) {
-                            is SuccessInsights -> "insights_success"
-                            is InsightsError -> "insights_error"
-                            else -> "insights_loading"
-                        }
-                    },
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ).togetherWith(
-                            fadeOut(
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                            )
+            AnimatedContent(
+                targetState = selectedDetailTab,
+                transitionSpec = {
+                    fadeIn(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                    ).togetherWith(
+                        fadeOut(
+                            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
                         )
-                    },
-                    label = "detailInsightsStateTransition"
-                ) { currentInsightsState ->
-                    when (currentInsightsState) {
-                        is SuccessInsights -> {
-                            if (currentInsightsState.insights.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.detail_insights_empty, state.coin.name),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    currentInsightsState.insights.forEachIndexed { index, insight ->
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            if (insight.title.isNotBlank()) {
-                                                Text(
-                                                    text = insight.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.surface
-                                                )
-                                            }
-                                            if (insight.description.isNotBlank()) {
-                                                Text(
-                                                    text = insight.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            if (insight.postedAt.isNotBlank()) {
-                                                Text(
-                                                    text = insight.postedAt,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                                )
-                                            }
-                                        }
-                                        if (index != currentInsightsState.insights.lastIndex) {
-                                            HorizontalDivider(
-                                                thickness = 1.dp,
-                                                color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                },
+                label = "detailContentTabTransition"
+            ) { activeTab ->
+                when (activeTab) {
+                    DetailContentTab.MARKET -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_tab_content_market"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (aboutMarketData.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.scrim,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.detail_section_market_data),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.surface
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        aboutMarketData.forEach { pair ->
+                                            SectionInfoItem(
+                                                name = localizedMarketDataLabel(pair.first),
+                                                value = pair.second,
+                                                showDivider = false,
+                                                verticalPadding = 0.dp,
+                                                valueColor = state.coin.marketDataTrends[pair.first]?.textColor
+                                                    ?: MaterialTheme.colorScheme.surface,
+                                                isMonetary = isMonetaryMarketDataKey(pair.first)
                                             )
                                         }
                                     }
                                 }
                             }
-                        }
-                        is InsightsError -> {
-                            Text(
-                                text = currentInsightsState.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        else -> {
-                            DetailInsightsSkeleton()
+
+                            if (state.coin.tickers.isNotEmpty()) {
+                                if (aboutMarketData.isNotEmpty()) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+
+                                WhereToTradeSection(
+                                    tickers = state.coin.tickers,
+                                    onTickerClick = onArticleClick
+                                )
+                            }
                         }
                     }
-                }
-            }
 
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 18.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
+                    DetailContentTab.ANALYSIS -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_tab_content_analysis"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (hasPeriodChanges) {
+                                PriceChangePeriodStrip(
+                                    primaryPeriods = state.coin.priceChangePercentageList,
+                                    extraPeriods = state.coin.extraPriceChangePercentageList
+                                )
 
-            // News Section Filtered by Token in Horizontal Grid
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("coin_news_section"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.newspaper_24dp),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.scrim,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.detail_section_news),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
 
-                AnimatedContent(
-                    targetState = newsState,
-                    contentKey = { current ->
-                        if (current is DetailViewModel.DetailState.SuccessNews) "news_success" else "news_loading"
-                    },
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                        ).togetherWith(
-                            fadeOut(
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                            state.coin.sentiment?.let { sentiment ->
+                                CommunitySentimentSection(sentiment = sentiment)
+
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+
+                            WhaleAnalysisSection(
+                                state = whaleUiState,
+                                onToggleExpand = onToggleWhaleSection,
+                                onRefresh = onRefreshWhaleSection,
+                                onSelectTab = onSelectWhaleTab,
+                                onOpenExplorerUrl = onArticleClick,
+                                onOpenAddWallet = onOpenWhaleAddWallet,
+                                onDeleteCustomWallet = onDeleteWhaleCustomWallet,
+                                onOpenAiAnalysis = onOpenWhaleAiAnalysis,
+                                onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
+                                orderBookState = orderBookState,
+                                onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
+                                embeddedInTab = true
                             )
-                        )
-                    },
-                    label = "detailNewsStateTransition"
-                ) { currentNewsState ->
-                    when (currentNewsState) {
-                        is DetailViewModel.DetailState.SuccessNews -> {
-                            val articles = currentNewsState.articles
-                            if (articles.isEmpty()) {
+                        }
+                    }
+
+                    DetailContentTab.NEWS -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_tab_content_news"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            // News Section Filtered by Token in Horizontal Grid
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("coin_news_section"),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.newspaper_24dp),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.scrim,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.detail_section_news),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.surface
+                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = newsState,
+                                    contentKey = { current ->
+                                        if (current is DetailViewModel.DetailState.SuccessNews) "news_success" else "news_loading"
+                                    },
+                                    transitionSpec = {
+                                        fadeIn(
+                                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                        ).togetherWith(
+                                            fadeOut(
+                                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                            )
+                                        )
+                                    },
+                                    label = "detailNewsStateTransition"
+                                ) { currentNewsState ->
+                                    when (currentNewsState) {
+                                        is DetailViewModel.DetailState.SuccessNews -> {
+                                            val articles = currentNewsState.articles
+                                            if (articles.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.detail_news_empty, state.coin.name),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                                                )
+                                            } else {
+                                                androidx.compose.foundation.lazy.LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    items(articles.size) { index ->
+                                                        val article = articles[index]
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .width(248.dp)
+                                                                .height(232.dp)
+                                                                .clickable { onArticleClick(article.url) },
+                                                            verticalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Column(
+                                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                if (article.urlToImage.isNotBlank()) {
+                                                                    GlideImage(
+                                                                        model = article.urlToImage,
+                                                                        contentDescription = article.title,
+                                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(112.dp)
+                                                                            .clip(RoundedCornerShape(12.dp))
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = article.title,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.surface,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = article.description,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = stringResource(R.string.action_see_more),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.surfaceTint,
+                                                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            DetailNewsSkeleton()
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
+                            // CoinGecko Insights Section
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp)
+                                    .testTag("coin_insights_section"),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
+                                        contentDescription = "Insights",
+                                        tint = MaterialTheme.colorScheme.scrim,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.detail_section_insights),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.surface
+                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = insightsState,
+                                    contentKey = { current ->
+                                        when (current) {
+                                            is SuccessInsights -> "insights_success"
+                                            is InsightsError -> "insights_error"
+                                            else -> "insights_loading"
+                                        }
+                                    },
+                                    transitionSpec = {
+                                        fadeIn(
+                                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                        ).togetherWith(
+                                            fadeOut(
+                                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                            )
+                                        )
+                                    },
+                                    label = "detailInsightsStateTransition"
+                                ) { currentInsightsState ->
+                                    when (currentInsightsState) {
+                                        is SuccessInsights -> {
+                                            if (currentInsightsState.insights.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.detail_insights_empty, state.coin.name),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    currentInsightsState.insights.forEachIndexed { index, insight ->
+                                                        Column(
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            if (insight.title.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.title,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = MaterialTheme.colorScheme.surface
+                                                                )
+                                                            }
+                                                            if (insight.description.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.description,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            if (insight.postedAt.isNotBlank()) {
+                                                                Text(
+                                                                    text = insight.postedAt,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                                                )
+                                                            }
+                                                        }
+                                                        if (index != currentInsightsState.insights.lastIndex) {
+                                                            HorizontalDivider(
+                                                                thickness = 1.dp,
+                                                                color = MaterialTheme.colorScheme.outlineVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        is InsightsError -> {
+                                            Text(
+                                                text = currentInsightsState.message,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        else -> {
+                                            DetailInsightsSkeleton()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DetailContentTab.ABOUT -> {
+                        val hasExtras = state.coin.categories.isNotEmpty() ||
+                            state.coin.description.isNotBlank() ||
+                            state.coin.platforms.isNotEmpty()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_tab_content_about"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (hasExtras) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CoinAboutExtrasContent(
+                                        categories = state.coin.categories,
+                                        description = state.coin.description,
+                                        platforms = state.coin.platforms,
+                                        onCopyContract = { platform ->
+                                            clipboardManager.setText(AnnotatedString(platform.contractAddress))
+                                            coroutineScope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.detail_contract_copied, platform.network)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (state.coin.links.isNotEmpty()) {
+                                if (hasExtras) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+
+                                OfficialLinksSection(
+                                    links = state.coin.links,
+                                    onLinkClick = onArticleClick
+                                )
+                            }
+
+                            if (!hasExtras && state.coin.links.isEmpty()) {
                                 Text(
-                                    text = stringResource(R.string.detail_news_empty, state.coin.name),
+                                    text = stringResource(R.string.detail_about_empty, state.coin.name),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
                                 )
-                            } else {
-                                androidx.compose.foundation.lazy.LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    items(articles.size) { index ->
-                                        val article = articles[index]
-                                        Column(
-                                            modifier = Modifier
-                                                .width(248.dp)
-                                                .height(232.dp)
-                                                .clickable { onArticleClick(article.url) },
-                                            verticalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                if (article.urlToImage.isNotBlank()) {
-                                                    GlideImage(
-                                                        model = article.urlToImage,
-                                                        contentDescription = article.title,
-                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(112.dp)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                    )
-                                                }
-                                                Text(
-                                                    text = article.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = article.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Text(
-                                                text = stringResource(R.string.action_see_more),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.surfaceTint,
-                                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
-                                            )
-                                        }
-                                    }
-                                }
                             }
-                        }
-                        else -> {
-                            DetailNewsSkeleton()
                         }
                     }
                 }

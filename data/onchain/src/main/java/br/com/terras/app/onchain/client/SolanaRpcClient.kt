@@ -7,6 +7,8 @@ import br.com.terras.app.onchain.model.OnChainRateLimitException
 import br.com.terras.app.onchain.model.RawChainHolding
 import br.com.terras.app.onchain.model.RawChainSnapshot
 import br.com.terras.app.onchain.model.RawChainTransaction
+import br.com.terras.app.onchain.model.RawWhaleTransfer
+import br.com.terras.app.onchain.model.RawWhaleWalletStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
@@ -18,6 +20,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +39,16 @@ import javax.inject.Singleton
 
 interface SolanaChainClient {
     suspend fun fetchSolanaSnapshot(address: String): RawChainSnapshot
+
+    suspend fun fetchRecentSolWhaleTransfers(
+        monitoredAddresses: List<String>,
+        minSol: Double
+    ): List<RawWhaleTransfer> = emptyList()
+
+    suspend fun fetchAddressSolOrSplStatus(
+        address: String,
+        mintAddress: String?
+    ): RawWhaleWalletStatus = RawWhaleWalletStatus()
 }
 
 @Singleton
@@ -79,6 +92,161 @@ class SolanaRpcClient @Inject constructor(
                 recentTransactions = transactions
             )
         }
+    }
+
+    override suspend fun fetchRecentSolWhaleTransfers(
+        monitoredAddresses: List<String>,
+        minSol: Double
+    ): List<RawWhaleTransfer> = supervisorScope {
+        val targetAddresses = monitoredAddresses.take(2)
+        if (targetAddresses.isEmpty()) return@supervisorScope emptyList()
+
+        val candidateSignatures = targetAddresses.map { addr ->
+            async {
+                runCatching { fetchRecentSignatureHashes(addr, limit = 4) }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        if (it is OnChainRateLimitException) throw it
+                    }
+                    .getOrDefault(emptyList())
+            }
+        }.awaitAll().flatten().distinct().take(6)
+
+        if (candidateSignatures.isEmpty()) return@supervisorScope emptyList()
+
+        candidateSignatures.map { sig ->
+            async {
+                runCatching { fetchSolTransferBySignature(sig, minSol) }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        if (it is OnChainRateLimitException) throw it
+                    }
+                    .getOrNull()
+            }
+        }.awaitAll()
+            .filterNotNull()
+            .sortedWith(
+                compareByDescending<RawWhaleTransfer> { it.timestampMillis ?: Long.MIN_VALUE }
+                    .thenByDescending { it.quantity }
+            )
+    }
+
+    override suspend fun fetchAddressSolOrSplStatus(
+        address: String,
+        mintAddress: String?
+    ): RawWhaleWalletStatus = supervisorScope {
+        val balanceDeferred = async {
+            runCatching {
+                if (mintAddress.isNullOrBlank()) {
+                    fetchSolBalance(address)
+                } else {
+                    fetchSplTokens(address)
+                        .firstOrNull { it.contractAddress.equals(mintAddress, ignoreCase = true) }
+                        ?.quantity ?: 0.0
+                }
+            }.onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        }
+        val sigDeferred = async {
+            runCatching { fetchRecentSignatures(address).firstOrNull() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        }
+        RawWhaleWalletStatus(
+            assetBalance = balanceDeferred.await(),
+            lastActivityTimestampMillis = sigDeferred.await()?.timestampMillis
+        )
+    }
+
+    private suspend fun fetchRecentSignatureHashes(address: String, limit: Int): List<String> {
+        val payload = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", 4)
+            put("method", "getSignaturesForAddress")
+            put(
+                "params",
+                buildJsonArray {
+                    add(JsonPrimitive(address))
+                    add(buildJsonObject { put("limit", limit) })
+                }
+            )
+        }
+        val response = postRpc(payload)
+        val arr = response["result"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+        return arr.mapNotNull { item ->
+            runCatching { item.jsonObject["signature"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private suspend fun fetchSolTransferBySignature(
+        signature: String,
+        minSol: Double
+    ): RawWhaleTransfer? {
+        val payload = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", 5)
+            put("method", "getTransaction")
+            put(
+                "params",
+                buildJsonArray {
+                    add(JsonPrimitive(signature))
+                    add(
+                        buildJsonObject {
+                            put("encoding", "jsonParsed")
+                            put("maxSupportedTransactionVersion", 0)
+                        }
+                    )
+                }
+            )
+        }
+        val response = postRpc(payload)
+        val result = response["result"]?.let { runCatching { it.jsonObject }.getOrNull() } ?: return null
+        val meta = result["meta"]?.let { runCatching { it.jsonObject }.getOrNull() } ?: return null
+        val preBalances = meta["preBalances"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return null
+        val postBalances = meta["postBalances"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return null
+        val accountKeys = result["transaction"]
+            ?.let { runCatching { it.jsonObject["message"]?.jsonObject?.get("accountKeys")?.jsonArray }.getOrNull() }
+            ?: return null
+
+        val count = minOf(preBalances.size, postBalances.size, accountKeys.size)
+        var maxOutAddress = ""
+        var maxOutLamports = 0L
+        var maxInAddress = ""
+        var maxInLamports = 0L
+
+        for (i in 0 until count) {
+            val pre = preBalances[i].jsonPrimitive.longOrNull ?: continue
+            val post = postBalances[i].jsonPrimitive.longOrNull ?: continue
+            val delta = post - pre
+            val keyEl = accountKeys[i]
+            val pubkey = runCatching { keyEl.jsonObject["pubkey"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                ?: runCatching { keyEl.jsonPrimitive.contentOrNull }.getOrNull()
+                ?: continue
+            if (delta < 0 && -delta > maxOutLamports) {
+                maxOutLamports = -delta
+                maxOutAddress = pubkey
+            } else if (delta > 0 && delta > maxInLamports) {
+                maxInLamports = delta
+                maxInAddress = pubkey
+            }
+        }
+
+        val movedLamports = minOf(maxOutLamports, maxInLamports).takeIf { it > 0L }
+            ?: maxOf(maxOutLamports, maxInLamports)
+        val movedSol = movedLamports.toDouble() / LAMPORTS_PER_SOL
+        if (!movedSol.isFinite() || movedSol < minSol) return null
+
+        val blockTimeSeconds = result["blockTime"]?.jsonPrimitive?.longOrNull
+        return RawWhaleTransfer(
+            txHash = signature,
+            network = BlockchainNetwork.SOLANA,
+            quantity = movedSol,
+            fromAddress = maxOutAddress,
+            toAddress = maxInAddress,
+            timestampMillis = blockTimeSeconds?.times(1000L),
+            isConfirmed = true
+        )
     }
 
     private suspend fun fetchSolBalance(address: String): Double {

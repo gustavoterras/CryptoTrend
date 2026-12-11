@@ -6,6 +6,7 @@ import br.com.terras.app.database.ai.AiAnalysisHistoryDao
 import br.com.terras.app.database.ai.AiChartAnalysisHistoryEntity
 import br.com.terras.app.database.ai.AiComparisonAnalysisHistoryEntity
 import br.com.terras.app.database.ai.AiPortfolioAnalysisHistoryEntity
+import br.com.terras.app.database.ai.AiWhaleAnalysisHistoryEntity
 import br.com.terras.app.database.alerts.PriceAlertDao
 import br.com.terras.app.database.alerts.PriceAlertEntity
 import br.com.terras.app.database.cache.ListCacheDao
@@ -14,6 +15,8 @@ import br.com.terras.app.database.favorites.FavoriteCoinDao
 import br.com.terras.app.database.favorites.FavoriteCoinEntity
 import br.com.terras.app.database.portfolio.PortfolioTransactionDao
 import br.com.terras.app.database.portfolio.PortfolioTransactionEntity
+import br.com.terras.app.database.whale.WhaleWatchlistDao
+import br.com.terras.app.database.whale.WhaleWatchlistEntity
 
 @Database(
     entities = [
@@ -23,9 +26,11 @@ import br.com.terras.app.database.portfolio.PortfolioTransactionEntity
         AiChartAnalysisHistoryEntity::class,
         AiPortfolioAnalysisHistoryEntity::class,
         AiComparisonAnalysisHistoryEntity::class,
-        PriceAlertEntity::class
+        AiWhaleAnalysisHistoryEntity::class,
+        PriceAlertEntity::class,
+        WhaleWatchlistEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class CryptoTrendDatabase : RoomDatabase() {
@@ -34,4 +39,5 @@ abstract class CryptoTrendDatabase : RoomDatabase() {
     abstract fun listCacheDao(): ListCacheDao
     abstract fun aiAnalysisHistoryDao(): AiAnalysisHistoryDao
     abstract fun priceAlertDao(): PriceAlertDao
+    abstract fun whaleWatchlistDao(): WhaleWatchlistDao
 }

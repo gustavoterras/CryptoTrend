@@ -84,6 +84,7 @@ fun OrderBookSection(
     state: OrderBookUiState,
     onToggleExpand: (Boolean) -> Unit,
     onSelectMultiplier: (OrderBookMultiplier) -> Unit = {},
+    embeddedInTab: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val pairSymbol = when (state) {
@@ -92,14 +93,36 @@ fun OrderBookSection(
         is OrderBookUiState.Loading -> state.pairSymbol
         is OrderBookUiState.Visible -> state.snapshot.pairSymbol
     }
+    val bidColor = TrendColor.UP.textColor
+    val askColor = TrendColor.DOWN.textColor
+
+    if (embeddedInTab) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("order_book_section")
+        ) {
+            when (state) {
+                is OrderBookUiState.Loading,
+                is OrderBookUiState.Collapsed -> OrderBookSkeleton()
+                is OrderBookUiState.Visible -> OrderBookContent(
+                    snapshot = state.snapshot,
+                    bidColor = bidColor,
+                    askColor = askColor,
+                    onSelectMultiplier = onSelectMultiplier
+                )
+                is OrderBookUiState.Hidden -> Unit
+            }
+        }
+        return
+    }
+
     val expanded = state !is OrderBookUiState.Collapsed
     val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 200),
         label = "orderBookChevron"
     )
-    val bidColor = TrendColor.UP.textColor
-    val askColor = TrendColor.DOWN.textColor
 
     Column(
         modifier = modifier

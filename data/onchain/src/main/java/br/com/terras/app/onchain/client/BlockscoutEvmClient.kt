@@ -6,6 +6,8 @@ import br.com.terras.app.onchain.model.OnChainRateLimitException
 import br.com.terras.app.onchain.model.RawChainHolding
 import br.com.terras.app.onchain.model.RawChainSnapshot
 import br.com.terras.app.onchain.model.RawChainTransaction
+import br.com.terras.app.onchain.model.RawWhaleTransfer
+import br.com.terras.app.onchain.model.RawWhaleWalletStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
@@ -15,6 +17,7 @@ import io.ktor.client.request.url
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -33,6 +36,24 @@ interface EvmChainClient {
         network: BlockchainNetwork,
         address: String
     ): RawChainSnapshot
+
+    suspend fun fetchRecentTokenWhaleTransfers(
+        network: BlockchainNetwork,
+        contractAddress: String,
+        minQuantity: Double
+    ): List<RawWhaleTransfer> = emptyList()
+
+    suspend fun fetchRecentNativeWhaleTransfers(
+        network: BlockchainNetwork,
+        minNativeAmount: Double,
+        monitoredAddresses: List<String> = emptyList()
+    ): List<RawWhaleTransfer> = emptyList()
+
+    suspend fun fetchAddressAssetStatus(
+        network: BlockchainNetwork,
+        address: String,
+        contractAddress: String?
+    ): RawWhaleWalletStatus = RawWhaleWalletStatus()
 }
 
 @Singleton
@@ -82,6 +103,228 @@ class BlockscoutEvmClient @Inject constructor(
                 recentTransactions = transactions
             )
         }
+    }
+
+    override suspend fun fetchRecentTokenWhaleTransfers(
+        network: BlockchainNetwork,
+        contractAddress: String,
+        minQuantity: Double
+    ): List<RawWhaleTransfer> {
+        val baseUrl = baseUrlFor(network) ?: return emptyList()
+        val body: JsonObject = try {
+            client.get {
+                url("$baseUrl/tokens/$contractAddress/transfers")
+            }.body()
+        } catch (e: ClientRequestException) {
+            when (e.response.status) {
+                HttpStatusCode.NotFound -> return emptyList()
+                HttpStatusCode.TooManyRequests -> throw OnChainRateLimitException(network)
+                else -> throw e
+            }
+        }
+
+        val items = body["items"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+        return items.mapNotNull { element ->
+            parseBlockscoutTokenTransfer(network, element, minQuantity)
+        }.take(MAX_WHALE_TRANSFERS)
+    }
+
+    override suspend fun fetchRecentNativeWhaleTransfers(
+        network: BlockchainNetwork,
+        minNativeAmount: Double,
+        monitoredAddresses: List<String>
+    ): List<RawWhaleTransfer> = supervisorScope {
+        val baseUrl = baseUrlFor(network) ?: return@supervisorScope emptyList()
+
+        val globalDeferred = async {
+            val body: JsonObject = try {
+                client.get { url("$baseUrl/transactions") }.body()
+            } catch (e: ClientRequestException) {
+                if (e.response.status == HttpStatusCode.TooManyRequests) {
+                    throw OnChainRateLimitException(network)
+                }
+                return@async emptyList()
+            }
+            val items = body["items"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return@async emptyList()
+            items.mapNotNull { parseBlockscoutNativeTx(network, it, minNativeAmount) }
+        }
+
+        val exchangeDeferred = async {
+            monitoredAddresses.take(2).map { address ->
+                async {
+                    runCatching {
+                        val body: JsonObject = client.get {
+                            url("$baseUrl/addresses/$address/transactions")
+                        }.body()
+                        val items = body["items"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return@runCatching emptyList()
+                        items.mapNotNull { parseBlockscoutNativeTx(network, it, minNativeAmount) }
+                    }.onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }
+
+        (globalDeferred.await() + exchangeDeferred.await())
+            .distinctBy { it.txHash }
+            .sortedWith(
+                compareByDescending<RawWhaleTransfer> { it.timestampMillis ?: Long.MIN_VALUE }
+                    .thenByDescending { it.quantity }
+            )
+            .take(MAX_WHALE_TRANSFERS)
+    }
+
+    override suspend fun fetchAddressAssetStatus(
+        network: BlockchainNetwork,
+        address: String,
+        contractAddress: String?
+    ): RawWhaleWalletStatus = supervisorScope {
+        val baseUrl = baseUrlFor(network) ?: return@supervisorScope RawWhaleWalletStatus()
+
+        if (contractAddress.isNullOrBlank()) {
+            val balDeferred = async {
+                runCatching { fetchAddressInfo(baseUrl, network, address) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+            val lastTxDeferred = async {
+                runCatching {
+                    val body: JsonObject = client.get {
+                        url("$baseUrl/addresses/$address/transactions")
+                    }.body()
+                    val items = body["items"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                    items?.firstOrNull()?.let { parseBlockscoutNativeTx(network, it, minNativeAmount = 0.0) }
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+            val lastTx = lastTxDeferred.await()
+            RawWhaleWalletStatus(
+                assetBalance = balDeferred.await(),
+                lastActivityTimestampMillis = lastTx?.timestampMillis,
+                lastActivityQuantity = lastTx?.quantity?.takeIf { it > 0.0 },
+                isLastActivityIncoming = lastTx?.let { it.toAddress.equals(address, ignoreCase = true) }
+            )
+        } else {
+            val tokensDeferred = async {
+                runCatching { fetchErc20Tokens(baseUrl, network, address) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
+            val lastTransferDeferred = async {
+                runCatching {
+                    val body: JsonObject = client.get {
+                        url("$baseUrl/addresses/$address/token-transfers")
+                        parameter("token", contractAddress)
+                    }.body()
+                    val items = body["items"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                    items?.firstOrNull()?.let { parseBlockscoutTokenTransfer(network, it, minQuantity = 0.0) }
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+            val matchingToken = tokensDeferred.await().firstOrNull {
+                it.contractAddress.equals(contractAddress, ignoreCase = true)
+            }
+            val lastTransfer = lastTransferDeferred.await()
+            RawWhaleWalletStatus(
+                assetBalance = matchingToken?.quantity ?: 0.0,
+                lastActivityTimestampMillis = lastTransfer?.timestampMillis,
+                lastActivityQuantity = lastTransfer?.quantity?.takeIf { it > 0.0 },
+                isLastActivityIncoming = lastTransfer?.let { it.toAddress.equals(address, ignoreCase = true) }
+            )
+        }
+    }
+
+    private fun parseBlockscoutTokenTransfer(
+        network: BlockchainNetwork,
+        element: JsonElement,
+        minQuantity: Double
+    ): RawWhaleTransfer? {
+        val obj = runCatching { element.jsonObject }.getOrNull() ?: return null
+        val txHash = obj["transaction_hash"]?.jsonPrimitive?.contentOrNull
+            ?: obj["tx_hash"]?.jsonPrimitive?.contentOrNull
+            ?: return null
+        val totalObj = obj["total"]?.let { runCatching { it.jsonObject }.getOrNull() } ?: return null
+        val decimals = totalObj["decimals"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 18
+        if (decimals !in 0..36) return null
+        val quantity = weiToDecimal(totalObj["value"]?.jsonPrimitive?.contentOrNull, decimals)
+        if (!quantity.isFinite() || quantity <= 0.0 || quantity < minQuantity) return null
+
+        val fromMeta = parseBlockscoutAddressMeta(obj["from"])
+        val toMeta = parseBlockscoutAddressMeta(obj["to"])
+        val timestampMillis = obj["timestamp"]?.jsonPrimitive?.contentOrNull
+            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+        return RawWhaleTransfer(
+            txHash = txHash,
+            network = network,
+            quantity = quantity,
+            fromAddress = fromMeta.hash,
+            fromExplorerName = fromMeta.name,
+            fromExplorerTags = fromMeta.tags,
+            toAddress = toMeta.hash,
+            toExplorerName = toMeta.name,
+            toExplorerTags = toMeta.tags,
+            timestampMillis = timestampMillis,
+            isConfirmed = true
+        )
+    }
+
+    private fun parseBlockscoutNativeTx(
+        network: BlockchainNetwork,
+        element: JsonElement,
+        minNativeAmount: Double
+    ): RawWhaleTransfer? {
+        val obj = runCatching { element.jsonObject }.getOrNull() ?: return null
+        val txHash = obj["hash"]?.jsonPrimitive?.contentOrNull ?: return null
+        val quantity = weiToDecimal(obj["value"]?.jsonPrimitive?.contentOrNull, 18)
+        if (!quantity.isFinite() || quantity < minNativeAmount) return null
+        if (minNativeAmount > 0.0 && quantity <= 0.0) return null
+
+        val fromMeta = parseBlockscoutAddressMeta(obj["from"])
+        val toMeta = parseBlockscoutAddressMeta(obj["to"])
+        val timestampMillis = obj["timestamp"]?.jsonPrimitive?.contentOrNull
+            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+        return RawWhaleTransfer(
+            txHash = txHash,
+            network = network,
+            quantity = quantity,
+            fromAddress = fromMeta.hash,
+            fromExplorerName = fromMeta.name,
+            fromExplorerTags = fromMeta.tags,
+            toAddress = toMeta.hash,
+            toExplorerName = toMeta.name,
+            toExplorerTags = toMeta.tags,
+            timestampMillis = timestampMillis,
+            isConfirmed = true
+        )
+    }
+
+    private data class BlockscoutAddressMeta(
+        val hash: String,
+        val name: String?,
+        val tags: List<String>
+    )
+
+    private fun parseBlockscoutAddressMeta(element: JsonElement?): BlockscoutAddressMeta {
+        val obj = element?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?: return BlockscoutAddressMeta("", null, emptyList())
+        val hash = obj["hash"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val tags = buildList {
+            obj["public_tags"]?.let { runCatching { it.jsonArray }.getOrNull() }?.forEach { tagEl ->
+                val tagObj = runCatching { tagEl.jsonObject }.getOrNull()
+                val displayName = tagObj?.get("display_name")?.jsonPrimitive?.contentOrNull
+                    ?: tagObj?.get("name")?.jsonPrimitive?.contentOrNull
+                    ?: runCatching { tagEl.jsonPrimitive.contentOrNull }.getOrNull()
+                if (!displayName.isNullOrBlank()) add(displayName.trim())
+            }
+            obj["metadata"]?.let { runCatching { it.jsonObject["tags"]?.jsonArray }.getOrNull() }?.forEach { tagEl ->
+                val tagObj = runCatching { tagEl.jsonObject }.getOrNull()
+                val tagName = tagObj?.get("name")?.jsonPrimitive?.contentOrNull
+                if (!tagName.isNullOrBlank()) add(tagName.trim())
+            }
+        }
+        return BlockscoutAddressMeta(hash = hash, name = name, tags = tags)
     }
 
     private suspend fun fetchAddressInfo(
@@ -218,6 +461,7 @@ class BlockscoutEvmClient @Inject constructor(
 
     private companion object {
         const val MAX_RECENT_TRANSACTIONS = 30
+        const val MAX_WHALE_TRANSFERS = 25
         const val MAX_SYMBOL_LENGTH = 16
     }
 }

@@ -315,6 +315,14 @@
     <string name="ai_chart_bias_neutral">Neutral / Consolidation</string>
     <string name="ai_chart_history_today">Today\'s history (%1$d)</string>
     <string name="ai_chart_reanalyze_button">Re-analyze chart</string>
+    <string name="ai_chart_macro_badge">Macro View</string>
+    <string name="ai_chart_macro_suggestion_prompt">Want to add whales, order book, and sentiment for a unified macro view?</string>
+    <string name="ai_chart_macro_prompt_title">Add a deeper macro analysis?</string>
+    <string name="ai_chart_macro_prompt_question">Combine this chart reading with whale exchange flow, order book depth, community sentiment, and recent news into one unified macro report?</string>
+    <string name="ai_chart_macro_confirm_button">Yes, unify macro view</string>
+    <string name="ai_chart_macro_dismiss_button">Not now</string>
+    <string name="ai_chart_macro_fetching">Collecting whale flows, order book depth, and sentiment...</string>
+    <string name="ai_chart_macro_generating">Unifying chart and macro data into a single report...</string>
 
     <string name="ai_portfolio_trigger_title">Analyze portfolio with AI</string>
     <string name="ai_portfolio_trigger_subtitle">Diversification, concentration risk and P&amp;L insights</string>
@@ -582,4 +590,111 @@
     <string name="comparison_ai_view_saved">View saved AI comparison</string>
     <string name="comparison_ai_history_title">Saved comparisons (%1$d)</string>
     <string name="comparison_ai_new_analysis">New AI comparison</string>
+
+    <!-- Coin Detail Content Tabs -->
+    <string name="detail_tab_market">Market</string>
+    <string name="detail_tab_analysis">Analysis</string>
+    <string name="detail_tab_news">News</string>
+    <string name="detail_tab_about">About</string>
+    <string name="detail_section_market_data">Market Data</string>
+    <string name="detail_about_empty">No additional project information available for %1$s.</string>
+
+    <!-- Whale Analysis -->
+    <string name="whale_section_title">Whale Analysis</string>
+    <string name="whale_section_expand_cd">Expand Whale Analysis</string>
+    <string name="whale_section_collapse_cd">Collapse Whale Analysis</string>
+    <string name="whale_section_refresh_cd">Refresh whale signals</string>
+    <string name="whale_section_subtitle_collapsed">On-chain transfers, order book walls &amp; exchange flow</string>
+    <string name="whale_filter_min_label">Min value</string>
+    <string name="whale_tab_overview">Flow &amp; Walls</string>
+    <string name="whale_tab_transactions">Transactions</string>
+    <string name="whale_tab_watchlist">Watchlist</string>
+    <string name="whale_tab_flow">Flow</string>
+    <string name="whale_tab_order_book">Book</string>
+    <string name="whale_tab_whales">Whales</string>
+    <string name="whale_tab_wallets">Wallets</string>
+    <string name="whale_flow_card_title">Exchange Inflow vs. Outflow</string>
+    <string name="whale_flow_inflow">Inflow (Into exchanges)</string>
+    <string name="whale_flow_outflow">Outflow (Out of exchanges)</string>
+    <string name="whale_flow_net_label">Net exchange flow</string>
+    <string name="whale_flow_whale_to_whale">Whale → Whale: %1$s (%2$d)</string>
+    <string name="whale_chart_legend_outflow">Outflow (+)</string>
+    <string name="whale_chart_legend_inflow">Inflow (-)</string>
+    <string name="whale_chart_legend_net">Cumulative net</string>
+    <string name="whale_chart_empty_flow">No exchange inflows or outflows detected in the latest blocks.</string>
+    <string name="whale_chart_tap_hint">Tap a bar to inspect period flow</string>
+    <string name="whale_sentiment_accumulation">Accumulation</string>
+    <string name="whale_sentiment_distribution">Sell Pressure</string>
+    <string name="whale_sentiment_neutral">Neutral</string>
+    <string name="whale_walls_card_title">Liquidity Depth &amp; Whale Walls (Coinbase)</string>
+    <string name="whale_walls_bid_title">Bid Depth (Support)</string>
+    <string name="whale_walls_ask_title">Ask Depth (Resistance)</string>
+    <string name="whale_walls_dominance">Bid %1$d%% • Ask %2$d%%</string>
+    <string name="whale_walls_empty">No whale walls above %1$s on current depth levels.</string>
+    <string name="whale_walls_unavailable">Coinbase order book depth is unavailable for this asset.</string>
+    <string name="whale_walls_loading">Building live Coinbase liquidity depth…</string>
+    <string name="whale_depth_live_badge">3s</string>
+    <string name="whale_depth_paused_badge">Paused</string>
+    <string name="whale_depth_pause_cd">Pause depth chart updates</string>
+    <string name="whale_depth_resume_cd">Resume live depth chart updates</string>
+    <string name="whale_depth_spot_label">Spot</string>
+    <string name="whale_depth_wall_legend">Liquidity walls</string>
+    <string name="whale_depth_bid_side">BID</string>
+    <string name="whale_depth_ask_side">ASK</string>
+    <string name="whale_depth_cumulative_short">Depth %1$s</string>
+    <string name="whale_depth_level_short">Level %1$s</string>
+    <string name="whale_depth_strongest_bid">Top Support</string>
+    <string name="whale_depth_strongest_ask">Top Resistance</string>
+    <string name="whale_direction_inflow">Exchange Inflow</string>
+    <string name="whale_direction_outflow">Exchange Outflow</string>
+    <string name="whale_direction_whale_to_whale">Whale → Whale</string>
+    <string name="whale_direction_unknown">Large Transfer</string>
+    <string name="whale_tx_pending">Pending</string>
+    <string name="whale_tx_empty_filtered">No large on-chain transfers found in the latest blocks.</string>
+    <string name="whale_tx_empty_unsupported">Public on-chain explorer tracking is not mapped for this network yet. Order book walls and custom watchlist remain available.</string>
+    <string name="whale_tx_lower_filter_action">Lower filter to %1$s</string>
+    <string name="whale_partial_failure_banner">Some public explorers hit rate limits (%1$s). Showing available signals.</string>
+    <string name="whale_cache_badge">Cached</string>
+    <string name="whale_watchlist_add_button">Add wallet</string>
+    <string name="whale_watchlist_empty">No whale wallets tracked for this asset yet. Add any public address to monitor.</string>
+    <string name="whale_watchlist_category_exchange">Exchange</string>
+    <string name="whale_watchlist_category_treasury">Treasury</string>
+    <string name="whale_watchlist_category_custom">Custom</string>
+    <string name="whale_watchlist_balance_label">Balance</string>
+    <string name="whale_watchlist_balance_unavailable">Unavailable</string>
+    <string name="whale_watchlist_last_move">Last activity</string>
+    <string name="whale_watchlist_delete_cd">Remove wallet from watchlist</string>
+    <string name="whale_add_modal_title">Track Whale Wallet</string>
+    <string name="whale_add_modal_subtitle">Watch-only public address (EVM, Bitcoin, or Solana). Never enter seed phrases or private keys.</string>
+    <string name="whale_add_modal_address_label">Public wallet address</string>
+    <string name="whale_add_modal_label_field">Nickname (optional)</string>
+    <string name="whale_add_modal_label_placeholder">e.g. Whale Fund, Market Maker</string>
+    <string name="whale_add_modal_network_label">Network</string>
+    <string name="whale_add_modal_scope_coin">Only for %1$s</string>
+    <string name="whale_add_modal_scope_all">All coins</string>
+    <string name="whale_add_modal_scan_qr">Scan QR</string>
+    <string name="whale_add_modal_paste">Paste</string>
+    <string name="whale_add_modal_save">Save to watchlist</string>
+    <string name="whale_add_modal_invalid_format">Enter a valid public EVM (0x…), Bitcoin (bc1/1/3…), or Solana address.</string>
+    <string name="whale_add_modal_blocked_seed">Blocked for your safety: never paste seed phrases or recovery words.</string>
+    <string name="whale_add_modal_blocked_key">Blocked for your safety: private keys are never accepted.</string>
+    <string name="whale_ai_trigger_title">Analyze Whales with AI</string>
+    <string name="whale_ai_trigger_subtitle">Cross-check exchange flow, order book walls &amp; whale transfers</string>
+    <string name="whale_ai_sheet_title">Whale Intelligence AI</string>
+    <string name="whale_ai_sheet_subtitle">%1$s (%2$s)</string>
+    <string name="whale_ai_confidence">Confidence %1$d/10</string>
+    <string name="whale_ai_section_flow">Exchange flow reading</string>
+    <string name="whale_ai_section_walls">Order book liquidity walls</string>
+    <string name="whale_ai_section_onchain">On-chain whale activity</string>
+    <string name="whale_ai_section_signals">Key institutional signals</string>
+    <string name="whale_ai_section_risks">Risks &amp; watch points</string>
+    <string name="whale_ai_history_title">Saved whale readings (%1$d)</string>
+    <string name="whale_ai_new_analysis">New whale AI reading</string>
+    <string name="whale_error_generic">Unable to load whale activity right now. Try again shortly.</string>
+    <string-array name="ai_whale_loading_phrases">
+        <item>Scanning recent whale transfers for %1$s…</item>
+        <item>Measuring exchange inflow vs. outflow pressure…</item>
+        <item>Mapping Coinbase order book liquidity walls…</item>
+        <item>Synthesizing institutional flow confluence…</item>
+    </string-array>
 </resources>

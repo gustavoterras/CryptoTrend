@@ -90,25 +90,22 @@ fun DayTradeParamsCard(
         enter = fadeIn() + expandVertically(),
         exit = fadeOut() + shrinkVertically()
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = accentContainer.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, accentContainer.copy(alpha = 0.45f)),
+        Column(
             modifier = modifier
                 .fillMaxWidth()
-                .testTag("day_trade_params_card")
+                .padding(vertical = 4.dp)
+                .testTag("day_trade_params_card"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = singleColor.copy(alpha = 0.12f)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Surface(
                         shape = CircleShape,
                         color = accentContainer.copy(alpha = 0.4f),
@@ -410,7 +407,10 @@ fun DayTradeParamsCard(
                         style = AiSheetTextStyles.normalBold
                     )
                 }
-            }
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = singleColor.copy(alpha = 0.12f)
+            )
         }
     }
 }

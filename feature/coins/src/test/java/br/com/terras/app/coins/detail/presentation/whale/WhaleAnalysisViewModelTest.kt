@@ -1,0 +1,401 @@
+package br.com.terras.app.coins.detail.presentation.whale
+
+import br.com.terras.app.coins.MainDispatcherRule
+import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
+import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
+import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
+import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
+import br.com.terras.app.common.ai.AiAnalysisUiState
+import br.com.terras.app.common.ai.AiChartAnalysisReport
+import br.com.terras.app.common.ai.AiChartAnalysisRequest
+import br.com.terras.app.common.ai.AiChartHistoryEntry
+import br.com.terras.app.common.ai.AiFollowUpTurn
+import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
+import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
+import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
+import br.com.terras.app.common.ai.AiWhaleAnalysisReport
+import br.com.terras.app.common.ai.AiWhaleAnalysisRequest
+import br.com.terras.app.common.ai.AiWhaleBias
+import br.com.terras.app.common.ai.AiWhaleHistoryEntry
+import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.common.onchain.BlockchainNetwork
+import br.com.terras.app.common.onchain.CoinPlatformContract
+import br.com.terras.app.common.onchain.WalletSecurityBlockReason
+import br.com.terras.app.common.onchain.WalletValidationResult
+import br.com.terras.app.common.onchain.WhaleAnalysisSnapshot
+import br.com.terras.app.common.onchain.WhaleDirection
+import br.com.terras.app.common.onchain.WhaleTransaction
+import br.com.terras.app.common.onchain.WhaleWalletCategory
+import br.com.terras.app.common.onchain.WhaleWalletWatchItem
+import br.com.terras.app.common.onchain.WhaleWatchlistRecord
+import br.com.terras.app.common.onchain.WhaleWatchlistRepository
+import br.com.terras.app.onchain.repository.WhaleActivityRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WhaleAnalysisViewModelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private class FakeWhaleActivityRepository(
+        private val snapshot: WhaleAnalysisSnapshot
+    ) : WhaleActivityRepository {
+        var fetchCount = 0
+
+        override suspend fun fetchWhaleSnapshot(
+            coinId: String,
+            coinSymbol: String,
+            spotPriceUsd: Double,
+            platforms: List<CoinPlatformContract>,
+            customWatchlist: List<WhaleWatchlistRecord>,
+            forceRefresh: Boolean
+        ): Result<WhaleAnalysisSnapshot> {
+            fetchCount++
+            return Result.success(snapshot)
+        }
+
+        override suspend fun fetchWalletStatus(
+            record: WhaleWatchlistRecord,
+            coinId: String,
+            coinSymbol: String,
+            spotPriceUsd: Double,
+            platforms: List<CoinPlatformContract>
+        ): WhaleWalletWatchItem = WhaleWalletWatchItem(
+            id = record.id,
+            address = record.address,
+            maskedAddress = record.maskedAddress,
+            label = record.label,
+            network = record.network,
+            coinId = record.coinId,
+            category = WhaleWalletCategory.CUSTOM,
+            assetBalance = 12.5,
+            assetBalanceUsd = 12.5 * spotPriceUsd,
+            explorerUrl = "https://eth.blockscout.com/address/${record.address}",
+            isPredefined = false
+        )
+
+        override fun clearCache(coinId: String?) = Unit
+    }
+
+    private class FakeWhaleWatchlistRepository : WhaleWatchlistRepository {
+        private val records = MutableStateFlow<List<WhaleWatchlistRecord>>(emptyList())
+        private var nextId = 1L
+
+        override fun observeCustomWallets(coinId: String): Flow<List<WhaleWatchlistRecord>> =
+            records.map { list -> list.filter { it.coinId == null || it.coinId == coinId } }
+
+        override suspend fun getCustomWallets(coinId: String): List<WhaleWatchlistRecord> =
+            records.value.filter { it.coinId == null || it.coinId == coinId }
+
+        override suspend fun addCustomWallet(
+            address: String,
+            maskedAddress: String,
+            label: String,
+            network: BlockchainNetwork,
+            coinId: String?
+        ): WhaleWatchlistRecord {
+            val saved = WhaleWatchlistRecord(
+                id = nextId++,
+                address = address,
+                maskedAddress = maskedAddress,
+                label = label,
+                network = network,
+                coinId = coinId
+            )
+            records.value = listOf(saved) + records.value
+            return saved
+        }
+
+        override suspend fun deleteCustomWallet(id: Long) {
+            records.value = records.value.filterNot { it.id == id }
+        }
+    }
+
+    private class FakeOrderBookService : CoinbaseOrderBookService {
+        override suspend fun isPairAvailable(coinSymbol: String): Boolean = false
+        override fun observeOrderBook(
+            coinSymbol: String,
+            multiplier: StateFlow<OrderBookMultiplier>
+        ): Flow<OrderBookStreamEvent> = emptyFlow()
+    }
+
+    private class FakeWhaleAiAnalyzer(
+        private val report: AiWhaleAnalysisReport? = null
+    ) : CryptoAiAnalyzer {
+        var callCount = 0
+
+        override suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport {
+            throw UnsupportedOperationException()
+        }
+
+        override suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport {
+            throw UnsupportedOperationException()
+        }
+
+        override fun analyzeWhaleActivityStream(
+            request: AiWhaleAnalysisRequest
+        ): Flow<AiAnalysisStreamEvent<AiWhaleAnalysisReport>> = flow {
+            callCount++
+            val resolved = report ?: throw IllegalStateException("No stub report")
+            emit(AiAnalysisStreamEvent.Completed(resolved))
+        }
+    }
+
+    private class FakeAiHistoryRepository : AiAnalysisHistoryRepository {
+        private val whaleEntries = MutableStateFlow<List<AiWhaleHistoryEntry>>(emptyList())
+        private var nextId = 10L
+
+        override fun currentDayKey(): String = "2026-12-11"
+        override fun observeChartHistoryToday(coinId: String): Flow<List<AiChartHistoryEntry>> = flowOf(emptyList())
+        override suspend fun getChartHistoryToday(coinId: String): List<AiChartHistoryEntry> = emptyList()
+        override suspend fun purgeExpiredChartHistory() = Unit
+        override suspend fun saveChartAnalysis(
+            coinId: String,
+            coinSymbol: String,
+            timeframeLabel: String,
+            chartTypeLabel: String,
+            priceFormatted: String,
+            report: AiChartAnalysisReport,
+            createdAtMillis: Long
+        ): AiChartHistoryEntry = throw UnsupportedOperationException()
+        override suspend fun updateChartFollowUps(historyId: Long, followUpTurns: List<AiFollowUpTurn>) = Unit
+        override fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>> = flowOf(emptyList())
+        override suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry> = emptyList()
+        override suspend fun savePortfolioAnalysis(
+            totalBalanceFormatted: String,
+            totalInvestedFormatted: String,
+            totalPnLFormatted: String,
+            unrealizedPnLPercentFormatted: String,
+            assetCount: Int,
+            transactionCount: Int,
+            report: AiPortfolioAnalysisReport,
+            createdAtMillis: Long
+        ): AiPortfolioHistoryEntry = throw UnsupportedOperationException()
+        override suspend fun updatePortfolioFollowUps(historyId: Long, followUpTurns: List<AiFollowUpTurn>) = Unit
+        override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> = emptyList()
+
+        override fun observeWhaleHistory(coinId: String): Flow<List<AiWhaleHistoryEntry>> =
+            whaleEntries.map { list -> list.filter { it.coinId == coinId } }
+
+        override suspend fun getWhaleHistory(coinId: String): List<AiWhaleHistoryEntry> =
+            whaleEntries.value.filter { it.coinId == coinId }
+
+        override suspend fun saveWhaleAnalysis(
+            coinId: String,
+            coinSymbol: String,
+            minThresholdUsd: Double,
+            spotPriceFormatted: String,
+            payloadSha256: String,
+            report: AiWhaleAnalysisReport,
+            createdAtMillis: Long
+        ): AiWhaleHistoryEntry {
+            val entry = AiWhaleHistoryEntry(
+                id = nextId++,
+                coinId = coinId,
+                coinSymbol = coinSymbol,
+                minThresholdUsd = minThresholdUsd,
+                spotPriceFormatted = spotPriceFormatted,
+                payloadSha256 = payloadSha256,
+                report = report,
+                createdAtMillis = createdAtMillis
+            )
+            whaleEntries.value = listOf(entry) + whaleEntries.value
+            return entry
+        }
+    }
+
+    private fun sampleSnapshot(): WhaleAnalysisSnapshot = WhaleAnalysisSnapshot(
+        coinId = "bitcoin",
+        coinSymbol = "BTC",
+        spotPriceUsd = 70_000.0,
+        supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+        allTransactions = listOf(
+            WhaleTransaction(
+                txHash = "tx_small",
+                network = BlockchainNetwork.BITCOIN,
+                coinSymbol = "BTC",
+                quantity = 1.0,
+                amountUsd = 70_000.0,
+                direction = WhaleDirection.EXCHANGE_INFLOW,
+                fromAddress = "bc1qaaa0000000000000000000000000000000000",
+                toAddress = "34xp4vRoCGJym3xR7yCVPFHoCNxv4Twseo",
+                timestampMillis = 1_000L,
+                explorerUrl = "https://mempool.space/tx/tx_small"
+            ),
+            WhaleTransaction(
+                txHash = "tx_large",
+                network = BlockchainNetwork.BITCOIN,
+                coinSymbol = "BTC",
+                quantity = 20.0,
+                amountUsd = 1_400_000.0,
+                direction = WhaleDirection.EXCHANGE_OUTFLOW,
+                fromAddress = "34xp4vRoCGJym3xR7yCVPFHoCNxv4Twseo",
+                toAddress = "bc1qbbb0000000000000000000000000000000000",
+                timestampMillis = 2_000L,
+                explorerUrl = "https://mempool.space/tx/tx_large"
+            )
+        )
+    )
+
+    @Test
+    fun lazyLoadOnExpand_surfacesAllCapturedTransactionsAndExchangeFlow() = runTest {
+        val repo = FakeWhaleActivityRepository(sampleSnapshot())
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = repo,
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        advanceUntilIdle()
+        assertEquals(0, repo.fetchCount)
+
+        vm.toggleExpanded()
+        advanceUntilIdle()
+        assertEquals(1, repo.fetchCount)
+        assertEquals(listOf("tx_small", "tx_large"), vm.uiState.value.transactions.map { it.txHash })
+        assertEquals(70_000.0, vm.uiState.value.exchangeFlow.inflowUsd, 0.01)
+        assertEquals(1_400_000.0, vm.uiState.value.exchangeFlow.outflowUsd, 0.01)
+    }
+
+    @Test
+    fun addWallet_blocksSeedPhraseAndPersistsValidPublicAddress() = runTest {
+        val watchlistRepo = FakeWhaleWatchlistRepository()
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = watchlistRepo,
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+
+        vm.bindCoinContext("ethereum", "Ethereum", "ETH", 3_000.0, "$3,000", emptyList())
+        vm.openAddWalletModal()
+
+        vm.onAddWalletAddressChange("abandon ability able about above absent absorb abstract absurd abuse access accident")
+        val blocked = vm.uiState.value.addWalletValidation as WalletValidationResult.SecurityBlocked
+        assertEquals(WalletSecurityBlockReason.SEED_PHRASE, blocked.reason)
+        vm.saveCustomWallet()
+        advanceUntilIdle()
+        assertTrue(watchlistRepo.getCustomWallets("ethereum").isEmpty())
+
+        vm.onAddWalletAddressChange("0xd8da6bf26964af9d7eed9e03e53415d37aa96045")
+        vm.onAddWalletLabelChange("Vitalik")
+        vm.saveCustomWallet()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isAddWalletModalVisible)
+        assertEquals(1, watchlistRepo.getCustomWallets("ethereum").size)
+        assertEquals("Vitalik", vm.uiState.value.watchlistItems.first().label)
+    }
+
+    @Test
+    fun aiAnalysis_savesHistoryAndReusesCachedEntryForSameDigest() = runTest {
+        val sampleReport = AiWhaleAnalysisReport(
+            headline = "Net outflows suggest accumulation",
+            institutionalBias = AiWhaleBias.ACCUMULATION,
+            confidenceScore = 8,
+            exchangeFlowAnalysis = "Strong outflows from exchanges.",
+            orderBookWallAnalysis = "Order book unavailable.",
+            onChainActivitySummary = "1 transfer above $100k.",
+            keySignals = listOf("Large outflow"),
+            riskNotes = listOf("Thin liquidity"),
+            educationalPills = emptyList(),
+            disclaimer = "Educational only."
+        )
+        val analyzer = FakeWhaleAiAnalyzer(sampleReport)
+        val historyRepo = FakeAiHistoryRepository()
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = analyzer,
+            aiHistoryRepository = historyRepo
+        )
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        vm.toggleExpanded()
+        advanceUntilIdle()
+
+        vm.openAiAnalysisSheet(forceRefresh = false)
+        advanceUntilIdle()
+        assertEquals(1, analyzer.callCount)
+        assertTrue(vm.uiState.value.aiState is AiAnalysisUiState.Success)
+        assertEquals(1, vm.uiState.value.aiHistory.size)
+
+        vm.openAiAnalysisSheet(forceRefresh = false)
+        advanceUntilIdle()
+        assertEquals(1, analyzer.callCount)
+        assertTrue((vm.uiState.value.aiState as AiAnalysisUiState.Success).fromCache)
+    }
+
+    @Test
+    fun orderBookThrottlingAndPause_freezesUpdatesAndAppliesLatestOnResume() = runTest {
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+        var fakeClock = 10_000L
+        vm.clockMillis = { fakeClock }
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+
+        fun bookWithBid(bidPrice: Double): OrderBookSnapshotVO = OrderBookSnapshotVO(
+            pairSymbol = "BTC-USD",
+            bids = listOf(OrderBookEntryVO(bidPrice, "$$bidPrice", 5.0, "5", 5.0, 1f)),
+            asks = listOf(OrderBookEntryVO(bidPrice + 100.0, "$${bidPrice + 100.0}", 2.0, "2", 2.0, 1f)),
+            spreadAbsolute = 100.0,
+            spreadAbsoluteFormatted = "$100",
+            spreadPercentageFormatted = "0.14%",
+            isLive = true
+        )
+
+        // First snapshot applies immediately
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_000.0))
+        assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Tick 1s later is throttled (< 3s)
+        fakeClock = 11_000L
+        vm.updateExternalOrderBookSnapshot(bookWithBid(70_500.0))
+        assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Tick 3.5s later applies cleanly
+        fakeClock = 13_500L
+        vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
+        assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Pause freezes chart even after >3s
+        vm.toggleOrderBookPaused()
+        assertTrue(vm.uiState.value.isOrderBookPaused)
+        fakeClock = 20_000L
+        vm.updateExternalOrderBookSnapshot(bookWithBid(72_000.0))
+        assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+
+        // Resuming immediately applies the latest buffered snapshot
+        vm.toggleOrderBookPaused()
+        assertFalse(vm.uiState.value.isOrderBookPaused)
+        assertEquals(72_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+    }
+}

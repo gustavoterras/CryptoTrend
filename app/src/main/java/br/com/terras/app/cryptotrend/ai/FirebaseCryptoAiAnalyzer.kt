@@ -14,6 +14,8 @@ import br.com.terras.app.common.ai.AiPortfolioAnalysisReport
 import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.ai.AiPortfolioComparisonRequest
+import br.com.terras.app.common.ai.AiWhaleAnalysisReport
+import br.com.terras.app.common.ai.AiWhaleAnalysisRequest
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import com.google.firebase.Firebase
 import com.google.firebase.ai.TemplateGenerativeModel
@@ -58,6 +60,11 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
     ): Flow<AiAnalysisStreamEvent<AiPortfolioComparisonReport>> =
         onChainAiEngine.comparePortfoliosStream(request)
 
+    override fun analyzeWhaleActivityStream(
+        request: AiWhaleAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiWhaleAnalysisReport>> =
+        onChainAiEngine.analyzeWhaleActivityStream(request)
+
     override suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport {
         val inputs = buildChartInputs(request)
         val isPt = request.languageTag.startsWith("pt", ignoreCase = true)
@@ -73,6 +80,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
                     if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
                 )
             AiMarkdownParser.parseChartMarkdown(rawText, isPortuguese = isPt, isStreaming = false)
+                ?.copy(isMacroEnriched = !request.macroContextSummary.isNullOrBlank())
                 ?: throw IllegalStateException(
                     if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
                 )
@@ -109,6 +117,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
         var lastEmittedPartial: AiChartAnalysisReport? = null
 
         try {
+            val isMacro = !request.macroContextSummary.isNullOrBlank()
             withTimeout(AI_TIMEOUT_MS) {
                 templateModel.generateContentStream(
                     templateId = CHART_TEMPLATE_ID,
@@ -121,7 +130,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
                             raw = buffer.toString(),
                             isPortuguese = isPt,
                             isStreaming = true
-                        )
+                        )?.copy(isMacroEnriched = isMacro)
                         if (partial != null && partial != lastEmittedPartial) {
                             lastEmittedPartial = partial
                             emit(AiAnalysisStreamEvent.Partial(partial))
@@ -138,7 +147,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
                 raw = fullText,
                 isPortuguese = isPt,
                 isStreaming = false
-            ) ?: throw IllegalStateException(
+            )?.copy(isMacroEnriched = isMacro) ?: throw IllegalStateException(
                 if (isPt) "A IA retornou uma resposta vazia." else "The AI returned an empty response."
             )
             emit(AiAnalysisStreamEvent.Completed(finalReport))
@@ -461,15 +470,25 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
         }
 
         val indicatorsBlock = request.activeIndicatorsSummary?.takeIf { it.isNotBlank() }
-        val enrichedSampledSummary = if (indicatorsBlock != null) {
-            val instruction = if (isPt) {
-                "[INDICADORES TÉCNICOS ATIVOS NA TELA — OBRIGATÓRIO: Interprete diretamente na sua análise cada indicador ativo abaixo (valores exatos, cruzamentos, bandas, médias de volume e zonas do RSI 70/50/30) e conecte-os aos suportes, resistências e cenários do ativo]"
-            } else {
-                "[ACTIVE TECHNICAL INDICATORS ON SCREEN — MANDATORY: Explicitly interpret each active indicator below (exact values, crossovers, bands, volume moving averages, and RSI 70/50/30 zones) and integrate them into key levels and scenarios]"
+        val macroBlock = request.macroContextSummary?.takeIf { it.isNotBlank() }
+        val enrichedSampledSummary = buildString {
+            append(request.sampledPointsSummary)
+            if (indicatorsBlock != null) {
+                val instruction = if (isPt) {
+                    "[INDICADORES TÉCNICOS ATIVOS NA TELA — OBRIGATÓRIO: Interprete diretamente na sua análise cada indicador ativo abaixo (valores exatos, cruzamentos, bandas, médias de volume e zonas do RSI 70/50/30) e conecte-os aos suportes, resistências e cenários do ativo]"
+                } else {
+                    "[ACTIVE TECHNICAL INDICATORS ON SCREEN — MANDATORY: Explicitly interpret each active indicator below (exact values, crossovers, bands, volume moving averages, and RSI 70/50/30 zones) and integrate them into key levels and scenarios]"
+                }
+                append("\n\n").append(instruction).append(":\n").append(indicatorsBlock)
             }
-            "${request.sampledPointsSummary}\n\n$instruction:\n$indicatorsBlock"
-        } else {
-            request.sampledPointsSummary
+            if (macroBlock != null) {
+                val macroInstruction = if (isPt) {
+                    "[COMPLEMENTO DE VISÃO MACRO NO CHAT — OBRIGATÓRIO: O usuário escolheu complementar a análise gráfica anterior com uma VISÃO MACRO UNIFICADA nesta nova resposta do chat. Sem repetir literalmente a introdução da análise anterior, conecte os pontos técnicos já discutidos aos novos dados abaixo (fluxo on-chain de baleias em exchanges, paredes de liquidez/profundidade do livro de ordens, sentimento da comunidade, fundamentos de mercado e notícias recentes) para entregar uma síntese macro coesa destacando confluências, divergências e cenários práticos.]"
+                } else {
+                    "[MACRO VIEW CHAT COMPLEMENT — MANDATORY: The user chose to expand the previous chart analysis with a UNIFIED MACRO VIEW in this new chat turn. Without repeating the earlier intro verbatim, connect the technical reading already discussed with the new data below (on-chain whale exchange flow, order book depth/whale walls, community sentiment, market fundamentals, and recent news) to deliver one cohesive macro synthesis highlighting confluences, divergences, and practical scenarios.]"
+                }
+                append("\n\n").append(macroInstruction).append("\n").append(macroBlock)
+            }
         }
 
         return buildMap {

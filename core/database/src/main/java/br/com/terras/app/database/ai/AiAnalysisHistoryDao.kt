@@ -88,4 +88,25 @@ interface AiAnalysisHistoryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertComparisonAnalysis(entity: AiComparisonAnalysisHistoryEntity): Long
+
+    @Query(
+        """
+        SELECT * FROM ai_whale_analysis_history
+        WHERE coinId = :coinId
+        ORDER BY createdAtMillis DESC, id DESC
+        """
+    )
+    fun observeWhaleHistory(coinId: String): Flow<List<AiWhaleAnalysisHistoryEntity>>
+
+    @Query(
+        """
+        SELECT * FROM ai_whale_analysis_history
+        WHERE coinId = :coinId
+        ORDER BY createdAtMillis DESC, id DESC
+        """
+    )
+    suspend fun getWhaleHistory(coinId: String): List<AiWhaleAnalysisHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWhaleAnalysis(entity: AiWhaleAnalysisHistoryEntity): Long
 }

@@ -1,0 +1,746 @@
+package br.com.terras.app.coins.detail.presentation.whale
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
+import br.com.terras.app.coins.detail.domain.model.CoinDetailPlatformVO
+import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
+import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
+import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.ai.AiAnalysisStreamEvent
+import br.com.terras.app.common.ai.AiAnalysisUiState
+import br.com.terras.app.common.ai.AiWhaleAnalysisReport
+import br.com.terras.app.common.ai.AiWhaleAnalysisRequest
+import br.com.terras.app.common.ai.AiWhaleHistoryEntry
+import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.common.onchain.BlockchainNetwork
+import br.com.terras.app.common.onchain.CoinPlatformContract
+import br.com.terras.app.common.onchain.ExchangeFlowSummary
+import br.com.terras.app.common.onchain.OrderBookWhaleWalls
+import br.com.terras.app.common.onchain.WalletAddressValidator
+import br.com.terras.app.common.onchain.WalletNetworkFamily
+import br.com.terras.app.common.onchain.WalletValidationResult
+import br.com.terras.app.common.onchain.WhaleAnalysisSnapshot
+import br.com.terras.app.common.onchain.WhaleFlowCalculator
+import br.com.terras.app.common.onchain.WhaleTransaction
+import br.com.terras.app.common.onchain.WhaleWalletCategory
+import br.com.terras.app.common.onchain.WhaleWalletWatchItem
+import br.com.terras.app.common.onchain.WhaleWatchlistRecord
+import br.com.terras.app.common.onchain.WhaleWatchlistRepository
+import br.com.terras.app.onchain.model.KnownWhaleRegistry
+import br.com.terras.app.onchain.repository.WhaleActivityRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.util.Locale
+import javax.inject.Inject
+
+enum class WhaleAnalysisTab {
+    OVERVIEW,
+    ORDER_BOOK,
+    TRANSACTIONS,
+    WATCHLIST
+}
+
+data class WhaleAnalysisUiState(
+    val coinId: String = "",
+    val coinName: String = "",
+    val coinSymbol: String = "",
+    val spotPriceUsd: Double = 0.0,
+    val spotPriceFormatted: String = "",
+    val isExpanded: Boolean = false,
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val hasLoadedOnce: Boolean = false,
+    val errorMessage: String? = null,
+    val selectedTab: WhaleAnalysisTab = WhaleAnalysisTab.OVERVIEW,
+    val supportedNetworks: List<BlockchainNetwork> = emptyList(),
+    val failedNetworks: List<BlockchainNetwork> = emptyList(),
+    val fromCache: Boolean = false,
+    val fetchedAtMillis: Long? = null,
+    val transactions: List<WhaleTransaction> = emptyList(),
+    val exchangeFlow: ExchangeFlowSummary = ExchangeFlowSummary.EMPTY,
+    val orderBookWalls: OrderBookWhaleWalls? = null,
+    val isOrderBookWallsLoading: Boolean = false,
+    val isOrderBookUnavailable: Boolean = false,
+    val isOrderBookPaused: Boolean = false,
+    val watchlistItems: List<WhaleWalletWatchItem> = emptyList(),
+    val isAddWalletModalVisible: Boolean = false,
+    val addWalletAddressInput: String = "",
+    val addWalletLabelInput: String = "",
+    val addWalletValidation: WalletValidationResult = WalletValidationResult.Empty,
+    val addWalletSelectedNetwork: BlockchainNetwork = BlockchainNetwork.ETHEREUM,
+    val addWalletCoinScoped: Boolean = true,
+    val isSavingWallet: Boolean = false,
+    val isAiSheetVisible: Boolean = false,
+    val aiState: AiAnalysisUiState<AiWhaleAnalysisReport> = AiAnalysisUiState.Idle,
+    val aiHistory: List<AiWhaleHistoryEntry> = emptyList(),
+    val selectedAiHistoryId: Long? = null
+)
+
+@HiltViewModel
+class WhaleAnalysisViewModel @Inject constructor(
+    private val whaleRepository: WhaleActivityRepository,
+    private val watchlistRepository: WhaleWatchlistRepository,
+    private val orderBookService: CoinbaseOrderBookService,
+    private val aiAnalyzer: CryptoAiAnalyzer,
+    private val aiHistoryRepository: AiAnalysisHistoryRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(WhaleAnalysisUiState())
+    val uiState: StateFlow<WhaleAnalysisUiState> = _uiState.asStateFlow()
+
+    private var boundCoinId: String = ""
+    private var currentPlatforms: List<CoinPlatformContract> = emptyList()
+    private var rawSnapshot: WhaleAnalysisSnapshot? = null
+    private var latestCustomRecords: List<WhaleWatchlistRecord> = emptyList()
+    private var latestOrderBookSnapshot: OrderBookSnapshotVO? = null
+    private var hasExternalOrderBookFeed: Boolean = false
+    private var lastOrderBookAppliedAtMillis: Long = 0L
+    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
+
+    private var loadJob: Job? = null
+    private var customWatchlistJob: Job? = null
+    private var aiHistoryJob: Job? = null
+    private var internalOrderBookJob: Job? = null
+    private var aiAnalysisJob: Job? = null
+
+    fun bindCoinContext(
+        coinId: String,
+        coinName: String,
+        coinSymbol: String,
+        spotPriceUsd: Double,
+        spotPriceFormatted: String,
+        platforms: List<CoinDetailPlatformVO>
+    ) {
+        val cleanCoinId = coinId.trim().lowercase(Locale.US)
+        val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
+        val mappedPlatforms = platforms.map {
+            CoinPlatformContract(networkName = it.network, contractAddress = it.contractAddress)
+        }
+        val targets = KnownWhaleRegistry.resolveTargets(
+            coinId = cleanCoinId,
+            coinSymbol = cleanSymbol,
+            platforms = mappedPlatforms
+        )
+        val supported = targets.map { it.network }
+        currentPlatforms = mappedPlatforms
+
+        val coinChanged = cleanCoinId != boundCoinId
+        if (coinChanged) {
+            boundCoinId = cleanCoinId
+            rawSnapshot = null
+            latestOrderBookSnapshot = null
+            hasExternalOrderBookFeed = false
+            lastOrderBookAppliedAtMillis = 0L
+            loadJob?.cancel()
+            internalOrderBookJob?.cancel()
+            aiAnalysisJob?.cancel()
+
+            _uiState.value = WhaleAnalysisUiState(
+                coinId = cleanCoinId,
+                coinName = coinName,
+                coinSymbol = cleanSymbol,
+                spotPriceUsd = spotPriceUsd,
+                spotPriceFormatted = spotPriceFormatted,
+                supportedNetworks = supported,
+                addWalletSelectedNetwork = supported.firstOrNull() ?: BlockchainNetwork.ETHEREUM
+            )
+            observeCustomWatchlist(cleanCoinId)
+            observeAiHistory(cleanCoinId)
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    coinName = coinName,
+                    coinSymbol = cleanSymbol,
+                    spotPriceUsd = if (spotPriceUsd > 0.0) spotPriceUsd else state.spotPriceUsd,
+                    spotPriceFormatted = spotPriceFormatted.ifBlank { state.spotPriceFormatted },
+                    supportedNetworks = supported
+                )
+            }
+        }
+    }
+
+    fun updateExternalOrderBookSnapshot(snapshot: OrderBookSnapshotVO?) {
+        hasExternalOrderBookFeed = snapshot != null
+        if (snapshot != null) {
+            internalOrderBookJob?.cancel()
+            internalOrderBookJob = null
+            applyOrderBookSnapshot(snapshot = snapshot, force = false)
+        } else if (_uiState.value.isExpanded) {
+            ensureInternalOrderBookObservation()
+        }
+    }
+
+    fun toggleOrderBookPaused() {
+        val nextPaused = !_uiState.value.isOrderBookPaused
+        _uiState.update { it.copy(isOrderBookPaused = nextPaused) }
+        if (!nextPaused) {
+            latestOrderBookSnapshot?.let { snap ->
+                applyOrderBookSnapshot(snapshot = snap, force = true)
+            }
+        }
+    }
+
+    private fun applyOrderBookSnapshot(snapshot: OrderBookSnapshotVO, force: Boolean) {
+        latestOrderBookSnapshot = snapshot
+        val state = _uiState.value
+        if (!force && state.isOrderBookPaused) return
+
+        val now = clockMillis()
+        val hasExisting = state.orderBookWalls != null
+        if (!force && hasExisting && now - lastOrderBookAppliedAtMillis < ORDER_BOOK_CHART_THROTTLE_MS) {
+            return
+        }
+        lastOrderBookAppliedAtMillis = now
+        val walls = WhaleOrderBookAnalyzer.analyze(
+            snapshot = snapshot,
+            spotPriceUsd = state.spotPriceUsd
+        )
+        _uiState.update {
+            it.copy(
+                orderBookWalls = walls,
+                isOrderBookWallsLoading = false,
+                isOrderBookUnavailable = false
+            )
+        }
+    }
+
+    fun toggleExpanded() {
+        setExpanded(!_uiState.value.isExpanded)
+    }
+
+    fun setExpanded(expanded: Boolean) {
+        if (_uiState.value.isExpanded == expanded) return
+        _uiState.update { it.copy(isExpanded = expanded) }
+        if (expanded) {
+            if (!_uiState.value.hasLoadedOnce && !_uiState.value.isLoading) {
+                loadWhaleData(forceRefresh = false)
+            }
+            if (!hasExternalOrderBookFeed) {
+                ensureInternalOrderBookObservation()
+            }
+        } else {
+            internalOrderBookJob?.cancel()
+            internalOrderBookJob = null
+        }
+    }
+
+    fun refresh(force: Boolean = true) {
+        if (!_uiState.value.isExpanded && !force) return
+        loadWhaleData(forceRefresh = true)
+    }
+
+    fun selectTab(tab: WhaleAnalysisTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun openAddWalletModal() {
+        val defaultNetwork = _uiState.value.supportedNetworks.firstOrNull() ?: BlockchainNetwork.ETHEREUM
+        _uiState.update {
+            it.copy(
+                isAddWalletModalVisible = true,
+                addWalletAddressInput = "",
+                addWalletLabelInput = "",
+                addWalletValidation = WalletValidationResult.Empty,
+                addWalletSelectedNetwork = defaultNetwork,
+                addWalletCoinScoped = true
+            )
+        }
+    }
+
+    fun dismissAddWalletModal() {
+        _uiState.update { it.copy(isAddWalletModalVisible = false) }
+    }
+
+    fun onAddWalletAddressChange(rawInput: String) {
+        val validation = WalletAddressValidator.validate(rawInput)
+        val suggestedNetwork = when (validation) {
+            is WalletValidationResult.Valid -> when (validation.networkFamily) {
+                WalletNetworkFamily.BITCOIN -> BlockchainNetwork.BITCOIN
+                WalletNetworkFamily.SOLANA -> BlockchainNetwork.SOLANA
+                WalletNetworkFamily.EVM -> {
+                    val current = _uiState.value.addWalletSelectedNetwork
+                    if (current.family == WalletNetworkFamily.EVM) {
+                        current
+                    } else {
+                        _uiState.value.supportedNetworks.firstOrNull { it.family == WalletNetworkFamily.EVM }
+                            ?: BlockchainNetwork.ETHEREUM
+                    }
+                }
+            }
+            else -> _uiState.value.addWalletSelectedNetwork
+        }
+        _uiState.update {
+            it.copy(
+                addWalletAddressInput = rawInput,
+                addWalletValidation = validation,
+                addWalletSelectedNetwork = suggestedNetwork
+            )
+        }
+    }
+
+    fun onAddWalletLabelChange(label: String) {
+        _uiState.update { it.copy(addWalletLabelInput = label.take(40)) }
+    }
+
+    fun onAddWalletNetworkSelected(network: BlockchainNetwork) {
+        _uiState.update { it.copy(addWalletSelectedNetwork = network) }
+    }
+
+    fun onAddWalletScopeChanged(coinScoped: Boolean) {
+        _uiState.update { it.copy(addWalletCoinScoped = coinScoped) }
+    }
+
+    fun saveCustomWallet() {
+        val state = _uiState.value
+        val valid = state.addWalletValidation as? WalletValidationResult.Valid ?: return
+        if (state.isSavingWallet) return
+
+        val resolvedNetwork = when (valid.networkFamily) {
+            WalletNetworkFamily.BITCOIN -> BlockchainNetwork.BITCOIN
+            WalletNetworkFamily.SOLANA -> BlockchainNetwork.SOLANA
+            WalletNetworkFamily.EVM -> {
+                if (state.addWalletSelectedNetwork.family == WalletNetworkFamily.EVM) {
+                    state.addWalletSelectedNetwork
+                } else {
+                    BlockchainNetwork.ETHEREUM
+                }
+            }
+        }
+        val cleanLabel = state.addWalletLabelInput.trim().ifEmpty { valid.maskedAddress }
+        val scopedCoinId = if (state.addWalletCoinScoped) state.coinId else null
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingWallet = true) }
+            try {
+                val saved = watchlistRepository.addCustomWallet(
+                    address = valid.normalizedAddress,
+                    maskedAddress = valid.maskedAddress,
+                    label = cleanLabel,
+                    network = resolvedNetwork,
+                    coinId = scopedCoinId
+                )
+                _uiState.update {
+                    it.copy(
+                        isSavingWallet = false,
+                        isAddWalletModalVisible = false,
+                        selectedTab = WhaleAnalysisTab.WATCHLIST
+                    )
+                }
+                // Immediately fetch live balance & latest activity for the newly added wallet
+                val enriched = whaleRepository.fetchWalletStatus(
+                    record = saved,
+                    coinId = state.coinId,
+                    coinSymbol = state.coinSymbol,
+                    spotPriceUsd = state.spotPriceUsd,
+                    platforms = currentPlatforms
+                )
+                _uiState.update { current ->
+                    val updatedList = listOf(enriched) + current.watchlistItems.filterNot {
+                        !it.isPredefined &&
+                            it.address.equals(enriched.address, ignoreCase = true) &&
+                            it.network == enriched.network
+                    }
+                    rawSnapshot = rawSnapshot?.copy(watchlistItems = updatedList)
+                    current.copy(watchlistItems = updatedList)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isSavingWallet = false) }
+            }
+        }
+    }
+
+    fun deleteCustomWallet(id: Long) {
+        viewModelScope.launch {
+            runCatching { watchlistRepository.deleteCustomWallet(id) }
+            _uiState.update { current ->
+                val remaining = current.watchlistItems.filterNot { !it.isPredefined && it.id == id }
+                rawSnapshot = rawSnapshot?.copy(watchlistItems = remaining)
+                current.copy(watchlistItems = remaining)
+            }
+        }
+    }
+
+    fun openAiAnalysisSheet(forceRefresh: Boolean = false) {
+        _uiState.update { it.copy(isAiSheetVisible = true) }
+        runWhaleAiAnalysis(forceRefresh = forceRefresh)
+    }
+
+    fun dismissAiAnalysisSheet() {
+        _uiState.update { it.copy(isAiSheetVisible = false) }
+    }
+
+    fun selectAiHistory(historyId: Long) {
+        val entry = _uiState.value.aiHistory.firstOrNull { it.id == historyId } ?: return
+        aiAnalysisJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedAiHistoryId = entry.id,
+                aiState = AiAnalysisUiState.Success(
+                    data = entry.report,
+                    fromCache = true,
+                    analyzedAtMillis = entry.createdAtMillis
+                )
+            )
+        }
+    }
+
+    private fun loadWhaleData(forceRefresh: Boolean) {
+        val state = _uiState.value
+        if (state.coinId.isBlank()) return
+
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = !it.hasLoadedOnce,
+                    isRefreshing = it.hasLoadedOnce,
+                    errorMessage = null
+                )
+            }
+            val customWallets = runCatching { watchlistRepository.getCustomWallets(state.coinId) }
+                .getOrDefault(latestCustomRecords)
+            val result = whaleRepository.fetchWhaleSnapshot(
+                coinId = state.coinId,
+                coinSymbol = state.coinSymbol,
+                spotPriceUsd = state.spotPriceUsd,
+                platforms = currentPlatforms,
+                customWatchlist = customWallets,
+                forceRefresh = forceRefresh
+            )
+            result.fold(
+                onSuccess = { snapshot ->
+                    rawSnapshot = snapshot
+                    _uiState.update { current ->
+                        val allTxs = snapshot.allTransactions
+                        val flowSummary = WhaleFlowCalculator.computeSummary(allTxs)
+                        current.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            hasLoadedOnce = true,
+                            errorMessage = null,
+                            supportedNetworks = snapshot.supportedNetworks,
+                            failedNetworks = snapshot.failedNetworks,
+                            fromCache = snapshot.fromCache,
+                            fetchedAtMillis = snapshot.fetchedAtMillis,
+                            transactions = allTxs,
+                            exchangeFlow = flowSummary,
+                            watchlistItems = snapshot.watchlistItems
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            hasLoadedOnce = true,
+                            errorMessage = error.localizedMessage ?: "Unable to fetch whale activity."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun ensureInternalOrderBookObservation() {
+        val state = _uiState.value
+        if (state.coinSymbol.isBlank() || hasExternalOrderBookFeed || internalOrderBookJob?.isActive == true) {
+            return
+        }
+        internalOrderBookJob = viewModelScope.launch {
+            _uiState.update { it.copy(isOrderBookWallsLoading = true, isOrderBookUnavailable = false) }
+            val available = runCatching { orderBookService.isPairAvailable(state.coinSymbol) }
+                .getOrDefault(false)
+            if (!available) {
+                _uiState.update {
+                    it.copy(
+                        isOrderBookWallsLoading = false,
+                        isOrderBookUnavailable = true,
+                        orderBookWalls = null
+                    )
+                }
+                return@launch
+            }
+            orderBookService.observeOrderBook(
+                coinSymbol = state.coinSymbol,
+                multiplier = MutableStateFlow(OrderBookMultiplier.X100)
+            )
+                .catch {
+                    _uiState.update {
+                        it.copy(isOrderBookWallsLoading = false, isOrderBookUnavailable = true)
+                    }
+                }
+                .collect { event ->
+                    when (event) {
+                        is OrderBookStreamEvent.Snapshot -> {
+                            applyOrderBookSnapshot(snapshot = event.data, force = false)
+                        }
+                        is OrderBookStreamEvent.Unavailable -> {
+                            _uiState.update {
+                                it.copy(
+                                    isOrderBookWallsLoading = false,
+                                    isOrderBookUnavailable = true,
+                                    orderBookWalls = null
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun observeCustomWatchlist(coinId: String) {
+        customWatchlistJob?.cancel()
+        customWatchlistJob = viewModelScope.launch {
+            watchlistRepository.observeCustomWallets(coinId).collectLatest { records ->
+                latestCustomRecords = records
+                _uiState.update { current ->
+                    val existingPredefined = current.watchlistItems.filter { it.isPredefined }
+                    val existingCustomById = current.watchlistItems
+                        .filter { !it.isPredefined && it.id != null }
+                        .associateBy { it.id!! }
+                    val mergedCustom = records.map { rec ->
+                        existingCustomById[rec.id]?.copy(label = rec.label)
+                            ?: WhaleWalletWatchItem(
+                                id = rec.id,
+                                address = rec.address,
+                                maskedAddress = rec.maskedAddress,
+                                label = rec.label,
+                                network = rec.network,
+                                coinId = rec.coinId,
+                                category = WhaleWalletCategory.CUSTOM,
+                                explorerUrl = WhaleFlowCalculator.explorerAddressUrl(rec.network, rec.address),
+                                isPredefined = false
+                            )
+                    }
+                    current.copy(watchlistItems = mergedCustom + existingPredefined)
+                }
+            }
+        }
+    }
+
+    private fun observeAiHistory(coinId: String) {
+        aiHistoryJob?.cancel()
+        aiHistoryJob = viewModelScope.launch {
+            aiHistoryRepository.observeWhaleHistory(coinId).collectLatest { entries ->
+                _uiState.update { it.copy(aiHistory = entries) }
+            }
+        }
+    }
+
+    private fun runWhaleAiAnalysis(forceRefresh: Boolean) {
+        val state = _uiState.value
+        val request = buildAiWhaleRequest(state)
+
+        if (!forceRefresh) {
+            val cachedMatch = state.aiHistory.firstOrNull { it.payloadSha256 == request.payloadSha256 }
+            if (cachedMatch != null) {
+                _uiState.update {
+                    it.copy(
+                        selectedAiHistoryId = cachedMatch.id,
+                        aiState = AiAnalysisUiState.Success(
+                            data = cachedMatch.report,
+                            fromCache = true,
+                            analyzedAtMillis = cachedMatch.createdAtMillis
+                        )
+                    )
+                }
+                return
+            }
+        }
+
+        aiAnalysisJob?.cancel()
+        aiAnalysisJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedAiHistoryId = null,
+                    aiState = AiAnalysisUiState.Loading
+                )
+            }
+            try {
+                var completedReport: AiWhaleAnalysisReport? = null
+                aiAnalyzer.analyzeWhaleActivityStream(request).collect { event ->
+                    when (event) {
+                        is AiAnalysisStreamEvent.Partial -> {
+                            _uiState.update {
+                                it.copy(aiState = AiAnalysisUiState.Streaming(event.partialData))
+                            }
+                        }
+                        is AiAnalysisStreamEvent.Completed -> {
+                            completedReport = event.data
+                        }
+                    }
+                }
+                val finalReport = completedReport
+                    ?: throw IllegalStateException("Empty AI whale response")
+                val savedEntry = runCatching {
+                    aiHistoryRepository.saveWhaleAnalysis(
+                        coinId = state.coinId,
+                        coinSymbol = state.coinSymbol,
+                        minThresholdUsd = AUTO_ANALYSIS_BASELINE_USD,
+                        spotPriceFormatted = state.spotPriceFormatted,
+                        payloadSha256 = request.payloadSha256,
+                        report = finalReport
+                    )
+                }.getOrNull()
+
+                _uiState.update {
+                    it.copy(
+                        selectedAiHistoryId = savedEntry?.id,
+                        aiState = AiAnalysisUiState.Success(
+                            data = finalReport,
+                            fromCache = false,
+                            analyzedAtMillis = savedEntry?.createdAtMillis ?: System.currentTimeMillis()
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        aiState = AiAnalysisUiState.Error(
+                            e.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                                ?: "Unable to analyze whale activity."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun buildAiWhaleRequest(state: WhaleAnalysisUiState): AiWhaleAnalysisRequest {
+        val exchangeFlowJson = buildJsonObject {
+            put("sentiment", state.exchangeFlow.sentiment.name)
+            put("inflowUsd", String.format(Locale.US, "%.0f", state.exchangeFlow.inflowUsd))
+            put("inflowCount", state.exchangeFlow.inflowCount)
+            put("outflowUsd", String.format(Locale.US, "%.0f", state.exchangeFlow.outflowUsd))
+            put("outflowCount", state.exchangeFlow.outflowCount)
+            put("netFlowUsd", String.format(Locale.US, "%.0f", state.exchangeFlow.netFlowUsd))
+            put("whaleToWhaleUsd", String.format(Locale.US, "%.0f", state.exchangeFlow.whaleToWhaleUsd))
+            put("whaleToWhaleCount", state.exchangeFlow.whaleToWhaleCount)
+        }.toString()
+
+        val walls = state.orderBookWalls
+        val orderBookWallsJson = buildJsonObject {
+            put("available", walls != null)
+            if (walls != null) {
+                put("pair", walls.pairSymbol)
+                put("bidDominancePercent", walls.bidDominancePercent)
+                put("askDominancePercent", walls.askDominancePercent)
+                put("totalBidDepthUsd", String.format(Locale.US, "%.0f", walls.totalBidDepthUsd))
+                put("totalAskDepthUsd", String.format(Locale.US, "%.0f", walls.totalAskDepthUsd))
+                putJsonArray("bidWalls") {
+                    walls.bidWalls.take(3).forEach { w ->
+                        add(
+                            buildJsonObject {
+                                put("price", w.priceFormatted)
+                                put("notionalUsd", WhaleFlowCalculator.formatCompactUsd(w.notionalUsd))
+                                put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
+                                put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
+                            }
+                        )
+                    }
+                }
+                putJsonArray("askWalls") {
+                    walls.askWalls.take(3).forEach { w ->
+                        add(
+                            buildJsonObject {
+                                put("price", w.priceFormatted)
+                                put("notionalUsd", WhaleFlowCalculator.formatCompactUsd(w.notionalUsd))
+                                put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
+                                put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
+                            }
+                        )
+                    }
+                }
+            }
+        }.toString()
+
+        val topMovesJson = buildJsonArray {
+            state.transactions.take(5).forEach { tx ->
+                add(
+                    buildJsonObject {
+                        put("network", tx.network.displayName)
+                        put("direction", tx.direction.name)
+                        put("amountUsd", WhaleFlowCalculator.formatCompactUsd(tx.amountUsd))
+                        put("quantity", String.format(Locale.US, "%.4f", tx.quantity))
+                        put("from", KnownWhaleRegistry.displayAddressOrLabel(tx.fromAddress, tx.fromLabel))
+                        put("to", KnownWhaleRegistry.displayAddressOrLabel(tx.toAddress, tx.toLabel))
+                    }
+                )
+            }
+        }.toString()
+
+        val watchlistJson = buildJsonArray {
+            state.watchlistItems.take(5).forEach { w ->
+                add(
+                    buildJsonObject {
+                        put("label", w.label)
+                        put("network", w.network.displayName)
+                        put("category", w.category.name)
+                        w.assetBalanceUsd?.let { put("balanceUsd", WhaleFlowCalculator.formatCompactUsd(it)) }
+                        w.lastActivityDirection?.let { put("lastDirection", it.name) }
+                    }
+                )
+            }
+        }.toString()
+
+        val languageTag = if (Locale.getDefault().language.equals("pt", ignoreCase = true)) "pt" else "en"
+        val digestSource = listOf(
+            state.coinId,
+            "AUTO",
+            exchangeFlowJson,
+            orderBookWallsJson,
+            topMovesJson,
+            watchlistJson,
+            languageTag
+        ).joinToString("|")
+
+        return AiWhaleAnalysisRequest(
+            coinId = state.coinId,
+            coinName = state.coinName,
+            coinSymbol = state.coinSymbol,
+            spotPriceFormatted = state.spotPriceFormatted,
+            minThresholdUsd = AUTO_ANALYSIS_BASELINE_USD,
+            exchangeFlowSummaryJson = exchangeFlowJson,
+            orderBookWallsJson = orderBookWallsJson,
+            topWhaleMovesJson = topMovesJson,
+            watchlistSummaryJson = watchlistJson,
+            payloadSha256 = WalletAddressValidator.sha256Hex(digestSource),
+            languageTag = languageTag
+        )
+    }
+
+    override fun onCleared() {
+        loadJob?.cancel()
+        customWatchlistJob?.cancel()
+        aiHistoryJob?.cancel()
+        internalOrderBookJob?.cancel()
+        aiAnalysisJob?.cancel()
+        super.onCleared()
+    }
+
+    private companion object {
+        const val ORDER_BOOK_CHART_THROTTLE_MS = 3_000L
+        const val AUTO_ANALYSIS_BASELINE_USD = 0.0
+    }
+}

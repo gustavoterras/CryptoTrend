@@ -22,9 +22,11 @@ private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
     private val chartRows = MutableStateFlow<List<AiChartAnalysisHistoryEntity>>(emptyList())
     private val portfolioRows = MutableStateFlow<List<AiPortfolioAnalysisHistoryEntity>>(emptyList())
     private val comparisonRows = MutableStateFlow<List<AiComparisonAnalysisHistoryEntity>>(emptyList())
+    private val whaleRows = MutableStateFlow<List<AiWhaleAnalysisHistoryEntity>>(emptyList())
     private var nextChartId = 1L
     private var nextPortfolioId = 1L
     private var nextComparisonId = 1L
+    private var nextWhaleId = 1L
 
     override fun observeChartHistoryForDay(
         coinId: String,
@@ -90,6 +92,20 @@ private class FakeAiAnalysisHistoryDao : AiAnalysisHistoryDao {
     override suspend fun insertComparisonAnalysis(entity: AiComparisonAnalysisHistoryEntity): Long {
         val id = nextComparisonId++
         comparisonRows.value = comparisonRows.value + entity.copy(id = id)
+        return id
+    }
+
+    override fun observeWhaleHistory(coinId: String): Flow<List<AiWhaleAnalysisHistoryEntity>> = whaleRows.map { rows ->
+        rows.filter { it.coinId == coinId }
+            .sortedWith(compareByDescending<AiWhaleAnalysisHistoryEntity> { it.createdAtMillis }.thenByDescending { it.id })
+    }
+
+    override suspend fun getWhaleHistory(coinId: String): List<AiWhaleAnalysisHistoryEntity> =
+        observeWhaleHistory(coinId).first()
+
+    override suspend fun insertWhaleAnalysis(entity: AiWhaleAnalysisHistoryEntity): Long {
+        val id = nextWhaleId++
+        whaleRows.value = whaleRows.value + entity.copy(id = id)
         return id
     }
 

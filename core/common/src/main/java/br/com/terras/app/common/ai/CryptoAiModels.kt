@@ -160,6 +160,7 @@ data class AiChartAnalysisRequest(
     val activeIndicatorsSummary: String? = null,
     val orderBookSummary: String? = null,
     val portfolioPositionSummary: String? = null,
+    val macroContextSummary: String? = null,
     val languageTag: String = "pt",
     val followUpQuestion: String? = null,
     val conversationHistory: String? = null
@@ -170,7 +171,8 @@ data class AiChartAnalysisReport(
     val trendBias: AiTrendBias,
     val markdown: String,
     val suggestedQuestions: List<String> = emptyList(),
-    val dayTradePrompt: String? = null
+    val dayTradePrompt: String? = null,
+    val isMacroEnriched: Boolean = false
 )
 
 data class AiDayTradeAnalysisRequest(
@@ -320,6 +322,58 @@ data class AiPortfolioComparisonHistoryEntry(
     val report: AiPortfolioComparisonReport
 )
 
+enum class AiWhaleBias {
+    ACCUMULATION,
+    DISTRIBUTION,
+    NEUTRAL;
+
+    companion object {
+        fun fromRaw(raw: String): AiWhaleBias = when (raw.trim().uppercase()) {
+            "ACCUMULATION", "ACUMULACAO", "ACUMULAÇÃO", "BULLISH", "COMPRA" -> ACCUMULATION
+            "DISTRIBUTION", "DISTRIBUICAO", "DISTRIBUIÇÃO", "BEARISH", "VENDA", "SELL_PRESSURE" -> DISTRIBUTION
+            else -> NEUTRAL
+        }
+    }
+}
+
+data class AiWhaleAnalysisRequest(
+    val coinId: String,
+    val coinName: String,
+    val coinSymbol: String,
+    val spotPriceFormatted: String,
+    val minThresholdUsd: Double,
+    val exchangeFlowSummaryJson: String,
+    val orderBookWallsJson: String,
+    val topWhaleMovesJson: String,
+    val watchlistSummaryJson: String,
+    val payloadSha256: String,
+    val languageTag: String = "pt"
+)
+
+data class AiWhaleAnalysisReport(
+    val headline: String,
+    val institutionalBias: AiWhaleBias,
+    val confidenceScore: Int,
+    val exchangeFlowAnalysis: String,
+    val orderBookWallAnalysis: String,
+    val onChainActivitySummary: String,
+    val keySignals: List<String>,
+    val riskNotes: List<String>,
+    val educationalPills: List<AiEducationalPill>,
+    val disclaimer: String
+)
+
+data class AiWhaleHistoryEntry(
+    val id: Long,
+    val coinId: String,
+    val coinSymbol: String,
+    val createdAtMillis: Long,
+    val minThresholdUsd: Double,
+    val spotPriceFormatted: String,
+    val payloadSha256: String,
+    val report: AiWhaleAnalysisReport
+)
+
 interface CryptoAiAnalyzer {
     suspend fun analyzeChart(request: AiChartAnalysisRequest): AiChartAnalysisReport
     suspend fun analyzePortfolio(request: AiPortfolioAnalysisRequest): AiPortfolioAnalysisReport
@@ -389,6 +443,12 @@ interface CryptoAiAnalyzer {
     ): Flow<AiAnalysisStreamEvent<AiPortfolioComparisonReport>> = flow {
         throw UnsupportedOperationException("Portfolio comparison AI not configured.")
     }
+
+    fun analyzeWhaleActivityStream(
+        request: AiWhaleAnalysisRequest
+    ): Flow<AiAnalysisStreamEvent<AiWhaleAnalysisReport>> = flow {
+        throw UnsupportedOperationException("Whale AI analysis not configured.")
+    }
 }
 
 interface AiAnalysisHistoryRepository {
@@ -410,6 +470,12 @@ interface AiAnalysisHistoryRepository {
         historyId: Long,
         followUpTurns: List<AiFollowUpTurn>
     )
+
+    suspend fun updateChartReport(
+        historyId: Long,
+        report: AiChartAnalysisReport,
+        followUpTurns: List<AiFollowUpTurn> = emptyList()
+    ) = Unit
 
     fun observePortfolioHistory(): Flow<List<AiPortfolioHistoryEntry>>
     suspend fun getPortfolioHistory(): List<AiPortfolioHistoryEntry>
@@ -452,6 +518,29 @@ interface AiAnalysisHistoryRepository {
         sideBSubtitle = sideBSubtitle,
         sideATotalFormatted = sideATotalFormatted,
         sideBTotalFormatted = sideBTotalFormatted,
+        payloadSha256 = payloadSha256,
+        report = report
+    )
+
+    fun observeWhaleHistory(coinId: String): Flow<List<AiWhaleHistoryEntry>> = flowOf(emptyList())
+
+    suspend fun getWhaleHistory(coinId: String): List<AiWhaleHistoryEntry> = emptyList()
+
+    suspend fun saveWhaleAnalysis(
+        coinId: String,
+        coinSymbol: String,
+        minThresholdUsd: Double,
+        spotPriceFormatted: String,
+        payloadSha256: String,
+        report: AiWhaleAnalysisReport,
+        createdAtMillis: Long = System.currentTimeMillis()
+    ): AiWhaleHistoryEntry = AiWhaleHistoryEntry(
+        id = 0L,
+        coinId = coinId,
+        coinSymbol = coinSymbol,
+        createdAtMillis = createdAtMillis,
+        minThresholdUsd = minThresholdUsd,
+        spotPriceFormatted = spotPriceFormatted,
         payloadSha256 = payloadSha256,
         report = report
     )
