@@ -451,6 +451,7 @@
     <string name="chart_indicator_vwap_band_color">Cor das bandas</string>
     <string name="chart_indicator_vwap_stddev_label">Multiplicador (σ)</string>
     <string name="chart_indicator_vwap_description">Preço médio ponderado por volume calculado na janela de dias configurada.</string>
+
     <string name="ai_markdown_formula_label">Fórmula</string>
     <string name="ai_markdown_code_label">Código</string>
     <string name="webview_unsafe_url_message">Este link não pode ser aberto aqui porque não utiliza um endereço HTTPS seguro.</string>
@@ -811,7 +812,7 @@
     <string name="analysis_confluence_verdict_strong_sell">Venda Forte</string>
     <string name="analysis_confluence_agreement_label">Concordância %1$d%%</string>
     <string name="analysis_confluence_active_pillars">%1$d/%2$d pilares ativos</string>
-    <string name="analysis_confluence_conflict_notice">Sinais divergentes entre pilares — mantido em Neutro para evitar entradas falsas.</string>
+    <string name="analysis_confluence_conflict_notice">Sinais divergentes entre pilares — divergência direcional detectada.</string>
     <string name="analysis_confluence_partial_notice">Pesos adaptados automaticamente para os pilares ativos (%1$d/4 disponíveis).</string>
     <string name="analysis_confluence_insufficient_notice">Aguardando ao menos 2 pilares ativos para formar direção.</string>
     <string name="analysis_confluence_scale_sell">Venda (-100)</string>

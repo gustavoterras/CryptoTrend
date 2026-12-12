@@ -7,11 +7,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,7 +80,6 @@ internal fun TradingConfluenceDetailsBottomSheet(
         result.pillars.size
     )
     val noticeMessage = when {
-        result.hasConflict -> stringResource(R.string.analysis_confluence_conflict_notice)
         result.activePillarCount < 2 -> stringResource(R.string.analysis_confluence_insufficient_notice)
         result.isPartialData -> stringResource(
             R.string.analysis_confluence_partial_notice,
@@ -81,20 +88,30 @@ internal fun TradingConfluenceDetailsBottomSheet(
         else -> null
     }
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = Modifier.testTag("confluence_details_sheet")
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier
+            .padding(top = statusBarTopPadding)
+            .testTag("confluence_details_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .widthIn(max = 600.dp)
+                .align(Alignment.CenterHorizontally)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -187,12 +204,11 @@ internal fun TradingConfluenceDetailsBottomSheet(
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (onCreateAlertClick != null) {
-                    Arrangement.SpaceBetween
-                } else {
-                    Arrangement.End
-                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .heightIn(min = 52.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onCreateAlertClick != null) {
@@ -201,11 +217,12 @@ internal fun TradingConfluenceDetailsBottomSheet(
                             onDismiss()
                             onCreateAlertClick()
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
                             .testTag("confluence_details_create_alert_button")
                     ) {
                         Row(
@@ -216,29 +233,38 @@ internal fun TradingConfluenceDetailsBottomSheet(
                                 painter = painterResource(id = R.drawable.ic_notifications_active_24dp),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.scrim,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = stringResource(R.string.alert_confluence_create_from_signal_cta),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.surface
+                                color = MaterialTheme.colorScheme.surface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                TextButton(
+                Button(
                     onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
                         .testTag("confluence_details_sheet_confirm")
                 ) {
                     Text(
                         text = stringResource(R.string.analysis_help_got_it),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.scrim
+                        textAlign = TextAlign.Center
                     )
                 }
             }

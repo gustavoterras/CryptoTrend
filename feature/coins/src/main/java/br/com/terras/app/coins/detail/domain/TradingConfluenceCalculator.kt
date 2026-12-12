@@ -614,8 +614,7 @@ object TradingConfluenceCalculator {
         val netSign = netScore.sign
         if (netSign == 0) {
             val avgAbs = activePillars.sumOf { abs(it.score) } / activePillars.size.toDouble()
-            val calmAgreement = (90.0 - avgAbs).roundToInt().coerceIn(30, 75)
-            return if (hasConflict) minOf(calmAgreement, 45) else calmAgreement
+            return (90.0 - avgAbs).roundToInt().coerceIn(30, 75)
         }
 
         val alignedWeight = activePillars
@@ -625,7 +624,6 @@ object TradingConfluenceCalculator {
             .filter { it.score.sign == -netSign && abs(it.score) >= 18 }
             .sumOf { it.effectiveWeightPercent }
 
-        val raw = (alignedWeight - (opposingWeight * 0.45)).roundToInt().coerceIn(25, 96)
-        return if (hasConflict) minOf(raw, 49) else raw
+        return (alignedWeight - (opposingWeight * 0.45)).roundToInt().coerceIn(25, 96)
     }
 }

@@ -121,6 +121,7 @@ data class ChartIndicatorConfig(
         const val DEFAULT_VWAP_DAYS = 1
         const val DEFAULT_VWAP_STD_DEV = 1.0
 
+
         const val MIN_SHORT_PERIOD = 2
         const val MAX_SHORT_PERIOD = 100
         const val MIN_LONG_PERIOD = 3
@@ -582,6 +583,8 @@ object ChartTechnicalIndicatorCalculator {
         )
     }
 
+
+
     fun calculate(
         prices: List<Double>,
         indicator: ChartOverlayIndicator,
@@ -844,4 +847,5 @@ data class ChartVolumeOverlayData(
         }
         return if (count > 0) sum / count else 0.0
     }
+
 }

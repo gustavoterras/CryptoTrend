@@ -124,11 +124,17 @@ internal class OrderBookAggregator(
         val midPrice = (rawBestBid + rawBestAsk) / 2.0
         val baseTick = resolveBaseTick(midPrice)
         val availableOptions = buildAvailableMultipliers(midPrice = midPrice, baseTick = baseTick)
-        val effectiveOption = availableOptions.firstOrNull { it.multiplier == multiplier }
+        val targetMultiplier = if (multiplier == OrderBookMultiplier.X1 || multiplier == OrderBookMultiplier.DEFAULT) {
+            availableOptions.getOrNull(availableOptions.size / 2)?.multiplier ?: multiplier
+        } else {
+            multiplier
+        }
+        val effectiveOption = availableOptions.firstOrNull { it.multiplier == targetMultiplier }
             ?: availableOptions.getOrNull(availableOptions.size / 2)
-            ?: OrderBookMultiplierOptionVO(OrderBookMultiplier.X1, formatStepPrice(baseTick))
+            ?: availableOptions.firstOrNull()
+            ?: OrderBookMultiplierOptionVO(OrderBookMultiplier.X50, formatStepPrice(baseTick))
         val effectiveMultiplier = effectiveOption.multiplier
-        val step = baseTick * effectiveMultiplier.factor
+        val step = effectiveMultiplier.customStep ?: (baseTick * effectiveMultiplier.factor)
 
         val topBidsRaw = if (effectiveMultiplier == OrderBookMultiplier.X1) {
             bids.entries.take(maxLevels).map { it.key to it.value }
@@ -255,15 +261,21 @@ internal class OrderBookAggregator(
         midPrice: Double,
         baseTick: Double
     ): List<OrderBookMultiplierOptionVO> {
-        val maxReasonableStep = (midPrice * 0.15).coerceAtLeast(baseTick * 10.0)
+        val maxReasonableStep = (midPrice * 0.50).coerceAtLeast(baseTick * 10.0)
         return OrderBookMultiplier.entries
             .filter { option ->
-                option == OrderBookMultiplier.X1 || (baseTick * option.factor) <= maxReasonableStep
+                when (option) {
+                    OrderBookMultiplier.D100 -> midPrice >= 10.0
+                    OrderBookMultiplier.D1000 -> midPrice >= 100.0
+                    OrderBookMultiplier.X1 -> true
+                    else -> (baseTick * option.factor) <= maxReasonableStep
+                }
             }
             .map { option ->
+                val step = option.customStep ?: (baseTick * option.factor)
                 OrderBookMultiplierOptionVO(
                     multiplier = option,
-                    stepFormatted = formatStepPrice(baseTick * option.factor)
+                    stepFormatted = formatStepPrice(step)
                 )
             }
     }

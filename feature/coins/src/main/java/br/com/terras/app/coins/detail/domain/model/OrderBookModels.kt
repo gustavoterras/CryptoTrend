@@ -2,14 +2,21 @@ package br.com.terras.app.coins.detail.domain.model
 
 import androidx.compose.runtime.Immutable
 
-enum class OrderBookMultiplier(val factor: Int) {
+enum class OrderBookMultiplier(val factor: Int, val customStep: Double? = null) {
     X1(1),
     X10(10),
     X50(50),
     X100(100),
-    X1000(1000);
+    X1000(1000),
+    D100(0, 100.0),
+    D1000(0, 1000.0);
 
-    val label: String get() = "${factor}x"
+    val label: String
+        get() = when (this) {
+            D100 -> "$100"
+            D1000 -> "$1,000"
+            else -> "${factor}x"
+        }
 
     companion object {
         val DEFAULT: OrderBookMultiplier = X50

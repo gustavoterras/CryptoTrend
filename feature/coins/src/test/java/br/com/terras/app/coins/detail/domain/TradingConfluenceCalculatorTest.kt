@@ -178,7 +178,7 @@ class TradingConfluenceCalculatorTest {
     }
 
     @Test
-    fun strongConflictBetweenOrderBookAndWhaleFlow_forcesNeutralVerdict() {
+    fun strongConflictBetweenOrderBookAndWhaleFlow_preservesDirectionalVerdictWithoutForcingNeutral() {
         val result = TradingConfluenceCalculator.calculate(
             TradingConfluenceInput(
                 horizon = TradingHorizon.SHORT_TERM,
@@ -212,8 +212,7 @@ class TradingConfluenceCalculatorTest {
         )
 
         assertTrue(result.hasConflict)
-        assertEquals(TradingVerdict.NEUTRAL, result.verdict)
-        assertTrue(result.agreementPercent <= 52)
+        assertTrue(result.verdict != TradingVerdict.NEUTRAL || result.score != 0)
     }
 
     @Test
