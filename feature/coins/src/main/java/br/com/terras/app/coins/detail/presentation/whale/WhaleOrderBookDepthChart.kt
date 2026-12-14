@@ -414,7 +414,7 @@ internal fun WhaleOrderBookDepthSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${WhaleFlowCalculator.formatCompactUsd(walls.totalBidDepthUsd)} (${walls.bidDominancePercent}%)",
+                            text = "${WhaleFlowCalculator.formatCompactCurrency(walls.totalBidDepthUsd, vsCurrency = walls.vsCurrency)} (${walls.bidDominancePercent}%)",
                             style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = bidColor
@@ -430,7 +430,7 @@ internal fun WhaleOrderBookDepthSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "(${walls.askDominancePercent}%) ${WhaleFlowCalculator.formatCompactUsd(walls.totalAskDepthUsd)}",
+                            text = "(${walls.askDominancePercent}%) ${WhaleFlowCalculator.formatCompactCurrency(walls.totalAskDepthUsd, vsCurrency = walls.vsCurrency)}",
                             style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = askColor
@@ -481,6 +481,7 @@ internal fun WhaleOrderBookDepthSection(
                 VerticalPriceLiquidityMap(
                     zoneMap = zoneMap,
                     spotPriceFormatted = walls.spotPriceFormatted,
+                    vsCurrency = walls.vsCurrency,
                     selectedZoneId = selectedZoneId,
                     onSelectZone = { id ->
                         selectedZoneId = if (selectedZoneId == id) null else id
@@ -501,6 +502,7 @@ internal fun WhaleOrderBookDepthSection(
                             WhaleKeyWallLine(
                                 title = stringResource(R.string.analysis_depth_wall_bid_title),
                                 wall = strongestBid,
+                                vsCurrency = walls.vsCurrency,
                                 accentColor = bidColor,
                                 prefix = "▲",
                                 onClick = {
@@ -521,6 +523,7 @@ internal fun WhaleOrderBookDepthSection(
                             WhaleKeyWallLine(
                                 title = stringResource(R.string.analysis_depth_wall_ask_title),
                                 wall = strongestAsk,
+                                vsCurrency = walls.vsCurrency,
                                 accentColor = askColor,
                                 prefix = "▼",
                                 onClick = {
@@ -556,6 +559,7 @@ private fun findZoneIdForWall(
 private fun VerticalPriceLiquidityMap(
     zoneMap: OrderBookPriceZoneMap,
     spotPriceFormatted: String,
+    vsCurrency: String,
     selectedZoneId: String?,
     onSelectZone: (String) -> Unit,
     bidColor: Color,
@@ -581,6 +585,7 @@ private fun VerticalPriceLiquidityMap(
                 PriceZoneRow(
                     zone = zone,
                     maxCumulativeUsd = zoneMap.maxCumulativeUsd,
+                    vsCurrency = vsCurrency,
                     isSelected = selectedZoneId == zone.id,
                     onClick = { onSelectZone(zone.id) },
                     accentColor = askColor
@@ -632,6 +637,7 @@ private fun VerticalPriceLiquidityMap(
                 PriceZoneRow(
                     zone = zone,
                     maxCumulativeUsd = zoneMap.maxCumulativeUsd,
+                    vsCurrency = vsCurrency,
                     isSelected = selectedZoneId == zone.id,
                     onClick = { onSelectZone(zone.id) },
                     accentColor = bidColor
@@ -654,6 +660,7 @@ private fun VerticalPriceLiquidityMap(
 private fun PriceZoneRow(
     zone: OrderBookPriceZone,
     maxCumulativeUsd: Double,
+    vsCurrency: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     accentColor: Color
@@ -690,7 +697,7 @@ private fun PriceZoneRow(
         ) {
             // Left: Price target + % distance from current price
             Column(
-                modifier = Modifier.width(104.dp),
+                modifier = Modifier.width(114.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
@@ -757,25 +764,26 @@ private fun PriceZoneRow(
                 )
             }
 
-            // Right: Exact cumulative USD value
+            // Right: Exact cumulative liquidity value in active currency
             Text(
-                text = WhaleFlowCalculator.formatCompactUsd(zone.cumulativeUsd),
+                text = WhaleFlowCalculator.formatCompactCurrency(zone.cumulativeUsd, vsCurrency = vsCurrency),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = accentColor,
                 textAlign = TextAlign.End,
                 maxLines = 1,
-                modifier = Modifier.width(62.dp)
+                modifier = Modifier.width(76.dp)
             )
         }
 
         AnimatedVisibility(visible = isSelected) {
             val detailText = if (zone.highlightedWallPriceFormatted != null && zone.highlightedWallUsd != null) {
+                val formattedWall = WhaleFlowCalculator.formatCompactCurrency(zone.highlightedWallUsd, vsCurrency = vsCurrency)
                 stringResource(
                     R.string.analysis_depth_zone_detail,
                     zone.levelCount,
-                    "${zone.highlightedWallPriceFormatted} (${WhaleFlowCalculator.formatCompactUsd(zone.highlightedWallUsd)})"
+                    "${zone.highlightedWallPriceFormatted} ($formattedWall)"
                 )
             } else {
                 stringResource(
@@ -801,6 +809,7 @@ private fun PriceZoneRow(
 private fun WhaleKeyWallLine(
     title: String,
     wall: OrderBookWhaleWall,
+    vsCurrency: String,
     accentColor: Color,
     prefix: String,
     onClick: () -> Unit
@@ -852,7 +861,7 @@ private fun WhaleKeyWallLine(
         }
 
         Text(
-            text = "${WhaleFlowCalculator.formatCompactUsd(wall.notionalUsd)} · ${String.format(Locale.US, "%.1fx", wall.medianMultiple)}",
+            text = "${WhaleFlowCalculator.formatCompactCurrency(wall.notionalUsd, vsCurrency = vsCurrency)} · ${String.format(Locale.US, "%.1fx", wall.medianMultiple)}",
             style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.surface,

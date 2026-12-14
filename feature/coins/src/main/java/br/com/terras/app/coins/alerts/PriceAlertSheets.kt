@@ -959,16 +959,12 @@ fun PriceAlertsManagerSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 28.dp),
+                        .padding(vertical = 16.dp)
+                        .testTag("alerts_empty_watermark"),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_notifications_24dp),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    AlertsEmptyStateLottie(size = 148.dp)
                     Text(
                         text = stringResource(R.string.alert_manager_empty_title),
                         style = MaterialTheme.typography.titleSmall,

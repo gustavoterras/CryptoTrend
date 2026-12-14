@@ -498,6 +498,7 @@
     <string name="alert_manager_clear_history">Clear triggered</string>
     <string name="alert_manager_empty_title">No price alerts yet</string>
     <string name="alert_manager_empty_subtitle">Open any cryptocurrency and tap the bell icon to create a target price alert.</string>
+    <string name="alert_manager_empty_animation_cd">Animated alert bell illustration</string>
     <string name="alert_manager_background_hint">Alerts are checked automatically in the background every ~15 min.</string>
     <string name="alert_status_active">Active</string>
     <string name="alert_status_paused">Paused</string>
@@ -889,4 +890,21 @@
     <string name="alert_manager_tab_all">All (%1$d)</string>
     <string name="alert_manager_tab_price">Price (%1$d)</string>
     <string name="alert_manager_tab_confluence">Confluence (%1$d)</string>
+
+    <!-- WebView & News Sharing -->
+    <string name="webview_back_cd">Back</string>
+    <string name="news_share_button_cd">Share article</string>
+    <string name="news_share_sheet_title">Share news</string>
+    <string name="news_share_option_text_title">Share link</string>
+    <string name="news_share_option_text_subtitle">Send via apps</string>
+    <string name="news_share_option_copy_link">Copy link</string>
+    <string name="news_share_option_copy_link_subtitle">Copy URL</string>
+    <string name="news_share_option_copy_title_link">Copy headline and link</string>
+    <string name="news_share_option_open_browser">Open in browser</string>
+    <string name="news_share_chooser_title">Share news</string>
+    <string name="news_share_via_footer">Via CryptoTrend</string>
+    <string name="news_share_copied_link_feedback">Link copied to clipboard</string>
+    <string name="news_share_copied_article_feedback">Headline and link copied</string>
+    <string name="news_share_error_feedback">Unable to share this article right now.</string>
+    <string name="news_share_browser_error_feedback">Unable to open link in browser.</string>
 </resources>

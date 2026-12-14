@@ -289,7 +289,7 @@ class DetailViewModel @Inject constructor(
             if (!input.isPairAvailable || input.symbol.isEmpty()) {
                 flowOf<OrderBookUiState>(OrderBookUiState.Hidden)
             } else {
-                val pairSymbol = "${input.symbol}-USD"
+                val pairSymbol = "${input.symbol}-${currentVsCurrency().uppercase(Locale.US)}"
                 if (!input.isExpanded) {
                     flowOf<OrderBookUiState>(OrderBookUiState.Collapsed(pairSymbol))
                 } else {

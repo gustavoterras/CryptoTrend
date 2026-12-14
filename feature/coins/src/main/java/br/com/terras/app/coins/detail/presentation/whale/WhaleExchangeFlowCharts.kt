@@ -203,6 +203,8 @@ object WhaleFlowChartBucketer {
 internal fun WhaleExchangeFlowSection(
     flow: ExchangeFlowSummary,
     @Suppress("UNUSED_PARAMETER") transactions: List<WhaleTransaction>,
+    usdToLocalRate: Double = 1.0,
+    vsCurrency: String = "usd",
     onHelpClick: (AnalysisHelpTopic) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -232,9 +234,13 @@ internal fun WhaleExchangeFlowSection(
         flow.netFlowUsd < 0.0 -> inflowColor
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val netFormatted = remember(flow.netFlowUsd) {
+    val netFormatted = remember(flow.netFlowUsd, usdToLocalRate, vsCurrency) {
         val prefix = if (flow.netFlowUsd > 0.0) "+" else ""
-        prefix + WhaleFlowCalculator.formatCompactUsd(flow.netFlowUsd)
+        prefix + WhaleFlowCalculator.formatCompactCurrency(
+            amount = flow.netFlowUsd,
+            usdToLocalRate = usdToLocalRate,
+            vsCurrency = vsCurrency
+        )
     }
 
     val summaryRes = when (flow.sentiment) {
@@ -281,7 +287,11 @@ internal fun WhaleExchangeFlowSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = WhaleFlowCalculator.formatCompactUsd(flow.outflowUsd),
+                    text = WhaleFlowCalculator.formatCompactCurrency(
+                        amount = flow.outflowUsd,
+                        usdToLocalRate = usdToLocalRate,
+                        vsCurrency = vsCurrency
+                    ),
                     style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                     fontWeight = FontWeight.Bold,
                     color = outflowColor,
@@ -310,7 +320,11 @@ internal fun WhaleExchangeFlowSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = WhaleFlowCalculator.formatCompactUsd(flow.inflowUsd),
+                    text = WhaleFlowCalculator.formatCompactCurrency(
+                        amount = flow.inflowUsd,
+                        usdToLocalRate = usdToLocalRate,
+                        vsCurrency = vsCurrency
+                    ),
                     style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                     fontWeight = FontWeight.Bold,
                     color = inflowColor,
@@ -411,7 +425,11 @@ internal fun WhaleExchangeFlowSection(
             Text(
                 text = stringResource(
                     R.string.analysis_flow_otc_note,
-                    WhaleFlowCalculator.formatCompactUsd(flow.whaleToWhaleUsd),
+                    WhaleFlowCalculator.formatCompactCurrency(
+                        amount = flow.whaleToWhaleUsd,
+                        usdToLocalRate = usdToLocalRate,
+                        vsCurrency = vsCurrency
+                    ),
                     flow.whaleToWhaleCount
                 ),
                 style = MaterialTheme.typography.labelSmall.merge(

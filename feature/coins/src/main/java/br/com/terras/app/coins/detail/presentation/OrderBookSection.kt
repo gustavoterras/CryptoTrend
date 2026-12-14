@@ -263,9 +263,7 @@ private fun OrderBookContent(
                 Box {
                     val selectedLabel = remember(snapshot.selectedMultiplier, snapshot.selectedStepFormatted) {
                         buildAnnotatedString {
-                            append(snapshot.selectedMultiplier.label)
-                            if (snapshot.selectedStepFormatted.isNotBlank()) {
-                                append(" (")
+                            if (snapshot.selectedMultiplier.customStep != null && snapshot.selectedStepFormatted.isNotBlank()) {
                                 pushStyle(
                                     SpanStyle(
                                         fontFamily = MoneyFontFamily,
@@ -274,7 +272,20 @@ private fun OrderBookContent(
                                 )
                                 append(snapshot.selectedStepFormatted)
                                 pop()
-                                append(")")
+                            } else {
+                                append(snapshot.selectedMultiplier.label)
+                                if (snapshot.selectedStepFormatted.isNotBlank()) {
+                                    append(" (")
+                                    pushStyle(
+                                        SpanStyle(
+                                            fontFamily = MoneyFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        )
+                                    )
+                                    append(snapshot.selectedStepFormatted)
+                                    pop()
+                                    append(")")
+                                }
                             }
                         }
                     }
@@ -319,15 +330,26 @@ private fun OrderBookContent(
                             val isSelected = option.multiplier == snapshot.selectedMultiplier
                             val optionLabel = remember(option) {
                                 buildAnnotatedString {
-                                    append("${option.multiplier.label} · ")
-                                    pushStyle(
-                                        SpanStyle(
-                                            fontFamily = MoneyFontFamily,
-                                            fontFeatureSettings = "tnum"
+                                    if (option.multiplier.customStep != null && option.stepFormatted.isNotBlank()) {
+                                        pushStyle(
+                                            SpanStyle(
+                                                fontFamily = MoneyFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            )
                                         )
-                                    )
-                                    append(option.stepFormatted)
-                                    pop()
+                                        append(option.stepFormatted)
+                                        pop()
+                                    } else {
+                                        append("${option.multiplier.label} · ")
+                                        pushStyle(
+                                            SpanStyle(
+                                                fontFamily = MoneyFontFamily,
+                                                fontFeatureSettings = "tnum"
+                                            )
+                                        )
+                                        append(option.stepFormatted)
+                                        pop()
+                                    }
                                 }
                             }
                             DropdownMenuItem(

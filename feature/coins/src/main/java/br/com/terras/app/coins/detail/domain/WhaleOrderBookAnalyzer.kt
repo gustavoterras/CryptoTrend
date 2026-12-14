@@ -73,7 +73,8 @@ object WhaleOrderBookAnalyzer {
             // Order asks left-to-right (closest/lowest ask near center spot -> farthest/highest ask)
             askDepthPoints = askAnalysis.depthPointsFromSpot,
             strongestBidWall = bidAnalysis.strongestWall,
-            strongestAskWall = askAnalysis.strongestWall
+            strongestAskWall = askAnalysis.strongestWall,
+            vsCurrency = snapshot.vsCurrency
         )
     }
 

@@ -50,7 +50,8 @@ data class OrderBookSnapshotVO(
     val isLive: Boolean,
     val selectedMultiplier: OrderBookMultiplier = OrderBookMultiplier.DEFAULT,
     val selectedStepFormatted: String = "",
-    val availableMultipliers: List<OrderBookMultiplierOptionVO> = emptyList()
+    val availableMultipliers: List<OrderBookMultiplierOptionVO> = emptyList(),
+    val vsCurrency: String = "usd"
 )
 
 sealed interface OrderBookUiState {

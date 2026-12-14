@@ -66,16 +66,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -97,6 +102,13 @@ import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import com.airbnb.lottie.LottieProperty
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.airbnb.lottie.compose.rememberLottieDynamicProperties
+import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import java.util.Locale
@@ -449,20 +461,80 @@ internal fun PriceAlertsScreenContent(
 }
 
 @Composable
+internal fun AlertsEmptyStateLottie(
+    size: Dp = 180.dp,
+    modifier: Modifier = Modifier
+) {
+    val composition by rememberLottieComposition(
+        LottieCompositionSpec.RawRes(R.raw.alerts_empty_bell)
+    )
+    val watermarkBaseArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val watermarkAccentArgb = MaterialTheme.colorScheme.scrim.toArgb()
+    val dynamicProperties = rememberLottieDynamicProperties(
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "AlertBaseFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "AlertSoftFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "AlertBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "AlertBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "AlertAccentFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "AlertAccentStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "AlertAccentStroke")
+        )
+    )
+    val emptyContentDescription = stringResource(R.string.alert_manager_empty_animation_cd)
+
+    LottieAnimation(
+        composition = composition,
+        iterations = LottieConstants.IterateForever,
+        speed = 0.85f,
+        dynamicProperties = dynamicProperties,
+        modifier = modifier
+            .size(size)
+            .alpha(0.28f)
+            .semantics {
+                contentDescription = emptyContentDescription
+            }
+            .testTag("alerts_empty_lottie")
+    )
+}
+
+@Composable
 private fun AlertsEmptyStateSection() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 56.dp),
+            .padding(horizontal = 24.dp, vertical = 40.dp)
+            .testTag("alerts_empty_watermark"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            painter = painterResource(id = R.drawable.ic_notifications_24dp),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(36.dp)
-        )
+        AlertsEmptyStateLottie(size = 180.dp)
         Text(
             text = stringResource(R.string.alert_manager_empty_title),
             style = MaterialTheme.typography.titleSmall,

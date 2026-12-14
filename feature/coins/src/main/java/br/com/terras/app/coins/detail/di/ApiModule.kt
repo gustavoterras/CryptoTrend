@@ -9,6 +9,7 @@ import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.network.di.WebSocketHttpClient
@@ -58,11 +59,13 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         json: Json,
         productsService: CoinbaseProductsService,
-        @CoinbaseWsUrl coinbaseWsUrl: String
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        fxRateService: UsdFxRateService
     ): CoinbaseOrderBookService = CoinbaseOrderBookServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,
-        coinbaseWsUrl = coinbaseWsUrl
+        coinbaseWsUrl = coinbaseWsUrl,
+        fxRateService = fxRateService
     )
 }

@@ -74,6 +74,8 @@ data class WhaleAnalysisUiState(
     val coinSymbol: String = "",
     val spotPriceUsd: Double = 0.0,
     val spotPriceFormatted: String = "",
+    val usdToLocalRate: Double = 1.0,
+    val vsCurrency: String = "usd",
     val isExpanded: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -465,6 +467,8 @@ class WhaleAnalysisViewModel @Inject constructor(
                             isRefreshing = false,
                             hasLoadedOnce = true,
                             errorMessage = null,
+                            usdToLocalRate = snapshot.usdToLocalRate,
+                            vsCurrency = snapshot.vsCurrency,
                             supportedNetworks = snapshot.supportedNetworks,
                             failedNetworks = snapshot.failedNetworks,
                             fromCache = snapshot.fromCache,
@@ -682,7 +686,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                         add(
                             buildJsonObject {
                                 put("price", w.priceFormatted)
-                                put("notionalUsd", WhaleFlowCalculator.formatCompactUsd(w.notionalUsd))
+                                put("notionalUsd", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = walls.vsCurrency))
                                 put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
                                 put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
                             }
@@ -694,7 +698,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                         add(
                             buildJsonObject {
                                 put("price", w.priceFormatted)
-                                put("notionalUsd", WhaleFlowCalculator.formatCompactUsd(w.notionalUsd))
+                                put("notionalUsd", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = walls.vsCurrency))
                                 put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
                                 put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
                             }

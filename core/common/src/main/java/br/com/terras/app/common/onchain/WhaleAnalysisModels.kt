@@ -1,5 +1,7 @@
 package br.com.terras.app.common.onchain
 
+import br.com.terras.app.common.currentCurrencySymbol
+import br.com.terras.app.common.localeForVsCurrency
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.util.Locale
@@ -132,7 +134,8 @@ data class OrderBookWhaleWalls(
     val bidDepthPoints: List<OrderBookDepthPoint> = emptyList(),
     val askDepthPoints: List<OrderBookDepthPoint> = emptyList(),
     val strongestBidWall: OrderBookWhaleWall? = bidWalls.firstOrNull(),
-    val strongestAskWall: OrderBookWhaleWall? = askWalls.firstOrNull()
+    val strongestAskWall: OrderBookWhaleWall? = askWalls.firstOrNull(),
+    val vsCurrency: String = "usd"
 )
 
 data class WhaleWalletWatchItem(
@@ -167,6 +170,7 @@ data class WhaleAnalysisSnapshot(
     val coinSymbol: String,
     val spotPriceUsd: Double,
     val usdToLocalRate: Double = 1.0,
+    val vsCurrency: String = "usd",
     val supportedNetworks: List<BlockchainNetwork>,
     val failedNetworks: List<BlockchainNetwork> = emptyList(),
     val allTransactions: List<WhaleTransaction> = emptyList(),
@@ -278,6 +282,32 @@ object WhaleFlowCalculator {
             absVal >= 1_000_000.0 -> String.format(Locale.US, "%s$%.2fM", sign, absVal / 1_000_000.0)
             absVal >= 1_000.0 -> String.format(Locale.US, "%s$%.1fK", sign, absVal / 1_000.0)
             else -> String.format(Locale.US, "%s$%.0f", sign, absVal)
+        }
+    }
+
+    fun formatCompactCurrency(
+        amount: Double,
+        usdToLocalRate: Double = 1.0,
+        vsCurrency: String = "usd"
+    ): String {
+        val cleanCurrency = vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+        val hasValidRate = usdToLocalRate.isFinite() && usdToLocalRate > 0.0
+        val effectiveCurrency = if (cleanCurrency != "usd" && hasValidRate) cleanCurrency else "usd"
+        val effectiveRate = if (effectiveCurrency == "usd") 1.0 else usdToLocalRate
+        val safeAmount = if (amount.isFinite()) amount * effectiveRate else 0.0
+        if (effectiveCurrency == "usd") {
+            return formatCompactUsd(safeAmount)
+        }
+        val locale = localeForVsCurrency(effectiveCurrency)
+        val currencySymbol = currentCurrencySymbol(locale)
+        val prefix = if (currencySymbol == "R$") "R$ " else currencySymbol
+        val sign = if (safeAmount < 0.0) "-" else ""
+        val absVal = kotlin.math.abs(safeAmount)
+        return when {
+            absVal >= 1_000_000_000.0 -> String.format(locale, "%s%s%.2fB", sign, prefix, absVal / 1_000_000_000.0)
+            absVal >= 1_000_000.0 -> String.format(locale, "%s%s%.2fM", sign, prefix, absVal / 1_000_000.0)
+            absVal >= 1_000.0 -> String.format(locale, "%s%s%.1fK", sign, prefix, absVal / 1_000.0)
+            else -> String.format(locale, "%s%s%.0f", sign, prefix, absVal)
         }
     }
 }

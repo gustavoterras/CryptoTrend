@@ -121,9 +121,11 @@ class WhaleActivityRepositoryImpl @Inject constructor(
     ): Result<WhaleAnalysisSnapshot> {
         val cleanCoinId = coinId.trim().lowercase(Locale.US)
         val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
+        val activeCurrency = currentVsCurrency().lowercase(Locale.US)
+        val cacheKey = "$cleanCoinId:$activeCurrency"
         val now = nowProvider()
 
-        val cached = cache[cleanCoinId]
+        val cached = cache[cacheKey]
         if (!forceRefresh && cached != null && now - cached.cachedAtMillis <= CACHE_TTL_MS) {
             return Result.success(
                 cached.snapshot.copy(
@@ -136,20 +138,21 @@ class WhaleActivityRepositoryImpl @Inject constructor(
             )
         }
 
-        val activeCurrency = currentVsCurrency().lowercase(Locale.US)
-        val usdToLocal = if (activeCurrency == "usd") {
+        val resolvedFx = if (activeCurrency == "usd") {
             1.0
         } else {
             runCatching { usdFxRateService.resolveUsdToQuoteRate(activeCurrency) }
+                .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
                 ?.takeIf { it.isFinite() && it > 0.0 }
-                ?: 1.0
         }
+        val effectiveCurrency = if (resolvedFx != null) activeCurrency else "usd"
+        val usdToLocal = resolvedFx ?: 1.0
         val resolvedSpotUsd = resolveUsdSpotPrice(
             coinId = cleanCoinId,
             providedSpot = spotPriceUsd,
             activeCurrency = activeCurrency,
-            usdToLocalRate = usdToLocal
+            usdToLocalRate = resolvedFx
         )
         val targets = KnownWhaleRegistry.resolveTargets(
             coinId = cleanCoinId,
@@ -239,6 +242,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
             coinSymbol = cleanSymbol,
             spotPriceUsd = resolvedSpotUsd,
             usdToLocalRate = usdToLocal,
+            vsCurrency = effectiveCurrency,
             supportedNetworks = supportedNetworks,
             failedNetworks = failedNetworks.distinct(),
             allTransactions = classifiedTxs,
@@ -248,7 +252,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
         )
 
         if (cache.size > 20) cache.clear()
-        cache[cleanCoinId] = CachedSnapshot(snapshot = snapshot, cachedAtMillis = now)
+        cache[cacheKey] = CachedSnapshot(snapshot = snapshot, cachedAtMillis = now)
         return Result.success(snapshot)
     }
 
@@ -260,19 +264,19 @@ class WhaleActivityRepositoryImpl @Inject constructor(
         platforms: List<CoinPlatformContract>
     ): WhaleWalletWatchItem {
         val activeCurrency = currentVsCurrency().lowercase(Locale.US)
-        val usdToLocal = if (activeCurrency == "usd") {
+        val resolvedFx = if (activeCurrency == "usd") {
             1.0
         } else {
             runCatching { usdFxRateService.resolveUsdToQuoteRate(activeCurrency) }
+                .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
                 ?.takeIf { it.isFinite() && it > 0.0 }
-                ?: 1.0
         }
         val resolvedSpotUsd = resolveUsdSpotPrice(
             coinId = coinId.trim().lowercase(Locale.US),
             providedSpot = spotPriceUsd,
             activeCurrency = activeCurrency,
-            usdToLocalRate = usdToLocal
+            usdToLocalRate = resolvedFx
         )
         val targets = KnownWhaleRegistry.resolveTargets(coinId, coinSymbol, platforms)
         val matchingTarget = targets.firstOrNull { it.network == record.network }
@@ -303,7 +307,8 @@ class WhaleActivityRepositoryImpl @Inject constructor(
         if (coinId.isNullOrBlank()) {
             cache.clear()
         } else {
-            cache.remove(coinId.trim().lowercase(Locale.US))
+            val prefix = "${coinId.trim().lowercase(Locale.US)}:"
+            cache.keys.removeIf { it.startsWith(prefix) }
         }
     }
 
@@ -478,18 +483,24 @@ class WhaleActivityRepositoryImpl @Inject constructor(
         coinId: String,
         providedSpot: Double,
         activeCurrency: String = "usd",
-        usdToLocalRate: Double = 1.0
+        usdToLocalRate: Double? = 1.0
     ): Double {
         if (providedSpot.isFinite() && providedSpot > 0.0) {
-            return if (activeCurrency != "usd" && usdToLocalRate > 0.0) {
-                providedSpot / usdToLocalRate
-            } else {
-                providedSpot
+            if (activeCurrency == "usd") {
+                return providedSpot
+            }
+            if (usdToLocalRate != null && usdToLocalRate.isFinite() && usdToLocalRate > 0.0) {
+                return providedSpot / usdToLocalRate
             }
         }
-        return runCatching {
+        val fetchedUsd = runCatching {
             coinGeckoPriceService.getSimplePrices(listOf(coinId), "usd")[coinId]?.price ?: 0.0
         }.getOrDefault(0.0)
+        return if (fetchedUsd > 0.0) {
+            fetchedUsd
+        } else {
+            providedSpot.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        }
     }
 
     private companion object {

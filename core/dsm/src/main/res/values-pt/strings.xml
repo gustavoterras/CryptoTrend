@@ -498,6 +498,7 @@
     <string name="alert_manager_clear_history">Limpar disparados</string>
     <string name="alert_manager_empty_title">Nenhum alerta de preço</string>
     <string name="alert_manager_empty_subtitle">Abra qualquer criptomoeda e toque no ícone de sino para criar um alerta de preço alvo.</string>
+    <string name="alert_manager_empty_animation_cd">Ilustração animada de sino de alertas</string>
     <string name="alert_manager_background_hint">Os alertas são verificados automaticamente em segundo plano a cada ~15 min.</string>
     <string name="alert_status_active">Ativo</string>
     <string name="alert_status_paused">Pausado</string>
@@ -889,4 +890,21 @@
     <string name="alert_manager_tab_all">Todos (%1$d)</string>
     <string name="alert_manager_tab_price">Preço (%1$d)</string>
     <string name="alert_manager_tab_confluence">Confluência (%1$d)</string>
+
+    <!-- WebView & News Sharing -->
+    <string name="webview_back_cd">Voltar</string>
+    <string name="news_share_button_cd">Compartilhar notícia</string>
+    <string name="news_share_sheet_title">Compartilhar notícia</string>
+    <string name="news_share_option_text_title">Enviar link</string>
+    <string name="news_share_option_text_subtitle">Compartilhar em apps</string>
+    <string name="news_share_option_copy_link">Copiar link</string>
+    <string name="news_share_option_copy_link_subtitle">Copiar endereço</string>
+    <string name="news_share_option_copy_title_link">Copiar título e link</string>
+    <string name="news_share_option_open_browser">Abrir no navegador</string>
+    <string name="news_share_chooser_title">Compartilhar notícia</string>
+    <string name="news_share_via_footer">Via CryptoTrend</string>
+    <string name="news_share_copied_link_feedback">Link copiado</string>
+    <string name="news_share_copied_article_feedback">Título e link copiados</string>
+    <string name="news_share_error_feedback">Não foi possível compartilhar esta notícia agora.</string>
+    <string name="news_share_browser_error_feedback">Não foi possível abrir o link no navegador.</string>
 </resources>

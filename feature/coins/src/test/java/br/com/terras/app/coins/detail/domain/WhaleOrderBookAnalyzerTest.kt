@@ -3,6 +3,7 @@ package br.com.terras.app.coins.detail.domain
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.onchain.OrderBookWallSide
+import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -97,5 +98,28 @@ class WhaleOrderBookAnalyzerTest {
         assertTrue(result.bidDepthPoints.none { it.isWhaleWall })
         assertEquals(2_000.0, result.strongestBidWall?.price ?: 0.0, 0.001)
         assertEquals(2_005.0, result.strongestAskWall?.price ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun analyze_propagatesVsCurrencyAndFormatsCompactCurrencyForBrlAndUsd() {
+        val snapshot = OrderBookSnapshotVO(
+            pairSymbol = "BTC-BRL",
+            bids = listOf(OrderBookEntryVO(300_000.0, "R$ 300.000", 2.0, "2,000", 2.0, 1f)),
+            asks = listOf(OrderBookEntryVO(300_100.0, "R$ 300.100", 2.0, "2,000", 2.0, 1f)),
+            spreadAbsolute = 100.0,
+            spreadAbsoluteFormatted = "R$ 100,00",
+            spreadPercentageFormatted = "0,03%",
+            isLive = true,
+            vsCurrency = "brl"
+        )
+
+        val walls = WhaleOrderBookAnalyzer.analyze(snapshot = snapshot, spotPriceUsd = 300_050.0)
+        assertEquals("brl", walls.vsCurrency)
+        assertEquals("R$ 600,0K", WhaleFlowCalculator.formatCompactCurrency(walls.totalBidDepthUsd, vsCurrency = walls.vsCurrency))
+        assertEquals("R$ 5,50M", WhaleFlowCalculator.formatCompactCurrency(1_000_000.0, usdToLocalRate = 5.5, vsCurrency = "brl"))
+        assertEquals("-R$ 250,0K", WhaleFlowCalculator.formatCompactCurrency(-50_000.0, usdToLocalRate = 5.0, vsCurrency = "brl"))
+        assertEquals("$1.00M", WhaleFlowCalculator.formatCompactCurrency(1_000_000.0, usdToLocalRate = 5.5, vsCurrency = "usd"))
+        // Invalid FX rate falls back safely to USD
+        assertEquals("$100.0K", WhaleFlowCalculator.formatCompactCurrency(100_000.0, usdToLocalRate = 0.0, vsCurrency = "brl"))
     }
 }

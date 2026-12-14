@@ -282,6 +282,8 @@ private fun WhaleAnalysisFlatContent(
             WhaleExchangeFlowSection(
                 flow = state.exchangeFlow,
                 transactions = state.transactions,
+                usdToLocalRate = state.usdToLocalRate,
+                vsCurrency = state.vsCurrency,
                 onHelpClick = onHelpClick
             )
         }
@@ -353,6 +355,8 @@ private fun WhaleAnalysisFlatContent(
                 coinId = state.coinId,
                 items = state.watchlistItems,
                 coinSymbol = state.coinSymbol,
+                usdToLocalRate = state.usdToLocalRate,
+                vsCurrency = state.vsCurrency,
                 onOpenAddWallet = onOpenAddWallet,
                 onDeleteCustomWallet = onDeleteCustomWallet,
                 onOpenExplorerUrl = onOpenExplorerUrl,
@@ -413,6 +417,8 @@ private fun WhaleTransactionsInlineSection(
                 visibleTransactions.forEachIndexed { index, tx ->
                     WhaleTransactionRow(
                         transaction = tx,
+                        usdToLocalRate = state.usdToLocalRate,
+                        vsCurrency = state.vsCurrency,
                         onClick = { onOpenExplorerUrl(tx.explorerUrl) }
                     )
                     if (index != visibleTransactions.lastIndex) {
@@ -452,6 +458,8 @@ private fun WhaleWatchlistInlineSection(
     coinId: String,
     items: List<WhaleWalletWatchItem>,
     coinSymbol: String,
+    usdToLocalRate: Double = 1.0,
+    vsCurrency: String = "usd",
     onOpenAddWallet: () -> Unit,
     onDeleteCustomWallet: (Long) -> Unit,
     onOpenExplorerUrl: (String) -> Unit,
@@ -514,6 +522,8 @@ private fun WhaleWatchlistInlineSection(
                 WhaleWatchlistRow(
                     item = item,
                     coinSymbol = coinSymbol,
+                    usdToLocalRate = usdToLocalRate,
+                    vsCurrency = vsCurrency,
                     onClick = { onOpenExplorerUrl(item.explorerUrl) },
                     onDelete = if (!item.isPredefined && item.id != null) {
                         { onDeleteCustomWallet(item.id!!) }
@@ -645,6 +655,8 @@ private fun WhaleAnalysisBodyContent(
         WhaleAnalysisTab.WATCHLIST -> WhaleWatchlistTab(
             items = state.watchlistItems,
             coinSymbol = state.coinSymbol,
+            usdToLocalRate = state.usdToLocalRate,
+            vsCurrency = state.vsCurrency,
             onOpenAddWallet = onOpenAddWallet,
             onDeleteCustomWallet = onDeleteCustomWallet,
             onOpenExplorerUrl = onOpenExplorerUrl
@@ -726,7 +738,9 @@ private fun WhaleOverviewTab(
     ) {
         WhaleExchangeFlowSection(
             flow = state.exchangeFlow,
-            transactions = state.transactions
+            transactions = state.transactions,
+            usdToLocalRate = state.usdToLocalRate,
+            vsCurrency = state.vsCurrency
         )
 
         HorizontalDivider(
@@ -767,6 +781,8 @@ private fun WhaleTransactionsTab(
                 state.transactions.forEachIndexed { index, tx ->
                     WhaleTransactionRow(
                         transaction = tx,
+                        usdToLocalRate = state.usdToLocalRate,
+                        vsCurrency = state.vsCurrency,
                         onClick = { onOpenExplorerUrl(tx.explorerUrl) }
                     )
                     if (index != state.transactions.lastIndex) {
@@ -784,6 +800,8 @@ private fun WhaleTransactionsTab(
 @Composable
 private fun WhaleTransactionRow(
     transaction: WhaleTransaction,
+    usdToLocalRate: Double = 1.0,
+    vsCurrency: String = "usd",
     onClick: () -> Unit
 ) {
     val (dirLabelRes, dirColor, dirPrefix) = when (transaction.direction) {
@@ -860,7 +878,11 @@ private fun WhaleTransactionRow(
             verticalAlignment = Alignment.Bottom
         ) {
             Text(
-                text = WhaleFlowCalculator.formatCompactUsd(transaction.amountUsd),
+                text = WhaleFlowCalculator.formatCompactCurrency(
+                    amount = transaction.amountUsd,
+                    usdToLocalRate = usdToLocalRate,
+                    vsCurrency = vsCurrency
+                ),
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.surface
@@ -888,6 +910,8 @@ private fun WhaleTransactionRow(
 private fun WhaleWatchlistTab(
     items: List<WhaleWalletWatchItem>,
     coinSymbol: String,
+    usdToLocalRate: Double = 1.0,
+    vsCurrency: String = "usd",
     onOpenAddWallet: () -> Unit,
     onDeleteCustomWallet: (Long) -> Unit,
     onOpenExplorerUrl: (String) -> Unit
@@ -934,6 +958,8 @@ private fun WhaleWatchlistTab(
                 WhaleWatchlistRow(
                     item = item,
                     coinSymbol = coinSymbol,
+                    usdToLocalRate = usdToLocalRate,
+                    vsCurrency = vsCurrency,
                     onClick = { onOpenExplorerUrl(item.explorerUrl) },
                     onDelete = if (!item.isPredefined && item.id != null) {
                         { onDeleteCustomWallet(item.id!!) }
@@ -956,6 +982,8 @@ private fun WhaleWatchlistTab(
 private fun WhaleWatchlistRow(
     item: WhaleWalletWatchItem,
     coinSymbol: String,
+    usdToLocalRate: Double = 1.0,
+    vsCurrency: String = "usd",
     onClick: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
@@ -1015,7 +1043,12 @@ private fun WhaleWatchlistRow(
                 overflow = TextOverflow.Ellipsis
             )
             val balanceText = if (item.assetBalance != null && item.assetBalanceUsd != null) {
-                "${WhaleFlowCalculator.formatCompactUsd(item.assetBalanceUsd!!)} (${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol)"
+                val formattedBalance = WhaleFlowCalculator.formatCompactCurrency(
+                    amount = item.assetBalanceUsd!!,
+                    usdToLocalRate = usdToLocalRate,
+                    vsCurrency = vsCurrency
+                )
+                "$formattedBalance (${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol)"
             } else if (item.assetBalance != null) {
                 "${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol"
             } else {

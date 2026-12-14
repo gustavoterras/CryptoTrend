@@ -88,7 +88,10 @@ fun NavigationGraph(navController: NavHostController) {
         }
         composable<Screen.WebView> { backStackEntry ->
             val route = backStackEntry.toRoute<Screen.WebView>()
-            WebViewScreen(url = route.url)
+            WebViewScreen(
+                url = route.url,
+                onBackPress = { navController.popBackStack() }
+            )
         }
     }
 }

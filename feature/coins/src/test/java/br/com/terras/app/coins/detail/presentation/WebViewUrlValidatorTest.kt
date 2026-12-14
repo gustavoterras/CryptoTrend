@@ -1,8 +1,10 @@
 package br.com.terras.app.coins.detail.presentation
 
+import br.com.terras.app.dsm.ui.component.WebViewShareFormatter
 import br.com.terras.app.dsm.ui.component.WebViewUrlValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebViewUrlValidatorTest {
@@ -36,5 +38,27 @@ class WebViewUrlValidatorTest {
         assertNull(WebViewUrlValidator.sanitizeExternalHttpUrl("javascript:void(0)"))
         assertNull(WebViewUrlValidator.sanitizeExternalHttpUrl("file:///data/local/tmp"))
         assertNull(WebViewUrlValidator.sanitizeExternalHttpUrl("https://token@evil.example.com"))
+    }
+
+    @Test
+    fun `WebViewShareFormatter formats host title and share payload cleanly`() {
+        val url = "https://www.CoinTelegraph.com/news/bitcoin-etf"
+        assertEquals("cointelegraph.com", WebViewShareFormatter.extractHost(url))
+        assertEquals(
+            "Bitcoin ETF surge\n$url",
+            WebViewShareFormatter.formatTitleAndLink("Bitcoin ETF surge", url)
+        )
+        assertEquals(
+            url,
+            WebViewShareFormatter.formatTitleAndLink("about:blank", url)
+        )
+        val payload = WebViewShareFormatter.formatPlainText(
+            title = "Bitcoin ETF surge",
+            rawUrl = url,
+            viaFooter = "Via CryptoTrend"
+        )
+        assertTrue(payload.contains("Bitcoin ETF surge"))
+        assertTrue(payload.contains(url))
+        assertTrue(payload.contains("Via CryptoTrend • cointelegraph.com"))
     }
 }

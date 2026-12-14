@@ -45,8 +45,8 @@ internal object ChartMacroContextBuilder {
             walls?.let { w ->
                 if (isNotEmpty()) append(" | ")
                 append("bidDominance=${w.bidDominancePercent}%, askDominance=${w.askDominancePercent}%, ")
-                append("totalBidDepth=${WhaleFlowCalculator.formatCompactUsd(w.totalBidDepthUsd)}, ")
-                append("totalAskDepth=${WhaleFlowCalculator.formatCompactUsd(w.totalAskDepthUsd)}")
+                append("totalBidDepth=${WhaleFlowCalculator.formatCompactCurrency(w.totalBidDepthUsd, vsCurrency = w.vsCurrency)}, ")
+                append("totalAskDepth=${WhaleFlowCalculator.formatCompactCurrency(w.totalAskDepthUsd, vsCurrency = w.vsCurrency)}")
             }
         }.ifBlank { null }
     }
@@ -74,13 +74,15 @@ internal object ChartMacroContextBuilder {
         )
         if (whaleSnapshot != null && whaleSnapshot.supportedNetworks.isNotEmpty()) {
             val flow = WhaleFlowCalculator.computeSummary(whaleSnapshot.allTransactions)
+            val fxRate = whaleSnapshot.usdToLocalRate
+            val vsCurrency = whaleSnapshot.vsCurrency
             val networks = whaleSnapshot.supportedNetworks.joinToString(", ") { it.displayName }
             appendLine("Networks: $networks | Transfers=${whaleSnapshot.allTransactions.size}")
             appendLine(
-                "Exchange Outflow=${WhaleFlowCalculator.formatCompactUsd(flow.outflowUsd)} (${flow.outflowCount} txs) | " +
-                    "Exchange Inflow=${WhaleFlowCalculator.formatCompactUsd(flow.inflowUsd)} (${flow.inflowCount} txs) | " +
-                    "Net Flow=${WhaleFlowCalculator.formatCompactUsd(flow.netFlowUsd)} (${flow.sentiment.name}) | " +
-                    "Whale-to-Whale=${WhaleFlowCalculator.formatCompactUsd(flow.whaleToWhaleUsd)} (${flow.whaleToWhaleCount} txs)"
+                "Exchange Outflow=${WhaleFlowCalculator.formatCompactCurrency(flow.outflowUsd, fxRate, vsCurrency)} (${flow.outflowCount} txs) | " +
+                    "Exchange Inflow=${WhaleFlowCalculator.formatCompactCurrency(flow.inflowUsd, fxRate, vsCurrency)} (${flow.inflowCount} txs) | " +
+                    "Net Flow=${WhaleFlowCalculator.formatCompactCurrency(flow.netFlowUsd, fxRate, vsCurrency)} (${flow.sentiment.name}) | " +
+                    "Whale-to-Whale=${WhaleFlowCalculator.formatCompactCurrency(flow.whaleToWhaleUsd, fxRate, vsCurrency)} (${flow.whaleToWhaleCount} txs)"
             )
             if (whaleSnapshot.allTransactions.isNotEmpty()) {
                 appendLine(if (isPortuguese) "Principais movimentações:" else "Top transfers:")
@@ -89,7 +91,7 @@ internal object ChartMacroContextBuilder {
                     val to = KnownWhaleRegistry.displayAddressOrLabel(tx.toAddress, tx.toLabel)
                     appendLine(
                         "- [${tx.network.displayName}] ${tx.direction.name}: " +
-                            "${WhaleFlowCalculator.formatCompactUsd(tx.amountUsd)} " +
+                            "${WhaleFlowCalculator.formatCompactCurrency(tx.amountUsd, fxRate, vsCurrency)} " +
                             "(${String.format(Locale.US, "%.2f", tx.quantity)} ${tx.coinSymbol}) $from -> $to"
                     )
                 }
@@ -97,7 +99,9 @@ internal object ChartMacroContextBuilder {
             if (whaleSnapshot.watchlistItems.isNotEmpty()) {
                 appendLine(if (isPortuguese) "Carteiras monitoradas:" else "Tracked wallets:")
                 whaleSnapshot.watchlistItems.take(MAX_WATCHLIST_WALLETS).forEach { w ->
-                    val bal = w.assetBalanceUsd?.let { WhaleFlowCalculator.formatCompactUsd(it) } ?: "N/A"
+                    val bal = w.assetBalanceUsd?.let {
+                        WhaleFlowCalculator.formatCompactCurrency(it, fxRate, vsCurrency)
+                    } ?: "N/A"
                     appendLine("- ${w.label} (${w.category.name}, ${w.network.displayName}): balance=$bal")
                 }
             }
@@ -114,21 +118,22 @@ internal object ChartMacroContextBuilder {
             else "=== ORDER BOOK DEPTH & WHALE WALLS ==="
         )
         if (orderBookWalls != null) {
+            val wallCurrency = orderBookWalls.vsCurrency
             appendLine(
                 "Pair=${orderBookWalls.pairSymbol} | Bid=${orderBookWalls.bidDominancePercent}% " +
-                    "(${WhaleFlowCalculator.formatCompactUsd(orderBookWalls.totalBidDepthUsd)}) vs " +
+                    "(${WhaleFlowCalculator.formatCompactCurrency(orderBookWalls.totalBidDepthUsd, vsCurrency = wallCurrency)}) vs " +
                     "Ask=${orderBookWalls.askDominancePercent}% " +
-                    "(${WhaleFlowCalculator.formatCompactUsd(orderBookWalls.totalAskDepthUsd)})"
+                    "(${WhaleFlowCalculator.formatCompactCurrency(orderBookWalls.totalAskDepthUsd, vsCurrency = wallCurrency)})"
             )
             if (orderBookWalls.bidWalls.isNotEmpty()) {
                 val bidsStr = orderBookWalls.bidWalls.take(3).joinToString("; ") { w ->
-                    "${w.priceFormatted} (${WhaleFlowCalculator.formatCompactUsd(w.notionalUsd)}, ${String.format(Locale.US, "%.2f", w.distancePercentFromSpot)}%, ${String.format(Locale.US, "%.1f", w.medianMultiple)}x)"
+                    "${w.priceFormatted} (${WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = wallCurrency)}, ${String.format(Locale.US, "%.2f", w.distancePercentFromSpot)}%, ${String.format(Locale.US, "%.1f", w.medianMultiple)}x)"
                 }
                 appendLine("Bid Walls (Supports): $bidsStr")
             }
             if (orderBookWalls.askWalls.isNotEmpty()) {
                 val asksStr = orderBookWalls.askWalls.take(3).joinToString("; ") { w ->
-                    "${w.priceFormatted} (${WhaleFlowCalculator.formatCompactUsd(w.notionalUsd)}, +${String.format(Locale.US, "%.2f", w.distancePercentFromSpot)}%, ${String.format(Locale.US, "%.1f", w.medianMultiple)}x)"
+                    "${w.priceFormatted} (${WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = wallCurrency)}, +${String.format(Locale.US, "%.2f", w.distancePercentFromSpot)}%, ${String.format(Locale.US, "%.1f", w.medianMultiple)}x)"
                 }
                 appendLine("Ask Walls (Resistances): $asksStr")
             }

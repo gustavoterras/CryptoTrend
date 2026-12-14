@@ -3,11 +3,16 @@ package br.com.terras.app.coins.detail.network
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
+import br.com.terras.app.coingecko.fx.CoinGeckoUsdFxRateService
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
@@ -115,15 +120,24 @@ internal class OrderBookAggregator(
 
     fun buildSnapshot(
         multiplier: OrderBookMultiplier = OrderBookMultiplier.X1,
-        isLive: Boolean = true
+        isLive: Boolean = true,
+        fxRate: Double = 1.0,
+        priceLocaleOverride: Locale = priceLocale,
+        displayPairSymbol: String = pairSymbol,
+        vsCurrency: String = "usd"
     ): OrderBookSnapshotVO? {
         if (bids.isEmpty() || asks.isEmpty()) return null
 
-        val rawBestBid = bids.firstKey()
-        val rawBestAsk = asks.firstKey()
+        val safeFx = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
+        val rawBestBid = bids.firstKey() * safeFx
+        val rawBestAsk = asks.firstKey() * safeFx
         val midPrice = (rawBestBid + rawBestAsk) / 2.0
         val baseTick = resolveBaseTick(midPrice)
-        val availableOptions = buildAvailableMultipliers(midPrice = midPrice, baseTick = baseTick)
+        val availableOptions = buildAvailableMultipliers(
+            midPrice = midPrice,
+            baseTick = baseTick,
+            locale = priceLocaleOverride
+        )
         val targetMultiplier = if (multiplier == OrderBookMultiplier.X1 || multiplier == OrderBookMultiplier.DEFAULT) {
             availableOptions.getOrNull(availableOptions.size / 2)?.multiplier ?: multiplier
         } else {
@@ -132,27 +146,29 @@ internal class OrderBookAggregator(
         val effectiveOption = availableOptions.firstOrNull { it.multiplier == targetMultiplier }
             ?: availableOptions.getOrNull(availableOptions.size / 2)
             ?: availableOptions.firstOrNull()
-            ?: OrderBookMultiplierOptionVO(OrderBookMultiplier.X50, formatStepPrice(baseTick))
+            ?: OrderBookMultiplierOptionVO(OrderBookMultiplier.X50, formatStepPrice(baseTick, priceLocaleOverride))
         val effectiveMultiplier = effectiveOption.multiplier
         val step = effectiveMultiplier.customStep ?: (baseTick * effectiveMultiplier.factor)
 
         val topBidsRaw = if (effectiveMultiplier == OrderBookMultiplier.X1) {
-            bids.entries.take(maxLevels).map { it.key to it.value }
+            bids.entries.take(maxLevels).map { (it.key * safeFx) to it.value }
         } else {
             aggregateSide(
                 source = bids,
                 step = step,
-                roundingMode = RoundingMode.FLOOR
+                roundingMode = RoundingMode.FLOOR,
+                fxRate = safeFx
             )
         }
 
         val topAsksRaw = if (effectiveMultiplier == OrderBookMultiplier.X1) {
-            asks.entries.take(maxLevels).map { it.key to it.value }
+            asks.entries.take(maxLevels).map { (it.key * safeFx) to it.value }
         } else {
             aggregateSide(
                 source = asks,
                 step = step,
-                roundingMode = RoundingMode.CEILING
+                roundingMode = RoundingMode.CEILING,
+                fxRate = safeFx
             )
         }
 
@@ -176,12 +192,12 @@ internal class OrderBookAggregator(
             OrderBookEntryVO(
                 price = price,
                 priceFormatted = if (effectiveMultiplier == OrderBookMultiplier.X1) {
-                    formatBookPrice(price)
+                    formatBookPrice(price, priceLocaleOverride)
                 } else {
-                    formatGroupedPrice(price, step)
+                    formatGroupedPrice(price, step, priceLocaleOverride)
                 },
                 size = size,
-                sizeFormatted = formatBookSize(size),
+                sizeFormatted = formatBookSize(size, priceLocaleOverride),
                 cumulativeTotal = cumulative,
                 depthPercentage = (cumulative / maxCumulative).toFloat().coerceIn(MIN_DEPTH_BAR_FRACTION, 1f)
             )
@@ -191,12 +207,12 @@ internal class OrderBookAggregator(
             OrderBookEntryVO(
                 price = price,
                 priceFormatted = if (effectiveMultiplier == OrderBookMultiplier.X1) {
-                    formatBookPrice(price)
+                    formatBookPrice(price, priceLocaleOverride)
                 } else {
-                    formatGroupedPrice(price, step)
+                    formatGroupedPrice(price, step, priceLocaleOverride)
                 },
                 size = size,
-                sizeFormatted = formatBookSize(size),
+                sizeFormatted = formatBookSize(size, priceLocaleOverride),
                 cumulativeTotal = cumulative,
                 depthPercentage = (cumulative / maxCumulative).toFloat().coerceIn(MIN_DEPTH_BAR_FRACTION, 1f)
             )
@@ -210,29 +226,34 @@ internal class OrderBookAggregator(
         }
 
         return OrderBookSnapshotVO(
-            pairSymbol = pairSymbol,
+            pairSymbol = displayPairSymbol,
             bids = bidEntries,
             asks = askEntries,
             spreadAbsolute = spreadAbsolute,
-            spreadAbsoluteFormatted = formatBookPrice(spreadAbsolute),
-            spreadPercentageFormatted = formatSpreadPercentage(spreadPercentage),
+            spreadAbsoluteFormatted = formatBookPrice(spreadAbsolute, priceLocaleOverride),
+            spreadPercentageFormatted = formatSpreadPercentage(spreadPercentage, priceLocaleOverride),
             isLive = isLive,
             selectedMultiplier = effectiveMultiplier,
             selectedStepFormatted = effectiveOption.stepFormatted,
-            availableMultipliers = availableOptions
+            availableMultipliers = availableOptions,
+            vsCurrency = vsCurrency
         )
     }
 
     private fun aggregateSide(
         source: TreeMap<Double, Double>,
         step: Double,
-        roundingMode: RoundingMode
+        roundingMode: RoundingMode,
+        fxRate: Double = 1.0
     ): List<Pair<Double, Double>> {
         val stepBd = BigDecimal.valueOf(step)
-        if (stepBd <= BigDecimal.ZERO) return source.entries.take(maxLevels).map { it.key to it.value }
+        if (stepBd <= BigDecimal.ZERO) {
+            return source.entries.take(maxLevels).map { (it.key * fxRate) to it.value }
+        }
 
         val buckets = linkedMapOf<Double, Double>()
-        for ((price, size) in source) {
+        for ((rawPrice, size) in source) {
+            val price = rawPrice * fxRate
             val bucketPrice = BigDecimal.valueOf(price)
                 .divide(stepBd, 0, roundingMode)
                 .multiply(stepBd)
@@ -259,7 +280,8 @@ internal class OrderBookAggregator(
 
     private fun buildAvailableMultipliers(
         midPrice: Double,
-        baseTick: Double
+        baseTick: Double,
+        locale: Locale = priceLocale
     ): List<OrderBookMultiplierOptionVO> {
         val maxReasonableStep = (midPrice * 0.50).coerceAtLeast(baseTick * 10.0)
         return OrderBookMultiplier.entries
@@ -275,7 +297,7 @@ internal class OrderBookAggregator(
                 val step = option.customStep ?: (baseTick * option.factor)
                 OrderBookMultiplierOptionVO(
                     multiplier = option,
-                    stepFormatted = formatStepPrice(step)
+                    stepFormatted = formatStepPrice(step, locale)
                 )
             }
     }
@@ -291,21 +313,21 @@ internal class OrderBookAggregator(
         }
     }
 
-    private fun formatBookPrice(value: Double): String {
-        return value.formatLivePrice(priceLocale)
+    private fun formatBookPrice(value: Double, locale: Locale = priceLocale): String {
+        return value.formatLivePrice(locale)
     }
 
-    private fun formatGroupedPrice(value: Double, step: Double): String {
+    private fun formatGroupedPrice(value: Double, step: Double, locale: Locale = priceLocale): String {
         val safe = if (value.isFinite() && value >= 0.0) value else 0.0
-        val formatter = DecimalFormat.getCurrencyInstance(priceLocale)
+        val formatter = DecimalFormat.getCurrencyInstance(locale)
         val decimals = decimalsForStep(step)
         formatter.maximumFractionDigits = decimals
         formatter.minimumFractionDigits = decimals
         return formatter.format(safe)
     }
 
-    private fun formatStepPrice(step: Double): String {
-        val formatter = DecimalFormat.getCurrencyInstance(priceLocale)
+    private fun formatStepPrice(step: Double, locale: Locale = priceLocale): String {
+        val formatter = DecimalFormat.getCurrencyInstance(locale)
         val decimals = decimalsForStep(step)
         formatter.maximumFractionDigits = decimals
         formatter.minimumFractionDigits = decimals
@@ -322,10 +344,10 @@ internal class OrderBookAggregator(
         else -> 8
     }
 
-    private fun formatBookSize(size: Double): String {
+    private fun formatBookSize(size: Double, locale: Locale = priceLocale): String {
         val safe = if (size.isFinite() && size >= 0.0) size else 0.0
         val absValue = abs(safe)
-        val symbols = DecimalFormatSymbols(priceLocale)
+        val symbols = DecimalFormatSymbols(locale)
         val pattern = when {
             absValue >= 1_000.0 -> "#,##0.0"
             absValue >= 10.0 -> "#,##0.00"
@@ -336,9 +358,9 @@ internal class OrderBookAggregator(
         return DecimalFormat(pattern, symbols).format(safe)
     }
 
-    private fun formatSpreadPercentage(percentage: Double): String {
+    private fun formatSpreadPercentage(percentage: Double, locale: Locale = priceLocale): String {
         val safe = if (percentage.isFinite() && percentage >= 0.0) percentage else 0.0
-        val symbols = DecimalFormatSymbols(priceLocale)
+        val symbols = DecimalFormatSymbols(locale)
         return "${DecimalFormat("0.00", symbols).format(safe)}%"
     }
 
@@ -367,8 +389,11 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val json: Json,
     private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
-    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : CoinbaseOrderBookService {
+
+    internal var nowProvider: () -> Long = { System.currentTimeMillis() }
 
     override suspend fun isPairAvailable(coinSymbol: String): Boolean =
         productsService.isUsdPairAvailable(coinSymbol)
@@ -384,12 +409,54 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         }
 
         val productId = "$cleanSymbol-$QUOTE_USD"
+        val requestedVsCurrency = currentVsCurrency().lowercase(Locale.US)
         val aggregator = OrderBookAggregator(pairSymbol = productId)
         val stateMutex = Mutex()
         var hasDirtyUpdate = false
         var hasEverReceivedSnapshot = false
         var initialConnectFailures = 0
         var activeMultiplier = multiplier.value
+        var activeVsCurrency = QUOTE_USD_LOWER
+        var activeFxRate = 1.0
+        var activePriceLocale = Locale.US
+        var activeDisplayPairSymbol = productId
+        var lastFxRefreshMillis = 0L
+
+        suspend fun refreshFxRateIfNeeded(force: Boolean) {
+            if (requestedVsCurrency == QUOTE_USD_LOWER) return
+            val now = nowProvider()
+            if (!force && now - lastFxRefreshMillis < FX_CACHE_TTL_MS) return
+            lastFxRefreshMillis = now
+            val resolved = runCatching { fxRateService.resolveUsdToQuoteRate(requestedVsCurrency) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+            if (resolved != null) {
+                stateMutex.withLock {
+                    if (activeFxRate != resolved || activeVsCurrency != requestedVsCurrency) {
+                        activeFxRate = resolved
+                        activeVsCurrency = requestedVsCurrency
+                        activePriceLocale = localeForVsCurrency(requestedVsCurrency)
+                        activeDisplayPairSymbol = "$cleanSymbol-${requestedVsCurrency.uppercase(Locale.US)}"
+                        if (hasEverReceivedSnapshot) {
+                            hasDirtyUpdate = true
+                        }
+                    }
+                }
+            }
+        }
+
+        fun buildCurrentSnapshotLocked(targetMultiplier: OrderBookMultiplier = activeMultiplier): OrderBookSnapshotVO? =
+            aggregator.buildSnapshot(
+                multiplier = targetMultiplier,
+                isLive = true,
+                fxRate = activeFxRate,
+                priceLocaleOverride = activePriceLocale,
+                displayPairSymbol = activeDisplayPairSymbol,
+                vsCurrency = activeVsCurrency
+            )
+
+        refreshFxRateIfNeeded(force = true)
 
         val multiplierJob = launch {
             multiplier.collectLatest { nextMultiplier ->
@@ -397,7 +464,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                     activeMultiplier = nextMultiplier
                     if (hasEverReceivedSnapshot) {
                         hasDirtyUpdate = false
-                        aggregator.buildSnapshot(multiplier = nextMultiplier, isLive = true)
+                        buildCurrentSnapshotLocked(nextMultiplier)
                     } else {
                         null
                     }
@@ -414,7 +481,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                 val snapshot = stateMutex.withLock {
                     if (hasDirtyUpdate) {
                         hasDirtyUpdate = false
-                        aggregator.buildSnapshot(multiplier = activeMultiplier, isLive = true)
+                        buildCurrentSnapshotLocked()
                     } else {
                         null
                     }
@@ -428,6 +495,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         try {
             var reconnectDelayMs = RECONNECT_DELAY_MS
             while (currentCoroutineContext().isActive) {
+                refreshFxRateIfNeeded(force = false)
                 try {
                     wsClient.webSocket(urlString = coinbaseWsUrl) {
                         send(Frame.Text(buildSubscribeFrame(productId)))
@@ -435,6 +503,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
 
                         for (frame in incoming) {
                             if (frame !is Frame.Text) continue
+                            refreshFxRateIfNeeded(force = false)
                             val outcome = processRawFrame(
                                 rawText = frame.readText(),
                                 productId = productId,
@@ -447,7 +516,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                                     initialConnectFailures = 0
                                     val snapshot = stateMutex.withLock {
                                         hasDirtyUpdate = false
-                                        aggregator.buildSnapshot(multiplier = activeMultiplier, isLive = true)
+                                        buildCurrentSnapshotLocked()
                                     }
                                     if (snapshot != null) {
                                         send(OrderBookStreamEvent.Snapshot(snapshot))
@@ -545,10 +614,12 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
 
     companion object {
         private const val QUOTE_USD = "USD"
+        private const val QUOTE_USD_LOWER = "usd"
         private const val EMIT_THROTTLE_MS = 500L
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
         private const val MAX_INITIAL_CONNECT_FAILURES = 2
+        private const val FX_CACHE_TTL_MS = CoinGeckoUsdFxRateService.FX_CACHE_TTL_MS
 
         internal fun buildSubscribeFrame(productId: String): String {
             return buildJsonObject {
