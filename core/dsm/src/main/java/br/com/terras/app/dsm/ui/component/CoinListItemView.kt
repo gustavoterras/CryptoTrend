@@ -10,7 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,7 +77,7 @@ fun CoinListItemView(
     trendColor: TrendColor = TrendColor.NONE,
     coinVolume: String? = null,
     sparklinePrices: List<Double> = emptyList(),
-    quoteCurrency: String = stringResource(R.string.currency_quote_code),
+    quoteCurrency: String = LocalActiveQuoteCurrency.current,
     isFavorite: Boolean = false,
     rawPrice: Double? = null,
     rawPriceChangePercentage: Double? = null,
@@ -84,7 +85,7 @@ fun CoinListItemView(
     animatePriceOdometer: Boolean = false,
     onItemClick: (String) -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val upFlashColor = MaterialTheme.colorScheme.scrim
     val downFlashColor = if (isDark) Color(0xFFFF6B63) else Color(0xFFE04838)
     val sparklineColor = when (trendColor) {

@@ -370,7 +370,7 @@ private fun SavedComparisonsListSection(
         entries.forEach { entry ->
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.04f),
+                color = MaterialTheme.colorScheme.primary,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()

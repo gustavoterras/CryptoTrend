@@ -51,9 +51,9 @@ import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 
-internal val DETAIL_CHART_HEIGHT_BASE = 340.dp
-internal val DETAIL_CHART_HEIGHT_ONE_PANE = 384.dp
-internal val DETAIL_CHART_HEIGHT_TWO_PANES = 428.dp
+internal val DETAIL_CHART_HEIGHT_BASE = 380.dp
+internal val DETAIL_CHART_HEIGHT_ONE_PANE = 424.dp
+internal val DETAIL_CHART_HEIGHT_TWO_PANES = 468.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

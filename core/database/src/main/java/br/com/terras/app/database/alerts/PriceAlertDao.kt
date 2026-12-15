@@ -44,7 +44,8 @@ interface PriceAlertDao {
         SET direction = :direction,
             targetPrice = :targetPrice,
             repeatEnabled = :repeatEnabled,
-            repeatIntervalMinutes = :repeatIntervalMinutes
+            repeatIntervalMinutes = :repeatIntervalMinutes,
+            vsCurrency = COALESCE(:vsCurrency, vsCurrency)
         WHERE id = :id
         """
     )
@@ -53,7 +54,8 @@ interface PriceAlertDao {
         direction: String,
         targetPrice: Double,
         repeatEnabled: Boolean,
-        repeatIntervalMinutes: Int
+        repeatIntervalMinutes: Int,
+        vsCurrency: String? = null
     )
 
     @Query("UPDATE price_alerts SET isEnabled = :enabled WHERE id = :id")

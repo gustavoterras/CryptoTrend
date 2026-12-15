@@ -5,7 +5,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import br.com.terras.app.cryptotrend.core.dsm.R
+
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+val LocalActiveQuoteCurrency = staticCompositionLocalOf { "USD" }
 
 private val LightColors = lightColorScheme(
     primary = md_theme_light_primary,
@@ -72,7 +79,8 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun DSMTheme(
     useDarkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable() () -> Unit
+    activeQuoteCurrency: String = stringResource(R.string.currency_quote_code),
+    content: @Composable () -> Unit
 ) {
     val colors = if (!useDarkTheme) {
         LightColors
@@ -80,8 +88,13 @@ fun DSMTheme(
         DarkColors
     }
 
-    MaterialTheme(
-        colorScheme = colors,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides useDarkTheme,
+        LocalActiveQuoteCurrency provides activeQuoteCurrency
+    ) {
+        MaterialTheme(
+            colorScheme = colors,
+            content = content
+        )
+    }
 }

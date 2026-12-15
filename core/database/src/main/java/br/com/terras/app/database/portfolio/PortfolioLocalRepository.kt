@@ -36,7 +36,8 @@ data class PortfolioTransactionRecord(
     val quantity: Double,
     val unitPrice: Double,
     val timestamp: Long,
-    val note: String = ""
+    val note: String = "",
+    val vsCurrency: String = "usd"
 )
 
 interface PortfolioLocalRepository {
@@ -91,7 +92,8 @@ class PortfolioLocalRepositoryImpl @Inject constructor(
             quantity = quantity,
             unitPrice = unitPrice,
             timestamp = timestamp,
-            note = note
+            note = note,
+            vsCurrency = quoteCurrency.trim().lowercase().ifEmpty { "usd" }
         )
 
     private fun PortfolioTransactionRecord.toEntity(idOverride: Long): PortfolioTransactionEntity =
@@ -105,6 +107,7 @@ class PortfolioLocalRepositoryImpl @Inject constructor(
             quantity = quantity.coerceAtLeast(0.0),
             unitPrice = unitPrice.coerceAtLeast(0.0),
             timestamp = timestamp,
-            note = note.trim()
+            note = note.trim(),
+            quoteCurrency = vsCurrency.trim().lowercase().ifEmpty { "usd" }
         )
 }

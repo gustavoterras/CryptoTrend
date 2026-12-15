@@ -1,0 +1,148 @@
+package br.com.terras.app.common.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.appSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "cryptotrend_app_settings"
+)
+
+interface AppSettingsRepository {
+    val settings: StateFlow<AppSettingsState>
+    val languageFlow: Flow<AppLanguage>
+        get() = settings.map { it.language }
+    val currencyFlow: Flow<AppCurrency>
+        get() = settings.map { it.currency }
+
+    fun currentSettings(): AppSettingsState = settings.value
+    suspend fun setThemeMode(mode: AppThemeMode)
+    suspend fun setLanguage(language: AppLanguage)
+    suspend fun setCurrency(currency: AppCurrency)
+}
+
+class NoOpAppSettingsRepository(
+    initialState: AppSettingsState = AppSettingsState()
+) : AppSettingsRepository {
+    private val mutableSettings = MutableStateFlow(initialState)
+    override val settings: StateFlow<AppSettingsState> = mutableSettings.asStateFlow()
+
+    override suspend fun setThemeMode(mode: AppThemeMode) {
+        mutableSettings.value = mutableSettings.value.copy(themeMode = mode)
+    }
+
+    override suspend fun setLanguage(language: AppLanguage) {
+        mutableSettings.value = mutableSettings.value.copy(language = language)
+    }
+
+    override suspend fun setCurrency(currency: AppCurrency) {
+        mutableSettings.value = mutableSettings.value.copy(currency = currency)
+    }
+}
+
+@Singleton
+class DataStoreAppSettingsRepository @Inject constructor(
+    @ApplicationContext private val context: Context
+) : AppSettingsRepository {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialSnapshot: AppSettingsState = AppSettingsBootCache.readOrSeed(context).also {
+        AppSettingsRuntime.syncFromState(it)
+    }
+
+    private val _settings = MutableStateFlow(initialSnapshot)
+    override val settings: StateFlow<AppSettingsState> = _settings.asStateFlow()
+
+    init {
+        scope.launch {
+            context.appSettingsDataStore.data.collect { prefs ->
+                val current = _settings.value
+                val theme = prefs[KEY_THEME]?.let { AppThemeMode.fromStorage(it) } ?: current.themeMode
+                val lang = prefs[KEY_LANGUAGE]?.let { AppLanguage.fromStorage(it) } ?: current.language
+                val currency = prefs[KEY_CURRENCY]?.let { AppCurrency.fromStorage(it) } ?: current.currency
+                val updated = AppSettingsState(
+                    themeMode = theme,
+                    language = lang,
+                    currency = currency
+                )
+                if (updated != current) {
+                    _settings.value = updated
+                    AppSettingsRuntime.syncFromState(updated)
+                    AppSettingsBootCache.write(context, updated)
+                } else if (
+                    prefs[KEY_THEME] == null ||
+                    prefs[KEY_LANGUAGE] == null ||
+                    prefs[KEY_CURRENCY] == null
+                ) {
+                    persistToDataStore(updated)
+                }
+            }
+        }
+    }
+
+    override suspend fun setThemeMode(mode: AppThemeMode) {
+        val next = _settings.value.copy(themeMode = mode)
+        _settings.value = next
+        AppSettingsBootCache.write(context, next)
+        persistToDataStore(next)
+    }
+
+    override suspend fun setLanguage(language: AppLanguage) {
+        val next = _settings.value.copy(language = language)
+        _settings.value = next
+        AppSettingsRuntime.applyLanguageToProcess(language)
+        AppSettingsBootCache.write(context, next)
+        persistToDataStore(next)
+    }
+
+    override suspend fun setCurrency(currency: AppCurrency) {
+        val next = _settings.value.copy(currency = currency)
+        _settings.value = next
+        AppSettingsRuntime.activeCurrency = currency
+        AppSettingsBootCache.write(context, next)
+        persistToDataStore(next)
+    }
+
+    private suspend fun persistToDataStore(state: AppSettingsState) {
+        context.appSettingsDataStore.edit { prefs ->
+            prefs[KEY_THEME] = state.themeMode.storageKey
+            prefs[KEY_LANGUAGE] = state.language.storageKey
+            prefs[KEY_CURRENCY] = state.currency.storageKey
+        }
+    }
+
+    private companion object {
+        val KEY_THEME = stringPreferencesKey("theme_mode")
+        val KEY_LANGUAGE = stringPreferencesKey("app_language")
+        val KEY_CURRENCY = stringPreferencesKey("app_currency")
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class AppSettingsModule {
+    @Binds
+    @Singleton
+    abstract fun bindAppSettingsRepository(
+        impl: DataStoreAppSettingsRepository
+    ): AppSettingsRepository
+}

@@ -19,12 +19,16 @@ import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.coins.detail.domain.model.MarketChartDataPoint
 import br.com.terras.app.coins.detail.domain.model.TickerTrustLevel
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatDominancePercentage
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.formatShortMoney
 import br.com.terras.app.common.formatShortNumber
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.toChartAxisTime
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
@@ -58,11 +62,13 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
 
     override fun toCoin(response: CoinDetailResponse): CoinDetailVO {
         val marketData = response.marketData
-        val currentLocale = Locale.getDefault()
-        val fdvFormatted = marketData.fullyDilutedValuation.formatCurrencyAmount(currentLocale)
-        val tvlFormatted = marketData.totalValueLocked.formatCurrencyAmount(currentLocale)
-        val athDistanceRaw = marketData.athChangePercentage.resolveValueByLocale(currentLocale)
-        val atlDistanceRaw = marketData.atlChangePercentage.resolveValueByLocale(currentLocale)
+        val contentLocale = defaultContentLocale()
+        val activeCurrency = currentVsCurrency()
+        val moneyLocale = localeForVsCurrency(activeCurrency)
+        val fdvFormatted = marketData.fullyDilutedValuation.formatCurrencyAmount(activeCurrency, moneyLocale)
+        val tvlFormatted = marketData.totalValueLocked.formatCurrencyAmount(activeCurrency, moneyLocale)
+        val athDistanceRaw = marketData.athChangePercentage.resolveValueByCurrency(activeCurrency)
+        val atlDistanceRaw = marketData.atlChangePercentage.resolveValueByCurrency(activeCurrency)
 
         val marketDataTrends = buildMap {
             athDistanceRaw?.let { put("Distance from ATH", getTrendColor(it)) }
@@ -89,19 +95,19 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 add("Lowest Price 24h" to it)
             }
             marketData.circulatingSupply?.takeIf { it > 0.0 }?.let {
-                add("Available Supply" to it.formatShortNumber(currentLocale))
+                add("Available Supply" to it.formatShortNumber(contentLocale))
             }
             marketData.totalSupply?.takeIf { it > 0.0 }?.let {
-                add("Total Supply" to it.formatShortNumber(currentLocale))
+                add("Total Supply" to it.formatShortNumber(contentLocale))
             }
             marketData.maxSupply?.takeIf { it > 0.0 }?.let {
-                add("Max Supply" to it.formatShortNumber(currentLocale))
+                add("Max Supply" to it.formatShortNumber(contentLocale))
             }
             marketData.athValue?.getCurrentPriceByLocale()?.let {
                 add("All-Time High Price" to it)
             }
             athDistanceRaw?.let {
-                add("Distance from ATH" to it.formatPercentage(currentLocale))
+                add("Distance from ATH" to it.formatPercentage(contentLocale))
             }
             marketData.athDate?.getCurrentDateByLocale()?.takeIf { it.isNotBlank() }?.let {
                 add("All-Time High Date" to it)
@@ -110,22 +116,22 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 add("All-Time Low Price" to it)
             }
             atlDistanceRaw?.let {
-                add("Distance from ATL" to it.formatPercentage(currentLocale))
+                add("Distance from ATL" to it.formatPercentage(contentLocale))
             }
             marketData.atlDate?.getCurrentDateByLocale()?.takeIf { it.isNotBlank() }?.let {
                 add("All-Time Low Date" to it)
             }
-            response.genesisDate?.formatGenesisDate(currentLocale)?.let {
+            response.genesisDate?.formatGenesisDate(contentLocale)?.let {
                 add("Genesis Date" to it)
             }
             response.hashingAlgorithm?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 add("Hashing Algorithm" to it)
             }
-            response.blockTimeInMinutes?.formatBlockTime(currentLocale)?.let {
+            response.blockTimeInMinutes?.formatBlockTime(contentLocale)?.let {
                 add("Block Time" to it)
             }
             response.watchlistPortfolioUsers?.takeIf { it > 0 }?.let {
-                add("Watchlist Users" to it.toDouble().formatShortNumber(currentLocale))
+                add("Watchlist Users" to it.toDouble().formatShortNumber(contentLocale))
             }
             marketData.lastUpdated?.takeIf { it.isNotBlank() }?.let { rawDate ->
                 runCatching { rawDate.toFormatDate() }.getOrNull()?.let {
@@ -155,15 +161,15 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
             marketDataTrends = marketDataTrends,
             trendColor = getTrendColor(marketData.priceChangePercentage24h),
             rawPrice = marketData.currentPrice.getRawPriceByLocale(),
-            sentiment = mapSentiment(response, currentLocale),
-            description = mapDescription(response.description, currentLocale),
+            sentiment = mapSentiment(response, contentLocale),
+            description = mapDescription(response.description, contentLocale),
             categories = response.categories
                 ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 ?.distinct()
                 .orEmpty(),
             platforms = mapPlatforms(response.platforms),
             links = mapLinks(response.links),
-            tickers = mapTickers(response.tickers, currentLocale)
+            tickers = mapTickers(response.tickers, contentLocale, activeCurrency, moneyLocale)
         )
     }
 
@@ -274,7 +280,7 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
             .filter { it.isNotBlank() }
             .joinToString(" ") { part ->
                 part.replaceFirstChar { ch ->
-                    if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                    if (ch.isLowerCase()) ch.titlecase(defaultContentLocale()) else ch.toString()
                 }
             }
     }
@@ -333,11 +339,11 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
 
     private fun mapTickers(
         tickers: List<CoinDetailTickerResponse>?,
-        locale: Locale
+        contentLocale: Locale,
+        preferredCurrency: String,
+        moneyLocale: Locale
     ): List<CoinDetailTickerVO> {
         if (tickers.isNullOrEmpty()) return emptyList()
-        val isPortuguese = locale.language.equals("pt", ignoreCase = true)
-        val preferredKey = if (isPortuguese) "brl" else "usd"
 
         return tickers
             .asSequence()
@@ -351,16 +357,16 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
 
                 val (priceValue, priceLocale) = resolveConvertedAmount(
                     map = ticker.convertedLast,
-                    preferredKey = preferredKey,
-                    preferredLocale = locale,
+                    preferredKey = preferredCurrency,
+                    preferredLocale = moneyLocale,
                     fallbackAmount = ticker.last
                 )
                 val lastPriceFormatted = priceValue?.formatAxisMoney(priceLocale) ?: "-"
 
                 val (volValue, volLocale) = resolveConvertedAmount(
                     map = ticker.convertedVolume,
-                    preferredKey = preferredKey,
-                    preferredLocale = locale,
+                    preferredKey = preferredCurrency,
+                    preferredLocale = moneyLocale,
                     fallbackAmount = ticker.volume
                 )
                 val volumeFormatted = volValue?.takeIf { it > 0.0 }?.formatShortMoney(volLocale) ?: "-"
@@ -368,7 +374,7 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 val spreadLabel = ticker.bidAskSpreadPercentage
                     ?.takeIf { it >= 0.0 }
                     ?.let { spread ->
-                        val symbols = DecimalFormatSymbols(locale)
+                        val symbols = DecimalFormatSymbols(contentLocale)
                         "${DecimalFormat("#,##0.00", symbols).format(spread)}%"
                     }
 
@@ -456,29 +462,32 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
         )
     }
 
-    private fun Map<String, Double?>?.resolveEntryByLocale(locale: Locale): Pair<Double, Locale>? {
+    private fun Map<String, Double?>?.resolveEntryByCurrency(
+        preferredCurrency: String,
+        preferredLocale: Locale
+    ): Pair<Double, Locale>? {
         if (this.isNullOrEmpty()) return null
-        val isPortuguese = locale.language.equals("pt", ignoreCase = true)
-        if (isPortuguese) {
-            val brl = this["brl"]
-            if (brl != null && brl > 0.0) return brl to locale
+        val preferredAmount = this[preferredCurrency]
+        if (preferredAmount != null && preferredAmount > 0.0) {
+            return preferredAmount to preferredLocale
         }
         val usd = this["usd"]
         if (usd != null && usd > 0.0) {
-            val targetLocale = if (isPortuguese) Locale.US else locale
-            return usd to targetLocale
+            return usd to Locale.US
         }
         return null
     }
 
-    private fun Map<String, Double?>?.resolveValueByLocale(locale: Locale): Double? {
+    private fun Map<String, Double?>?.resolveValueByCurrency(preferredCurrency: String): Double? {
         if (this.isNullOrEmpty()) return null
-        val preferredKey = if (locale.language.equals("pt", ignoreCase = true)) "brl" else "usd"
-        return this[preferredKey] ?: this["usd"]
+        return this[preferredCurrency] ?: this["usd"]
     }
 
-    private fun Map<String, Double?>?.formatCurrencyAmount(locale: Locale): String? {
-        val (amount, targetLocale) = resolveEntryByLocale(locale) ?: return null
+    private fun Map<String, Double?>?.formatCurrencyAmount(
+        preferredCurrency: String,
+        preferredLocale: Locale
+    ): String? {
+        val (amount, targetLocale) = resolveEntryByCurrency(preferredCurrency, preferredLocale) ?: return null
         return amount.formatShortMoney(targetLocale)
     }
 
@@ -507,18 +516,18 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
     }
 
     private fun CoinValue.getRawPriceByLocale(): Double =
-        if (Locale.getDefault().language == "pt") brl else usd
+        if (currentVsCurrency() == "brl") brl else usd
 
     private fun CoinValue.getCurrentPriceByLocale(): String {
-        return getRawPriceByLocale().formatLivePrice()
+        return getRawPriceByLocale().formatLivePrice(defaultMoneyLocale())
     }
 
     private fun CoinValue.getShortMoneyByLocale(): String {
-        return getRawPriceByLocale().formatShortMoney()
+        return getRawPriceByLocale().formatShortMoney(defaultMoneyLocale())
     }
 
     private fun CoinDate.getCurrentDateByLocale(): String {
-        val date = if (Locale.getDefault().language == "pt") brl else usd
+        val date = if (currentVsCurrency() == "brl") brl else usd
         return if (date.isBlank()) "" else runCatching { date.toFormatDate() }.getOrDefault("")
     }
 

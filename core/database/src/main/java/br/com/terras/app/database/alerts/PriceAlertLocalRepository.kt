@@ -30,7 +30,8 @@ data class UpdatePriceAlertRequest(
     val direction: PriceAlertDirection,
     val targetPrice: Double,
     val repeatEnabled: Boolean,
-    val repeatIntervalMinutes: Int
+    val repeatIntervalMinutes: Int,
+    val vsCurrency: String? = null
 )
 
 interface PriceAlertLocalRepository {
@@ -116,12 +117,14 @@ class RoomPriceAlertLocalRepository(
 
     override suspend fun updateAlert(request: UpdatePriceAlertRequest) {
         if (!request.targetPrice.isFinite() || request.targetPrice <= 0.0) return
+        val normalizedCurrency = request.vsCurrency?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         dao.updateAlert(
             id = request.alertId,
             direction = request.direction.name,
             targetPrice = request.targetPrice,
             repeatEnabled = request.repeatEnabled,
-            repeatIntervalMinutes = request.repeatIntervalMinutes.coerceAtLeast(PriceAlertRecord.MIN_REPEAT_MINUTES)
+            repeatIntervalMinutes = request.repeatIntervalMinutes.coerceAtLeast(PriceAlertRecord.MIN_REPEAT_MINUTES),
+            vsCurrency = normalizedCurrency
         )
         scheduler.syncSchedule(hasActiveAlerts = (dao.countActiveAlerts() + otherActiveAlertsCount()) > 0)
     }

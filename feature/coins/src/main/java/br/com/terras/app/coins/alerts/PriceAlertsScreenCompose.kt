@@ -88,9 +88,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.alerts.ConfluenceAlertCondition
@@ -128,12 +131,16 @@ fun PriceAlertsScreenCompose(
     val alerts by viewModel.alerts.collectAsStateWithLifecycle()
     val confluenceAlerts by viewModel.confluenceAlerts.collectAsStateWithLifecycle()
     val livePrices by viewModel.livePrices.collectAsStateWithLifecycle()
+    val activeVsCurrency by viewModel.activeVsCurrency.collectAsStateWithLifecycle()
+    val usdToBrlRate by viewModel.usdToBrlRate.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     PriceAlertsScreenContent(
         alerts = alerts,
         confluenceAlerts = confluenceAlerts,
         livePrices = livePrices,
+        activeVsCurrency = activeVsCurrency,
+        usdToBrlRate = usdToBrlRate,
         isRefreshing = isRefreshing,
         onRefresh = viewModel::refreshLivePrices,
         onBackPress = onBackPress,
@@ -153,6 +160,8 @@ internal fun PriceAlertsScreenContent(
     alerts: List<PriceAlertRecord>,
     confluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
     livePrices: Map<String, Double>,
+    activeVsCurrency: String = currentVsCurrency(),
+    usdToBrlRate: Double? = null,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onBackPress: () -> Unit,
@@ -163,7 +172,8 @@ internal fun PriceAlertsScreenContent(
         alert: PriceAlertRecord,
         newDirection: PriceAlertDirection,
         newTargetPrice: Double,
-        newFrequency: ConfluenceAlertFrequency
+        newFrequency: ConfluenceAlertFrequency,
+        newVsCurrency: String?
     ) -> Unit,
     onToggleConfluenceAlert: (alertId: Long, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteConfluenceAlert: (alertId: Long) -> Unit = {},
@@ -404,6 +414,8 @@ internal fun PriceAlertsScreenContent(
                     ) { alert ->
                         DedicatedAlertRowItem(
                             alert = alert,
+                            activeVsCurrency = activeVsCurrency,
+                            usdToBrlRate = usdToBrlRate,
                             onClick = { onOpenCoin(alert.coinId) },
                             onToggleEnabled = { enabled ->
                                 if (enabled) {
@@ -426,17 +438,39 @@ internal fun PriceAlertsScreenContent(
 
     val currentEditing = editingAlert
     if (currentEditing != null) {
+        val effectiveEditCurrency = if (
+            currentEditing.vsCurrency.equals(activeVsCurrency, ignoreCase = true) ||
+            (usdToBrlRate != null && usdToBrlRate > 0.0)
+        ) {
+            activeVsCurrency
+        } else {
+            currentEditing.vsCurrency
+        }
         val lookupKey = PriceAlertsViewModel.priceLookupKey(
+            coinId = currentEditing.coinId,
+            vsCurrency = effectiveEditCurrency
+        )
+        val fallbackKey = PriceAlertsViewModel.priceLookupKey(
             coinId = currentEditing.coinId,
             vsCurrency = currentEditing.vsCurrency
         )
+        val resolvedSpotPrice = livePrices[lookupKey] ?: livePrices[fallbackKey]?.let { fallbackSpot ->
+            resolveConvertedAmount(
+                amount = fallbackSpot,
+                storedVsCurrency = currentEditing.vsCurrency,
+                targetVsCurrency = effectiveEditCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first
+        }
         EditPriceAlertSheet(
             alert = currentEditing,
-            currentSpotPrice = livePrices[lookupKey],
-            onSave = { direction, targetPrice, frequency ->
+            activeVsCurrency = activeVsCurrency,
+            usdToBrlRate = usdToBrlRate,
+            currentSpotPrice = resolvedSpotPrice,
+            onSave = { direction, targetPrice, frequency, vsCurrency ->
                 requestNotificationPermission {
                     showPermissionWarning = false
-                    onUpdateAlert(currentEditing, direction, targetPrice, frequency)
+                    onUpdateAlert(currentEditing, direction, targetPrice, frequency, vsCurrency)
                     editingAlert = null
                 }
             },
@@ -554,14 +588,32 @@ private fun AlertsEmptyStateSection() {
 @Composable
 private fun DedicatedAlertRowItem(
     alert: PriceAlertRecord,
+    activeVsCurrency: String,
+    usdToBrlRate: Double?,
     onClick: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val targetLocale = remember(alert.vsCurrency) { localeForVsCurrency(alert.vsCurrency) }
-    val formattedTarget = remember(alert.targetPrice, targetLocale) {
-        alert.targetPrice.formatLivePrice(targetLocale)
+    val contentLocale = defaultContentLocale()
+    val (displayTargetPrice, effectiveCurrency) = remember(
+        alert.targetPrice,
+        alert.vsCurrency,
+        activeVsCurrency,
+        usdToBrlRate
+    ) {
+        resolveConvertedAmount(
+            amount = alert.targetPrice,
+            storedVsCurrency = alert.vsCurrency,
+            targetVsCurrency = activeVsCurrency,
+            usdToBrlRate = usdToBrlRate
+        )
+    }
+    val targetLocale = remember(effectiveCurrency, contentLocale) {
+        localeForVsCurrency(effectiveCurrency, contentLocale)
+    }
+    val formattedTarget = remember(displayTargetPrice, targetLocale) {
+        displayTargetPrice.formatLivePrice(targetLocale)
     }
     val directionColor = if (alert.direction == PriceAlertDirection.ABOVE) {
         MaterialTheme.colorScheme.scrim
@@ -571,25 +623,39 @@ private fun DedicatedAlertRowItem(
     val directionBadge = if (alert.direction == PriceAlertDirection.ABOVE) "▲ ≥" else "▼ ≤"
     val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
     val triggeredAt = alert.triggeredAtMillis
-    val triggeredPrice = alert.lastTriggeredPrice
+    val displayTriggeredPrice = remember(
+        alert.lastTriggeredPrice,
+        alert.vsCurrency,
+        effectiveCurrency,
+        usdToBrlRate
+    ) {
+        alert.lastTriggeredPrice?.let { price ->
+            resolveConvertedAmount(
+                amount = price,
+                storedVsCurrency = alert.vsCurrency,
+                targetVsCurrency = effectiveCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first
+        }
+    }
     val statusText = when {
-        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredPrice != null -> {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && displayTriggeredPrice != null -> {
             stringResource(
                 R.string.alert_price_status_repeating_last,
                 frequencyLabel,
                 triggeredAt.toFormatDateTime(),
-                triggeredPrice.formatLivePrice(targetLocale)
+                displayTriggeredPrice.formatLivePrice(targetLocale)
             )
         }
         alert.isEnabled && alert.repeatEnabled -> {
             stringResource(R.string.alert_price_status_repeating, frequencyLabel)
         }
         alert.isEnabled -> stringResource(R.string.alert_status_active)
-        triggeredAt != null && triggeredPrice != null -> {
+        triggeredAt != null && displayTriggeredPrice != null -> {
             stringResource(
                 R.string.alert_status_triggered,
                 triggeredAt.toFormatDateTime(),
-                triggeredPrice.formatLivePrice(targetLocale)
+                displayTriggeredPrice.formatLivePrice(targetLocale)
             )
         }
         else -> stringResource(R.string.alert_status_paused)
@@ -904,17 +970,41 @@ private fun DedicatedConfluenceAlertRowItem(
 @Composable
 private fun EditPriceAlertSheet(
     alert: PriceAlertRecord,
+    activeVsCurrency: String,
+    usdToBrlRate: Double?,
     currentSpotPrice: Double?,
-    onSave: (direction: PriceAlertDirection, targetPrice: Double, frequency: ConfluenceAlertFrequency) -> Unit,
+    onSave: (
+        direction: PriceAlertDirection,
+        targetPrice: Double,
+        frequency: ConfluenceAlertFrequency,
+        vsCurrency: String
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val targetLocale = remember(alert.vsCurrency) { localeForVsCurrency(alert.vsCurrency) }
+    val contentLocale = defaultContentLocale()
+    val (convertedInitialTarget, effectiveCurrency) = remember(
+        alert.id,
+        alert.targetPrice,
+        alert.vsCurrency,
+        activeVsCurrency,
+        usdToBrlRate
+    ) {
+        resolveConvertedAmount(
+            amount = alert.targetPrice,
+            storedVsCurrency = alert.vsCurrency,
+            targetVsCurrency = activeVsCurrency,
+            usdToBrlRate = usdToBrlRate
+        )
+    }
+    val targetLocale = remember(effectiveCurrency, contentLocale) {
+        localeForVsCurrency(effectiveCurrency, contentLocale)
+    }
 
     var selectedDirection by remember(alert.id) { mutableStateOf(alert.direction) }
-    var targetPriceInput by remember(alert.id) {
-        mutableStateOf(formatEditableTargetPrice(alert.targetPrice))
+    var targetPriceInput by remember(alert.id, effectiveCurrency) {
+        mutableStateOf(formatEditableTargetPrice(convertedInitialTarget))
     }
     var selectedFrequency by remember(alert.id) { mutableStateOf(alert.frequency) }
     var showValidationError by remember { mutableStateOf(false) }
@@ -1037,7 +1127,7 @@ private fun EditPriceAlertSheet(
                         Text(
                             stringResource(
                                 R.string.alert_target_price_label,
-                                alert.vsCurrency.uppercase(Locale.US)
+                                effectiveCurrency.uppercase(Locale.US)
                             )
                         )
                     },
@@ -1096,7 +1186,7 @@ private fun EditPriceAlertSheet(
                     if (target == null) {
                         showValidationError = true
                     } else {
-                        onSave(selectedDirection, target, selectedFrequency)
+                        onSave(selectedDirection, target, selectedFrequency, effectiveCurrency)
                     }
                 },
                 shape = RoundedCornerShape(14.dp),

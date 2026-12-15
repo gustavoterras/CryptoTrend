@@ -111,6 +111,7 @@ import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
@@ -380,7 +381,7 @@ fun CoinsActivityCompose(
                         onRetry = { viewModel.handleIntent(CoinsIntent.LoadTrendingCoins) },
                         onLoadMore = { viewModel.handleIntent(CoinsIntent.LoadMoreTrendingCoins) },
                         favoriteIds = favoriteIds,
-                        quoteCurrency = stringResource(R.string.currency_quote_code),
+                        quoteCurrency = LocalActiveQuoteCurrency.current,
                         onItemClick = onItemClick,
                         modifier = Modifier
                             .weight(1f)
@@ -483,7 +484,7 @@ private fun MarketCoinsTabContent(
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     favoriteIds: Set<String> = emptySet(),
-    quoteCurrency: String = stringResource(R.string.currency_quote_code),
+    quoteCurrency: String = LocalActiveQuoteCurrency.current,
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -646,7 +647,7 @@ private fun OnCoinsListSuccess(
     hasMorePages: Boolean,
     onLoadMore: () -> Unit,
     favoriteIds: Set<String>,
-    quoteCurrency: String = stringResource(R.string.currency_quote_code),
+    quoteCurrency: String = LocalActiveQuoteCurrency.current,
     onItemClick: (String) -> Unit
 ) {
     LaunchedEffect(listState, coinsList.size, isLoadingMore, hasMorePages, isFromSearchApi) {

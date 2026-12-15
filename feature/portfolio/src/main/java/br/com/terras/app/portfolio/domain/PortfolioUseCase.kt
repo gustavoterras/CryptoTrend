@@ -1,5 +1,7 @@
 package br.com.terras.app.portfolio.domain
 
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.onchain.OnChainHolding
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
@@ -15,20 +17,27 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import javax.inject.Inject
 
 interface PortfolioUseCase {
     fun observeTransactions(): Flow<List<PortfolioTransactionRecord>>
     fun buildSnapshot(
         transactions: List<PortfolioTransactionRecord>,
-        quotes: Map<String, PortfolioMarketQuote>
+        quotes: Map<String, PortfolioMarketQuote>,
+        locale: Locale = defaultMoneyLocale(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
     ): PortfolioSnapshot
 
     fun buildEvolutionChart(
         transactions: List<PortfolioTransactionRecord>,
         priceSeriesByCoin: Map<String, List<Pair<Long, Double>>>,
         quotes: Map<String, PortfolioMarketQuote>,
-        period: PortfolioEvolutionPeriod
+        period: PortfolioEvolutionPeriod,
+        locale: Locale = defaultMoneyLocale(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
     ): PortfolioEvolutionVO
 
     fun canApplyTimelineMutation(
@@ -50,7 +59,8 @@ interface PortfolioUseCase {
     suspend fun deleteTransaction(id: Long)
     suspend fun replacePortfolioWithOnChainHoldings(
         holdings: List<OnChainHolding>,
-        quotePerUsd: Double
+        quotePerUsd: Double,
+        vsCurrency: String = currentVsCurrency()
     )
 }
 
@@ -67,19 +77,34 @@ class PortfolioUseCaseImpl @Inject constructor(
 
     override fun buildSnapshot(
         transactions: List<PortfolioTransactionRecord>,
-        quotes: Map<String, PortfolioMarketQuote>
-    ): PortfolioSnapshot = calculator.calculate(transactions, quotes)
+        quotes: Map<String, PortfolioMarketQuote>,
+        locale: Locale,
+        targetVsCurrency: String,
+        usdToBrlRate: Double?
+    ): PortfolioSnapshot = calculator.calculate(
+        transactions = transactions,
+        quotes = quotes,
+        locale = locale,
+        targetVsCurrency = targetVsCurrency,
+        usdToBrlRate = usdToBrlRate
+    )
 
     override fun buildEvolutionChart(
         transactions: List<PortfolioTransactionRecord>,
         priceSeriesByCoin: Map<String, List<Pair<Long, Double>>>,
         quotes: Map<String, PortfolioMarketQuote>,
-        period: PortfolioEvolutionPeriod
+        period: PortfolioEvolutionPeriod,
+        locale: Locale,
+        targetVsCurrency: String,
+        usdToBrlRate: Double?
     ): PortfolioEvolutionVO = evolutionCalculator.calculate(
         transactions = transactions,
         priceSeriesByCoin = priceSeriesByCoin,
         quotes = quotes,
-        period = period
+        period = period,
+        locale = locale,
+        targetVsCurrency = targetVsCurrency,
+        usdToBrlRate = usdToBrlRate
     )
 
     override fun canApplyTimelineMutation(
@@ -168,8 +193,10 @@ class PortfolioUseCaseImpl @Inject constructor(
 
     override suspend fun replacePortfolioWithOnChainHoldings(
         holdings: List<OnChainHolding>,
-        quotePerUsd: Double
+        quotePerUsd: Double,
+        vsCurrency: String
     ) {
+        val normalizedCurrency = vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
         val fx = quotePerUsd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val now = System.currentTimeMillis()
         // Merge duplicate assets across L1/L2 networks (e.g., ETH on Ethereum + Arbitrum + Base)
@@ -194,7 +221,8 @@ class PortfolioUseCaseImpl @Inject constructor(
                 quantity = totalQty,
                 unitPrice = unitPriceInQuote,
                 timestamp = now,
-                note = "On-chain ($networksLabel)"
+                note = "On-chain ($networksLabel)",
+                vsCurrency = normalizedCurrency
             )
         }
         localRepository.replaceAllTransactions(records)

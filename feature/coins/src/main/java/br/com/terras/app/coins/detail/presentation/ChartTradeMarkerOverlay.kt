@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +58,7 @@ import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.component.OdometerText
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.time.Instant
@@ -589,7 +589,7 @@ fun ChartTradeMarkersFooter(
 ) {
     if (markers.isEmpty()) return
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val buyColor = buyMarkerColor(isDark)
     val sellColor = sellMarkerColor(isDark)
 
@@ -851,7 +851,7 @@ fun CoinPortfolioSummaryCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom
         ) {
-            val isDark = isSystemInDarkTheme()
+            val isDark = LocalIsDarkTheme.current
             val upFlashColor = MaterialTheme.colorScheme.scrim
             val downFlashColor = if (isDark) Color(0xFFFF6B63) else Color(0xFFE04838)
             val defaultPnLColor = insight.totalPnLTrend.textColor

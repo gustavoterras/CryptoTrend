@@ -16,7 +16,14 @@ import br.com.terras.app.common.ai.AiPortfolioAnalysisRequest
 import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiPortfolioHoldingInput
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatCryptoQuantity
+import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
@@ -25,6 +32,7 @@ import br.com.terras.app.portfolio.domain.PortfolioAiInsightsEnricher
 import br.com.terras.app.portfolio.domain.PortfolioUseCase
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
+import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
 import br.com.terras.app.portfolio.domain.model.PortfolioMarketQuote
 import br.com.terras.app.portfolio.domain.model.PortfolioSnapshot
 import br.com.terras.app.portfolio.domain.model.PortfolioTransactionVO
@@ -40,6 +48,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,7 +65,9 @@ class PortfolioViewModel @Inject constructor(
     private val aiAnalyzer: CryptoAiAnalyzer,
     private val aiHistoryRepository: AiAnalysisHistoryRepository,
     private val preferences: PortfolioPreferences,
-    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository
+    private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : ViewModel() {
 
     enum class PortfolioSubTab(
@@ -224,8 +236,18 @@ class PortfolioViewModel @Inject constructor(
     private val _coinIconsBySymbol = MutableStateFlow<Map<String, String>>(emptyMap())
     val coinIconsBySymbol: StateFlow<Map<String, String>> = _coinIconsBySymbol.asStateFlow()
 
+    val activeVsCurrency: StateFlow<String> = settingsRepository.currencyFlow
+        .map { it.vsCurrency }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = currentVsCurrency()
+        )
+
+    private val _usdToBrlRate = MutableStateFlow<Double?>(null)
+
     private val isPortuguese: Boolean
-        get() = Locale.getDefault().language.equals("pt", ignoreCase = true)
+        get() = defaultContentLocale().language.equals("pt", ignoreCase = true)
 
     private var lastFetchedCoinIds: Set<String> = emptySet()
     private val chartSeriesCache = mutableMapOf<Pair<String, Int>, List<Pair<Long, Double>>>()
@@ -297,16 +319,27 @@ class PortfolioViewModel @Inject constructor(
         )
     }
 
-    // Compute the expensive PortfolioSnapshot only when transactions or market quotes actually change,
+    // Compute the expensive PortfolioSnapshot only when transactions, market quotes, currency/FX, or language change,
     // never on UI-only state changes (sub-tab switches, donut slice taps, privacy toggles, refresh flags, or chart updates).
     private val snapshotFlow = combine(
         _transactions,
-        _quotes
-    ) { transactions, quotes ->
+        _quotes,
+        activeVsCurrency,
+        _usdToBrlRate,
+        settingsRepository.languageFlow
+    ) { transactions, quotes, vsCurrency, fxRate, _ ->
         when {
             transactions == null -> SnapshotState.Loading
             transactions.isEmpty() -> SnapshotState.Empty
-            else -> SnapshotState.Ready(useCase.buildSnapshot(transactions, quotes))
+            else -> SnapshotState.Ready(
+                useCase.buildSnapshot(
+                    transactions = transactions,
+                    quotes = quotes,
+                    locale = localeForVsCurrency(vsCurrency, defaultContentLocale()),
+                    targetVsCurrency = vsCurrency,
+                    usdToBrlRate = fxRate
+                )
+            )
         }
     }.distinctUntilChanged()
 
@@ -342,6 +375,80 @@ class PortfolioViewModel @Inject constructor(
                 _coinIconsBySymbol.update { current -> cached + current }
             }
         }
+        viewModelScope.launch {
+            combine(_transactions, activeVsCurrency) { records, targetCurrency ->
+                val target = targetCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                val hasMismatchedTx = records.orEmpty().any { !it.vsCurrency.equals(target, ignoreCase = true) }
+                target == "brl" || hasMismatchedTx
+            }
+                .distinctUntilChanged()
+                .collect { needsFx ->
+                    if (needsFx) {
+                        resolveBrlFxRate()
+                    }
+                }
+        }
+        viewModelScope.launch {
+            var lastCurrency = settingsRepository.currentSettings().currency
+            settingsRepository.settings
+                .map { it.language to it.currency }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (_, newCurrency) ->
+                    val currencyChanged = newCurrency != lastCurrency
+                    lastCurrency = newCurrency
+                    if (currencyChanged) {
+                        lastFetchedCoinIds = emptySet()
+                        _quotes.value = emptyMap()
+                        chartSeriesCache.clear()
+                        _coinPickerState.update { it.copy(topCoins = emptyList()) }
+                        val records = _transactions.value.orEmpty()
+                        val coinIds = records.map { it.coinId.trim().lowercase() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                        if (coinIds.isNotEmpty()) {
+                            refreshMarketQuotes(coinIds, showRefreshingIndicator = false)
+                            ensureEvolutionChart(
+                                records = records,
+                                coinIds = coinIds,
+                                period = _selectedEvolutionPeriod.value,
+                                forceRefresh = true
+                            )
+                        }
+                        val openEditor = _editorState.value
+                        if (openEditor.isOpen) {
+                            if (!openEditor.isCoinLocked) {
+                                loadTopCoinsIfNeeded()
+                            }
+                            val selectedCoin = openEditor.selectedCoin
+                            if (selectedCoin != null && openEditor.editingTransactionId == null) {
+                                fetchSelectedCoinPrice(selectedCoin)
+                            }
+                        }
+                    } else {
+                        rebuildEvolutionFromCacheIfReady()
+                    }
+                }
+        }
+    }
+
+    private suspend fun resolveBrlFxRate() {
+        if (_usdToBrlRate.value == null) {
+            runCatching { fxRateService.getCachedUsdToQuoteRate("brl") }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let {
+                    _usdToBrlRate.value = it
+                    rebuildEvolutionFromCacheIfReady()
+                }
+        }
+        runCatching { fxRateService.resolveUsdToQuoteRate("brl") }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let {
+                _usdToBrlRate.value = it
+                rebuildEvolutionFromCacheIfReady()
+            }
     }
 
     private fun observeLocalTransactions() {
@@ -596,7 +703,8 @@ class PortfolioViewModel @Inject constructor(
     ): AiPortfolioAnalysisRequest {
         val snapshot = content.snapshot
         val summary = snapshot.summary
-        val locale = Locale.getDefault()
+        val contentLocale = defaultContentLocale()
+        val moneyLocale = localeForVsCurrency(activeVsCurrency.value, contentLocale)
         return AiPortfolioAnalysisRequest(
             totalBalanceFormatted = summary.totalValueFormatted,
             totalInvestedFormatted = summary.totalInvestedFormatted,
@@ -612,7 +720,7 @@ class PortfolioViewModel @Inject constructor(
                     symbol = h.symbol,
                     name = h.name,
                     allocationPercent = h.allocationPercentage,
-                    investedFormatted = java.text.DecimalFormat.getCurrencyInstance(locale).format(h.investedCost),
+                    investedFormatted = java.text.DecimalFormat.getCurrencyInstance(moneyLocale).format(h.investedCost),
                     currentValueFormatted = h.currentValueFormatted,
                     averageBuyPriceFormatted = h.averageBuyPriceFormatted,
                     currentPriceFormatted = h.currentPriceFormatted,
@@ -627,7 +735,7 @@ class PortfolioViewModel @Inject constructor(
             historicalAnalysesSummary = historicalSummaries,
             topHoldingConcentrationPercent = PortfolioAiInsightsEnricher.topHoldingConcentrationPercent(snapshot.holdings),
             diversificationHhiScore = PortfolioAiInsightsEnricher.computeDiversificationIndexFromHoldings(snapshot.holdings),
-            languageTag = locale.language,
+            languageTag = contentLocale.language,
             followUpQuestion = followUpQuestion,
             conversationHistory = conversationHistory
         )
@@ -945,10 +1053,9 @@ class PortfolioViewModel @Inject constructor(
                 chartSeriesCache[coinId to fetchDays]?.let { coinId to it }
             }.toMap()
             _evolutionState.value = PortfolioEvolutionState.Ready(
-                useCase.buildEvolutionChart(
-                    transactions = records,
-                    priceSeriesByCoin = cachedSeries,
-                    quotes = _quotes.value,
+                buildEvolutionChartForActiveCurrency(
+                    records = records,
+                    series = cachedSeries,
                     period = period
                 )
             )
@@ -969,10 +1076,9 @@ class PortfolioViewModel @Inject constructor(
                     val latestRecords = _transactions.value.orEmpty()
                     if (latestRecords.isNotEmpty()) {
                         _evolutionState.value = PortfolioEvolutionState.Ready(
-                            useCase.buildEvolutionChart(
-                                transactions = latestRecords,
-                                priceSeriesByCoin = combinedSeries,
-                                quotes = _quotes.value,
+                            buildEvolutionChartForActiveCurrency(
+                                records = latestRecords,
+                                series = combinedSeries,
                                 period = period
                             )
                         )
@@ -984,10 +1090,9 @@ class PortfolioViewModel @Inject constructor(
                     }.toMap()
                     if (cachedAny.isNotEmpty()) {
                         _evolutionState.value = PortfolioEvolutionState.Ready(
-                            useCase.buildEvolutionChart(
-                                transactions = _transactions.value.orEmpty(),
-                                priceSeriesByCoin = cachedAny,
-                                quotes = _quotes.value,
+                            buildEvolutionChartForActiveCurrency(
+                                records = _transactions.value.orEmpty(),
+                                series = cachedAny,
                                 period = period
                             )
                         )
@@ -1012,14 +1117,30 @@ class PortfolioViewModel @Inject constructor(
         }.toMap()
         if (cachedSeries.isNotEmpty()) {
             _evolutionState.value = PortfolioEvolutionState.Ready(
-                useCase.buildEvolutionChart(
-                    transactions = records,
-                    priceSeriesByCoin = cachedSeries,
-                    quotes = _quotes.value,
+                buildEvolutionChartForActiveCurrency(
+                    records = records,
+                    series = cachedSeries,
                     period = period
                 )
             )
         }
+    }
+
+    private fun buildEvolutionChartForActiveCurrency(
+        records: List<PortfolioTransactionRecord>,
+        series: Map<String, List<Pair<Long, Double>>>,
+        period: PortfolioEvolutionPeriod
+    ): PortfolioEvolutionVO {
+        val vsCurrency = activeVsCurrency.value
+        return useCase.buildEvolutionChart(
+            transactions = records,
+            priceSeriesByCoin = series,
+            quotes = _quotes.value,
+            period = period,
+            locale = localeForVsCurrency(vsCurrency, defaultContentLocale()),
+            targetVsCurrency = vsCurrency,
+            usdToBrlRate = _usdToBrlRate.value
+        )
     }
 
     private fun openNewTransaction(
@@ -1423,7 +1544,8 @@ class PortfolioViewModel @Inject constructor(
             quantity = quantity,
             unitPrice = unitPrice ?: 0.0,
             timestamp = state.timestamp,
-            note = state.noteInput.trim()
+            note = state.noteInput.trim(),
+            vsCurrency = activeVsCurrency.value.lowercase(Locale.US)
         )
 
         val currentRecords = _transactions.value.orEmpty()

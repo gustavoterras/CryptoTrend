@@ -21,5 +21,6 @@ data class PortfolioTransactionEntity(
     val quantity: Double,
     val unitPrice: Double,
     val timestamp: Long,
-    val note: String = ""
+    val note: String = "",
+    val quoteCurrency: String = "usd"
 )

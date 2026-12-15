@@ -224,7 +224,7 @@ internal fun WhaleExchangeFlowSection(
         flow.outflowUsd <= 0.0 -> 0f
         else -> flow.outflowRatio.coerceIn(0.06f, 0.94f)
     }
-    val animatedOutflowRatio by animateFloatAsState(
+    val animatedOutflowRatioState = animateFloatAsState(
         targetValue = targetOutflowRatio,
         animationSpec = tween(durationMillis = 280),
         label = "whaleFlowSplitRatio"
@@ -386,7 +386,7 @@ internal fun WhaleExchangeFlowSection(
                     cornerRadius = radius
                 )
             } else {
-                val ratio = animatedOutflowRatio.coerceIn(0f, 1f)
+                val ratio = animatedOutflowRatioState.value.coerceIn(0f, 1f)
                 val showBoth = ratio > 0.01f && ratio < 0.99f
                 val gapPx = if (showBoth) 3.dp.toPx() else 0f
                 val usableWidth = (size.width - gapPx).coerceAtLeast(0f)

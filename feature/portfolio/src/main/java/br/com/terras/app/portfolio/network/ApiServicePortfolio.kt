@@ -1,5 +1,6 @@
 package br.com.terras.app.portfolio.network
 
+import br.com.terras.app.common.currentVsCurrency
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -7,7 +8,6 @@ import io.ktor.client.request.parameter
 import io.ktor.client.request.url
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import java.util.Locale
 
 @Serializable
 data class PortfolioMarketCoinDto(
@@ -40,25 +40,18 @@ class ApiServicePortfolio(
         private const val PARAM_PAGE = "page"
         private const val PARAM_SPARKLINE = "sparkline"
         private const val PARAM_DAYS = "days"
-        private const val CURRENCY_EN = "usd"
-        private const val CURRENCY_PT = "brl"
-    }
-
-    private fun Locale.getCurrencyParam(): String = when (language) {
-        "en" -> CURRENCY_EN
-        else -> CURRENCY_PT
     }
 
     suspend fun getMarketQuotesByIds(ids: String): List<PortfolioMarketCoinDto> = client.get {
         url("$baseUrl$COINS_MARKET_DATA_ROUTE")
         parameter(PARAM_IDS, ids)
-        parameter(PARAM_VS_CURRENCY, Locale.getDefault().getCurrencyParam())
+        parameter(PARAM_VS_CURRENCY, currentVsCurrency())
         parameter(PARAM_SPARKLINE, false)
     }.body()
 
     suspend fun getTopMarketCoins(perPage: Int = 25): List<PortfolioMarketCoinDto> = client.get {
         url("$baseUrl$COINS_MARKET_DATA_ROUTE")
-        parameter(PARAM_VS_CURRENCY, Locale.getDefault().getCurrencyParam())
+        parameter(PARAM_VS_CURRENCY, currentVsCurrency())
         parameter(PARAM_ORDER, "market_cap_desc")
         parameter(PARAM_PER_PAGE, perPage)
         parameter(PARAM_PAGE, 1)
@@ -67,7 +60,7 @@ class ApiServicePortfolio(
 
     suspend fun getCoinMarketChart(coinId: String, days: Int): PortfolioMarketChartDto = client.get {
         url("$baseUrl$COINS_DETAIL_ROUTE$coinId$MARKET_CHART_SUFFIX")
-        parameter(PARAM_VS_CURRENCY, Locale.getDefault().getCurrencyParam())
+        parameter(PARAM_VS_CURRENCY, currentVsCurrency())
         parameter(PARAM_DAYS, days)
     }.body()
 }

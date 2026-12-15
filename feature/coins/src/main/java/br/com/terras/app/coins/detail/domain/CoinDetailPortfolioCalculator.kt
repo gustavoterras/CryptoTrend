@@ -1,10 +1,14 @@
 package br.com.terras.app.coins.detail.domain
 
 import androidx.compose.runtime.Immutable
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
@@ -55,7 +59,9 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
         coinId: String,
         transactions: List<PortfolioTransactionRecord>,
         livePrice: Double?,
-        locale: Locale = Locale.getDefault()
+        locale: Locale = defaultMoneyLocale(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
     ): CoinPortfolioInsightVO? {
         val normalizedId = coinId.trim().lowercase()
         if (normalizedId.isEmpty()) return null
@@ -66,11 +72,20 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
 
         if (coinTransactions.isEmpty()) return null
 
+        val contentLocale = defaultContentLocale()
         var quantity = 0.0
         var costBasis = 0.0
         var realizedPnL = 0.0
         var totalBoughtCapital = 0.0
         var symbol = coinTransactions.last().coinSymbol.trim().uppercase()
+
+        fun convertedUnitPrice(tx: PortfolioTransactionRecord): Double =
+            resolveConvertedAmount(
+                amount = tx.unitPrice.coerceAtLeast(0.0),
+                storedVsCurrency = tx.vsCurrency,
+                targetVsCurrency = targetVsCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first.coerceAtLeast(0.0)
 
         coinTransactions.forEach { tx ->
             if (tx.coinSymbol.isNotBlank()) {
@@ -80,7 +95,7 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
                 PortfolioTransactionType.BUY,
                 PortfolioTransactionType.TRANSFER_IN -> {
                     val qty = tx.quantity.coerceAtLeast(0.0)
-                    val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
+                    val unitPrice = convertedUnitPrice(tx)
                     quantity += qty
                     costBasis += qty * unitPrice
                     totalBoughtCapital += qty * unitPrice
@@ -89,7 +104,7 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
                     val sellQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(quantity)
                     if (sellQty > QUANTITY_EPSILON && quantity > QUANTITY_EPSILON) {
                         val avgCost = costBasis / quantity
-                        val salePrice = tx.unitPrice.coerceAtLeast(0.0)
+                        val salePrice = convertedUnitPrice(tx)
                         realizedPnL += (salePrice - avgCost) * sellQty
                         costBasis = (costBasis - avgCost * sellQty).coerceAtLeast(0.0)
                         quantity -= sellQty
@@ -117,7 +132,7 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
         val hasOpenPosition = quantity > QUANTITY_EPSILON
         val avgBuyPrice = if (hasOpenPosition) costBasis / quantity else 0.0
         val effectiveLivePrice = livePrice?.takeIf { it > 0.0 }
-            ?: if (hasOpenPosition) avgBuyPrice else coinTransactions.last().unitPrice
+            ?: if (hasOpenPosition) avgBuyPrice else convertedUnitPrice(coinTransactions.last())
         val currentValue = if (hasOpenPosition) quantity * effectiveLivePrice else 0.0
         val unrealizedPnL = if (hasOpenPosition) currentValue - costBasis else 0.0
         val totalPnL = unrealizedPnL + realizedPnL
@@ -131,13 +146,14 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
         val markers = coinTransactions
             .filter { it.type == PortfolioTransactionType.BUY || it.type == PortfolioTransactionType.SELL }
             .map { tx ->
+                val txUnitPrice = convertedUnitPrice(tx)
                 ChartTradeMarkerVO(
                     transactionId = tx.id,
                     type = tx.type,
                     timestampMillis = tx.timestamp,
-                    unitPrice = tx.unitPrice,
-                    quantityFormatted = "${tx.quantity.formatCryptoQuantity(locale)} $symbol",
-                    unitPriceFormatted = tx.unitPrice.formatAxisMoney(locale),
+                    unitPrice = txUnitPrice,
+                    quantityFormatted = "${tx.quantity.formatCryptoQuantity(contentLocale)} $symbol",
+                    unitPriceFormatted = txUnitPrice.formatAxisMoney(locale),
                     dateFormatted = tx.timestamp.toFormatDateTime()
                 )
             }
@@ -146,12 +162,12 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
             coinId = normalizedId,
             symbol = symbol,
             hasOpenPosition = hasOpenPosition,
-            quantityFormatted = "${quantity.formatCryptoQuantity(locale)} $symbol",
+            quantityFormatted = "${quantity.formatCryptoQuantity(contentLocale)} $symbol",
             averageBuyPriceFormatted = avgBuyPrice.formatAxisMoney(locale),
             currentValueFormatted = currentValue.formatMoney(locale),
             investedCostFormatted = costBasis.formatMoney(locale),
             totalPnLFormatted = totalPnL.formatSignedMoney(locale),
-            totalPnLPercentageFormatted = pnLPct.formatPercentage(locale),
+            totalPnLPercentageFormatted = pnLPct.formatPercentage(contentLocale),
             totalPnLTrend = trendFor(totalPnL),
             unrealizedPnLFormatted = unrealizedPnL.formatSignedMoney(locale),
             realizedPnLFormatted = realizedPnL.formatSignedMoney(locale),

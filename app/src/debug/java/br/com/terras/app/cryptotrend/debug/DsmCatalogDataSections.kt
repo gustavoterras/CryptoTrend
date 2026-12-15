@@ -42,12 +42,116 @@ import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
 import br.com.terras.app.dsm.ui.component.CoinListItemShimmerRow
 import br.com.terras.app.dsm.ui.component.CoinListItemView
+import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldVariant
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.SparklineChartView
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import kotlinx.coroutines.delay
+
+@Composable
+internal fun OdometerCatalogSection() {
+    var priceText by remember { mutableStateOf("96,420.50") }
+    var numericValue by remember { mutableStateOf(96420.50) }
+
+    CatalogSectionBlock(
+        title = stringResource(R.string.dsm_sec_odometer),
+        subtitle = "Tap button to simulate real-time price updates"
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OdometerText(
+                text = "R$ $priceText",
+                rawValue = numericValue,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        numericValue += 1250.25
+                        priceText = String.format("%,.2f", numericValue)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("+ R$ 1.250")
+                }
+                OutlinedButton(
+                    onClick = {
+                        numericValue = (numericValue - 840.10).coerceAtLeast(0.0)
+                        priceText = String.format("%,.2f", numericValue)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("- R$ 840")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TextFieldsCatalogSection() {
+    var textValue by remember { mutableStateOf("") }
+    var filledValue by remember { mutableStateOf("Ethereum (ETH)") }
+    var errorValue by remember { mutableStateOf("invalid-tag#") }
+
+    CatalogSectionBlock(
+        title = stringResource(R.string.dsm_sec_text_fields),
+        subtitle = "RippleTextField variants (Outlined, Filled, Primary)"
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            RippleTextField(
+                value = textValue,
+                onValueChange = { textValue = it },
+                label = "Crypto Symbol (Animated Hint)",
+                animatedHints = listOf("e.g. Bitcoin (BTC)", "e.g. Solana (SOL)", "e.g. Chainlink (LINK)", "e.g. Cardano (ADA)"),
+                helperText = "Type 3+ characters to search",
+                variant = RippleTextFieldVariant.OUTLINED
+            )
+
+            RippleTextField(
+                value = filledValue,
+                onValueChange = { filledValue = it },
+                label = "Asset Name (Filled)",
+                placeholder = "Enter asset name",
+                variant = RippleTextFieldVariant.FILLED
+            )
+
+            RippleTextField(
+                value = errorValue,
+                onValueChange = { errorValue = it },
+                label = "Validation Field",
+                isError = true,
+                errorMessage = "Format not supported. Use alphanumeric characters.",
+                variant = RippleTextFieldVariant.PRIMARY
+            )
+        }
+    }
+}
 
 @Composable
 internal fun DonutChartCatalogSection() {

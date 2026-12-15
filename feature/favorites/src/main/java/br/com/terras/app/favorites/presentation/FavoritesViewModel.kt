@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.favorites.domain.FavoritesUseCase
@@ -23,8 +25,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -33,7 +37,8 @@ import javax.inject.Inject
 class FavoritesViewModel @Inject constructor(
     private val useCase: FavoritesUseCase,
     private val favoriteLocalRepository: FavoriteCoinsLocalRepository,
-    private val tickerBatchService: FavoritesTickerBatchService = NoOpFavoritesTickerBatchService
+    private val tickerBatchService: FavoritesTickerBatchService = NoOpFavoritesTickerBatchService,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) : ViewModel() {
 
     sealed interface FavoritesIntent {
@@ -65,7 +70,23 @@ class FavoritesViewModel @Inject constructor(
 
     init {
         observeLocalFavorites()
+        observeSettingsChanges()
         observeLiveTickerBatch()
+    }
+
+    private fun observeSettingsChanges() {
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.language to it.currency }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    cachedCoinsById = emptyMap()
+                    if (currentFavoriteIds.isNotEmpty()) {
+                        fetchCoinsForIds(currentFavoriteIds, isRefresh = false)
+                    }
+                }
+        }
     }
 
     private fun observeLocalFavorites() {
@@ -80,18 +101,26 @@ class FavoritesViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeLiveTickerBatch() {
         viewModelScope.launch {
-            combine(isLiveStreamActive, tickerTargetsFlow) { active, targets ->
-                if (active && targets.isNotEmpty()) targets else emptyList()
+            combine(
+                isLiveStreamActive,
+                tickerTargetsFlow,
+                settingsRepository.currencyFlow.distinctUntilChanged()
+            ) { active, targets, currency ->
+                if (active && targets.isNotEmpty()) {
+                    targets to currency.vsCurrency
+                } else {
+                    emptyList<FavoriteTickerTarget>() to currency.vsCurrency
+                }
             }
                 .distinctUntilChanged()
-                .flatMapLatest { targets ->
+                .flatMapLatest { (targets, vsCurrency) ->
                     if (targets.isEmpty()) {
                         _isLiveTickerConnected.value = false
                         emptyFlow()
                     } else {
                         tickerBatchService.observeTickerBatch(
                             targets = targets,
-                            vsCurrency = currentVsCurrency()
+                            vsCurrency = vsCurrency.ifBlank { currentVsCurrency() }
                         )
                     }
                 }

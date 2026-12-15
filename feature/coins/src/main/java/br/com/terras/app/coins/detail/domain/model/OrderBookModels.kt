@@ -40,6 +40,15 @@ data class OrderBookEntryVO(
 )
 
 @Immutable
+data class OrderBookDeepLevelVO(
+    val price: Double,
+    val priceFormatted: String,
+    val size: Double,
+    val notional: Double,
+    val distancePercentFromSpot: Double
+)
+
+@Immutable
 data class OrderBookSnapshotVO(
     val pairSymbol: String,
     val bids: List<OrderBookEntryVO>,
@@ -51,7 +60,10 @@ data class OrderBookSnapshotVO(
     val selectedMultiplier: OrderBookMultiplier = OrderBookMultiplier.DEFAULT,
     val selectedStepFormatted: String = "",
     val availableMultipliers: List<OrderBookMultiplierOptionVO> = emptyList(),
-    val vsCurrency: String = "usd"
+    val vsCurrency: String = "usd",
+    val deepBids: List<OrderBookDeepLevelVO> = emptyList(),
+    val deepAsks: List<OrderBookDeepLevelVO> = emptyList(),
+    val midPrice: Double = 0.0
 )
 
 sealed interface OrderBookUiState {

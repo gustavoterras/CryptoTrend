@@ -1,5 +1,7 @@
 package br.com.terras.app.dsm.ui.component
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +48,7 @@ fun SegmentedControl(
     textStyle: TextStyle = MaterialTheme.typography.labelMedium,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.scrim,
+    unselectedColor: Color = MaterialTheme.colorScheme.tertiary,
     onItemSelection: (selectedItemIndex: Int) -> Unit
 ) {
     val selectedIndex = remember(defaultSelectedItemIndex) { mutableIntStateOf(defaultSelectedItemIndex) }
@@ -67,13 +72,22 @@ fun SegmentedControl(
             }
 
             val selectedTextColor = if (color.luminance() > 0.4f) Color(0xFF052E16) else Color.White
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) color else unselectedColor,
+                animationSpec = tween(durationMillis = 180),
+                label = "segmentContainerColor"
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (isSelected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(durationMillis = 180),
+                label = "segmentTextColor"
+            )
 
+            val chipShape = RoundedCornerShape(cornerRadius)
             Box(
                 modifier = itemModifier
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(
-                        if (isSelected) color else MaterialTheme.colorScheme.background
-                    )
+                    .clip(chipShape)
+                    .background(containerColor)
                     .clickable {
                         selectedIndex.intValue = index
                         onItemSelection(index)
@@ -85,7 +99,7 @@ fun SegmentedControl(
                     text = item,
                     style = textStyle,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = textColor,
                     maxLines = 1,
                     softWrap = false
                 )

@@ -429,7 +429,7 @@ private fun formatConfluenceReason(reason: ConfluencePillarReason): String {
             stringResource(R.string.analysis_confluence_reason_sentiment_unavailable)
         is ConfluencePillarReason.SentimentMomentumSummary -> {
             val formattedChange = String.format(
-                Locale.getDefault(),
+                br.com.terras.app.common.defaultContentLocale(),
                 "%s%.1f%%",
                 if (reason.dominantChangePercent >= 0.0) "+" else "-",
                 abs(reason.dominantChangePercent)

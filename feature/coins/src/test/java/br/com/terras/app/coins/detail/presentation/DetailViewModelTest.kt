@@ -49,6 +49,11 @@ import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
+import br.com.terras.app.database.indicators.ChartIndicatorLocalRepository
+import br.com.terras.app.database.indicators.ChartIndicatorProfileRecord
+import br.com.terras.app.database.indicators.PersistedChartIndicatorState
+import br.com.terras.app.database.indicators.SaveChartIndicatorProfileResult
+import br.com.terras.app.database.indicators.SavedChartIndicatorSetup
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
@@ -289,6 +294,69 @@ private class FakeDetailAiHistoryRepository : AiAnalysisHistoryRepository {
     override suspend fun buildPortfolioHistoricalSummary(maxEntries: Int): List<String> = emptyList()
 }
 
+private class FakeDetailChartIndicatorLocalRepository : ChartIndicatorLocalRepository {
+    val activeState = MutableStateFlow<PersistedChartIndicatorState?>(null)
+    val profiles = MutableStateFlow<List<ChartIndicatorProfileRecord>>(emptyList())
+    private var nextId = 1L
+    private var clock = 1_000L
+
+    override fun observeProfiles(): Flow<List<ChartIndicatorProfileRecord>> = profiles
+
+    override suspend fun getActiveState(): PersistedChartIndicatorState? = activeState.value
+
+    override suspend fun saveActiveState(state: PersistedChartIndicatorState) {
+        activeState.value = state
+    }
+
+    override suspend fun saveNewProfile(
+        name: String,
+        setup: SavedChartIndicatorSetup
+    ): SaveChartIndicatorProfileResult {
+        val cleanName = name.trim().replace(Regex("\\s+"), " ").take(32)
+        if (cleanName.isEmpty()) return SaveChartIndicatorProfileResult.EmptyName
+        if (profiles.value.any { it.name.equals(cleanName, ignoreCase = true) }) {
+            return SaveChartIndicatorProfileResult.DuplicateName
+        }
+        val now = ++clock
+        val record = ChartIndicatorProfileRecord(
+            id = nextId++,
+            name = cleanName,
+            setup = setup,
+            createdAtMillis = now,
+            updatedAtMillis = now
+        )
+        profiles.value = listOf(record) + profiles.value
+        activeState.value = PersistedChartIndicatorState(setup = setup, activeProfileId = record.id)
+        return SaveChartIndicatorProfileResult.Success(record)
+    }
+
+    override suspend fun updateProfile(
+        profileId: Long,
+        setup: SavedChartIndicatorSetup
+    ): ChartIndicatorProfileRecord? {
+        val existing = profiles.value.firstOrNull { it.id == profileId } ?: return null
+        val updated = existing.copy(setup = setup, updatedAtMillis = ++clock)
+        profiles.value = profiles.value.map { if (it.id == profileId) updated else it }
+            .sortedByDescending { it.updatedAtMillis }
+        activeState.value = PersistedChartIndicatorState(setup = setup, activeProfileId = profileId)
+        return updated
+    }
+
+    override suspend fun selectProfile(profileId: Long): ChartIndicatorProfileRecord? {
+        val existing = profiles.value.firstOrNull { it.id == profileId } ?: return null
+        activeState.value = PersistedChartIndicatorState(setup = existing.setup, activeProfileId = existing.id)
+        return existing
+    }
+
+    override suspend fun deleteProfile(profileId: Long) {
+        profiles.value = profiles.value.filterNot { it.id == profileId }
+        val current = activeState.value
+        if (current != null && current.activeProfileId == profileId) {
+            activeState.value = current.copy(activeProfileId = null)
+        }
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetailViewModelTest {
     private val userCase: DetailUseCase = mockk(relaxed = true)
@@ -299,6 +367,7 @@ class DetailViewModelTest {
     private lateinit var orderBookService: FakeCoinbaseOrderBookService
     private lateinit var aiAnalyzer: FakeDetailCryptoAiAnalyzer
     private lateinit var aiHistoryRepository: FakeDetailAiHistoryRepository
+    private lateinit var chartIndicatorRepository: FakeDetailChartIndicatorLocalRepository
 
     private lateinit var viewModel: DetailViewModel
 
@@ -313,19 +382,23 @@ class DetailViewModelTest {
         orderBookService = FakeCoinbaseOrderBookService()
         aiAnalyzer = FakeDetailCryptoAiAnalyzer()
         aiHistoryRepository = FakeDetailAiHistoryRepository()
+        chartIndicatorRepository = FakeDetailChartIndicatorLocalRepository()
         coEvery { feedsUseCase.getFeeds(any()) } returns Result.success(emptyList())
-        viewModel = DetailViewModel(
-            useCase = userCase,
-            feedsUseCase = feedsUseCase,
-            favoriteLocalRepository = favoriteLocalRepository,
-            portfolioLocalRepository = portfolioLocalRepository,
-            webSocketService = webSocketService,
-            orderBookService = orderBookService,
-            aiAnalyzer = aiAnalyzer,
-            aiHistoryRepository = aiHistoryRepository,
-            portfolioCalculator = CoinDetailPortfolioCalculator()
-        )
+        viewModel = createViewModel()
     }
+
+    private fun createViewModel(): DetailViewModel = DetailViewModel(
+        useCase = userCase,
+        feedsUseCase = feedsUseCase,
+        favoriteLocalRepository = favoriteLocalRepository,
+        portfolioLocalRepository = portfolioLocalRepository,
+        webSocketService = webSocketService,
+        orderBookService = orderBookService,
+        aiAnalyzer = aiAnalyzer,
+        aiHistoryRepository = aiHistoryRepository,
+        portfolioCalculator = CoinDetailPortfolioCalculator(),
+        chartIndicatorRepository = chartIndicatorRepository
+    )
 
     @Test
     fun `Init ViewModel()`() {
@@ -1119,7 +1192,7 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.ResetChartIndicatorConfig)
         Assert.assertEquals(ChartIndicatorConfig(), viewModel.chartIndicatorConfig.value)
 
-        // Navigating to a different coin resets active overlay back to NONE
+        // Navigating to a different coin preserves the active overlay setting
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         advanceUntilIdle()
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.MA))
@@ -1127,7 +1200,7 @@ class DetailViewModelTest {
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("ethereum"))
         advanceUntilIdle()
-        Assert.assertEquals(ChartOverlayIndicator.NONE, viewModel.activeChartIndicator.value)
+        Assert.assertEquals(ChartOverlayIndicator.MA, viewModel.activeChartIndicator.value)
     }
 
     @Test
@@ -1220,12 +1293,12 @@ class DetailViewModelTest {
         Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
         Assert.assertTrue(viewModel.isVwapIndicatorEnabled.value)
 
-        // Switching coins resets VWAP back to disabled
+        // Switching coins preserves VWAP enabled state
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         advanceUntilIdle()
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("ethereum"))
         advanceUntilIdle()
-        Assert.assertFalse(viewModel.isVwapIndicatorEnabled.value)
+        Assert.assertTrue(viewModel.isVwapIndicatorEnabled.value)
     }
 
     @Test
@@ -1267,5 +1340,122 @@ class DetailViewModelTest {
             Assert.assertTrue(awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `WHEN chart indicator setup is modified THEN persists across ViewModel recreation`() = runTest {
+        val customConfig = ChartIndicatorConfig(
+            maShortPeriod = 8,
+            maLongPeriod = 34,
+            vwapDays = 7,
+            vwapShowBands = true,
+            wallZonePercents = listOf(1.0, 3.0)
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.MA))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VWAP))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.RSI))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ApplyChartIndicatorConfig(customConfig))
+        advanceUntilIdle()
+
+        val recreated = createViewModel()
+        advanceUntilIdle()
+
+        Assert.assertEquals(ChartOverlayIndicator.MA, recreated.activeChartIndicator.value)
+        Assert.assertTrue(recreated.isVwapIndicatorEnabled.value)
+        Assert.assertFalse(recreated.isVolumeIndicatorEnabled.value)
+        Assert.assertTrue(recreated.isRsiIndicatorEnabled.value)
+        Assert.assertFalse(recreated.isWallsIndicatorEnabled.value)
+        Assert.assertEquals(customConfig, recreated.chartIndicatorConfig.value)
+    }
+
+    @Test
+    fun `WHEN indicator profiles are saved switched updated and deleted THEN updates chart state and profile status`() = runTest {
+        // Configure Setup A and save as "Day Trade"
+        val dayTradeConfig = ChartIndicatorConfig(
+            maShortPeriod = 5,
+            maLongPeriod = 13,
+            vwapDays = 1,
+            wallZonePercents = listOf(1.0, 2.5)
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.EMA))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VWAP))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.WALLS))
+        viewModel.handleIntent(
+            DetailViewModel.DetailIntent.SaveChartIndicatorProfile(
+                name = "Day Trade",
+                configOverride = dayTradeConfig
+            )
+        )
+        advanceUntilIdle()
+
+        val profilesAfterFirst = chartIndicatorRepository.profiles.value
+        Assert.assertEquals(1, profilesAfterFirst.size)
+        val dayTradeProfileId = profilesAfterFirst.first().id
+        Assert.assertEquals("Day Trade", profilesAfterFirst.first().name)
+        Assert.assertEquals(dayTradeProfileId, viewModel.activeIndicatorProfileId.value)
+        Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
+        Assert.assertEquals(dayTradeConfig, viewModel.chartIndicatorConfig.value)
+
+        // Configure Setup B and save as "Swing"
+        val swingConfig = ChartIndicatorConfig(
+            bollPeriod = 21,
+            bollStdDevMultiplier = 2.5
+        )
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.BOLL))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VWAP)) // off
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.WALLS)) // off
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.RSI)) // on
+        viewModel.handleIntent(
+            DetailViewModel.DetailIntent.SaveChartIndicatorProfile(
+                name = "Swing",
+                configOverride = swingConfig
+            )
+        )
+        advanceUntilIdle()
+
+        val profilesAfterSecond = chartIndicatorRepository.profiles.value
+        Assert.assertEquals(2, profilesAfterSecond.size)
+        val swingProfileId = profilesAfterSecond.first { it.name == "Swing" }.id
+        Assert.assertEquals(swingProfileId, viewModel.activeIndicatorProfileId.value)
+
+        // Switch back to "Day Trade"
+        viewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartIndicatorProfile(dayTradeProfileId))
+        advanceUntilIdle()
+
+        Assert.assertEquals(dayTradeProfileId, viewModel.activeIndicatorProfileId.value)
+        Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
+        Assert.assertTrue(viewModel.isVwapIndicatorEnabled.value)
+        Assert.assertTrue(viewModel.isWallsIndicatorEnabled.value)
+        Assert.assertFalse(viewModel.isRsiIndicatorEnabled.value)
+        Assert.assertEquals(dayTradeConfig, viewModel.chartIndicatorConfig.value)
+
+        // Modify active setup and verify isActiveProfileModified, then update profile
+        viewModel.isActiveProfileModified.test {
+            Assert.assertFalse(awaitItem())
+
+            viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleChartIndicator(ChartOverlayIndicator.VOL))
+            advanceUntilIdle()
+            Assert.assertTrue(awaitItem())
+
+            val updatedConfig = dayTradeConfig.copy(vwapDays = 3)
+            viewModel.handleIntent(
+                DetailViewModel.DetailIntent.UpdateChartIndicatorProfile(
+                    profileId = dayTradeProfileId,
+                    configOverride = updatedConfig
+                )
+            )
+            advanceUntilIdle()
+            Assert.assertFalse(awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // Delete active profile clears activeIndicatorProfileId while preserving chart indicators
+        viewModel.handleIntent(DetailViewModel.DetailIntent.DeleteChartIndicatorProfile(dayTradeProfileId))
+        advanceUntilIdle()
+
+        Assert.assertNull(viewModel.activeIndicatorProfileId.value)
+        Assert.assertEquals(1, chartIndicatorRepository.profiles.value.size)
+        Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
+        Assert.assertTrue(viewModel.isVolumeIndicatorEnabled.value)
     }
 }

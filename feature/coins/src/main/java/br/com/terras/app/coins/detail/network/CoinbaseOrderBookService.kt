@@ -6,6 +6,7 @@ import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coingecko.fx.CoinGeckoUsdFxRateService
 import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
+import br.com.terras.app.coins.detail.domain.model.OrderBookDeepLevelVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
@@ -20,6 +21,7 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -43,12 +46,15 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.text.NumberFormat
 import java.util.Collections
 import java.util.Locale
 import java.util.TreeMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 
 sealed interface OrderBookStreamEvent {
@@ -80,6 +86,12 @@ internal class OrderBookAggregator(
 ) {
     private val bids: TreeMap<Double, Double> = TreeMap(Collections.reverseOrder())
     private val asks: TreeMap<Double, Double> = TreeMap()
+
+    // Cached formatters (accessed only under caller synchronization / stateMutex)
+    private val currencyFormatCache = HashMap<String, NumberFormat>()
+    private val decimalFormatCache = HashMap<String, DecimalFormat>()
+    private var cachedMultipliersKey: String? = null
+    private var cachedMultipliers: List<OrderBookMultiplierOptionVO> = emptyList()
 
     fun applySnapshot(rawBids: JsonArray?, rawAsks: JsonArray?) {
         bids.clear()
@@ -133,7 +145,7 @@ internal class OrderBookAggregator(
         val rawBestAsk = asks.firstKey() * safeFx
         val midPrice = (rawBestBid + rawBestAsk) / 2.0
         val baseTick = resolveBaseTick(midPrice)
-        val availableOptions = buildAvailableMultipliers(
+        val availableOptions = getCachedAvailableMultipliers(
             midPrice = midPrice,
             baseTick = baseTick,
             locale = priceLocaleOverride
@@ -225,6 +237,21 @@ internal class OrderBookAggregator(
             0.0
         }
 
+        val deepBids = buildDeepLiquidityClusters(
+            source = bids,
+            midPrice = midPrice,
+            fxRate = safeFx,
+            isBidSide = true,
+            locale = priceLocaleOverride
+        )
+        val deepAsks = buildDeepLiquidityClusters(
+            source = asks,
+            midPrice = midPrice,
+            fxRate = safeFx,
+            isBidSide = false,
+            locale = priceLocaleOverride
+        )
+
         return OrderBookSnapshotVO(
             pairSymbol = displayPairSymbol,
             bids = bidEntries,
@@ -236,8 +263,71 @@ internal class OrderBookAggregator(
             selectedMultiplier = effectiveMultiplier,
             selectedStepFormatted = effectiveOption.stepFormatted,
             availableMultipliers = availableOptions,
-            vsCurrency = vsCurrency
+            vsCurrency = vsCurrency,
+            deepBids = deepBids,
+            deepAsks = deepAsks,
+            midPrice = midPrice
         )
+    }
+
+    /**
+     * Scans the full in-memory Level 2 book up to ±55% from [midPrice] and groups orders into
+     * proportional percentage clusters (0.25% step) so downstream chart overlays can locate
+     * real liquidity walls at Near, Mid, and Far distance tiers without extra network calls.
+     */
+    private fun buildDeepLiquidityClusters(
+        source: TreeMap<Double, Double>,
+        midPrice: Double,
+        fxRate: Double,
+        isBidSide: Boolean,
+        locale: Locale
+    ): List<OrderBookDeepLevelVO> {
+        if (source.isEmpty() || !midPrice.isFinite() || midPrice <= 0.0) return emptyList()
+
+        val clusterStepPrice = (midPrice * DEEP_CLUSTER_STEP_FRACTION).coerceAtLeast(1e-9)
+        val minAllowedPrice = midPrice * (1.0 - DEEP_SCAN_MAX_FRACTION)
+        val maxAllowedPrice = midPrice * (1.0 + DEEP_SCAN_MAX_FRACTION)
+
+        class ClusterAcc(
+            var totalSize: Double = 0.0,
+            var totalNotional: Double = 0.0
+        )
+
+        val buckets = LinkedHashMap<Long, ClusterAcc>(DEEP_CLUSTER_INITIAL_CAPACITY)
+
+        for ((rawPrice, size) in source) {
+            if (!size.isFinite() || size <= 0.0) continue
+            val price = rawPrice * fxRate
+            if (!price.isFinite() || price <= 0.0) continue
+            if (isBidSide) {
+                if (price < minAllowedPrice) break
+                if (price > midPrice) continue
+            } else {
+                if (price > maxAllowedPrice) break
+                if (price < midPrice) continue
+            }
+
+            val bucketIndex = floor(price / clusterStepPrice).toLong()
+            val acc = buckets.getOrPut(bucketIndex) { ClusterAcc() }
+            acc.totalSize += size
+            acc.totalNotional += price * size
+        }
+
+        if (buckets.isEmpty()) return emptyList()
+
+        return buckets.values.mapNotNull { acc ->
+            if (acc.totalSize <= 0.0 || acc.totalNotional <= 0.0) return@mapNotNull null
+            val weightedPrice = acc.totalNotional / acc.totalSize
+            if (!weightedPrice.isFinite() || weightedPrice <= 0.0) return@mapNotNull null
+            val distancePct = ((weightedPrice - midPrice) / midPrice) * 100.0
+            OrderBookDeepLevelVO(
+                price = weightedPrice,
+                priceFormatted = formatBookPrice(weightedPrice, locale),
+                size = acc.totalSize,
+                notional = acc.totalNotional,
+                distancePercentFromSpot = distancePct
+            )
+        }
     }
 
     private fun aggregateSide(
@@ -246,29 +336,42 @@ internal class OrderBookAggregator(
         roundingMode: RoundingMode,
         fxRate: Double = 1.0
     ): List<Pair<Double, Double>> {
-        val stepBd = BigDecimal.valueOf(step)
-        if (stepBd <= BigDecimal.ZERO) {
+        if (!step.isFinite() || step <= 0.0) {
             return source.entries.take(maxLevels).map { (it.key * fxRate) to it.value }
         }
 
-        val buckets = linkedMapOf<Double, Double>()
+        val isFloor = roundingMode == RoundingMode.FLOOR
+        val buckets = LinkedHashMap<Long, Double>(maxLevels * 2)
+        val stepBd = BigDecimal.valueOf(step)
+
         for ((rawPrice, size) in source) {
             val price = rawPrice * fxRate
-            val bucketPrice = BigDecimal.valueOf(price)
-                .divide(stepBd, 0, roundingMode)
-                .multiply(stepBd)
-                .toDouble()
-            val existing = buckets[bucketPrice]
+            val scaled = price / step
+            val bucketIndex = if (scaled.isFinite() && abs(scaled) < 1e15) {
+                if (isFloor) {
+                    floor(scaled + BUCKET_EPSILON).toLong()
+                } else {
+                    ceil(scaled - BUCKET_EPSILON).toLong()
+                }
+            } else {
+                BigDecimal.valueOf(price)
+                    .divide(stepBd, 0, roundingMode)
+                    .toLong()
+            }
+
+            val existing = buckets[bucketIndex]
             if (existing == null) {
                 if (buckets.size >= maxLevels) {
                     break
                 }
-                buckets[bucketPrice] = size
+                buckets[bucketIndex] = size
             } else {
-                buckets[bucketPrice] = existing + size
+                buckets[bucketIndex] = existing + size
             }
         }
-        return buckets.entries.map { it.key to it.value }
+        return buckets.entries.map { (bucketIdx, totalSize) ->
+            BigDecimal.valueOf(bucketIdx).multiply(stepBd).toDouble() to totalSize
+        }
     }
 
     private fun resolveBaseTick(midPrice: Double): Double = when {
@@ -276,6 +379,30 @@ internal class OrderBookAggregator(
         midPrice >= 0.1 -> 0.0001
         midPrice >= 0.001 -> 0.000001
         else -> 0.00000001
+    }
+
+    private fun getCachedAvailableMultipliers(
+        midPrice: Double,
+        baseTick: Double,
+        locale: Locale
+    ): List<OrderBookMultiplierOptionVO> {
+        val tier = when {
+            midPrice >= 100.0 -> 4
+            midPrice >= 10.0 -> 3
+            midPrice >= 0.1 -> 2
+            midPrice >= 0.001 -> 1
+            else -> 0
+        }
+        val maxReasonableStep = (midPrice * 0.50).coerceAtLeast(baseTick * 10.0)
+        // Quantize maxReasonableStep roughly so minor ticks reuse the cached list
+        val key = "$tier|${locale.toLanguageTag()}|${OrderBookMultiplier.entries.count { (baseTick * it.factor) <= maxReasonableStep }}"
+        if (key == cachedMultipliersKey && cachedMultipliers.isNotEmpty()) {
+            return cachedMultipliers
+        }
+        val computed = buildAvailableMultipliers(midPrice, baseTick, locale)
+        cachedMultipliersKey = key
+        cachedMultipliers = computed
+        return computed
     }
 
     private fun buildAvailableMultipliers(
@@ -313,25 +440,36 @@ internal class OrderBookAggregator(
         }
     }
 
+    private fun getCurrencyFormatter(locale: Locale, decimals: Int): NumberFormat {
+        val key = "${locale.toLanguageTag()}:$decimals"
+        return currencyFormatCache.getOrPut(key) {
+            DecimalFormat.getCurrencyInstance(locale).apply {
+                maximumFractionDigits = decimals
+                minimumFractionDigits = decimals
+            }
+        }
+    }
+
+    private fun getDecimalFormatter(locale: Locale, pattern: String): DecimalFormat {
+        val key = "${locale.toLanguageTag()}:$pattern"
+        return decimalFormatCache.getOrPut(key) {
+            DecimalFormat(pattern, DecimalFormatSymbols(locale))
+        }
+    }
+
     private fun formatBookPrice(value: Double, locale: Locale = priceLocale): String {
         return value.formatLivePrice(locale)
     }
 
     private fun formatGroupedPrice(value: Double, step: Double, locale: Locale = priceLocale): String {
         val safe = if (value.isFinite() && value >= 0.0) value else 0.0
-        val formatter = DecimalFormat.getCurrencyInstance(locale)
         val decimals = decimalsForStep(step)
-        formatter.maximumFractionDigits = decimals
-        formatter.minimumFractionDigits = decimals
-        return formatter.format(safe)
+        return getCurrencyFormatter(locale, decimals).format(safe)
     }
 
     private fun formatStepPrice(step: Double, locale: Locale = priceLocale): String {
-        val formatter = DecimalFormat.getCurrencyInstance(locale)
         val decimals = decimalsForStep(step)
-        formatter.maximumFractionDigits = decimals
-        formatter.minimumFractionDigits = decimals
-        return formatter.format(step)
+        return getCurrencyFormatter(locale, decimals).format(step)
     }
 
     private fun decimalsForStep(step: Double): Int = when {
@@ -347,7 +485,6 @@ internal class OrderBookAggregator(
     private fun formatBookSize(size: Double, locale: Locale = priceLocale): String {
         val safe = if (size.isFinite() && size >= 0.0) size else 0.0
         val absValue = abs(safe)
-        val symbols = DecimalFormatSymbols(locale)
         val pattern = when {
             absValue >= 1_000.0 -> "#,##0.0"
             absValue >= 10.0 -> "#,##0.00"
@@ -355,13 +492,12 @@ internal class OrderBookAggregator(
             absValue >= 0.01 -> "#,##0.0000"
             else -> "#,##0.000000"
         }
-        return DecimalFormat(pattern, symbols).format(safe)
+        return getDecimalFormatter(locale, pattern).format(safe)
     }
 
     private fun formatSpreadPercentage(percentage: Double, locale: Locale = priceLocale): String {
         val safe = if (percentage.isFinite() && percentage >= 0.0) percentage else 0.0
-        val symbols = DecimalFormatSymbols(locale)
-        return "${DecimalFormat("0.00", symbols).format(safe)}%"
+        return "${getDecimalFormatter(locale, "0.00").format(safe)}%"
     }
 
     private fun parsePositiveFiniteDouble(primitive: JsonPrimitive?): Double? {
@@ -381,6 +517,10 @@ internal class OrderBookAggregator(
     companion object {
         const val DEFAULT_MAX_LEVELS = 8
         private const val MIN_DEPTH_BAR_FRACTION = 0.04f
+        private const val BUCKET_EPSILON = 1e-9
+        private const val DEEP_CLUSTER_STEP_FRACTION = 0.0025
+        private const val DEEP_SCAN_MAX_FRACTION = 0.55
+        private const val DEEP_CLUSTER_INITIAL_CAPACITY = 256
     }
 }
 
@@ -565,7 +705,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
             tickerJob.cancel()
             multiplierJob.cancel()
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     internal suspend fun processRawFrame(
         rawText: String,

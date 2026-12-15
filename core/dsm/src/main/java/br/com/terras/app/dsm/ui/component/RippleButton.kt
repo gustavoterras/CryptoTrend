@@ -13,7 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -26,23 +28,61 @@ enum class RippleButtonSize {
     SMALL, MEDIUM, LARGE
 }
 
+enum class RippleButtonVariant {
+    PRIMARY, SECONDARY, OUTLINED
+}
+
 @Composable
 fun RippleButton(
     text: String,
     size: RippleButtonSize = LARGE,
+    variant: RippleButtonVariant = RippleButtonVariant.PRIMARY,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val containerColor = when (variant) {
+        RippleButtonVariant.PRIMARY -> MaterialTheme.colorScheme.scrim
+        RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer
+        RippleButtonVariant.OUTLINED -> MaterialTheme.colorScheme.tertiary
+    }
+    val contentColor = when (variant) {
+        RippleButtonVariant.PRIMARY -> Color.White
+        RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.onSecondaryContainer
+        RippleButtonVariant.OUTLINED -> MaterialTheme.colorScheme.surface
+    }
 
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
-        modifier = Modifier.getRippleButtonSize(size)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.surface
-        )
+    val finalModifier = modifier.then(Modifier.getRippleButtonSize(size))
+
+    if (variant == RippleButtonVariant.OUTLINED) {
+        androidx.compose.material3.OutlinedButton(
+            onClick = onClick,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                containerColor = containerColor,
+                contentColor = contentColor
+            ),
+            modifier = finalModifier
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
+        }
+    } else {
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(containerColor = containerColor),
+            modifier = finalModifier
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
+        }
     }
 }
 

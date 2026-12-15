@@ -3,6 +3,10 @@ package br.com.terras.app.coins.detail.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartIndicatorProfileCodec
+import br.com.terras.app.coins.detail.domain.ChartIndicatorProfileUiModel
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsBuilder
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartMacroContextBuilder
 import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentPhase
 import br.com.terras.app.coins.detail.domain.ChartMacroEnrichmentUiState
@@ -36,13 +40,20 @@ import br.com.terras.app.common.ai.AiDayTradeAnalysisRequest
 import br.com.terras.app.common.ai.AiFollowUpAnswer
 import br.com.terras.app.common.ai.AiFollowUpTurn
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.onchain.CoinPlatformContract
 import br.com.terras.app.common.onchain.NoOpWhaleWatchlistRepository
 import br.com.terras.app.common.onchain.WhaleWatchlistRepository
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
@@ -64,7 +75,14 @@ import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
+import br.com.terras.app.database.indicators.ChartIndicatorLocalRepository
+import br.com.terras.app.database.indicators.ChartIndicatorProfileRecord
+import br.com.terras.app.database.indicators.NoOpChartIndicatorLocalRepository
+import br.com.terras.app.database.indicators.PersistedChartIndicatorState
+import br.com.terras.app.database.indicators.SaveChartIndicatorProfileResult
+import br.com.terras.app.database.indicators.SavedChartIndicatorSetup
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
+import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.onchain.repository.NoOpWhaleActivityRepository
 import br.com.terras.app.onchain.repository.WhaleActivityRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -82,6 +100,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -112,7 +131,10 @@ class DetailViewModel @Inject constructor(
     private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository,
     private val whaleActivityRepository: WhaleActivityRepository = NoOpWhaleActivityRepository,
     private val whaleWatchlistRepository: WhaleWatchlistRepository = NoOpWhaleWatchlistRepository,
-    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository
+    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository,
+    private val chartIndicatorRepository: ChartIndicatorLocalRepository = NoOpChartIndicatorLocalRepository,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -150,6 +172,16 @@ class DetailViewModel @Inject constructor(
         data object DismissChartIndicatorSettings : DetailIntent
         data class ApplyChartIndicatorConfig(val config: ChartIndicatorConfig) : DetailIntent
         data object ResetChartIndicatorConfig : DetailIntent
+        data class SaveChartIndicatorProfile(
+            val name: String,
+            val configOverride: ChartIndicatorConfig? = null
+        ) : DetailIntent
+        data class SelectChartIndicatorProfile(val profileId: Long) : DetailIntent
+        data class UpdateChartIndicatorProfile(
+            val profileId: Long,
+            val configOverride: ChartIndicatorConfig? = null
+        ) : DetailIntent
+        data class DeleteChartIndicatorProfile(val profileId: Long) : DetailIntent
         data class CreatePriceAlert(
             val coinId: String,
             val direction: PriceAlertDirection,
@@ -186,7 +218,18 @@ class DetailViewModel @Inject constructor(
     private var currentCoinName: String = ""
     private var currentCoinSymbol: String = ""
     private val isPortuguese: Boolean
-        get() = Locale.getDefault().language.equals("pt", ignoreCase = true)
+        get() = defaultContentLocale().language.equals("pt", ignoreCase = true)
+
+    val activeVsCurrency: StateFlow<String> = settingsRepository.currencyFlow
+        .map { it.vsCurrency }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = currentVsCurrency()
+        )
+
+    private val _usdToBrlRate = MutableStateFlow<Double?>(null)
+    val usdToBrlRate: StateFlow<Double?> = _usdToBrlRate.asStateFlow()
 
     val isFavorite: StateFlow<Boolean> = currentCoinId
         .flatMapLatest { coinId ->
@@ -236,16 +279,29 @@ class DetailViewModel @Inject constructor(
     val portfolioInsight: StateFlow<CoinPortfolioInsightVO?> = combine(
         currentCoinId,
         _detail,
-        portfolioLocalRepository.observeTransactionsChronological()
-    ) { coinId, detailState, transactions ->
+        portfolioLocalRepository.observeTransactionsChronological(),
+        activeVsCurrency,
+        _usdToBrlRate,
+        settingsRepository.languageFlow
+    ) { values ->
+        val coinId = values[0] as String
+        val detailState = values[1] as DetailState
+        @Suppress("UNCHECKED_CAST")
+        val transactions = values[2] as List<PortfolioTransactionRecord>
+        val vsCurrency = values[3] as String
+        val fxRate = values[4] as Double?
         if (coinId.isBlank()) {
             null
         } else {
             val livePrice = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice
+            val moneyLocale = localeForVsCurrency(vsCurrency, defaultContentLocale())
             portfolioCalculator.calculate(
                 coinId = coinId,
                 transactions = transactions,
-                livePrice = livePrice
+                livePrice = livePrice,
+                locale = moneyLocale,
+                targetVsCurrency = vsCurrency,
+                usdToBrlRate = fxRate
             )
         }
     }.stateIn(
@@ -257,19 +313,38 @@ class DetailViewModel @Inject constructor(
     private data class OrderBookResolvedInput(
         val symbol: String,
         val isPairAvailable: Boolean,
-        val isExpanded: Boolean
+        val shouldObserve: Boolean,
+        val vsCurrency: String
     )
+
+    private sealed interface LiveOrderBookFeed {
+        data object Hidden : LiveOrderBookFeed
+        data class Idle(val pairSymbol: String) : LiveOrderBookFeed
+        data class Loading(val pairSymbol: String) : LiveOrderBookFeed
+        data class Active(val snapshot: OrderBookSnapshotVO) : LiveOrderBookFeed
+    }
 
     private val _orderBookPairAvailability: MutableStateFlow<Pair<String, Boolean>?> = MutableStateFlow(null)
     private val _isOrderBookExpanded: MutableStateFlow<Boolean> = MutableStateFlow(false)
     private val _orderBookMultiplier: MutableStateFlow<OrderBookMultiplier> = MutableStateFlow(OrderBookMultiplier.DEFAULT)
+    private val _isWallsIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isWallsIndicatorEnabled: StateFlow<Boolean> = _isWallsIndicatorEnabled.asStateFlow()
 
-    val orderBookState: StateFlow<OrderBookUiState> = combine(
+    private val liveOrderBookFeed: StateFlow<LiveOrderBookFeed> = combine(
         currentCoinId,
         _detail,
         _orderBookPairAvailability,
-        _isOrderBookExpanded
-    ) { coinId, detailState, availability, isExpanded ->
+        _isOrderBookExpanded,
+        _isWallsIndicatorEnabled,
+        activeVsCurrency
+    ) { values ->
+        val coinId = values[0] as String
+        val detailState = values[1] as DetailState
+        @Suppress("UNCHECKED_CAST")
+        val availability = values[2] as Pair<String, Boolean>?
+        val isExpanded = values[3] as Boolean
+        val isWallsEnabled = values[4] as Boolean
+        val vsCurrency = values[5] as String
         val cleanSymbol = if (coinId.isBlank() || detailState !is DetailState.SuccessDetail) {
             ""
         } else {
@@ -281,28 +356,29 @@ class DetailViewModel @Inject constructor(
         OrderBookResolvedInput(
             symbol = cleanSymbol,
             isPairAvailable = available,
-            isExpanded = isExpanded
+            shouldObserve = isExpanded || isWallsEnabled,
+            vsCurrency = vsCurrency.uppercase(Locale.US)
         )
     }
         .distinctUntilChanged()
         .flatMapLatest { input ->
             if (!input.isPairAvailable || input.symbol.isEmpty()) {
-                flowOf<OrderBookUiState>(OrderBookUiState.Hidden)
+                flowOf<LiveOrderBookFeed>(LiveOrderBookFeed.Hidden)
             } else {
-                val pairSymbol = "${input.symbol}-${currentVsCurrency().uppercase(Locale.US)}"
-                if (!input.isExpanded) {
-                    flowOf<OrderBookUiState>(OrderBookUiState.Collapsed(pairSymbol))
+                val pairSymbol = "${input.symbol}-${input.vsCurrency}"
+                if (!input.shouldObserve) {
+                    flowOf<LiveOrderBookFeed>(LiveOrderBookFeed.Idle(pairSymbol))
                 } else {
-                    flow<OrderBookUiState> {
-                        emit(OrderBookUiState.Loading(pairSymbol))
+                    flow<LiveOrderBookFeed> {
+                        emit(LiveOrderBookFeed.Loading(pairSymbol))
                         orderBookService.observeOrderBook(input.symbol, _orderBookMultiplier)
-                            .map<OrderBookStreamEvent, OrderBookUiState> { event ->
+                            .map<OrderBookStreamEvent, LiveOrderBookFeed> { event ->
                                 when (event) {
-                                    is OrderBookStreamEvent.Snapshot -> OrderBookUiState.Visible(event.data)
-                                    is OrderBookStreamEvent.Unavailable -> OrderBookUiState.Hidden
+                                    is OrderBookStreamEvent.Snapshot -> LiveOrderBookFeed.Active(event.data)
+                                    is OrderBookStreamEvent.Unavailable -> LiveOrderBookFeed.Hidden
                                 }
                             }
-                            .catch { emit(OrderBookUiState.Hidden) }
+                            .catch { emit(LiveOrderBookFeed.Hidden) }
                             .collect { emit(it) }
                     }
                 }
@@ -311,8 +387,30 @@ class DetailViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = OrderBookUiState.Hidden
+            initialValue = LiveOrderBookFeed.Hidden
         )
+
+    val orderBookState: StateFlow<OrderBookUiState> = combine(
+        liveOrderBookFeed,
+        _isOrderBookExpanded
+    ) { feed, isExpanded ->
+        when (feed) {
+            LiveOrderBookFeed.Hidden -> OrderBookUiState.Hidden
+            is LiveOrderBookFeed.Idle -> OrderBookUiState.Collapsed(feed.pairSymbol)
+            is LiveOrderBookFeed.Loading -> {
+                if (isExpanded) OrderBookUiState.Loading(feed.pairSymbol)
+                else OrderBookUiState.Collapsed(feed.pairSymbol)
+            }
+            is LiveOrderBookFeed.Active -> {
+                if (isExpanded) OrderBookUiState.Visible(feed.snapshot)
+                else OrderBookUiState.Collapsed(feed.snapshot.pairSymbol)
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = OrderBookUiState.Hidden
+    )
 
     private val _chart: MutableStateFlow<DetailState> = MutableStateFlow(DetailState.Loading)
     val chart: StateFlow<DetailState> = _chart.asStateFlow()
@@ -414,12 +512,86 @@ class DetailViewModel @Inject constructor(
         MutableStateFlow(ChartIndicatorConfig())
     val chartIndicatorConfig: StateFlow<ChartIndicatorConfig> = _chartIndicatorConfig.asStateFlow()
 
+    val chartLiquidityWallsOverlay: StateFlow<ChartLiquidityWallsOverlay?> = combine(
+        liveOrderBookFeed,
+        _isWallsIndicatorEnabled,
+        _detail,
+        _chartIndicatorConfig
+    ) { feed, isWallsEnabled, detailState, config ->
+        if (!isWallsEnabled) return@combine null
+        when (feed) {
+            LiveOrderBookFeed.Hidden -> null
+            is LiveOrderBookFeed.Idle,
+            is LiveOrderBookFeed.Loading -> ChartLiquidityWallsBuilder.loading(
+                vsCurrency = currentVsCurrency(),
+                zonePercents = config.wallZonePercents
+            )
+            is LiveOrderBookFeed.Active -> {
+                val spotPrice = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice ?: 0.0
+                ChartLiquidityWallsBuilder.fromDeepOrderBook(
+                    snapshot = feed.snapshot,
+                    spotPrice = spotPrice,
+                    zonePercents = config.wallZonePercents
+                )
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
     private val _isIndicatorSettingsVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isIndicatorSettingsVisible: StateFlow<Boolean> = _isIndicatorSettingsVisible.asStateFlow()
+
+    private val _activeIndicatorProfileId: MutableStateFlow<Long?> = MutableStateFlow(null)
+    val activeIndicatorProfileId: StateFlow<Long?> = _activeIndicatorProfileId.asStateFlow()
+
+    private val savedIndicatorProfileRecords: StateFlow<List<ChartIndicatorProfileRecord>> =
+        chartIndicatorRepository.observeProfiles()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+
+    val chartIndicatorProfiles: StateFlow<List<ChartIndicatorProfileUiModel>> =
+        savedIndicatorProfileRecords
+            .map { records -> records.map { ChartIndicatorProfileCodec.toUiModel(it) } }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+
+    val isActiveProfileModified: StateFlow<Boolean> = combine(
+        _activeIndicatorProfileId,
+        savedIndicatorProfileRecords,
+        combine(
+            _activeChartIndicator,
+            _isVwapIndicatorEnabled,
+            _isVolumeIndicatorEnabled,
+            _isRsiIndicatorEnabled,
+            _isWallsIndicatorEnabled
+        ) { activeOverlay, vwap, vol, rsi, walls ->
+            listOf(activeOverlay, vwap, vol, rsi, walls)
+        },
+        _chartIndicatorConfig
+    ) { profileId, records, _, _ ->
+        if (profileId == null) return@combine false
+        val activeProfile = records.firstOrNull { it.id == profileId } ?: return@combine false
+        currentSavedSetup() != activeProfile.setup
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
 
     private val _tradingHorizon: MutableStateFlow<TradingHorizon> =
         MutableStateFlow(TradingHorizon.SHORT_TERM)
     val tradingHorizon: StateFlow<TradingHorizon> = _tradingHorizon.asStateFlow()
+
+    private var hasLocalIndicatorMutation: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -428,12 +600,82 @@ class DetailViewModel @Inject constructor(
                 _coinIconsBySymbol.update { current -> cached + current }
             }
         }
+        viewModelScope.launch {
+            val persisted = runCatching { chartIndicatorRepository.getActiveState() }.getOrNull()
+            if (persisted != null && !hasLocalIndicatorMutation) {
+                val decoded = ChartIndicatorProfileCodec.decodeSetup(persisted.setup)
+                _activeChartIndicator.value = decoded.activeOverlay
+                _isVwapIndicatorEnabled.value = decoded.isVwapEnabled
+                _isVolumeIndicatorEnabled.value = decoded.isVolumeEnabled
+                _isRsiIndicatorEnabled.value = decoded.isRsiEnabled
+                _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
+                _chartIndicatorConfig.value = decoded.config
+                _activeIndicatorProfileId.value = persisted.activeProfileId
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                coinAlerts,
+                portfolioLocalRepository.observeTransactionsChronological(),
+                activeVsCurrency
+            ) { alerts, transactions, targetCurrency ->
+                val target = targetCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                val alertsNeedFx = alerts.any { !it.vsCurrency.equals(target, ignoreCase = true) }
+                val txNeedFx = transactions.any { !it.vsCurrency.equals(target, ignoreCase = true) }
+                target == "brl" || alertsNeedFx || txNeedFx
+            }
+                .distinctUntilChanged()
+                .collect { needsFx ->
+                    if (needsFx) {
+                        resolveBrlFxRate()
+                    }
+                }
+        }
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.language to it.currency }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    _dayTradeSetupState.update { current -> recomputeDayTradeSetupState(current) }
+                    val coinId = currentCoinId.value.trim()
+                    if (coinId.isNotEmpty()) {
+                        val wasRealTimeActive = _isRealTimeActive.value
+                        val rtSymbol = currentCoinSymbol
+                        getDetailById(coinId)
+                        getChartById(coinId, lastLoadedChartDays)
+                        getInsightsByCoinId(coinId)
+                        val newsQuery = currentCoinName.ifBlank { currentCoinSymbol }
+                        if (newsQuery.isNotBlank()) {
+                            getNewsByQuery(newsQuery)
+                        }
+                        if (wasRealTimeActive) {
+                            stopRealTime()
+                            toggleRealTime(enabled = true, coinId = coinId, coinSymbol = rtSymbol)
+                        }
+                    }
+                }
+        }
+    }
+
+    private suspend fun resolveBrlFxRate() {
+        if (_usdToBrlRate.value == null) {
+            runCatching { fxRateService.getCachedUsdToQuoteRate("brl") }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { _usdToBrlRate.value = it }
+        }
+        runCatching { fxRateService.resolveUsdToQuoteRate("brl") }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { _usdToBrlRate.value = it }
     }
 
     private var webSocketJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
     private var lastChartIsBar: Boolean = false
+    private var lastLoadedChartDays: Int = DaysOfChart.DAY.value
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
     private var lastDayTradeTurnRequest: Pair<String, AiDayTradeAnalysisRequest>? = null
@@ -486,9 +728,17 @@ class DetailViewModel @Inject constructor(
                 _isIndicatorSettingsVisible.value = false
             }
             is DetailIntent.ApplyChartIndicatorConfig -> applyChartIndicatorConfig(intent.config)
-            is DetailIntent.ResetChartIndicatorConfig -> {
-                _chartIndicatorConfig.value = ChartIndicatorConfig()
-            }
+            is DetailIntent.ResetChartIndicatorConfig -> resetChartIndicatorConfig()
+            is DetailIntent.SaveChartIndicatorProfile -> saveChartIndicatorProfile(
+                name = intent.name,
+                configOverride = intent.configOverride
+            )
+            is DetailIntent.SelectChartIndicatorProfile -> selectChartIndicatorProfile(intent.profileId)
+            is DetailIntent.UpdateChartIndicatorProfile -> updateChartIndicatorProfile(
+                profileId = intent.profileId,
+                configOverride = intent.configOverride
+            )
+            is DetailIntent.DeleteChartIndicatorProfile -> deleteChartIndicatorProfile(intent.profileId)
             is DetailIntent.CreatePriceAlert -> createPriceAlert(
                 coinId = intent.coinId,
                 direction = intent.direction,
@@ -515,27 +765,116 @@ class DetailViewModel @Inject constructor(
     }
 
     private fun toggleChartIndicator(indicator: ChartOverlayIndicator) {
-        if (indicator == ChartOverlayIndicator.VWAP) {
-            _isVwapIndicatorEnabled.update { !it }
-            return
+        hasLocalIndicatorMutation = true
+        when (indicator) {
+            ChartOverlayIndicator.VWAP -> _isVwapIndicatorEnabled.update { !it }
+            ChartOverlayIndicator.VOL -> _isVolumeIndicatorEnabled.update { !it }
+            ChartOverlayIndicator.RSI -> _isRsiIndicatorEnabled.update { !it }
+            ChartOverlayIndicator.WALLS -> _isWallsIndicatorEnabled.update { !it }
+            else -> _activeChartIndicator.update { current ->
+                if (current == indicator) ChartOverlayIndicator.NONE else indicator
+            }
         }
-        if (indicator == ChartOverlayIndicator.VOL) {
-            _isVolumeIndicatorEnabled.update { !it }
-            return
-        }
-        if (indicator == ChartOverlayIndicator.RSI) {
-            _isRsiIndicatorEnabled.update { !it }
-            return
-        }
-        _activeChartIndicator.update { current ->
-            if (current == indicator) ChartOverlayIndicator.NONE else indicator
-        }
+        persistCurrentIndicatorState()
     }
 
     private fun applyChartIndicatorConfig(config: ChartIndicatorConfig) {
         if (!config.isValid()) return
+        hasLocalIndicatorMutation = true
         _chartIndicatorConfig.value = config
         _isIndicatorSettingsVisible.value = false
+        persistCurrentIndicatorState()
+    }
+
+    private fun resetChartIndicatorConfig() {
+        hasLocalIndicatorMutation = true
+        _chartIndicatorConfig.value = ChartIndicatorConfig()
+        persistCurrentIndicatorState()
+    }
+
+    private fun currentSavedSetup(): SavedChartIndicatorSetup {
+        return ChartIndicatorProfileCodec.toSavedSetup(
+            activeOverlay = _activeChartIndicator.value,
+            isVwapEnabled = _isVwapIndicatorEnabled.value,
+            isVolumeEnabled = _isVolumeIndicatorEnabled.value,
+            isRsiEnabled = _isRsiIndicatorEnabled.value,
+            isWallsEnabled = _isWallsIndicatorEnabled.value,
+            config = _chartIndicatorConfig.value
+        )
+    }
+
+    private fun persistCurrentIndicatorState() {
+        val snapshot = PersistedChartIndicatorState(
+            setup = currentSavedSetup(),
+            activeProfileId = _activeIndicatorProfileId.value
+        )
+        viewModelScope.launch {
+            chartIndicatorRepository.saveActiveState(snapshot)
+        }
+    }
+
+    private fun saveChartIndicatorProfile(
+        name: String,
+        configOverride: ChartIndicatorConfig?
+    ) {
+        hasLocalIndicatorMutation = true
+        if (configOverride != null && configOverride.isValid()) {
+            _chartIndicatorConfig.value = configOverride
+        }
+        val setup = currentSavedSetup()
+        viewModelScope.launch {
+            val result = chartIndicatorRepository.saveNewProfile(
+                name = name,
+                setup = setup
+            )
+            if (result is SaveChartIndicatorProfileResult.Success) {
+                _activeIndicatorProfileId.value = result.profile.id
+            }
+        }
+    }
+
+    private fun selectChartIndicatorProfile(profileId: Long) {
+        hasLocalIndicatorMutation = true
+        viewModelScope.launch {
+            val selected = chartIndicatorRepository.selectProfile(profileId) ?: return@launch
+            val decoded = ChartIndicatorProfileCodec.decodeSetup(selected.setup)
+            _activeChartIndicator.value = decoded.activeOverlay
+            _isVwapIndicatorEnabled.value = decoded.isVwapEnabled
+            _isVolumeIndicatorEnabled.value = decoded.isVolumeEnabled
+            _isRsiIndicatorEnabled.value = decoded.isRsiEnabled
+            _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
+            _chartIndicatorConfig.value = decoded.config
+            _activeIndicatorProfileId.value = selected.id
+        }
+    }
+
+    private fun updateChartIndicatorProfile(
+        profileId: Long,
+        configOverride: ChartIndicatorConfig?
+    ) {
+        hasLocalIndicatorMutation = true
+        if (configOverride != null && configOverride.isValid()) {
+            _chartIndicatorConfig.value = configOverride
+        }
+        val setup = currentSavedSetup()
+        viewModelScope.launch {
+            val updated = chartIndicatorRepository.updateProfile(
+                profileId = profileId,
+                setup = setup
+            )
+            if (updated != null) {
+                _activeIndicatorProfileId.value = updated.id
+            }
+        }
+    }
+
+    private fun deleteChartIndicatorProfile(profileId: Long) {
+        viewModelScope.launch {
+            chartIndicatorRepository.deleteProfile(profileId)
+            if (_activeIndicatorProfileId.value == profileId) {
+                _activeIndicatorProfileId.value = null
+            }
+        }
     }
 
     private fun resetChartAiState() {
@@ -669,10 +1008,6 @@ class DetailViewModel @Inject constructor(
             _isOrderBookExpanded.value = false
             _orderBookMultiplier.value = OrderBookMultiplier.DEFAULT
             _orderBookPairAvailability.value = null
-            _activeChartIndicator.value = ChartOverlayIndicator.NONE
-            _isVwapIndicatorEnabled.value = false
-            _isVolumeIndicatorEnabled.value = false
-            _isRsiIndicatorEnabled.value = false
             _isIndicatorSettingsVisible.value = false
         }
         currentCoinId.value = id
@@ -755,8 +1090,8 @@ class DetailViewModel @Inject constructor(
         activeRealTimeCoinId = normalizedCoinId
         _isRealTimeActive.value = true
 
-        val locale = Locale.getDefault()
-        val vsCurrency = if (locale.language.equals("pt", ignoreCase = true)) "brl" else "usd"
+        val vsCurrency = currentVsCurrency()
+        val locale = localeForVsCurrency(vsCurrency, defaultContentLocale())
 
         webSocketJob = viewModelScope.launch {
             val pairAvailable = resolveOrderBookPairAvailability(cleanSymbol)
@@ -909,7 +1244,8 @@ class DetailViewModel @Inject constructor(
 
         val coin = detailSuccess.coin
         val coinId = currentCoinId.value.ifBlank { coin.symbol.lowercase(Locale.US) }
-        val locale = Locale.getDefault()
+        val contentLocale = defaultContentLocale()
+        val locale = defaultMoneyLocale()
         val timeframeLabel = if (_isRealTimeActive.value) {
             if (isPortuguese) "Tempo Real" else "Live"
         } else {
@@ -986,14 +1322,14 @@ class DetailViewModel @Inject constructor(
             periodEndPriceFormatted = endPrice.formatLivePrice(locale),
             periodMinPriceFormatted = minPrice.formatLivePrice(locale),
             periodMaxPriceFormatted = maxPrice.formatLivePrice(locale),
-            periodChangePercentFormatted = netChangePercent.formatPercentage(locale),
+            periodChangePercentFormatted = netChangePercent.formatPercentage(contentLocale),
             sampledPointsSummary = sampledSummary,
             activeIndicatorLabels = activeIndicatorLabels,
             activeIndicatorsSummary = activeIndicatorsSummary,
             orderBookSummary = orderBookSummaryOverride ?: orderBookSummary,
             portfolioPositionSummary = positionSummary,
             macroContextSummary = macroContextSummary,
-            languageTag = locale.language,
+            languageTag = contentLocale.language,
             followUpQuestion = followUpQuestion,
             conversationHistory = conversationHistory
         )
@@ -1150,7 +1486,11 @@ class DetailViewModel @Inject constructor(
                 }
             }
 
-            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VWAP, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+            ChartOverlayIndicator.NONE,
+            ChartOverlayIndicator.VWAP,
+            ChartOverlayIndicator.VOL,
+            ChartOverlayIndicator.RSI,
+            ChartOverlayIndicator.WALLS -> Unit
         }
 
         if (isVwapEnabled) {
@@ -1815,12 +2155,14 @@ class DetailViewModel @Inject constructor(
             (riskValue / capital) * 100.0
         }
 
-        val locale = Locale.getDefault()
+        val contentLocale = defaultContentLocale()
+        val vsCurrency = currentVsCurrency()
+        val moneyLocale = localeForVsCurrency(vsCurrency, contentLocale)
         val pt = isPortuguese
-        val capitalFormatted = capital.formatMoney(locale)
-        val maxRiskFormatted = maxRiskAmount.formatMoney(locale)
-        val maxRiskPercentFormatted = formatPercentDisplay(riskPercent, locale)
-        val currencyCode = if (pt) "BRL" else "USD"
+        val capitalFormatted = capital.formatMoney(moneyLocale)
+        val maxRiskFormatted = maxRiskAmount.formatMoney(moneyLocale)
+        val maxRiskPercentFormatted = formatPercentDisplay(riskPercent, contentLocale)
+        val currencyCode = vsCurrency.uppercase(Locale.US)
         val tradeDirection = if (evaluated.isLongDirection) {
             if (pt) "Compra (Long)" else "Buy (Long)"
         } else {
@@ -2000,14 +2342,16 @@ class DetailViewModel @Inject constructor(
             isPercentRiskMode = true,
             riskInput = DEFAULT_DAY_TRADE_RISK_PERCENT,
             isLongDirection = true,
-            currencyCode = if (isPortuguese) "BRL" else "USD"
+            currencyCode = currentVsCurrency().uppercase(Locale.US)
         )
     )
 
     private fun recomputeDayTradeSetupState(state: DayTradeSetupUiState): DayTradeSetupUiState {
-        val locale = Locale.getDefault()
+        val contentLocale = defaultContentLocale()
+        val vsCurrency = currentVsCurrency()
+        val locale = localeForVsCurrency(vsCurrency, contentLocale)
         val pt = isPortuguese
-        val currencyCode = if (pt) "BRL" else "USD"
+        val currencyCode = vsCurrency.uppercase(Locale.US)
         val capital = state.capitalInput.replace(',', '.').toDoubleOrNull()
         val riskValue = state.riskInput.replace(',', '.').toDoubleOrNull()
 
@@ -2067,7 +2411,7 @@ class DetailViewModel @Inject constructor(
             }
             val maxRiskAmount = capital * (riskValue / 100.0)
             val lossFormatted = maxRiskAmount.formatMoney(locale)
-            val pctFormatted = formatPercentDisplay(riskValue, locale)
+            val pctFormatted = formatPercentDisplay(riskValue, contentLocale)
             val preview = if (pt) {
                 "Perda máxima permitida: $lossFormatted ($pctFormatted)"
             } else {
@@ -2094,7 +2438,7 @@ class DetailViewModel @Inject constructor(
             }
             val pct = (riskValue / capital) * 100.0
             val lossFormatted = riskValue.formatMoney(locale)
-            val pctFormatted = formatPercentDisplay(pct, locale)
+            val pctFormatted = formatPercentDisplay(pct, contentLocale)
             val preview = if (pt) {
                 "Perda máxima permitida: $lossFormatted ($pctFormatted)"
             } else {
@@ -2150,7 +2494,7 @@ class DetailViewModel @Inject constructor(
         tick: LivePriceTick,
         expectedCoinId: String,
         expectedVsCurrency: String,
-        locale: Locale = Locale.getDefault()
+        locale: Locale = defaultMoneyLocale()
     ): ValidatedLiveTick? {
         if (!tick.price.isFinite() || tick.price <= 0.0) return null
         if (tick.coinId.isNotBlank() && !tick.coinId.equals(expectedCoinId, ignoreCase = true)) {
@@ -2161,7 +2505,7 @@ class DetailViewModel @Inject constructor(
         }
         val formattedPrice = tick.price.formatLivePrice(locale).takeIf { it.isNotBlank() } ?: return null
         val validChange = tick.change24h?.takeIf { it.isFinite() }
-        val formattedChange = validChange?.formatPercentage(locale)
+        val formattedChange = validChange?.formatPercentage(defaultContentLocale())
         val timestamp = tick.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         return ValidatedLiveTick(
             price = tick.price,
@@ -2173,6 +2517,7 @@ class DetailViewModel @Inject constructor(
     }
 
     fun getChartById(id: String, days: Int = 1) {
+        lastLoadedChartDays = days
         viewModelScope.launch {
             _chart.update { DetailState.Loading }
             useCase.getChartDetailById(id, days)
@@ -2225,6 +2570,7 @@ class DetailViewModel @Inject constructor(
     private fun refreshAll(id: String, days: Int) {
         if (id.isBlank() || _isRefreshing.value) return
         currentCoinId.value = id
+        lastLoadedChartDays = days
         viewModelScope.launch {
             _isRefreshing.value = true
             try {

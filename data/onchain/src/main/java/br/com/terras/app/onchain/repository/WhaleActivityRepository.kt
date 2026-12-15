@@ -118,7 +118,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
         platforms: List<CoinPlatformContract>,
         customWatchlist: List<WhaleWatchlistRecord>,
         forceRefresh: Boolean
-    ): Result<WhaleAnalysisSnapshot> {
+    ): Result<WhaleAnalysisSnapshot> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val cleanCoinId = coinId.trim().lowercase(Locale.US)
         val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
         val activeCurrency = currentVsCurrency().lowercase(Locale.US)
@@ -127,7 +127,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
 
         val cached = cache[cacheKey]
         if (!forceRefresh && cached != null && now - cached.cachedAtMillis <= CACHE_TTL_MS) {
-            return Result.success(
+            return@withContext Result.success(
                 cached.snapshot.copy(
                     fromCache = true,
                     watchlistItems = mergeCustomWalletsIfNeeded(
@@ -188,7 +188,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
 
         // If every supported network failed and we have a stale cache, return stale snapshot gracefully
         if (targets.isNotEmpty() && failedNetworks.size == targets.size && cached != null) {
-            return Result.success(
+            return@withContext Result.success(
                 cached.snapshot.copy(
                     failedNetworks = failedNetworks.distinct(),
                     fromCache = true
@@ -253,7 +253,7 @@ class WhaleActivityRepositoryImpl @Inject constructor(
 
         if (cache.size > 20) cache.clear()
         cache[cacheKey] = CachedSnapshot(snapshot = snapshot, cachedAtMillis = now)
-        return Result.success(snapshot)
+        Result.success(snapshot)
     }
 
     override suspend fun fetchWalletStatus(

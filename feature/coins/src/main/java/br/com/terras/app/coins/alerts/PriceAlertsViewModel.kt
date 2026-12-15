@@ -2,12 +2,16 @@ package br.com.terras.app.coins.alerts
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.price.NoOpCoinGeckoSimplePriceService
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
 import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
-import br.com.terras.app.database.alerts.CreatePriceAlertRequest
 import br.com.terras.app.database.alerts.NoOpConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
@@ -31,7 +35,9 @@ import javax.inject.Inject
 class PriceAlertsViewModel @Inject constructor(
     private val alertRepository: PriceAlertLocalRepository,
     private val simplePriceService: CoinGeckoSimplePriceService = NoOpCoinGeckoSimplePriceService,
-    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository
+    private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : ViewModel() {
 
     val alerts: StateFlow<List<PriceAlertRecord>> = alertRepository.observeAllAlerts()
@@ -59,6 +65,17 @@ class PriceAlertsViewModel @Inject constructor(
         initialValue = 0
     )
 
+    val activeVsCurrency: StateFlow<String> = settingsRepository.currencyFlow
+        .map { it.vsCurrency }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = currentVsCurrency()
+        )
+
+    private val _usdToBrlRate = MutableStateFlow<Double?>(null)
+    val usdToBrlRate: StateFlow<Double?> = _usdToBrlRate.asStateFlow()
+
     private val _livePrices = MutableStateFlow<Map<String, Double>>(emptyMap())
     val livePrices: StateFlow<Map<String, Double>> = _livePrices.asStateFlow()
 
@@ -67,14 +84,28 @@ class PriceAlertsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            alerts
-                .map { records ->
-                    records.map { record ->
-                        record.coinId.trim().lowercase(Locale.US) to record.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
-                    }.distinct()
-                }
+            combine(alerts, activeVsCurrency) { records, targetCurrency ->
+                val target = targetCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                val needsFx = records.any { record ->
+                    !record.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }.equals(target, ignoreCase = true)
+                } || target == "brl"
+                val pairs = buildSet {
+                    records.forEach { record ->
+                        val coinId = record.coinId.trim().lowercase(Locale.US)
+                        if (coinId.isNotEmpty()) {
+                            add(coinId to target)
+                            val stored = record.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                            add(coinId to stored)
+                        }
+                    }
+                }.toList()
+                needsFx to pairs
+            }
                 .distinctUntilChanged()
-                .collect { pairs ->
+                .collect { (needsFx, pairs) ->
+                    if (needsFx) {
+                        resolveBrlFxRate()
+                    }
                     if (pairs.isNotEmpty()) {
                         fetchSpotPricesForPairs(pairs)
                     }
@@ -86,14 +117,42 @@ class PriceAlertsViewModel @Inject constructor(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val pairs = alerts.value.map { record ->
-                    record.coinId.trim().lowercase(Locale.US) to record.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
-                }.distinct()
+                val target = activeVsCurrency.value.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                val currentAlerts = alerts.value
+                val needsFx = currentAlerts.any {
+                    !it.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }.equals(target, ignoreCase = true)
+                } || target == "brl"
+                if (needsFx) {
+                    resolveBrlFxRate()
+                }
+                val pairs = buildSet {
+                    currentAlerts.forEach { record ->
+                        val coinId = record.coinId.trim().lowercase(Locale.US)
+                        if (coinId.isNotEmpty()) {
+                            add(coinId to target)
+                            val stored = record.vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+                            add(coinId to stored)
+                        }
+                    }
+                }.toList()
                 fetchSpotPricesForPairs(pairs)
             } finally {
                 _isRefreshing.value = false
             }
         }
+    }
+
+    private suspend fun resolveBrlFxRate() {
+        if (_usdToBrlRate.value == null) {
+            runCatching { fxRateService.getCachedUsdToQuoteRate("brl") }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { _usdToBrlRate.value = it }
+        }
+        runCatching { fxRateService.resolveUsdToQuoteRate("brl") }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { _usdToBrlRate.value = it }
     }
 
     fun toggleAlert(alertId: Long, enabled: Boolean) {
@@ -150,7 +209,8 @@ class PriceAlertsViewModel @Inject constructor(
         alert: PriceAlertRecord,
         newDirection: PriceAlertDirection,
         newTargetPrice: Double,
-        newFrequency: ConfluenceAlertFrequency = alert.frequency
+        newFrequency: ConfluenceAlertFrequency = alert.frequency,
+        newVsCurrency: String? = null
     ) {
         if (!newTargetPrice.isFinite() || newTargetPrice <= 0.0) return
         viewModelScope.launch {
@@ -160,7 +220,8 @@ class PriceAlertsViewModel @Inject constructor(
                     direction = newDirection,
                     targetPrice = newTargetPrice,
                     repeatEnabled = newFrequency.repeatEnabled,
-                    repeatIntervalMinutes = newFrequency.intervalMinutes
+                    repeatIntervalMinutes = newFrequency.intervalMinutes,
+                    vsCurrency = newVsCurrency
                 )
             )
         }

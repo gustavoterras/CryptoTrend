@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -438,8 +437,8 @@ internal fun WhaleOrderBookDepthSection(
                     }
                 }
 
-                // Smooth dominance split bar
-                val bidRatio by animateFloatAsState(
+                // Smooth dominance split bar (state read deferred to Canvas draw phase)
+                val bidRatioState = animateFloatAsState(
                     targetValue = (walls.bidDominancePercent / 100f).coerceIn(0.05f, 0.95f),
                     animationSpec = tween(durationMillis = 360),
                     label = "whaleDepthDominanceRatio"
@@ -451,7 +450,7 @@ internal fun WhaleOrderBookDepthSection(
                 ) {
                     val gapPx = 3.dp.toPx()
                     val usable = (size.width - gapPx).coerceAtLeast(0f)
-                    val bidW = usable * bidRatio
+                    val bidW = usable * bidRatioState.value
                     val askW = (usable - bidW).coerceAtLeast(0f)
                     val radius = CornerRadius(size.height / 2f, size.height / 2f)
                     drawRoundRect(
@@ -666,7 +665,7 @@ private fun PriceZoneRow(
     accentColor: Color
 ) {
     val targetFrac = (zone.cumulativeUsd / maxCumulativeUsd).toFloat().coerceIn(0.06f, 1f)
-    val animatedFrac by animateFloatAsState(
+    val animatedFracState = animateFloatAsState(
         targetValue = targetFrac,
         animationSpec = tween(durationMillis = 360),
         label = "zoneBar_${zone.id}"
@@ -674,6 +673,9 @@ private fun PriceZoneRow(
     val distFormatted = remember(zone.distancePercentFromSpot) {
         val sign = if (zone.distancePercentFromSpot >= 0.0) "+" else ""
         String.format(Locale.US, "%s%.1f%%", sign, zone.distancePercentFromSpot)
+    }
+    val cumulativeFormatted = remember(zone.cumulativeUsd, vsCurrency) {
+        WhaleFlowCalculator.formatCompactCurrency(zone.cumulativeUsd, vsCurrency = vsCurrency)
     }
     val wallAccentColor = MaterialTheme.colorScheme.scrim
 
@@ -735,7 +737,7 @@ private fun PriceZoneRow(
                 }
             }
 
-            // Middle: Shared-scale horizontal cumulative bar
+            // Middle: Shared-scale horizontal cumulative bar (state read deferred to Canvas draw phase)
             Canvas(
                 modifier = Modifier
                     .weight(1f)
@@ -748,7 +750,7 @@ private fun PriceZoneRow(
                     size = size,
                     cornerRadius = radius
                 )
-                val barW = (size.width * animatedFrac).coerceAtLeast(6.dp.toPx())
+                val barW = (size.width * animatedFracState.value).coerceAtLeast(6.dp.toPx())
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
@@ -766,7 +768,7 @@ private fun PriceZoneRow(
 
             // Right: Exact cumulative liquidity value in active currency
             Text(
-                text = WhaleFlowCalculator.formatCompactCurrency(zone.cumulativeUsd, vsCurrency = vsCurrency),
+                text = cumulativeFormatted,
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,

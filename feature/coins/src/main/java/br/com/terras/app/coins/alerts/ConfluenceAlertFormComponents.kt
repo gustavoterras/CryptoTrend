@@ -270,7 +270,7 @@ internal fun ConfluenceAlertFormFields(
                         onClearValidationError()
                     },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSelectedPreset) presetColor.copy(alpha = 0.14f) else Color.Transparent,
+                    color = if (isSelectedPreset) presetColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (isSelectedPreset) presetColor else MaterialTheme.colorScheme.outlineVariant

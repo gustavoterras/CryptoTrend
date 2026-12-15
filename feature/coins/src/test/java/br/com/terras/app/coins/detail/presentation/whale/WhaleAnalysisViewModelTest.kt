@@ -4,6 +4,7 @@ import br.com.terras.app.coins.MainDispatcherRule
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
@@ -129,12 +130,18 @@ class WhaleAnalysisViewModelTest {
         }
     }
 
-    private class FakeOrderBookService : CoinbaseOrderBookService {
-        override suspend fun isPairAvailable(coinSymbol: String): Boolean = false
+    private class FakeOrderBookService(
+        private val available: Boolean = false
+    ) : CoinbaseOrderBookService {
+        var observeCount = 0
+        override suspend fun isPairAvailable(coinSymbol: String): Boolean = available
         override fun observeOrderBook(
             coinSymbol: String,
             multiplier: StateFlow<OrderBookMultiplier>
-        ): Flow<OrderBookStreamEvent> = emptyFlow()
+        ): Flow<OrderBookStreamEvent> {
+            observeCount++
+            return emptyFlow()
+        }
     }
 
     private class FakeWhaleAiAnalyzer(
@@ -471,5 +478,44 @@ class WhaleAnalysisViewModelTest {
         fakeClock = 26_100L // +10.1s (>= 10s) -> applied
         vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun externalOrderBookManaged_preventsDuplicateInternalWebSocketOnExpand() = runTest {
+        val fakeOrderBookService = FakeOrderBookService(available = true)
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = fakeOrderBookService,
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        vm.updateExternalOrderBookState(OrderBookUiState.Collapsed("BTC-USD"))
+        vm.setExpanded(true)
+        vm.updateExternalOrderBookState(OrderBookUiState.Loading("BTC-USD"))
+        advanceUntilIdle()
+
+        assertEquals(0, fakeOrderBookService.observeCount)
+        assertTrue(vm.uiState.value.isOrderBookWallsLoading)
+        assertFalse(vm.uiState.value.isOrderBookUnavailable)
+    }
+
+    @Test
+    fun bindCoinContext_ignoresLivePriceOnlyTicksToAvoidRecompositionStorm() = runTest {
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        val initialState = vm.uiState.value
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_125.50, "$70,125.50", emptyList())
+        assertTrue(vm.uiState.value === initialState)
     }
 }

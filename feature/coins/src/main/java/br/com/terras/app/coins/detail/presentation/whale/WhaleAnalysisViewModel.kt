@@ -6,6 +6,7 @@ import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPlatformVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
@@ -124,7 +125,10 @@ class WhaleAnalysisViewModel @Inject constructor(
     private var rawSnapshot: WhaleAnalysisSnapshot? = null
     private var latestCustomRecords: List<WhaleWatchlistRecord> = emptyList()
     private var latestOrderBookSnapshot: OrderBookSnapshotVO? = null
+    private var latestSpotPriceUsd: Double = 0.0
+    private var latestSpotPriceFormatted: String = ""
     private var hasExternalOrderBookFeed: Boolean = false
+    private var externalOrderBookManaged: Boolean = false
     private var lastOrderBookAppliedAtMillis: Long = 0L
     internal var clockMillis: () -> Long = { System.currentTimeMillis() }
 
@@ -144,26 +148,36 @@ class WhaleAnalysisViewModel @Inject constructor(
     ) {
         val cleanCoinId = coinId.trim().lowercase(Locale.US)
         val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
+        if (spotPriceUsd.isFinite() && spotPriceUsd > 0.0) {
+            latestSpotPriceUsd = spotPriceUsd
+        }
+        if (spotPriceFormatted.isNotBlank()) {
+            latestSpotPriceFormatted = spotPriceFormatted
+        }
+
+        val coinChanged = cleanCoinId != boundCoinId
         val mappedPlatforms = platforms.map {
             CoinPlatformContract(networkName = it.network, contractAddress = it.contractAddress)
         }
-        val targets = KnownWhaleRegistry.resolveTargets(
-            coinId = cleanCoinId,
-            coinSymbol = cleanSymbol,
-            platforms = mappedPlatforms
-        )
-        val supported = targets.map { it.network }
+        val platformsChanged = coinChanged || mappedPlatforms != currentPlatforms
         currentPlatforms = mappedPlatforms
 
-        val coinChanged = cleanCoinId != boundCoinId
         if (coinChanged) {
+            val targets = KnownWhaleRegistry.resolveTargets(
+                coinId = cleanCoinId,
+                coinSymbol = cleanSymbol,
+                platforms = mappedPlatforms
+            )
+            val supported = targets.map { it.network }
             boundCoinId = cleanCoinId
             rawSnapshot = null
             latestOrderBookSnapshot = null
             hasExternalOrderBookFeed = false
+            externalOrderBookManaged = false
             lastOrderBookAppliedAtMillis = 0L
             loadJob?.cancel()
             internalOrderBookJob?.cancel()
+            internalOrderBookJob = null
             aiAnalysisJob?.cancel()
 
             _uiState.value = WhaleAnalysisUiState(
@@ -178,14 +192,78 @@ class WhaleAnalysisViewModel @Inject constructor(
             observeCustomWatchlist(cleanCoinId)
             observeAiHistory(cleanCoinId)
         } else {
-            _uiState.update { state ->
-                state.copy(
-                    coinName = coinName,
-                    coinSymbol = cleanSymbol,
-                    spotPriceUsd = if (spotPriceUsd > 0.0) spotPriceUsd else state.spotPriceUsd,
-                    spotPriceFormatted = spotPriceFormatted.ifBlank { state.spotPriceFormatted },
-                    supportedNetworks = supported
-                )
+            val current = _uiState.value
+            val needsMetadataUpdate = current.coinName != coinName ||
+                current.coinSymbol != cleanSymbol ||
+                platformsChanged ||
+                (current.spotPriceUsd <= 0.0 && spotPriceUsd > 0.0) ||
+                (current.spotPriceFormatted.isBlank() && spotPriceFormatted.isNotBlank())
+            if (needsMetadataUpdate) {
+                val supported = if (platformsChanged) {
+                    KnownWhaleRegistry.resolveTargets(
+                        coinId = cleanCoinId,
+                        coinSymbol = cleanSymbol,
+                        platforms = mappedPlatforms
+                    ).map { it.network }
+                } else {
+                    current.supportedNetworks
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        coinName = coinName,
+                        coinSymbol = cleanSymbol,
+                        spotPriceUsd = if (spotPriceUsd > 0.0) spotPriceUsd else state.spotPriceUsd,
+                        spotPriceFormatted = spotPriceFormatted.ifBlank { state.spotPriceFormatted },
+                        supportedNetworks = supported
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateExternalOrderBookState(orderBookState: OrderBookUiState) {
+        externalOrderBookManaged = true
+        when (orderBookState) {
+            is OrderBookUiState.Visible -> {
+                hasExternalOrderBookFeed = true
+                internalOrderBookJob?.cancel()
+                internalOrderBookJob = null
+                applyOrderBookSnapshot(snapshot = orderBookState.snapshot, force = false)
+            }
+            is OrderBookUiState.Loading -> {
+                hasExternalOrderBookFeed = true
+                internalOrderBookJob?.cancel()
+                internalOrderBookJob = null
+                val current = _uiState.value
+                val shouldShowLoading = current.orderBookWalls == null
+                if (current.isOrderBookWallsLoading != shouldShowLoading || current.isOrderBookUnavailable) {
+                    _uiState.update {
+                        it.copy(
+                            isOrderBookWallsLoading = shouldShowLoading,
+                            isOrderBookUnavailable = false
+                        )
+                    }
+                }
+            }
+            is OrderBookUiState.Collapsed -> {
+                hasExternalOrderBookFeed = true
+                internalOrderBookJob?.cancel()
+                internalOrderBookJob = null
+            }
+            is OrderBookUiState.Hidden -> {
+                hasExternalOrderBookFeed = false
+                internalOrderBookJob?.cancel()
+                internalOrderBookJob = null
+                val current = _uiState.value
+                if (current.isOrderBookWallsLoading || !current.isOrderBookUnavailable || current.orderBookWalls != null) {
+                    _uiState.update {
+                        it.copy(
+                            isOrderBookWallsLoading = false,
+                            isOrderBookUnavailable = true,
+                            orderBookWalls = null
+                        )
+                    }
+                }
             }
         }
     }
@@ -196,7 +274,7 @@ class WhaleAnalysisViewModel @Inject constructor(
             internalOrderBookJob?.cancel()
             internalOrderBookJob = null
             applyOrderBookSnapshot(snapshot = snapshot, force = false)
-        } else if (_uiState.value.isExpanded) {
+        } else if (_uiState.value.isExpanded && !externalOrderBookManaged) {
             ensureInternalOrderBookObservation()
         }
     }
@@ -238,9 +316,10 @@ class WhaleAnalysisViewModel @Inject constructor(
             return
         }
         lastOrderBookAppliedAtMillis = now
+        val effectiveSpot = latestSpotPriceUsd.takeIf { it > 0.0 } ?: state.spotPriceUsd
         val walls = WhaleOrderBookAnalyzer.analyze(
             snapshot = snapshot,
-            spotPriceUsd = state.spotPriceUsd
+            spotPriceUsd = effectiveSpot
         )
         _uiState.update {
             it.copy(
@@ -262,7 +341,7 @@ class WhaleAnalysisViewModel @Inject constructor(
             if (!_uiState.value.hasLoadedOnce && !_uiState.value.isLoading) {
                 loadWhaleData(forceRefresh = false)
             }
-            if (!hasExternalOrderBookFeed) {
+            if (!hasExternalOrderBookFeed && !externalOrderBookManaged) {
                 ensureInternalOrderBookObservation()
             }
         } else {
@@ -378,7 +457,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                     record = saved,
                     coinId = state.coinId,
                     coinSymbol = state.coinSymbol,
-                    spotPriceUsd = state.spotPriceUsd,
+                    spotPriceUsd = latestSpotPriceUsd.takeIf { it > 0.0 } ?: state.spotPriceUsd,
                     platforms = currentPlatforms
                 )
                 _uiState.update { current ->
@@ -451,7 +530,7 @@ class WhaleAnalysisViewModel @Inject constructor(
             val result = whaleRepository.fetchWhaleSnapshot(
                 coinId = state.coinId,
                 coinSymbol = state.coinSymbol,
-                spotPriceUsd = state.spotPriceUsd,
+                spotPriceUsd = latestSpotPriceUsd.takeIf { it > 0.0 } ?: state.spotPriceUsd,
                 platforms = currentPlatforms,
                 customWatchlist = customWallets,
                 forceRefresh = forceRefresh
@@ -629,7 +708,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                         coinId = state.coinId,
                         coinSymbol = state.coinSymbol,
                         minThresholdUsd = AUTO_ANALYSIS_BASELINE_USD,
-                        spotPriceFormatted = state.spotPriceFormatted,
+                        spotPriceFormatted = latestSpotPriceFormatted.ifBlank { state.spotPriceFormatted },
                         payloadSha256 = request.payloadSha256,
                         report = finalReport
                     )
@@ -737,7 +816,7 @@ class WhaleAnalysisViewModel @Inject constructor(
             }
         }.toString()
 
-        val languageTag = if (Locale.getDefault().language.equals("pt", ignoreCase = true)) "pt" else "en"
+        val languageTag = if (br.com.terras.app.common.defaultContentLocale().language.equals("pt", ignoreCase = true)) "pt" else "en"
         val digestSource = listOf(
             state.coinId,
             "AUTO",

@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +63,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
@@ -73,6 +73,7 @@ import br.com.terras.app.common.formatMoney
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import kotlin.math.abs
 import kotlin.math.min
@@ -103,6 +104,7 @@ fun LineChartCompose(
     vwapOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
+    wallsOverlay: ChartLiquidityWallsOverlay? = null,
     selectedDays: Int? = null,
     coinSymbol: String? = null,
     isLive: Boolean = false
@@ -111,7 +113,7 @@ fun LineChartCompose(
         return
     }
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val effectiveUpColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
     val effectiveDownColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
@@ -179,6 +181,27 @@ fun LineChartCompose(
         }
     }
 
+    val hasActiveWalls = wallsOverlay != null && wallsOverlay.hasWalls
+    var displayedWallsOverlay by remember { mutableStateOf(wallsOverlay?.takeIf { it.hasWalls }) }
+    if (hasActiveWalls) {
+        displayedWallsOverlay = wallsOverlay
+    }
+    val wallsRevealAnim = remember { Animatable(if (hasActiveWalls) 1f else 0f) }
+    LaunchedEffect(hasActiveWalls) {
+        if (hasActiveWalls) {
+            wallsRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+        } else {
+            wallsRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+            displayedWallsOverlay = null
+        }
+    }
+
     var displayedVolumeOverlay by remember { mutableStateOf(volumeOverlay) }
     if (volumeOverlay != null) displayedVolumeOverlay = volumeOverlay
     val isVolumeTargetActive = volumeOverlay != null && volumeOverlay.volumes.isNotEmpty()
@@ -213,18 +236,30 @@ fun LineChartCompose(
     val priceOverallMax = remember(data) { data.maxOf { it.y } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
     val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
-    val overallMin = remember(priceOverallMin, overlayOverallBounds, vwapOverallBounds) {
+    val wallsOverallBounds = remember(wallsOverlay) {
+        val minW = wallsOverlay?.minWallPrice
+        val maxW = wallsOverlay?.maxWallPrice
+        if (minW != null && maxW != null) {
+            val pad = ((maxW - minW) * 0.04).coerceAtLeast(minW * 0.002)
+            (minW - pad) to (maxW + pad)
+        } else {
+            null
+        }
+    }
+    val overallMin = remember(priceOverallMin, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             priceOverallMin,
             overlayOverallBounds?.first,
-            vwapOverallBounds?.first
+            vwapOverallBounds?.first,
+            wallsOverallBounds?.first
         ).min()
     }
-    val overallMax = remember(priceOverallMax, overlayOverallBounds, vwapOverallBounds) {
+    val overallMax = remember(priceOverallMax, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             priceOverallMax,
             overlayOverallBounds?.second,
-            vwapOverallBounds?.second
+            vwapOverallBounds?.second,
+            wallsOverallBounds?.second
         ).max()
     }
     val overallRange = remember(overallMin, overallMax) {
@@ -422,12 +457,14 @@ fun LineChartCompose(
     val visibleMinForScale = listOfNotNull(
         lowerValue.y,
         visibleOverlayBounds?.first,
-        visibleVwapBounds?.first
+        visibleVwapBounds?.first,
+        wallsOverallBounds?.first
     ).min()
     val visibleMaxForScale = listOfNotNull(
         upperValue.y,
         visibleOverlayBounds?.second,
-        visibleVwapBounds?.second
+        visibleVwapBounds?.second,
+        wallsOverallBounds?.second
     ).max()
 
     val targetMinNorm = ((visibleMinForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
@@ -743,6 +780,27 @@ fun LineChartCompose(
                 val endX = indexToX(drawEnd)
                 val activeVwapOverlay = displayedVwapOverlay
                 val vwapProgress = vwapRevealAnim.value
+                val activeWallsOverlay = displayedWallsOverlay
+                val wallsProgress = wallsRevealAnim.value
+
+                if (activeWallsOverlay != null && wallsProgress > 0.01f) {
+                    drawChartLiquidityWallsOverlay(
+                        wallsOverlay = activeWallsOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = plotBottom,
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = wallsProgress,
+                        drawBands = true,
+                        drawLinesAndBadges = false
+                    )
+                }
 
                 if (activeOverlay != null && overlayProgress > 0.01f) {
                     drawChartIndicatorOverlay(
@@ -837,6 +895,25 @@ fun LineChartCompose(
                         revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
+                    )
+                }
+
+                if (activeWallsOverlay != null && wallsProgress > 0.01f) {
+                    drawChartLiquidityWallsOverlay(
+                        wallsOverlay = activeWallsOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = plotBottom,
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = wallsProgress,
+                        drawBands = false,
+                        drawLinesAndBadges = true
                     )
                 }
             }

@@ -206,4 +206,80 @@ class CoinDetailPortfolioCalculatorTest {
         assertEquals(1, insight.tradeMarkers.size)
         assertEquals(PortfolioTransactionType.BUY, insight.tradeMarkers.first().type)
     }
+
+    @Test
+    fun `converts USD transactions into BRL using FX rate for coin detail insight and chart markers`() {
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 2.0,
+                unitPrice = 10_000.0,
+                timestamp = 1_700_000_000_000L,
+                vsCurrency = "usd"
+            ),
+            PortfolioTransactionRecord(
+                id = 2L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.SELL,
+                quantity = 1.0,
+                unitPrice = 12_000.0,
+                timestamp = 1_700_100_000_000L,
+                vsCurrency = "usd"
+            )
+        )
+
+        val insight = calculator.calculate(
+            coinId = "bitcoin",
+            transactions = transactions,
+            livePrice = 70_000.0, // in BRL
+            locale = Locale("pt", "BR"),
+            targetVsCurrency = "brl",
+            usdToBrlRate = 5.0
+        )!!
+
+        // Buy @ 50k BRL, Sell 1 @ 60k BRL -> +10k realized; 1 remaining @ 70k vs 50k cost -> +20k unrealized; total = +30k BRL
+        assertEquals(30_000.0, insight.rawTotalPnL, 0.01)
+        assertEquals(50_000.0, insight.tradeMarkers[0].unitPrice, 0.01)
+        assertEquals(60_000.0, insight.tradeMarkers[1].unitPrice, 0.01)
+        assertTrue(insight.currentValueFormatted.contains("R$"))
+        assertTrue(insight.tradeMarkers[0].unitPriceFormatted.contains("R$"))
+    }
+
+    @Test
+    fun `falls back gracefully when target currency differs from stored currency without FX rate`() {
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 50_000.0,
+                timestamp = 1_700_000_000_000L,
+                vsCurrency = "usd"
+            )
+        )
+
+        val insight = calculator.calculate(
+            coinId = "bitcoin",
+            transactions = transactions,
+            livePrice = 60_000.0,
+            locale = localeUs,
+            targetVsCurrency = "brl",
+            usdToBrlRate = null
+        )!!
+
+        assertEquals(50_000.0, insight.tradeMarkers.first().unitPrice, 0.01)
+        assertEquals(10_000.0, insight.rawTotalPnL, 0.01)
+    }
 }

@@ -1,6 +1,9 @@
 package br.com.terras.app.cryptotrend
 
 import android.app.Application
+import android.content.Context
+import br.com.terras.app.common.settings.AppSettingsBootCache
+import br.com.terras.app.common.settings.AppSettingsRuntime
 import br.com.terras.app.cryptotrend.alerts.PriceAlertNotificationHelper
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertScheduler
@@ -25,8 +28,17 @@ class CryptoTrendApplication : Application() {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun attachBaseContext(base: Context) {
+        val state = AppSettingsBootCache.readOrSeed(base)
+        AppSettingsRuntime.syncFromState(state)
+        super.attachBaseContext(AppSettingsRuntime.wrapContextWithSavedLocale(base))
+    }
+
     override fun onCreate() {
         super.onCreate()
+        val state = AppSettingsBootCache.readOrSeed(this)
+        AppSettingsRuntime.syncFromState(state)
+        AppSettingsRuntime.applyLanguageToProcess(state.language)
         notificationHelper.ensureChannel()
         applicationScope.launch {
             runCatching {

@@ -296,6 +296,8 @@
     <string name="tx_success_icon_cd">Operação concluída com sucesso</string>
 
     <!-- AI Analysis (Firebase AI Logic) -->
+    <string name="ai_button_label">IA</string>
+    <string name="ai_button_cd">Analisar com IA</string>
     <string name="ai_badge_gemini">Gemini IA</string>
     <string name="ai_error_title">Não foi possível concluir a análise com IA</string>
 
@@ -409,7 +411,8 @@
     <string name="chart_indicator_error_boll_period">Use 5–100</string>
     <string name="chart_indicator_error_boll_stddev">Use 0.5–4.0</string>
     <string name="chart_indicator_reset_defaults">Restaurar padrões</string>
-    <string name="chart_indicator_apply">Aplicar</string>
+    <string name="chart_indicator_save">Salvar</string>
+    <string name="chart_indicator_update_profile">Atualizar perfil</string>
     <string name="chart_indicator_unavailable_value">—</string>
     <string name="chart_zoom_reset_auto">Auto</string>
     <string name="chart_y_axis_zoom_cd">Arraste na vertical para dar zoom no eixo de preço, toque duplo para resetar</string>
@@ -422,8 +425,11 @@
     <string name="chart_indicator_boll_upper_color">Superior (UP)</string>
     <string name="chart_indicator_boll_middle_color">Média (MB)</string>
     <string name="chart_indicator_boll_lower_color">Inferior (DN)</string>
-    <string name="chart_indicator_select_step_subtitle">Selecione um indicador para configurar seus períodos e cores.</string>
+    <string name="chart_indicator_select_step_subtitle">Ative indicadores no gráfico ou toque em um item para configurar.</string>
     <string name="chart_indicator_step_back_cd">Voltar para a lista de indicadores</string>
+    <string name="chart_indicator_toolbar_cd">Indicadores técnicos</string>
+    <string name="chart_indicator_toolbar_active_cd">Indicadores técnicos (%1$d ativos)</string>
+    <string name="chart_indicator_toggle_cd">Ativar ou desativar %1$s</string>
     <string name="chart_indicator_lines_header">Linhas</string>
     <string name="chart_indicator_boll_colors_header">Cores das bandas</string>
     <string name="chart_indicator_color_label">Cor</string>
@@ -451,6 +457,34 @@
     <string name="chart_indicator_vwap_band_color">Cor das bandas</string>
     <string name="chart_indicator_vwap_stddev_label">Multiplicador (σ)</string>
     <string name="chart_indicator_vwap_description">Preço médio ponderado por volume calculado na janela de dias configurada.</string>
+    <string name="chart_indicator_walls">WALLS</string>
+    <string name="chart_indicator_section_walls">Muralhas de Liquidez (WALLS)</string>
+    <string name="chart_indicator_walls_readout_label">Muralhas</string>
+    <string name="chart_indicator_walls_connecting">Conectando…</string>
+    <string name="chart_indicator_walls_empty">Sem muralhas ativas</string>
+    <string name="chart_indicator_walls_description">Configura de 1 a 5 faixas de distância a partir do preço atual para destacar a maior parede de compra e venda em cada zona.</string>
+    <string name="chart_indicator_walls_header">Faixas de distância (%1$d/%2$d)</string>
+    <string name="chart_indicator_walls_add_zone">+ Adicionar faixa</string>
+    <string name="chart_indicator_walls_zone_label">Faixa %1$d (%%)</string>
+    <string name="chart_indicator_walls_remove_zone_cd">Remover faixa</string>
+    <string name="chart_indicator_walls_error_range">Use 0,2–50%</string>
+    <string name="chart_indicator_walls_error_duplicate">Percentual duplicado</string>
+    <string name="chart_indicator_profiles_title">Perfis salvos</string>
+    <string name="chart_indicator_profiles_empty_hint">Salve seus indicadores e configurações atuais para alternar com um toque.</string>
+    <string name="chart_indicator_profile_save_cta">+ Novo perfil</string>
+    <string name="chart_indicator_profile_modified_badge">Modificado</string>
+    <string name="chart_indicator_profile_none_active">Apenas ajustes</string>
+    <string name="chart_indicator_profile_delete_cd">Excluir perfil %1$s</string>
+    <string name="chart_indicator_profile_dialog_title">Salvar perfil de indicadores</string>
+    <string name="chart_indicator_profile_dialog_name_label">Nome do perfil</string>
+    <string name="chart_indicator_profile_dialog_name_placeholder">ex.: Day Trade, Swing, Scalp</string>
+    <string name="chart_indicator_profile_dialog_cancel">Cancelar</string>
+    <string name="chart_indicator_profile_dialog_save">Salvar</string>
+    <string name="chart_indicator_profile_error_empty">Informe o nome do perfil</string>
+    <string name="chart_indicator_profile_error_duplicate">Já existe um perfil com esse nome</string>
+    <string name="chart_indicator_profile_suggestion_daytrade">Day Trade</string>
+    <string name="chart_indicator_profile_suggestion_swing">Swing</string>
+    <string name="chart_indicator_profile_suggestion_scalp">Scalping</string>
 
     <string name="ai_markdown_formula_label">Fórmula</string>
     <string name="ai_markdown_code_label">Código</string>
@@ -907,4 +941,28 @@
     <string name="news_share_copied_article_feedback">Título e link copiados</string>
     <string name="news_share_error_feedback">Não foi possível compartilhar esta notícia agora.</string>
     <string name="news_share_browser_error_feedback">Não foi possível abrir o link no navegador.</string>
+
+    <!-- Menu Lateral e Configurações -->
+    <string name="drawer_menu_open_cd">Abrir menu de configurações</string>
+    <string name="drawer_menu_close_cd">Fechar menu de configurações</string>
+    <string name="drawer_menu_title">Configurações</string>
+    <string name="drawer_menu_subtitle">Personalize alertas, aparência, idioma e moeda</string>
+    <string name="drawer_section_alerts">Alertas</string>
+    <string name="drawer_alerts_title">Alertas de Preço e Sinais</string>
+    <string name="drawer_alerts_subtitle_empty">Crie e gerencie seus alvos ativos</string>
+    <string name="drawer_alerts_subtitle_active">%1$d ativos</string>
+    <string name="drawer_alerts_open_cd">Abrir alertas de preço e sinais</string>
+    <string name="drawer_section_appearance">Aparência</string>
+    <string name="drawer_theme_system">Sistema</string>
+    <string name="drawer_theme_light">Claro</string>
+    <string name="drawer_theme_dark">Escuro</string>
+    <string name="drawer_section_language">Idioma</string>
+    <string name="drawer_language_pt">PT</string>
+    <string name="drawer_language_pt_full">Português</string>
+    <string name="drawer_language_en">EN</string>
+    <string name="drawer_language_en_full">English</string>
+    <string name="drawer_section_currency">Moeda</string>
+    <string name="drawer_currency_usd">USD ($)</string>
+    <string name="drawer_currency_brl">BRL (R$)</string>
+    <string name="drawer_footer_independent_hint">Idioma e moeda funcionam de forma independente em Mercado, Gráficos, Alertas e Portfólio.</string>
 </resources>

@@ -128,7 +128,7 @@ object AiReportShareFormatter {
                 is MarkdownBlock.Heading -> {
                     val text = cleanInlineMarkdownForShare(block.text).trim()
                     if (text.isNotEmpty()) {
-                        out += if (block.level == 1) text.uppercase(Locale.getDefault()) else text
+                        out += if (block.level == 1) text.uppercase(br.com.terras.app.common.defaultContentLocale()) else text
                     }
                 }
                 is MarkdownBlock.Paragraph -> {

@@ -93,9 +93,12 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
 import br.com.terras.app.coins.detail.domain.TradingHorizon
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.alerts.ConfluenceAlertCondition
@@ -104,6 +107,13 @@ import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.component.RippleTextFieldVariant
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -342,6 +352,8 @@ fun PriceAlertQuickSheet(
     onCreateConfluenceAlert: (ConfluenceAlertFormSubmission) -> Unit = {},
     onToggleConfluenceAlert: (alertId: Long, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteConfluenceAlert: (alertId: Long) -> Unit = {},
+    activeVsCurrency: String = quoteCurrencyCode.lowercase(Locale.US).ifBlank { currentVsCurrency() },
+    usdToBrlRate: Double? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -451,10 +463,16 @@ fun PriceAlertQuickSheet(
             }
 
             // Mode selector: Price vs Confluence
+            val modeTrackShape = RoundedCornerShape(10.dp)
+            val activeModeColor = if (LocalIsDarkTheme.current) {
+                MaterialTheme.colorScheme.background
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(modeTrackShape)
                     .background(MaterialTheme.colorScheme.tertiary)
                     .padding(3.dp)
                     .testTag("quick_alert_mode_selector"),
@@ -465,12 +483,13 @@ fun PriceAlertQuickSheet(
                     QuickAlertMode.CONFLUENCE to stringResource(R.string.alert_mode_confluence)
                 ).forEach { (mode, label) ->
                     val selected = activeMode == mode
+                    val modeOptionShape = RoundedCornerShape(8.dp)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.background else Color.Transparent)
+                            .clip(modeOptionShape)
+                            .background(if (selected) activeModeColor else Color.Transparent)
                             .clickable { activeMode = mode }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("quick_alert_mode_${mode.name.lowercase(Locale.US)}"),
@@ -656,6 +675,8 @@ fun PriceAlertQuickSheet(
                         coinAlerts.forEachIndexed { index, alert ->
                             CoinAlertRowItem(
                                 alert = alert,
+                                activeVsCurrency = activeVsCurrency,
+                                usdToBrlRate = usdToBrlRate,
                                 onToggleEnabled = { enabled ->
                                     if (enabled) {
                                         requestNotificationPermission {
@@ -1075,7 +1096,7 @@ internal fun DirectionOptionChip(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) accentColor.copy(alpha = 0.14f) else Color.Transparent,
+        color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
         border = BorderStroke(
             width = 1.dp,
             color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
@@ -1139,12 +1160,30 @@ internal fun NotificationPermissionWarningCard(
 @Composable
 private fun CoinAlertRowItem(
     alert: PriceAlertRecord,
+    activeVsCurrency: String,
+    usdToBrlRate: Double?,
     onToggleEnabled: (Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
-    val targetLocale = remember(alert.vsCurrency) { localeForVsCurrency(alert.vsCurrency) }
-    val formattedTarget = remember(alert.targetPrice, targetLocale) {
-        alert.targetPrice.formatLivePrice(targetLocale)
+    val contentLocale = defaultContentLocale()
+    val (displayTargetPrice, effectiveCurrency) = remember(
+        alert.targetPrice,
+        alert.vsCurrency,
+        activeVsCurrency,
+        usdToBrlRate
+    ) {
+        resolveConvertedAmount(
+            amount = alert.targetPrice,
+            storedVsCurrency = alert.vsCurrency,
+            targetVsCurrency = activeVsCurrency,
+            usdToBrlRate = usdToBrlRate
+        )
+    }
+    val targetLocale = remember(effectiveCurrency, contentLocale) {
+        localeForVsCurrency(effectiveCurrency, contentLocale)
+    }
+    val formattedTarget = remember(displayTargetPrice, targetLocale) {
+        displayTargetPrice.formatLivePrice(targetLocale)
     }
     val directionPrefix = if (alert.direction == PriceAlertDirection.ABOVE) "▲ ≥" else "▼ ≤"
     val directionColor = if (alert.direction == PriceAlertDirection.ABOVE) {
@@ -1154,25 +1193,39 @@ private fun CoinAlertRowItem(
     }
     val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
     val triggeredAt = alert.triggeredAtMillis
-    val triggeredPrice = alert.lastTriggeredPrice
+    val displayTriggeredPrice = remember(
+        alert.lastTriggeredPrice,
+        alert.vsCurrency,
+        effectiveCurrency,
+        usdToBrlRate
+    ) {
+        alert.lastTriggeredPrice?.let { price ->
+            resolveConvertedAmount(
+                amount = price,
+                storedVsCurrency = alert.vsCurrency,
+                targetVsCurrency = effectiveCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first
+        }
+    }
     val statusText = when {
-        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && triggeredPrice != null -> {
+        alert.isEnabled && alert.repeatEnabled && triggeredAt != null && displayTriggeredPrice != null -> {
             stringResource(
                 R.string.alert_price_status_repeating_last,
                 frequencyLabel,
                 triggeredAt.toFormatDateTime(),
-                triggeredPrice.formatLivePrice(targetLocale)
+                displayTriggeredPrice.formatLivePrice(targetLocale)
             )
         }
         alert.isEnabled && alert.repeatEnabled -> {
             stringResource(R.string.alert_price_status_repeating, frequencyLabel)
         }
         alert.isEnabled -> stringResource(R.string.alert_status_active)
-        triggeredAt != null && triggeredPrice != null -> {
+        triggeredAt != null && displayTriggeredPrice != null -> {
             stringResource(
                 R.string.alert_status_triggered,
                 triggeredAt.toFormatDateTime(),
-                triggeredPrice.formatLivePrice(targetLocale)
+                displayTriggeredPrice.formatLivePrice(targetLocale)
             )
         }
         else -> stringResource(R.string.alert_status_paused)
@@ -1257,7 +1310,10 @@ private fun AlertManagerItemRow(
     onToggleEnabled: (Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
-    val targetLocale = remember(alert.vsCurrency) { localeForVsCurrency(alert.vsCurrency) }
+    val contentLocale = defaultContentLocale()
+    val targetLocale = remember(alert.vsCurrency, contentLocale) {
+        localeForVsCurrency(alert.vsCurrency, contentLocale)
+    }
     val formattedTarget = remember(alert.targetPrice, targetLocale) {
         alert.targetPrice.formatLivePrice(targetLocale)
     }

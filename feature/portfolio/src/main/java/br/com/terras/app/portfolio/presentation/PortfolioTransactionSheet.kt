@@ -104,9 +104,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.common.currentCurrencyCode
 import br.com.terras.app.common.currentCurrencySymbol
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -114,6 +116,7 @@ import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
@@ -128,6 +131,7 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -737,8 +741,13 @@ private fun TransactionFormContent(
     val parsedQty = PortfolioViewModel.parseFlexibleDouble(editorState.quantityInput) ?: 0.0
     val parsedTotal = PortfolioViewModel.parseFlexibleDouble(editorState.totalAmountInput) ?: 0.0
     val parsedPrice = PortfolioViewModel.parseFlexibleDouble(editorState.unitPriceInput) ?: 0.0
-    val currencySymbol = remember { currentCurrencySymbol() }
-    val currencyCode = remember { currentCurrencyCode() }
+    val activeQuoteCurrency = LocalActiveQuoteCurrency.current
+    val contentLocale = defaultContentLocale()
+    val moneyLocale = remember(activeQuoteCurrency, contentLocale) {
+        localeForVsCurrency(activeQuoteCurrency.lowercase(Locale.US), contentLocale)
+    }
+    val currencySymbol = remember(moneyLocale) { currentCurrencySymbol(moneyLocale) }
+    val currencyCode = remember(moneyLocale) { currentCurrencyCode(moneyLocale) }
     val isTotalMode = editorState.amountInputMode == TransactionAmountMode.TOTAL
     val activeInputValue = if (isTotalMode) editorState.totalAmountInput else editorState.quantityInput
     val heroFocusRequester = remember { FocusRequester() }

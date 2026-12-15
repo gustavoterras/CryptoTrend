@@ -472,4 +472,55 @@ class PortfolioEvolutionCalculatorTest {
         assertEquals(-1_600.0, evolution.topLosers.first().periodPnLValue, 1e-6)
         assertEquals(-16.0, evolution.topLosers.first().periodReturnPercentage, 1e-6)
     }
+
+    @Test
+    fun `converts stored USD transactions into BRL during evolution calculation`() {
+        val dayMs = 86_400_000L
+        val now = 100L * dayMs
+        val buyTime = now - 5L * dayMs
+
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 40_000.0,
+                timestamp = buyTime,
+                vsCurrency = "usd"
+            )
+        )
+        val brlSeries = mapOf(
+            "bitcoin" to listOf(
+                buyTime to 200_000.0,
+                now to 240_000.0
+            )
+        )
+        val brlQuotes = mapOf(
+            "bitcoin" to PortfolioMarketQuote("bitcoin", "BTC", "Bitcoin", "", 240_000.0, 2.0)
+        )
+
+        val evolution = calculator.calculate(
+            transactions = transactions,
+            priceSeriesByCoin = brlSeries,
+            quotes = brlQuotes,
+            period = PortfolioEvolutionPeriod.WEEK,
+            nowMillis = now,
+            sampleCount = 8,
+            locale = ptBrLocale,
+            zoneId = utcZone,
+            targetVsCurrency = "brl",
+            usdToBrlRate = 5.0
+        )
+
+        // 40,000 USD * 5.0 = 200,000 BRL cost; 240,000 BRL current -> +40,000 BRL (+20%)
+        assertEquals(200_000.0, evolution.investedCapital, 1e-6)
+        assertEquals(240_000.0, evolution.currentValue, 1e-6)
+        assertEquals(40_000.0, evolution.periodChangeValue, 1e-6)
+        assertEquals(20.0, evolution.periodChangePercentage, 1e-6)
+        assertTrue(evolution.currentValueFormatted.contains("R$"))
+    }
 }

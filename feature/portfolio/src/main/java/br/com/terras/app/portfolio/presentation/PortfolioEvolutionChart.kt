@@ -59,18 +59,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatShortMoney
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPointVO
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionState
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
 import br.com.terras.app.portfolio.domain.model.PortfolioPeriodMoverVO
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -457,8 +461,13 @@ private fun PortfolioEvolutionChartContent(
     val maxRaw = remember(points) {
         points.maxOf { max(it.portfolioValue, it.investedCapital) }
     }
-    val maxFormatted = remember(maxRaw) { maxRaw.formatShortMoney() }
-    val minFormatted = remember(minRaw) { minRaw.formatShortMoney() }
+    val activeQuoteCurrency = LocalActiveQuoteCurrency.current
+    val contentLocale = defaultContentLocale()
+    val moneyLocale = remember(activeQuoteCurrency, contentLocale) {
+        localeForVsCurrency(activeQuoteCurrency.lowercase(Locale.US), contentLocale)
+    }
+    val maxFormatted = remember(maxRaw, moneyLocale) { maxRaw.formatShortMoney(moneyLocale) }
+    val minFormatted = remember(minRaw, moneyLocale) { minRaw.formatShortMoney(moneyLocale) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -812,8 +821,10 @@ private fun EvolutionScrubBar(
     equityColor: Color,
     isPrivacyMode: Boolean
 ) {
-    val equityText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.portfolioValue.formatMoney()
-    val investedText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.investedCapital.formatMoney()
+    val activeQuoteCurrency = LocalActiveQuoteCurrency.current
+    val moneyLocale = localeForVsCurrency(activeQuoteCurrency.lowercase(Locale.US), defaultContentLocale())
+    val equityText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.portfolioValue.formatMoney(moneyLocale)
+    val investedText = if (isPrivacyMode) EVOLUTION_PRIVACY_MASK else point.investedCapital.formatMoney(moneyLocale)
 
     Row(
         modifier = Modifier

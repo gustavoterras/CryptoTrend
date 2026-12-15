@@ -11,6 +11,8 @@ import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
 import br.com.terras.app.coins.list.domain.model.RwaDetailVO
 import br.com.terras.app.coins.list.domain.model.RwaTokenVO
 import br.com.terras.app.coins.list.domain.model.RwaVO
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.downsampleSparkline
 import br.com.terras.app.common.formatCompactCount
 import br.com.terras.app.common.formatCompactMoney
@@ -18,6 +20,7 @@ import br.com.terras.app.common.formatDominancePercentage
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.formatShortMoney
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.dsm.ui.component.TrendColor
 import java.util.Locale
 import javax.inject.Inject
@@ -136,20 +139,20 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
 
     override fun toGlobalMarket(response: GlobalMarketResponse): GlobalMarketVO {
         val data = response.data
-        val currentLocale = Locale.getDefault()
-        val isEnglish = currentLocale.language == "en"
-        val preferredCurrency = if (isEnglish) "usd" else "brl"
-        val brLocale = Locale("pt", "BR")
+        val contentLocale = defaultContentLocale()
+        val isEnglish = !contentLocale.language.equals("pt", ignoreCase = true)
+        val preferredCurrency = currentVsCurrency()
+        val preferredLocale = localeForVsCurrency(preferredCurrency)
 
         val marketCapEntry = resolveCurrencyAmount(
             values = data.totalMarketCap,
             preferredCurrency = preferredCurrency,
-            preferredLocale = if (isEnglish) Locale.US else brLocale
+            preferredLocale = preferredLocale
         )
         val volumeEntry = resolveCurrencyAmount(
             values = data.totalVolume,
             preferredCurrency = preferredCurrency,
-            preferredLocale = if (isEnglish) Locale.US else brLocale
+            preferredLocale = preferredLocale
         )
 
         val btcDominanceValue = (resolveMapDouble(data.marketCapPercentage, "btc") ?: 0.0).coerceIn(0.0, 100.0)
@@ -174,7 +177,7 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
             } else {
                 "--"
             },
-            marketCapChangePercentage = changePct.formatPercentage(currentLocale),
+            marketCapChangePercentage = changePct.formatPercentage(contentLocale),
             trendColor = getTrendColor(changePct),
             totalVolume24h = if (volumeEntry.first > 0.0) {
                 volumeEntry.first.formatCompactMoney(volumeEntry.second)
@@ -182,22 +185,22 @@ class CoinsMapperImpl @Inject constructor() : CoinsMapper {
                 "--"
             },
             btcDominance = if (hasBtcDom) {
-                btcDominanceValue.formatDominancePercentage(currentLocale)
+                btcDominanceValue.formatDominancePercentage(contentLocale)
             } else {
                 "--"
             },
             ethDominance = if (ethDominanceValue > 0.0) {
-                ethDominanceValue.formatDominancePercentage(currentLocale)
+                ethDominanceValue.formatDominancePercentage(contentLocale)
             } else {
                 "--"
             },
             activeCryptocurrencies = if (data.activeCryptocurrencies > 0) {
-                data.activeCryptocurrencies.formatCompactCount(currentLocale)
+                data.activeCryptocurrencies.formatCompactCount(contentLocale)
             } else {
                 "--"
             },
             marketsCount = if (data.markets > 0) {
-                data.markets.formatCompactCount(currentLocale)
+                data.markets.formatCompactCount(contentLocale)
             } else {
                 "--"
             },

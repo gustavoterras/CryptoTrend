@@ -12,6 +12,8 @@ import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
 import br.com.terras.app.common.refresh.DataRefreshCoordinator
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.search.domain.SearchUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -22,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -34,7 +38,8 @@ class CoinsViewModel @Inject constructor(
     private val searchUseCase: SearchUseCase,
     private val feedsUseCase: FeedsUseCase,
     private val refreshCoordinator: DataRefreshCoordinator,
-    favoriteLocalRepository: FavoriteCoinsLocalRepository
+    favoriteLocalRepository: FavoriteCoinsLocalRepository,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) : ViewModel() {
 
     sealed interface CoinsIntent {
@@ -169,6 +174,33 @@ class CoinsViewModel @Inject constructor(
 
     init {
         handleIntent(CoinsIntent.LoadGlobalMarket)
+        observeSettingsChanges()
+    }
+
+    private fun observeSettingsChanges() {
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.language to it.currency }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    allCoins = emptyList()
+                    allTrendingCoins = emptyList()
+                    allRwas = emptyList()
+                    currentCoinsPage = 1
+                    currentTrendingPage = 1
+                    currentRwaPage = 1
+                    fetchGlobalMarketData()
+                    fetchCoins()
+                    fetchTrendingCoins()
+                    fetchRwas()
+                    when (val openRwa = _rwaDetailSheet.value) {
+                        is RwaDetailSheetState.Loading -> openRwaDetail(openRwa.preview)
+                        is RwaDetailSheetState.Ready -> openRwaDetail(openRwa.detail.overview)
+                        RwaDetailSheetState.Hidden -> Unit
+                    }
+                }
+        }
     }
 
     fun handleIntent(intent: CoinsIntent) {

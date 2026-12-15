@@ -91,3 +91,4 @@ class OrderBookCumulativeTierBuilderTest {
         assertFalse(zoneMap.resistanceZones.first().hasWhaleWall)
     }
 }
+

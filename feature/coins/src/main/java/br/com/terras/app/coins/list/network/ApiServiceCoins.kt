@@ -5,12 +5,12 @@ import br.com.terras.app.coins.list.data.model.GlobalMarketResponse
 import br.com.terras.app.coins.list.data.model.RwaDetailResponse
 import br.com.terras.app.coins.list.data.model.RwaMarketResponse
 import br.com.terras.app.coins.list.data.model.TrendingCoinsResponse
+import br.com.terras.app.common.currentVsCurrency
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.url
-import java.util.Locale
 
 class ApiServiceCoins(
     private val baseUrl: String,
@@ -24,20 +24,13 @@ class ApiServiceCoins(
         private const val RWAS_MARKETS_ROUTE = "v3/rwas/markets"
         private const val RWAS_DETAIL_ROUTE = "v3/rwas"
         private const val COINS_MARKET_DATA_PARAMS_KEY = "vs_currency"
-        private const val COINS_MARKET_DATA_PARAMS_VALUE_EN = "usd"
-        private const val COINS_MARKET_DATA_PARAMS_VALUE_PT = "brl"
         private const val COINS_MARKET_DATA_TOP_LIMIT = 20
         private const val RWA_MARKET_PAGE_LIMIT = 20
     }
 
-    private fun Locale.getCurrencyParamData() = when (this.language) {
-        "en" -> COINS_MARKET_DATA_PARAMS_VALUE_EN
-        else -> COINS_MARKET_DATA_PARAMS_VALUE_PT
-    }
-
     suspend fun getCoins(page: Int = 1): List<CoinsResponse> = client.get {
         url("$baseUrl$COINS_MARKET_DATA_ROUTE")
-        parameter(COINS_MARKET_DATA_PARAMS_KEY, Locale.getDefault().getCurrencyParamData())
+        parameter(COINS_MARKET_DATA_PARAMS_KEY, currentVsCurrency())
         parameter("order", "market_cap_desc")
         parameter("per_page", COINS_MARKET_DATA_TOP_LIMIT)
         parameter("page", page.coerceAtLeast(1))

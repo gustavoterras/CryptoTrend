@@ -287,4 +287,108 @@ class PortfolioCalculatorTest {
             )
         )
     }
+
+    @Test
+    fun `converts USD transactions into BRL using FX rate while respecting independent English content locale`() {
+        val previousLang = br.com.terras.app.common.settings.AppSettingsRuntime.activeLanguage
+        val previousCurr = br.com.terras.app.common.settings.AppSettingsRuntime.activeCurrency
+        try {
+            br.com.terras.app.common.settings.AppSettingsRuntime.syncFromState(
+                br.com.terras.app.common.settings.AppSettingsState(
+                    language = br.com.terras.app.common.settings.AppLanguage.EN,
+                    currency = br.com.terras.app.common.settings.AppCurrency.BRL
+                )
+            )
+            val transactions = listOf(
+                PortfolioTransactionRecord(
+                    id = 1L,
+                    coinId = "bitcoin",
+                    coinSymbol = "BTC",
+                    coinName = "Bitcoin",
+                    coinImageUrl = "",
+                    type = PortfolioTransactionType.BUY,
+                    quantity = 2.0,
+                    unitPrice = 50_000.0,
+                    timestamp = 1000L,
+                    vsCurrency = "usd"
+                )
+            )
+            val quotesBrl = mapOf(
+                "bitcoin" to PortfolioMarketQuote(
+                    id = "bitcoin",
+                    symbol = "BTC",
+                    name = "Bitcoin",
+                    imageUrl = "",
+                    currentPrice = 300_000.0,
+                    priceChangePercentage24h = 2.5
+                )
+            )
+
+            val snapshot = calculator.calculate(
+                transactions = transactions,
+                quotes = quotesBrl,
+                locale = ptBrLocale,
+                targetVsCurrency = "brl",
+                usdToBrlRate = 5.0
+            )
+
+            val btc = snapshot.holdings.first()
+            // 50,000 USD * 5.0 = 250,000 BRL per BTC -> 500,000 BRL cost vs 600,000 BRL value
+            assertEquals(250_000.0, btc.averageBuyPrice, 1e-6)
+            assertEquals(500_000.0, btc.investedCost, 1e-6)
+            assertEquals(600_000.0, btc.currentValue, 1e-6)
+            assertEquals(100_000.0, btc.unrealizedPnLValue, 1e-6)
+            assertEquals(20.0, btc.unrealizedPnLPercentage, 1e-6)
+            assertEquals("+20.0%", btc.unrealizedPnLPercentageFormatted)
+            assertTrue(btc.currentValueFormatted.contains("R$"))
+            assertEquals(250_000.0, snapshot.transactions.first().unitPrice, 1e-6)
+        } finally {
+            br.com.terras.app.common.settings.AppSettingsRuntime.activeLanguage = previousLang
+            br.com.terras.app.common.settings.AppSettingsRuntime.activeCurrency = previousCurr
+        }
+    }
+
+    @Test
+    fun `converts BRL transactions back to USD when active currency is USD`() {
+        val transactions = listOf(
+            PortfolioTransactionRecord(
+                id = 1L,
+                coinId = "ethereum",
+                coinSymbol = "ETH",
+                coinName = "Ethereum",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 2.0,
+                unitPrice = 10_000.0,
+                timestamp = 1000L,
+                vsCurrency = "brl"
+            )
+        )
+        val quotesUsd = mapOf(
+            "ethereum" to PortfolioMarketQuote(
+                id = "ethereum",
+                symbol = "ETH",
+                name = "Ethereum",
+                imageUrl = "",
+                currentPrice = 2_500.0,
+                priceChangePercentage24h = 1.0
+            )
+        )
+
+        val snapshot = calculator.calculate(
+            transactions = transactions,
+            quotes = quotesUsd,
+            locale = Locale.US,
+            targetVsCurrency = "usd",
+            usdToBrlRate = 5.0
+        )
+
+        val eth = snapshot.holdings.first()
+        // 10,000 BRL / 5.0 = 2,000 USD per ETH -> 4,000 USD cost vs 5,000 USD value
+        assertEquals(2_000.0, eth.averageBuyPrice, 1e-6)
+        assertEquals(4_000.0, eth.investedCost, 1e-6)
+        assertEquals(5_000.0, eth.currentValue, 1e-6)
+        assertEquals(1_000.0, eth.unrealizedPnLValue, 1e-6)
+        assertTrue(eth.currentValueFormatted.startsWith("$"))
+    }
 }

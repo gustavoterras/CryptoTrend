@@ -1,9 +1,13 @@
 package br.com.terras.app.portfolio.domain
 
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
@@ -37,11 +41,22 @@ class PortfolioCalculator @Inject constructor() {
     fun calculate(
         transactions: List<PortfolioTransactionRecord>,
         quotes: Map<String, PortfolioMarketQuote>,
-        locale: Locale = Locale.getDefault()
+        locale: Locale = defaultMoneyLocale(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
     ): PortfolioSnapshot {
+        val contentLocale = defaultContentLocale()
         val chronological = transactions.sortedWith(
             compareBy<PortfolioTransactionRecord> { it.timestamp }.thenBy { it.id }
         )
+
+        fun convertedUnitPrice(tx: PortfolioTransactionRecord): Double =
+            resolveConvertedAmount(
+                amount = tx.unitPrice.coerceAtLeast(0.0),
+                storedVsCurrency = tx.vsCurrency,
+                targetVsCurrency = targetVsCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first.coerceAtLeast(0.0)
 
         val accumulators = linkedMapOf<String, MutableAccumulator>()
 
@@ -66,7 +81,7 @@ class PortfolioCalculator @Inject constructor() {
                 PortfolioTransactionType.BUY,
                 PortfolioTransactionType.TRANSFER_IN -> {
                     val qty = tx.quantity.coerceAtLeast(0.0)
-                    val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
+                    val unitPrice = convertedUnitPrice(tx)
                     acc.quantity += qty
                     acc.costBasis += qty * unitPrice
                 }
@@ -74,7 +89,7 @@ class PortfolioCalculator @Inject constructor() {
                     val sellQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(acc.quantity)
                     if (sellQty > QUANTITY_EPSILON && acc.quantity > QUANTITY_EPSILON) {
                         val avgCost = acc.costBasis / acc.quantity
-                        val salePrice = tx.unitPrice.coerceAtLeast(0.0)
+                        val salePrice = convertedUnitPrice(tx)
                         acc.realizedPnL += (salePrice - avgCost) * sellQty
                         acc.costBasis = (acc.costBasis - avgCost * sellQty).coerceAtLeast(0.0)
                         acc.quantity -= sellQty
@@ -188,21 +203,22 @@ class PortfolioCalculator @Inject constructor() {
                 realizedPnLValue = draft.realizedPnLValue,
                 change24hPercentage = draft.change24hPercentage,
                 allocationPercentage = allocationPct,
-                quantityFormatted = draft.quantity.formatCryptoQuantity(locale),
+                quantityFormatted = draft.quantity.formatCryptoQuantity(contentLocale),
                 averageBuyPriceFormatted = draft.averageBuyPrice.formatAxisMoney(locale),
                 currentPriceFormatted = draft.currentPrice.formatAxisMoney(locale),
                 currentValueFormatted = draft.currentValue.formatMoney(locale),
                 unrealizedPnLFormatted = draft.unrealizedPnLValue.formatSignedMoney(locale),
-                unrealizedPnLPercentageFormatted = draft.unrealizedPnLPercentage.formatPercentage(locale),
-                change24hFormatted = draft.change24hPercentage.formatPercentage(locale),
-                allocationPercentageFormatted = String.format(locale, "%.1f%%", allocationPct),
+                unrealizedPnLPercentageFormatted = draft.unrealizedPnLPercentage.formatPercentage(contentLocale),
+                change24hFormatted = draft.change24hPercentage.formatPercentage(contentLocale),
+                allocationPercentageFormatted = String.format(contentLocale, "%.1f%%", allocationPct),
                 unrealizedTrend = trendFor(draft.unrealizedPnLValue, DISPLAY_VALUE_EPSILON),
                 change24hTrend = trendFor(draft.change24hPercentage, 0.05)
             )
         }
 
         val ledger = chronological.reversed().map { tx ->
-            val totalTx = tx.quantity * tx.unitPrice
+            val convertedUnitPrice = convertedUnitPrice(tx)
+            val totalTx = tx.quantity * convertedUnitPrice
             PortfolioTransactionVO(
                 id = tx.id,
                 coinId = tx.coinId.trim().lowercase(),
@@ -211,13 +227,13 @@ class PortfolioCalculator @Inject constructor() {
                 coinImageUrl = tx.coinImageUrl.trim(),
                 type = tx.type,
                 quantity = tx.quantity,
-                unitPrice = tx.unitPrice,
+                unitPrice = convertedUnitPrice,
                 totalValue = totalTx,
                 timestamp = tx.timestamp,
                 note = tx.note,
                 dateFormatted = tx.timestamp.toFormatDateTime(),
-                quantityFormatted = tx.quantity.formatCryptoQuantity(locale),
-                unitPriceFormatted = tx.unitPrice.formatAxisMoney(locale),
+                quantityFormatted = tx.quantity.formatCryptoQuantity(contentLocale),
+                unitPriceFormatted = convertedUnitPrice.formatAxisMoney(locale),
                 totalValueFormatted = totalTx.formatMoney(locale)
             )
         }
@@ -236,10 +252,10 @@ class PortfolioCalculator @Inject constructor() {
             totalInvestedFormatted = totalInvested.formatMoney(locale),
             totalPnLFormatted = totalPnL.formatSignedMoney(locale),
             unrealizedPnLFormatted = totalUnrealizedPnL.formatSignedMoney(locale),
-            unrealizedPnLPercentageFormatted = totalUnrealizedPct.formatPercentage(locale),
+            unrealizedPnLPercentageFormatted = totalUnrealizedPct.formatPercentage(contentLocale),
             realizedPnLFormatted = totalRealizedPnL.formatSignedMoney(locale),
             change24hValueFormatted = portfolio24hChangeValue.formatSignedMoney(locale),
-            change24hPercentageFormatted = portfolio24hChangePct.formatPercentage(locale),
+            change24hPercentageFormatted = portfolio24hChangePct.formatPercentage(contentLocale),
             totalPnLTrend = trendFor(totalPnL, DISPLAY_VALUE_EPSILON),
             unrealizedPnLTrend = trendFor(totalUnrealizedPnL, DISPLAY_VALUE_EPSILON),
             realizedPnLTrend = trendFor(totalRealizedPnL, DISPLAY_VALUE_EPSILON),

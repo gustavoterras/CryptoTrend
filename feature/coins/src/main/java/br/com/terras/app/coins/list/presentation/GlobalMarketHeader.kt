@@ -7,7 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -76,7 +75,9 @@ import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.common.settings.AppSettingsRuntime
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -251,7 +252,8 @@ private fun GlobalMarketSideBySideHeader(
     val currentLocale = remember(configuration) {
         ConfigurationCompat.getLocales(configuration)[0] ?: Locale.getDefault()
     }
-    val isEnglish = !currentLocale.language.equals("pt", ignoreCase = true)
+    val activeLang = AppSettingsRuntime.activeLanguage?.languageTag ?: currentLocale.language
+    val isEnglish = !activeLang.equals("pt", ignoreCase = true)
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
 
     var activeSection by remember { mutableStateOf<GlobalHeaderSection?>(null) }
@@ -463,7 +465,7 @@ private fun FearAndGreedSection(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val sentimentColor = sentimentColor(data.fearAndGreedSentiment, isDark)
 
     HeaderMetricColumn(
@@ -493,7 +495,7 @@ private fun AltcoinSeasonSection(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val btcColor = if (isDark) Color(0xFFFFB020) else Color(0xFFE68400)
     val altsColor = MaterialTheme.colorScheme.scrim
     val primaryTextColor = MaterialTheme.colorScheme.surface
@@ -684,7 +686,7 @@ private fun FearAndGreedGauge(
     activeColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val backgroundColor = MaterialTheme.colorScheme.background
     val scoreColor = MaterialTheme.colorScheme.surface
 

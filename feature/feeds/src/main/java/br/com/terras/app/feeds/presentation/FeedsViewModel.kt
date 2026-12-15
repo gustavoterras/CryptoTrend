@@ -6,10 +6,14 @@ import androidx.lifecycle.viewModelScope
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.common.refresh.DataRefreshCoordinator
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -17,7 +21,8 @@ import javax.inject.Inject
 @HiltViewModel
 class FeedsViewModel @Inject constructor(
     private val useCase: FeedsUseCase,
-    private val refreshCoordinator: DataRefreshCoordinator
+    private val refreshCoordinator: DataRefreshCoordinator,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) : ViewModel() {
 
     sealed interface FeedsIntent {
@@ -42,6 +47,7 @@ class FeedsViewModel @Inject constructor(
     init {
         handleIntent(FeedsIntent.LoadFeeds())
         observeMarketRefresh()
+        observeLanguageChanges()
     }
 
     private fun observeMarketRefresh() {
@@ -49,6 +55,17 @@ class FeedsViewModel @Inject constructor(
             refreshCoordinator.refreshEvents.collect {
                 refreshFeeds(currentTopic)
             }
+        }
+    }
+
+    private fun observeLanguageChanges() {
+        viewModelScope.launch {
+            settingsRepository.languageFlow
+                .drop(1)
+                .distinctUntilChanged()
+                .collect {
+                    getFeeds(currentTopic)
+                }
         }
     }
 

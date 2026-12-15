@@ -27,6 +27,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     api(libs.bundles.playground.dsm)
     api(libs.lottie.compose)
 }

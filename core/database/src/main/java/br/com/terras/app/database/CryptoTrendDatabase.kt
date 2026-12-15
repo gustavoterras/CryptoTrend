@@ -15,6 +15,9 @@ import br.com.terras.app.database.cache.ListCacheDao
 import br.com.terras.app.database.cache.ListCacheEntity
 import br.com.terras.app.database.favorites.FavoriteCoinDao
 import br.com.terras.app.database.favorites.FavoriteCoinEntity
+import br.com.terras.app.database.indicators.ChartIndicatorActiveStateEntity
+import br.com.terras.app.database.indicators.ChartIndicatorDao
+import br.com.terras.app.database.indicators.ChartIndicatorProfileEntity
 import br.com.terras.app.database.portfolio.PortfolioTransactionDao
 import br.com.terras.app.database.portfolio.PortfolioTransactionEntity
 import br.com.terras.app.database.whale.WhaleWatchlistDao
@@ -31,9 +34,11 @@ import br.com.terras.app.database.whale.WhaleWatchlistEntity
         AiWhaleAnalysisHistoryEntity::class,
         PriceAlertEntity::class,
         ConfluenceAlertEntity::class,
-        WhaleWatchlistEntity::class
+        WhaleWatchlistEntity::class,
+        ChartIndicatorActiveStateEntity::class,
+        ChartIndicatorProfileEntity::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = false
 )
 abstract class CryptoTrendDatabase : RoomDatabase() {
@@ -44,4 +49,5 @@ abstract class CryptoTrendDatabase : RoomDatabase() {
     abstract fun priceAlertDao(): PriceAlertDao
     abstract fun confluenceAlertDao(): ConfluenceAlertDao
     abstract fun whaleWatchlistDao(): WhaleWatchlistDao
+    abstract fun chartIndicatorDao(): ChartIndicatorDao
 }

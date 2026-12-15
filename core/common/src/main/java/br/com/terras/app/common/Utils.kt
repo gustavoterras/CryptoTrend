@@ -1,5 +1,7 @@
 package br.com.terras.app.common
 
+import br.com.terras.app.common.settings.AppLanguage
+import br.com.terras.app.common.settings.AppSettingsRuntime
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
@@ -29,6 +31,12 @@ private val threadLocalCurrencyDefault = ThreadLocal.withInitial { HashMap<Local
 private val threadLocalCurrencyCustom = ThreadLocal.withInitial { HashMap<CurrencyFormatKey, NumberFormat>() }
 private val threadLocalPatternFormat = ThreadLocal.withInitial { HashMap<PatternCacheKey, DecimalFormat>() }
 private val threadLocalIntegerFormat = ThreadLocal.withInitial { HashMap<Locale, NumberFormat>() }
+
+fun defaultMoneyLocale(): Locale =
+    AppSettingsRuntime.activeCurrency?.toMoneyLocale() ?: Locale.getDefault()
+
+fun defaultContentLocale(): Locale =
+    AppSettingsRuntime.activeLanguage?.toLocale() ?: Locale.getDefault()
 
 private fun cachedDateTimeFormatter(pattern: String, locale: Locale): DateTimeFormatter =
     dateTimeFormatterCache.computeIfAbsent(PatternCacheKey(pattern, locale)) {
@@ -68,10 +76,10 @@ private fun cachedIntegerFormatter(locale: Locale): NumberFormat =
         NumberFormat.getIntegerInstance(locale)
     }
 
-fun Double.formatMoney(locale: Locale = Locale.getDefault()): String =
+fun Double.formatMoney(locale: Locale = defaultMoneyLocale()): String =
     cachedCurrencyFormatter(locale).format(this)
 
-fun Double.formatLivePrice(locale: Locale = Locale.getDefault()): String {
+fun Double.formatLivePrice(locale: Locale = defaultMoneyLocale()): String {
     val safeValue = if (this.isFinite() && this >= 0.0) this else 0.0
     val absValue = abs(safeValue)
     val (minFrac, maxFrac) = when {
@@ -84,7 +92,7 @@ fun Double.formatLivePrice(locale: Locale = Locale.getDefault()): String {
     return cachedCurrencyFormatter(locale, minFrac, maxFrac).format(safeValue)
 }
 
-fun Double.formatAxisMoney(locale: Locale = Locale.getDefault()): String {
+fun Double.formatAxisMoney(locale: Locale = defaultMoneyLocale()): String {
     val absValue = abs(this)
     val (minFrac, maxFrac) = when {
         absValue >= 1000.0 -> 0 to 0
@@ -95,21 +103,22 @@ fun Double.formatAxisMoney(locale: Locale = Locale.getDefault()): String {
     return cachedCurrencyFormatter(locale, minFrac, maxFrac).format(this)
 }
 
-fun Double.formatPercentage(locale: Locale = Locale.getDefault()): String =
+fun Double.formatPercentage(locale: Locale = defaultContentLocale()): String =
     cachedPatternFormatter("+#,##0.0;-#,##0.0", locale).format(this) + "%"
 
-fun Double.formatDominancePercentage(locale: Locale = Locale.getDefault()): String =
+fun Double.formatDominancePercentage(locale: Locale = defaultContentLocale()): String =
     cachedPatternFormatter("#,##0.0", locale).format(this) + "%"
 
-fun Int.formatCompactCount(locale: Locale = Locale.getDefault()): String =
+fun Int.formatCompactCount(locale: Locale = defaultContentLocale()): String =
     cachedIntegerFormatter(locale).format(this)
 
-fun Double.formatCompactMoney(locale: Locale = Locale.getDefault()): String {
+fun Double.formatCompactMoney(locale: Locale = defaultMoneyLocale()): String {
     val absValue = abs(this)
     if (absValue < 1_000_000.0) return formatAxisMoney(locale)
 
     val currencySymbol = currentCurrencySymbol(locale)
-    val isPortuguese = locale.language == "pt"
+    val isPortuguese = AppSettingsRuntime.activeLanguage?.let { it == AppLanguage.PT }
+        ?: (locale.language == "pt")
 
     val (divisor, suffix) = when {
         absValue >= 1_000_000_000_000.0 -> 1_000_000_000_000.0 to if (isPortuguese) " tri" else "T"
@@ -122,7 +131,7 @@ fun Double.formatCompactMoney(locale: Locale = Locale.getDefault()): String {
     return "$currencySymbol ${numberFormatter.format(scaled)}$suffix"
 }
 
-fun Double.formatShortMoney(locale: Locale = Locale.getDefault()): String {
+fun Double.formatShortMoney(locale: Locale = defaultMoneyLocale()): String {
     if (!this.isFinite()) return 0.0.formatAxisMoney(locale)
     val absValue = abs(this)
     if (absValue < 1_000_000.0) return formatAxisMoney(locale)
@@ -142,7 +151,7 @@ fun Double.formatShortMoney(locale: Locale = Locale.getDefault()): String {
     return "$sign$prefix${numberFormatter.format(scaled)}$suffix"
 }
 
-fun Double.formatShortNumber(locale: Locale = Locale.getDefault()): String {
+fun Double.formatShortNumber(locale: Locale = defaultContentLocale()): String {
     if (!this.isFinite()) return "0"
     val absValue = abs(this)
     val numberFormatter = cachedPatternFormatter("#,##0.##", locale)
@@ -160,7 +169,7 @@ fun Double.formatShortNumber(locale: Locale = Locale.getDefault()): String {
     return "${numberFormatter.format(scaled)}$suffix"
 }
 
-fun Double.formatCryptoQuantity(locale: Locale = Locale.getDefault()): String {
+fun Double.formatCryptoQuantity(locale: Locale = defaultContentLocale()): String {
     val pattern = when {
         abs(this) >= 100.0 -> "#,##0.####"
         abs(this) >= 1.0 -> "#,##0.######"
@@ -171,15 +180,15 @@ fun Double.formatCryptoQuantity(locale: Locale = Locale.getDefault()): String {
 
 fun String.toFormatDate(zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.parse(this).atZone(zoneId).toLocalDateTime()
-        .format(cachedMediumDateFormatter(Locale.getDefault()))
+        .format(cachedMediumDateFormatter(defaultContentLocale()))
 
 fun Long.toFormatDate(zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(this).atZone(zoneId).toLocalDateTime()
-        .format(cachedMediumDateFormatter(Locale.getDefault()))
+        .format(cachedMediumDateFormatter(defaultContentLocale()))
 
 fun Long.toFormatDateTime(zoneId: ZoneId = ZoneId.systemDefault()): String {
     val localDateTime = Instant.ofEpochMilli(this).atZone(zoneId).toLocalDateTime()
-    val locale = Locale.getDefault()
+    val locale = defaultContentLocale()
     val date = localDateTime.format(cachedMediumDateFormatter(locale))
     val hour = localDateTime.format(cachedDateTimeFormatter("HH:mm", locale))
     return "$date, $hour"
@@ -194,20 +203,20 @@ fun Long.toChartAxisTime(spanHours: Long, zoneId: ZoneId = ZoneId.systemDefault(
     return Instant.ofEpochMilli(this)
         .atZone(zoneId)
         .toLocalDateTime()
-        .format(cachedDateTimeFormatter(pattern, Locale.getDefault()))
+        .format(cachedDateTimeFormatter(pattern, defaultContentLocale()))
 }
 
 fun Long.toChartHour(zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(this)
         .atZone(zoneId)
         .toLocalDateTime()
-        .format(cachedDateTimeFormatter("HH:mm", Locale.getDefault()))
+        .format(cachedDateTimeFormatter("HH:mm", defaultContentLocale()))
 
 fun Long.toChartDay(zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(this)
         .atZone(zoneId)
         .toLocalDateTime()
-        .format(cachedDateTimeFormatter("dd/MM/yyyy", Locale.getDefault()))
+        .format(cachedDateTimeFormatter("dd/MM/yyyy", defaultContentLocale()))
 
 fun List<Double>.downsampleSparkline(maxPoints: Int = 24): List<Double> {
     if (size <= maxPoints || maxPoints < 2) return this
@@ -218,7 +227,10 @@ fun List<Double>.downsampleSparkline(maxPoints: Int = 24): List<Double> {
     }
 }
 
-fun currentVsCurrency(locale: Locale = Locale.getDefault()): String =
+fun currentVsCurrency(): String =
+    AppSettingsRuntime.activeCurrency?.vsCurrency ?: currentVsCurrency(Locale.getDefault())
+
+fun currentVsCurrency(locale: Locale): String =
     when (locale.language) {
         "en" -> "usd"
         else -> "brl"
@@ -237,13 +249,32 @@ fun localeForVsCurrency(
     else -> deviceLocale
 }
 
-fun currentCurrencySymbol(locale: Locale = Locale.getDefault()): String =
+fun currentCurrencySymbol(locale: Locale = defaultMoneyLocale()): String =
     (cachedCurrencyFormatter(locale) as DecimalFormat)
         .decimalFormatSymbols
         .currencySymbol
 
-fun currentCurrencyCode(locale: Locale = Locale.getDefault()): String =
+fun currentCurrencyCode(locale: Locale = defaultMoneyLocale()): String =
     (cachedCurrencyFormatter(locale) as DecimalFormat)
         .currency
         ?.currencyCode
         ?: if (locale.language == "pt") "BRL" else "USD"
+
+fun resolveConvertedAmount(
+    amount: Double,
+    storedVsCurrency: String,
+    targetVsCurrency: String,
+    usdToBrlRate: Double?
+): Pair<Double, String> {
+    val stored = storedVsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+    val target = targetVsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+    if (!amount.isFinite() || stored == target) {
+        return amount to stored
+    }
+    val validRate = usdToBrlRate?.takeIf { it.isFinite() && it > 0.0 } ?: return amount to stored
+    return when {
+        stored == "usd" && target == "brl" -> (amount * validRate) to "brl"
+        stored == "brl" && target == "usd" -> (amount / validRate) to "usd"
+        else -> amount to stored
+    }
+}

@@ -65,7 +65,7 @@ class PriceAlertNotificationHelper @Inject constructor(
         ensureChannel()
         if (!canPostNotifications()) return
 
-        val targetLocale = localeForVsCurrency(alert.vsCurrency, Locale.getDefault())
+        val targetLocale = localeForVsCurrency(alert.vsCurrency, br.com.terras.app.common.defaultContentLocale())
         val formattedTarget = alert.targetPrice.formatLivePrice(targetLocale)
         val formattedCurrent = currentPrice.formatLivePrice(targetLocale)
         val symbolUpper = alert.coinSymbol.uppercase(Locale.US)

@@ -10,7 +10,8 @@ enum class ChartOverlayIndicator {
     BOLL,
     VWAP,
     VOL,
-    RSI
+    RSI,
+    WALLS
 }
 
 @Immutable
@@ -39,6 +40,7 @@ data class ChartIndicatorConfig(
     val vwapShowBands: Boolean = false,
     val vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
     val vwapBandColorHex: Long = COLOR_INDIGO,
+    val wallZonePercents: List<Double> = DEFAULT_WALL_PERCENTS,
     val useCustomLineList: Boolean = false
 ) {
     fun isMaShortValid(): Boolean = maShortPeriod in MIN_SHORT_PERIOD..MAX_SHORT_PERIOD
@@ -83,12 +85,19 @@ data class ChartIndicatorConfig(
             rsiLines.all { it.period in MIN_SHORT_PERIOD..MAX_LONG_PERIOD } &&
             rsiLines.map { it.period }.distinct().size == rsiLines.size
 
+    fun areWallPercentsValid(): Boolean =
+        wallZonePercents.size in 1..MAX_WALL_ZONES &&
+            wallZonePercents.all { it.isFinite() && it in MIN_WALL_PERCENT..MAX_WALL_PERCENT } &&
+            wallZonePercents.distinct().size == wallZonePercents.size
+
     fun isValid(): Boolean {
         val bollValid = isBollPeriodValid() && isBollStdDevValid()
         val vwapValid = isVwapDaysValid() && isVwapStdDevValid()
+        val wallsValid = areWallPercentsValid()
         return if (useCustomLineList) {
             bollValid &&
                 vwapValid &&
+                wallsValid &&
                 areMaLinesValid() &&
                 areEmaLinesValid() &&
                 areVolMaLinesValid() &&
@@ -100,6 +109,7 @@ data class ChartIndicatorConfig(
                 isEmaLongValid() &&
                 bollValid &&
                 vwapValid &&
+                wallsValid &&
                 areMaLinesValid() &&
                 areEmaLinesValid() &&
                 areVolMaLinesValid() &&
@@ -120,7 +130,7 @@ data class ChartIndicatorConfig(
         const val DEFAULT_BOLL_STD_DEV = 2.0
         const val DEFAULT_VWAP_DAYS = 1
         const val DEFAULT_VWAP_STD_DEV = 1.0
-
+        const val DEFAULT_WALL_PERCENT = 1.5
 
         const val MIN_SHORT_PERIOD = 2
         const val MAX_SHORT_PERIOD = 100
@@ -134,8 +144,11 @@ data class ChartIndicatorConfig(
         const val MAX_VWAP_DAYS = 365
         const val MIN_VWAP_STD_DEV = 0.5
         const val MAX_VWAP_STD_DEV = 4.0
+        const val MIN_WALL_PERCENT = 0.2
+        const val MAX_WALL_PERCENT = 50.0
         const val DAY_MILLIS = 86_400_000L
         const val MAX_INDICATOR_LINES = 5
+        const val MAX_WALL_ZONES = MAX_INDICATOR_LINES
 
         const val COLOR_AMBER = 0xFFF5B731L
         const val COLOR_PURPLE = 0xFFA78BFAL
@@ -158,6 +171,9 @@ data class ChartIndicatorConfig(
         val SUGGESTED_EXTRA_PERIODS: List<Int> = listOf(7, 25, 50, 99, 200)
         val SUGGESTED_VOL_PERIODS: List<Int> = listOf(5, 10, 20, 30, 60)
         val SUGGESTED_RSI_PERIODS: List<Int> = listOf(6, 12, 14, 24, 30)
+        val SUGGESTED_WALL_PERCENTS: List<Double> = listOf(1.5, 4.5, 10.0, 20.0, 35.0)
+
+        val DEFAULT_WALL_PERCENTS: List<Double> = listOf(DEFAULT_WALL_PERCENT)
 
         fun defaultMaLines(
             shortPeriod: Int = DEFAULT_MA_SHORT,
@@ -205,7 +221,8 @@ data class ChartIndicatorConfig(
             vwapLineColorHex: Long = COLOR_SKY,
             vwapShowBands: Boolean = false,
             vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
-            vwapBandColorHex: Long = COLOR_INDIGO
+            vwapBandColorHex: Long = COLOR_INDIGO,
+            wallZonePercents: List<Double> = DEFAULT_WALL_PERCENTS
         ): ChartIndicatorConfig {
             val firstMa = maLines.firstOrNull()?.period ?: DEFAULT_MA_SHORT
             val secondMa = maLines.getOrNull(1)?.period ?: (firstMa + 18).coerceAtMost(MAX_LONG_PERIOD)
@@ -230,6 +247,7 @@ data class ChartIndicatorConfig(
                 vwapShowBands = vwapShowBands,
                 vwapStdDevMultiplier = vwapStdDevMultiplier,
                 vwapBandColorHex = vwapBandColorHex,
+                wallZonePercents = wallZonePercents,
                 useCustomLineList = true
             )
         }
@@ -597,13 +615,17 @@ object ChartTechnicalIndicatorCalculator {
         if (indicator == ChartOverlayIndicator.NONE ||
             indicator == ChartOverlayIndicator.VOL ||
             indicator == ChartOverlayIndicator.RSI ||
+            indicator == ChartOverlayIndicator.WALLS ||
             prices.isEmpty()
         ) {
             return null
         }
 
         return when (indicator) {
-            ChartOverlayIndicator.NONE, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> null
+            ChartOverlayIndicator.NONE,
+            ChartOverlayIndicator.VOL,
+            ChartOverlayIndicator.RSI,
+            ChartOverlayIndicator.WALLS -> null
             ChartOverlayIndicator.MA -> {
                 val activeSpecs = config.maLines.ifEmpty {
                     ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)

@@ -55,6 +55,7 @@ import br.com.terras.app.dsm.ui.component.MarketSortBar
 import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
@@ -318,9 +319,25 @@ internal fun RippleButtonsCatalogSection() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            RippleButton(text = "SMALL", size = RippleButtonSize.SMALL) { clickCount++ }
-            RippleButton(text = "MEDIUM", size = RippleButtonSize.MEDIUM) { clickCount++ }
-            RippleButton(text = "LARGE", size = RippleButtonSize.LARGE) { clickCount++ }
+            Text(
+                text = "Sizes (SMALL, MEDIUM, LARGE)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            RippleButton(text = "SMALL Button", size = RippleButtonSize.SMALL) { clickCount++ }
+            RippleButton(text = "MEDIUM Button", size = RippleButtonSize.MEDIUM) { clickCount++ }
+            RippleButton(text = "LARGE Button", size = RippleButtonSize.LARGE) { clickCount++ }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text(
+                text = "Variants (PRIMARY, SECONDARY, OUTLINED)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            RippleButton(text = "PRIMARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.PRIMARY) { clickCount++ }
+            RippleButton(text = "SECONDARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.SECONDARY) { clickCount++ }
+            RippleButton(text = "OUTLINED Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.OUTLINED) { clickCount++ }
         }
     }
 }
@@ -344,6 +361,7 @@ internal fun SegmentedControlCatalogSection() {
                 items = periods,
                 defaultSelectedItemIndex = selectedEqualIndex,
                 equalWidth = true,
+                unselectedColor = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(6.dp),

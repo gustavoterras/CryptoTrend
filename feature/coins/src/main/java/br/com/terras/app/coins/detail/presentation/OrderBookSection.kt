@@ -476,33 +476,49 @@ private fun OrderBookContent(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
+            val bodySmall = MaterialTheme.typography.bodySmall
+            val sizeTextStyle = remember(bodySmall) {
+                bodySmall.merge(TextStyle(fontFeatureSettings = "tnum"))
+            }
+            val priceTextStyle = remember(bodySmall) {
+                bodySmall.asMoneyStyle()
+            }
+            val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            val sizeTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
             for (index in 0 until visibleRowCount) {
                 val bid = snapshot.bids.getOrNull(index)
                 val ask = snapshot.asks.getOrNull(index)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
+                        .height(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         if (bid != null) {
                             OrderBookBidRow(
                                 entry = bid,
-                                priceColor = bidColor
+                                priceColor = bidColor,
+                                sizeTextColor = sizeTextColor,
+                                sizeTextStyle = sizeTextStyle,
+                                priceTextStyle = priceTextStyle
                             )
                         }
                     }
                     VerticalDivider(
                         thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        color = dividerColor,
                         modifier = Modifier.fillMaxHeight()
                     )
                     Box(modifier = Modifier.weight(1f)) {
                         if (ask != null) {
                             OrderBookAskRow(
                                 entry = ask,
-                                priceColor = askColor
+                                priceColor = askColor,
+                                sizeTextColor = sizeTextColor,
+                                sizeTextStyle = sizeTextStyle,
+                                priceTextStyle = priceTextStyle
                             )
                         }
                     }
@@ -796,39 +812,41 @@ private fun OrderBookSkeleton(
 private fun OrderBookBidRow(
     entry: OrderBookEntryVO,
     priceColor: Color,
+    sizeTextColor: Color,
+    sizeTextStyle: TextStyle,
+    priceTextStyle: TextStyle,
     modifier: Modifier = Modifier
 ) {
     val clampedDepth = entry.depthPercentage.coerceIn(0f, 1f)
+    val gradientColors = remember(priceColor) {
+        listOf(
+            priceColor.copy(alpha = 0.06f),
+            priceColor.copy(alpha = 0.22f)
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
-    ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
+            .drawWithCache {
+                val brush = Brush.horizontalGradient(
+                    colors = gradientColors,
+                    startX = 0f,
+                    endX = size.width.coerceAtLeast(1f)
+                )
+                onDrawBehind {
                     val barWidth = size.width * clampedDepth
-                    val startX = (size.width - barWidth).coerceAtLeast(0f)
-                    val brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            priceColor.copy(alpha = 0.06f),
-                            priceColor.copy(alpha = 0.22f)
-                        ),
-                        startX = startX,
-                        endX = size.width
-                    )
-                    onDrawBehind {
-                        if (barWidth > 0f) {
-                            drawRect(
-                                brush = brush,
-                                topLeft = Offset(startX, 0f),
-                                size = Size(barWidth, size.height)
-                            )
-                        }
+                    if (barWidth > 0f) {
+                        val startX = (size.width - barWidth).coerceAtLeast(0f)
+                        drawRect(
+                            brush = brush,
+                            topLeft = Offset(startX, 0f),
+                            size = Size(barWidth, size.height)
+                        )
                     }
                 }
-        )
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -839,11 +857,9 @@ private fun OrderBookBidRow(
         ) {
             Text(
                 text = entry.sizeFormatted,
-                style = MaterialTheme.typography.bodySmall.merge(
-                    TextStyle(fontFeatureSettings = "tnum")
-                ),
+                style = sizeTextStyle,
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = sizeTextColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -851,7 +867,7 @@ private fun OrderBookBidRow(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = entry.priceFormatted,
-                style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                style = priceTextStyle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = priceColor,
@@ -867,38 +883,40 @@ private fun OrderBookBidRow(
 private fun OrderBookAskRow(
     entry: OrderBookEntryVO,
     priceColor: Color,
+    sizeTextColor: Color,
+    sizeTextStyle: TextStyle,
+    priceTextStyle: TextStyle,
     modifier: Modifier = Modifier
 ) {
     val clampedDepth = entry.depthPercentage.coerceIn(0f, 1f)
+    val gradientColors = remember(priceColor) {
+        listOf(
+            priceColor.copy(alpha = 0.22f),
+            priceColor.copy(alpha = 0.06f)
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
-    ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
+            .drawWithCache {
+                val brush = Brush.horizontalGradient(
+                    colors = gradientColors,
+                    startX = 0f,
+                    endX = size.width.coerceAtLeast(1f)
+                )
+                onDrawBehind {
                     val barWidth = size.width * clampedDepth
-                    val brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            priceColor.copy(alpha = 0.22f),
-                            priceColor.copy(alpha = 0.06f)
-                        ),
-                        startX = 0f,
-                        endX = barWidth.coerceAtLeast(1f)
-                    )
-                    onDrawBehind {
-                        if (barWidth > 0f) {
-                            drawRect(
-                                brush = brush,
-                                topLeft = Offset.Zero,
-                                size = Size(barWidth, size.height)
-                            )
-                        }
+                    if (barWidth > 0f) {
+                        drawRect(
+                            brush = brush,
+                            topLeft = Offset.Zero,
+                            size = Size(barWidth, size.height)
+                        )
                     }
                 }
-        )
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -909,7 +927,7 @@ private fun OrderBookAskRow(
         ) {
             Text(
                 text = entry.priceFormatted,
-                style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                style = priceTextStyle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = priceColor,
@@ -920,11 +938,9 @@ private fun OrderBookAskRow(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = entry.sizeFormatted,
-                style = MaterialTheme.typography.bodySmall.merge(
-                    TextStyle(fontFeatureSettings = "tnum")
-                ),
+                style = sizeTextStyle,
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = sizeTextColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

@@ -98,7 +98,7 @@ class OnChainWalletViewModel @Inject constructor(
     private var comparisonAiJob: Job? = null
 
     private val isPortuguese: Boolean
-        get() = Locale.getDefault().language.equals("pt", ignoreCase = true)
+        get() = br.com.terras.app.common.defaultContentLocale().language.equals("pt", ignoreCase = true)
 
     init {
         viewModelScope.launch {
@@ -246,14 +246,16 @@ class OnChainWalletViewModel @Inject constructor(
         viewModelScope.launch {
             _watchOnlyState.update { it.copy(isImporting = true, fetchError = null) }
             try {
-                val quotePerUsd = if (isPortuguese) portfolio.usdToBrlRate else 1.0
+                val activeCurrency = br.com.terras.app.common.currentVsCurrency()
+                val quotePerUsd = if (activeCurrency == "brl") portfolio.usdToBrlRate else 1.0
                 val distinctAssets = portfolio.holdings
                     .map { it.coinGeckoId.trim().lowercase(Locale.US) }
                     .distinct()
                     .size
                 portfolioUseCase.replacePortfolioWithOnChainHoldings(
                     holdings = portfolio.holdings,
-                    quotePerUsd = quotePerUsd
+                    quotePerUsd = quotePerUsd,
+                    vsCurrency = activeCurrency
                 )
                 // Discard extracted on-chain state immediately after seeding the single portfolio
                 _watchOnlyState.update {
@@ -667,7 +669,7 @@ class OnChainWalletViewModel @Inject constructor(
             estimatedFeesUsdFormatted = formatUsd(portfolio.activitySummary.estimatedFeesUsd),
             averageTxPerWeek = portfolio.activitySummary.averageTxPerWeek,
             payloadSha256 = portfolio.payloadSha256,
-            languageTag = Locale.getDefault().language
+            languageTag = br.com.terras.app.common.defaultContentLocale().language
         )
     }
 
@@ -705,7 +707,7 @@ class OnChainWalletViewModel @Inject constructor(
             sideBLabel = comparison.sideB.title,
             comparisonSummaryJson = payload,
             payloadSha256 = comparison.payloadSha256,
-            languageTag = Locale.getDefault().language
+            languageTag = br.com.terras.app.common.defaultContentLocale().language
         )
     }
 

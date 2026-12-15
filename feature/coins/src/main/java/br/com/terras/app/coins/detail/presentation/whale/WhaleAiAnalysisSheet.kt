@@ -477,7 +477,7 @@ private fun buildShareableWhaleMarkdown(
 }.trim()
 
 private fun formatWhaleHistoryDate(millis: Long): String {
-    val formatter = DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.getDefault())
+    val formatter = DateTimeFormatter.ofPattern("dd/MM HH:mm", br.com.terras.app.common.defaultContentLocale())
     return Instant.ofEpochMilli(millis)
         .atZone(ZoneId.systemDefault())
         .format(formatter)

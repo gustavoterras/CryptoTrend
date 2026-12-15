@@ -242,7 +242,7 @@ object AiReportPdfExporter {
         fun finishCurrentPage() {
             val page = currentPage ?: return
             page.canvas.drawLine(MARGIN_H, FOOTER_Y - 14f, PAGE_WIDTH - MARGIN_H, FOOTER_Y - 14f, palette.dividerPaint)
-            val footerText = String.format(Locale.getDefault(), labels.pageFooterPattern, pageNumber)
+            val footerText = String.format(br.com.terras.app.common.defaultContentLocale(), labels.pageFooterPattern, pageNumber)
             page.canvas.drawText(footerText, MARGIN_H, FOOTER_Y, palette.footerPaint)
             doc.finishPage(page)
             currentPage = null

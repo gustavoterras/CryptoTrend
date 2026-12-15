@@ -244,7 +244,7 @@ fun PortfolioAiAnalysisSheet(
                         else -> return@AnimatedContent
                     }
                     val isStreaming = currentState is AiAnalysisUiState.Streaming
-                    val isPortuguese = Locale.getDefault().language.equals("pt", ignoreCase = true)
+                    val isPortuguese = br.com.terras.app.common.defaultContentLocale().language.equals("pt", ignoreCase = true)
                     val displayScores = remember(report, holdings) {
                         PortfolioAiInsightsEnricher.resolveDisplayScores(report, holdings)
                     }
@@ -282,7 +282,8 @@ fun PortfolioAiAnalysisSheet(
                         holdings,
                         isPortuguese
                     ) {
-                        val asked = followUpTurns.map { it.question.trim().lowercase(Locale.getDefault()) }.toSet()
+                        val contentLocale = br.com.terras.app.common.defaultContentLocale()
+                        val asked = followUpTurns.map { it.question.trim().lowercase(contentLocale) }.toSet()
                         val latestTurnQuestions = followUpTurns
                             .lastOrNull { !it.isStreaming && it.errorMessage == null && it.suggestedQuestions.isNotEmpty() }
                             ?.suggestedQuestions
@@ -290,7 +291,7 @@ fun PortfolioAiAnalysisSheet(
                             ?.takeIf { it.isNotEmpty() }
                             ?: report.suggestedQuestions.takeIf { it.isNotEmpty() }
                             ?: defaultPortfolioFollowUpQuestions(holdings, isPortuguese)
-                        base.filter { it.trim().lowercase(Locale.getDefault()) !in asked }.take(3)
+                        base.filter { it.trim().lowercase(contentLocale) !in asked }.take(3)
                     }
 
                     val handleAction: (String, String) -> Unit = { label, url ->
@@ -487,7 +488,7 @@ private fun defaultPortfolioFollowUpQuestions(
 }
 
 private fun formatPortfolioHistoryDate(millis: Long): String {
-    val formatter = DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.getDefault())
+    val formatter = DateTimeFormatter.ofPattern("dd/MM HH:mm", br.com.terras.app.common.defaultContentLocale())
     return Instant.ofEpochMilli(millis)
         .atZone(ZoneId.systemDefault())
         .format(formatter)

@@ -1,6 +1,7 @@
 package br.com.terras.app.feeds.domain
 
 import br.com.terras.app.common.YYYY_MM_DD
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.feeds.data.FeedsRepository
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import java.text.SimpleDateFormat
@@ -56,7 +57,7 @@ class FeedsUseCaseImpl @Inject constructor(
     }
 
     private fun currentDateAndLanguage(): Pair<String, String> {
-        val locale = Locale.getDefault()
+        val locale = defaultContentLocale()
         val fromDate = SimpleDateFormat(YYYY_MM_DD, Locale.US).format(
             Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_MONTH, -7)

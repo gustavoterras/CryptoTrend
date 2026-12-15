@@ -26,6 +26,7 @@ android {
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.androidx.datastore.preferences)
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)
     testImplementation(libs.junit)

@@ -30,10 +30,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.cryptotrend.core.dsm.R
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 fun StaleCacheBanner(
@@ -47,9 +47,10 @@ fun StaleCacheBanner(
         exit = fadeOut() + shrinkVertically(),
         modifier = modifier
     ) {
-        val formattedTime = remember(staleTimestampMillis) {
+        val contentLocale = defaultContentLocale()
+        val formattedTime = remember(staleTimestampMillis, contentLocale) {
             staleTimestampMillis?.takeIf { it > 0L }?.let { millis ->
-                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
+                SimpleDateFormat("HH:mm", contentLocale).format(Date(millis))
             }
         }
         val accentColor = MaterialTheme.colorScheme.inversePrimary

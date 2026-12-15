@@ -104,6 +104,7 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
@@ -325,7 +326,7 @@ private fun RwaListSuccess(
             }
     }
 
-    val defaultQuoteCurrency = stringResource(R.string.currency_quote_code)
+    val defaultQuoteCurrency = LocalActiveQuoteCurrency.current
 
     LazyColumn(
         state = listState,
@@ -642,7 +643,7 @@ private fun RwaDetailSheetOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val quoteCode = overview.quoteCurrencyCode.ifBlank {
-                            stringResource(R.string.currency_quote_code)
+                            LocalActiveQuoteCurrency.current
                         }
                         Text(
                             text = "${overview.symbol} / $quoteCode",

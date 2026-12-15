@@ -66,7 +66,9 @@ import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.terras.app.onchain.model.KnownWhaleRegistry
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 
@@ -83,12 +85,43 @@ fun WhaleAnalysisSection(
     onToggleOrderBookPaused: () -> Unit = {},
     onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
+    orderBookStateFlow: StateFlow<OrderBookUiState>? = null,
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
     onHelpClick: (AnalysisHelpTopic) -> Unit = {},
     embeddedInTab: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val hasOrderBook = orderBookState !is OrderBookUiState.Hidden
+    if (embeddedInTab) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .testTag("whale_analysis_section"),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            WhaleAnalysisFlatContent(
+                state = state,
+                orderBookState = orderBookState,
+                orderBookStateFlow = orderBookStateFlow,
+                onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
+                onRefresh = onRefresh,
+                onOpenExplorerUrl = onOpenExplorerUrl,
+                onOpenAddWallet = onOpenAddWallet,
+                onDeleteCustomWallet = onDeleteCustomWallet,
+                onToggleOrderBookPaused = onToggleOrderBookPaused,
+                onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
+                onHelpClick = onHelpClick
+            )
+        }
+        return
+    }
+
+    val effectiveOrderBookState = if (orderBookStateFlow != null) {
+        orderBookStateFlow.collectAsStateWithLifecycle().value
+    } else {
+        orderBookState
+    }
+    val hasOrderBook = effectiveOrderBookState !is OrderBookUiState.Hidden
     val availableTabs = remember(hasOrderBook) {
         if (hasOrderBook) {
             listOf(
@@ -109,30 +142,6 @@ fun WhaleAnalysisSection(
         state.selectedTab
     } else {
         WhaleAnalysisTab.OVERVIEW
-    }
-
-    if (embeddedInTab) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .testTag("whale_analysis_section"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            WhaleAnalysisFlatContent(
-                state = state,
-                orderBookState = orderBookState,
-                onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
-                onRefresh = onRefresh,
-                onOpenExplorerUrl = onOpenExplorerUrl,
-                onOpenAddWallet = onOpenAddWallet,
-                onDeleteCustomWallet = onDeleteCustomWallet,
-                onToggleOrderBookPaused = onToggleOrderBookPaused,
-                onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
-                onHelpClick = onHelpClick
-            )
-        }
-        return
     }
 
     val chevronRotation = animateFloatAsState(
@@ -217,7 +226,7 @@ fun WhaleAnalysisSection(
                     state = state,
                     availableTabs = availableTabs,
                     effectiveTab = effectiveTab,
-                    orderBookState = orderBookState,
+                    orderBookState = effectiveOrderBookState,
                     onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
                     onRefresh = onRefresh,
                     onSelectTab = onSelectTab,
@@ -238,6 +247,7 @@ fun WhaleAnalysisSection(
 private fun WhaleAnalysisFlatContent(
     state: WhaleAnalysisUiState,
     orderBookState: OrderBookUiState,
+    orderBookStateFlow: StateFlow<OrderBookUiState>?,
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit,
     onRefresh: () -> Unit,
     onOpenExplorerUrl: (String) -> Unit,
@@ -248,12 +258,6 @@ private fun WhaleAnalysisFlatContent(
     onHelpClick: (AnalysisHelpTopic) -> Unit
 ) {
     val isInitialOnChainLoading = state.isLoading && !state.hasLoadedOnce
-    val orderBookPairSymbol = when (orderBookState) {
-        is OrderBookUiState.Hidden -> null
-        is OrderBookUiState.Collapsed -> orderBookState.pairSymbol
-        is OrderBookUiState.Loading -> orderBookState.pairSymbol
-        is OrderBookUiState.Visible -> orderBookState.snapshot.pairSymbol
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -293,33 +297,12 @@ private fun WhaleAnalysisFlatContent(
             color = MaterialTheme.colorScheme.outlineVariant
         )
 
-        if (orderBookPairSymbol != null) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AnalysisSectionHeader(
-                    title = stringResource(R.string.detail_order_book_title, orderBookPairSymbol),
-                    helpTopic = AnalysisHelpTopic.ORDER_BOOK,
-                    onHelpClick = onHelpClick,
-                    iconRes = R.drawable.ic_bar_chart_24dp
-                )
-
-                OrderBookSection(
-                    state = orderBookState,
-                    onToggleExpand = {},
-                    onSelectMultiplier = onSelectOrderBookMultiplier,
-                    embeddedInTab = true,
-                    showPressureBar = false,
-                    onHelpClick = onHelpClick
-                )
-            }
-
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-        }
+        OrderBookLiveSlot(
+            fallbackState = orderBookState,
+            orderBookStateFlow = orderBookStateFlow,
+            onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
+            onHelpClick = onHelpClick
+        )
 
         WhaleOrderBookDepthSection(
             walls = state.orderBookWalls,
@@ -361,6 +344,58 @@ private fun WhaleAnalysisFlatContent(
                 onDeleteCustomWallet = onDeleteCustomWallet,
                 onOpenExplorerUrl = onOpenExplorerUrl,
                 onHelpClick = onHelpClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrderBookLiveSlot(
+    fallbackState: OrderBookUiState,
+    orderBookStateFlow: StateFlow<OrderBookUiState>?,
+    onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit,
+    onHelpClick: (AnalysisHelpTopic) -> Unit
+) {
+    val liveOrderBookState = if (orderBookStateFlow != null) {
+        orderBookStateFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackState
+    }
+    val orderBookPairSymbol = when (liveOrderBookState) {
+        is OrderBookUiState.Hidden -> null
+        is OrderBookUiState.Collapsed -> liveOrderBookState.pairSymbol
+        is OrderBookUiState.Loading -> liveOrderBookState.pairSymbol
+        is OrderBookUiState.Visible -> liveOrderBookState.snapshot.pairSymbol
+    }
+    if (orderBookPairSymbol != null) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnalysisSectionHeader(
+                    title = stringResource(R.string.detail_order_book_title, orderBookPairSymbol),
+                    helpTopic = AnalysisHelpTopic.ORDER_BOOK,
+                    onHelpClick = onHelpClick,
+                    iconRes = R.drawable.ic_bar_chart_24dp
+                )
+
+                OrderBookSection(
+                    state = liveOrderBookState,
+                    onToggleExpand = {},
+                    onSelectMultiplier = onSelectOrderBookMultiplier,
+                    embeddedInTab = true,
+                    showPressureBar = false,
+                    onHelpClick = onHelpClick
+                )
+            }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
             )
         }
     }
@@ -872,23 +907,29 @@ private fun WhaleTransactionRow(
             }
         }
 
+        val formattedAmount = remember(transaction.amountUsd, usdToLocalRate, vsCurrency) {
+            WhaleFlowCalculator.formatCompactCurrency(
+                amount = transaction.amountUsd,
+                usdToLocalRate = usdToLocalRate,
+                vsCurrency = vsCurrency
+            )
+        }
+        val formattedQuantity = remember(transaction.quantity, transaction.coinSymbol) {
+            "${formatWhaleQuantity(transaction.quantity)} ${transaction.coinSymbol}"
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom
         ) {
             Text(
-                text = WhaleFlowCalculator.formatCompactCurrency(
-                    amount = transaction.amountUsd,
-                    usdToLocalRate = usdToLocalRate,
-                    vsCurrency = vsCurrency
-                ),
+                text = formattedAmount,
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.surface
             )
             Text(
-                text = "${formatWhaleQuantity(transaction.quantity)} ${transaction.coinSymbol}",
+                text = formattedQuantity,
                 style = MaterialTheme.typography.labelMedium.merge(
                     TextStyle(fontFeatureSettings = "tnum")
                 ),
@@ -1042,17 +1083,27 @@ private fun WhaleWatchlistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val balanceText = if (item.assetBalance != null && item.assetBalanceUsd != null) {
-                val formattedBalance = WhaleFlowCalculator.formatCompactCurrency(
-                    amount = item.assetBalanceUsd!!,
-                    usdToLocalRate = usdToLocalRate,
-                    vsCurrency = vsCurrency
-                )
-                "$formattedBalance (${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol)"
-            } else if (item.assetBalance != null) {
-                "${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol"
-            } else {
-                stringResource(R.string.whale_watchlist_balance_unavailable)
+            val balanceUnavailableLabel = stringResource(R.string.whale_watchlist_balance_unavailable)
+            val balanceText = remember(
+                item.assetBalance,
+                item.assetBalanceUsd,
+                coinSymbol,
+                usdToLocalRate,
+                vsCurrency,
+                balanceUnavailableLabel
+            ) {
+                if (item.assetBalance != null && item.assetBalanceUsd != null) {
+                    val formattedBalance = WhaleFlowCalculator.formatCompactCurrency(
+                        amount = item.assetBalanceUsd!!,
+                        usdToLocalRate = usdToLocalRate,
+                        vsCurrency = vsCurrency
+                    )
+                    "$formattedBalance (${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol)"
+                } else if (item.assetBalance != null) {
+                    "${formatWhaleQuantity(item.assetBalance!!)} $coinSymbol"
+                } else {
+                    balanceUnavailableLabel
+                }
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

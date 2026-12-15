@@ -21,7 +21,6 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -78,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
@@ -88,6 +88,7 @@ import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import kotlin.math.abs
@@ -227,12 +228,13 @@ fun BarChartCompose(
     vwapOverlay: ChartIndicatorOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
+    wallsOverlay: ChartLiquidityWallsOverlay? = null,
     onSelectedCandleIndexChange: ((Int?) -> Unit)? = null,
     isLive: Boolean = false
 ) {
     if (data.isEmpty()) return
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val effectiveUpColor = upColor ?: if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
     val effectiveDownColor = downColor ?: if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
@@ -281,6 +283,27 @@ fun BarChartCompose(
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
             )
             displayedIndicatorOverlay = null
+        }
+    }
+
+    val hasActiveWalls = wallsOverlay != null && wallsOverlay.hasWalls
+    var displayedWallsOverlay by remember { mutableStateOf(wallsOverlay?.takeIf { it.hasWalls }) }
+    if (hasActiveWalls) {
+        displayedWallsOverlay = wallsOverlay
+    }
+    val wallsRevealAnim = remember { Animatable(if (hasActiveWalls) 1f else 0f) }
+    LaunchedEffect(hasActiveWalls) {
+        if (hasActiveWalls) {
+            wallsRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+        } else {
+            wallsRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+            displayedWallsOverlay = null
         }
     }
 
@@ -340,18 +363,30 @@ fun BarChartCompose(
     val rawCandlesMax = remember(candles) { candles.maxOf { it.high } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
     val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
-    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds, vwapOverallBounds) {
+    val wallsOverallBounds = remember(wallsOverlay) {
+        val minW = wallsOverlay?.minWallPrice
+        val maxW = wallsOverlay?.maxWallPrice
+        if (minW != null && maxW != null) {
+            val pad = ((maxW - minW) * 0.04).coerceAtLeast(minW * 0.002)
+            (minW - pad) to (maxW + pad)
+        } else {
+            null
+        }
+    }
+    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             rawCandlesMin,
             overlayOverallBounds?.first,
-            vwapOverallBounds?.first
+            vwapOverallBounds?.first,
+            wallsOverallBounds?.first
         ).min()
     }
-    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds, vwapOverallBounds) {
+    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             rawCandlesMax,
             overlayOverallBounds?.second,
-            vwapOverallBounds?.second
+            vwapOverallBounds?.second,
+            wallsOverallBounds?.second
         ).max()
     }
     val overallRange = remember(allCandlesMin, allCandlesMax) {
@@ -519,12 +554,14 @@ fun BarChartCompose(
     val visibleMinForScale = listOfNotNull(
         overallMin,
         visibleOverlayBounds?.first,
-        visibleVwapBounds?.first
+        visibleVwapBounds?.first,
+        wallsOverallBounds?.first
     ).min()
     val visibleMaxForScale = listOfNotNull(
         overallMax,
         visibleOverlayBounds?.second,
-        visibleVwapBounds?.second
+        visibleVwapBounds?.second,
+        wallsOverallBounds?.second
     ).max()
 
     val targetMinNorm = ((visibleMinForScale - allCandlesMin) / overallRange).toFloat().coerceIn(0f, 1f)
@@ -812,12 +849,32 @@ fun BarChartCompose(
             val overlayProgress = overlayRevealAnim.value
             val activeVwapOverlay = displayedVwapOverlay
             val vwapProgress = vwapRevealAnim.value
+            val activeWallsOverlay = displayedWallsOverlay
+            val wallsProgress = wallsRevealAnim.value
             clipRect(
                 left = chartLeftPx,
                 top = 0f,
                 right = chartRight,
                 bottom = plotClipBottom
             ) {
+
+                if (activeWallsOverlay != null && wallsProgress > 0.01f) {
+                    drawChartLiquidityWallsOverlay(
+                        wallsOverlay = activeWallsOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = chartBottom,
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        isDark = isDark,
+                        revealProgress = wallsProgress,
+                        drawBands = true,
+                        drawLinesAndBadges = false
+                    )
+                }
 
                 if (activeOverlay != null && overlayProgress > 0.01f) {
                     drawChartIndicatorOverlay(
@@ -915,6 +972,24 @@ fun BarChartCompose(
                         revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
+                    )
+                }
+
+                if (activeWallsOverlay != null && wallsProgress > 0.01f) {
+                    drawChartLiquidityWallsOverlay(
+                        wallsOverlay = activeWallsOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = chartBottom,
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        isDark = isDark,
+                        revealProgress = wallsProgress,
+                        drawBands = false,
+                        drawLinesAndBadges = true
                     )
                 }
 

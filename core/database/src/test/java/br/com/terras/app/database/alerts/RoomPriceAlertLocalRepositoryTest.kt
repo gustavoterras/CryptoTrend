@@ -207,7 +207,8 @@ class RoomPriceAlertLocalRepositoryTest {
             direction: String,
             targetPrice: Double,
             repeatEnabled: Boolean,
-            repeatIntervalMinutes: Int
+            repeatIntervalMinutes: Int,
+            vsCurrency: String?
         ) {
             state.value = state.value.map {
                 if (it.id == id) {
@@ -215,7 +216,8 @@ class RoomPriceAlertLocalRepositoryTest {
                         direction = direction,
                         targetPrice = targetPrice,
                         repeatEnabled = repeatEnabled,
-                        repeatIntervalMinutes = repeatIntervalMinutes
+                        repeatIntervalMinutes = repeatIntervalMinutes,
+                        vsCurrency = vsCurrency ?: it.vsCurrency
                     )
                 } else {
                     it

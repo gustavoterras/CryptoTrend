@@ -18,7 +18,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -100,7 +100,7 @@ private val LightPortfolioChartPalette = listOf(
 @Composable
 @ReadOnlyComposable
 fun portfolioChartPalette(): List<Color> =
-    if (isSystemInDarkTheme()) DarkPortfolioChartPalette else LightPortfolioChartPalette
+    if (LocalIsDarkTheme.current) DarkPortfolioChartPalette else LightPortfolioChartPalette
 
 @Composable
 fun AllocationDonutChart(

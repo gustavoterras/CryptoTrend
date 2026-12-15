@@ -3,7 +3,6 @@ package br.com.terras.app.coins.list.presentation
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import br.com.terras.app.coins.list.domain.model.FearAndGreedSentiment
 import br.com.terras.app.coins.list.domain.model.GlobalMarketVO
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import kotlin.math.roundToInt
 
 internal enum class GlobalHeaderSection {
@@ -246,7 +246,7 @@ internal fun GlobalMarketInfoBalloon(
     if (headerWidthPx <= 0 || headerHeightPx <= 0) return
 
     val density = LocalDensity.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val content = remember(section, data, isEnglish) {
         buildHeaderBalloonContent(section, data, isEnglish)
     }

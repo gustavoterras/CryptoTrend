@@ -5,6 +5,7 @@ import br.com.terras.app.coins.detail.data.model.CoinDetailResponse
 import br.com.terras.app.coins.detail.data.model.CoinInsightResponse
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
 import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.database.cache.NoOpListCacheStore
 import br.com.terras.app.database.cache.decodeOrNull
@@ -41,7 +42,7 @@ class DetailRepositoryImpl @Inject constructor(
     override suspend fun getDetailById(id: String): Result<CoinDetailResponse> {
         val cleanId = id.trim().lowercase(Locale.US)
         val currency = currentVsCurrency()
-        val lang = Locale.getDefault().language.lowercase(Locale.US).ifEmpty { "en" }
+        val lang = defaultContentLocale().language.lowercase(Locale.US).ifEmpty { "en" }
         val key = "coin_detail:$cleanId:$lang:$currency"
 
         val snapshot = cacheStore.getSnapshot(key)

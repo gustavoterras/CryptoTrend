@@ -50,6 +50,7 @@ import br.com.terras.app.coins.detail.domain.TradingVerdict
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 
 @Composable
@@ -176,10 +177,11 @@ private fun TradingHorizonSelector(
     selectedHorizon: TradingHorizon,
     onSelectHorizon: (TradingHorizon) -> Unit
 ) {
+    val trackShape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(trackShape)
             .background(MaterialTheme.colorScheme.tertiary)
             .padding(3.dp)
             .testTag("confluence_horizon_selector"),
@@ -211,8 +213,13 @@ private fun TradingHorizonOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeBg = if (LocalIsDarkTheme.current) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.background else Color.Transparent,
+        targetValue = if (isSelected) activeBg else Color.Transparent,
         animationSpec = tween(durationMillis = 180),
         label = "horizonBg"
     )
@@ -221,11 +228,12 @@ private fun TradingHorizonOption(
         animationSpec = tween(durationMillis = 180),
         label = "horizonText"
     )
+    val optionShape = RoundedCornerShape(8.dp)
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(optionShape)
             .background(containerColor)
             .semantics { selected = isSelected }
             .clickable(role = Role.Tab, onClick = onClick)
@@ -321,7 +329,7 @@ private fun ConfluenceBipolarGauge(
     onClick: () -> Unit
 ) {
     val targetFraction = ((score.coerceIn(-100, 100) + 100f) / 200f).coerceIn(0.02f, 0.98f)
-    val animatedFraction by animateFloatAsState(
+    val animatedFractionState = animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = tween(durationMillis = 260),
         label = "confluenceGaugePosition"
@@ -381,7 +389,7 @@ private fun ConfluenceBipolarGauge(
                 strokeWidth = 1.5.dp.toPx()
             )
 
-            val markerX = (size.width * animatedFraction).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+            val markerX = (size.width * animatedFractionState.value).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
             val markerRadius = 6.dp.toPx()
             drawCircle(
                 color = Color.White,

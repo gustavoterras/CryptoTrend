@@ -22,9 +22,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -98,6 +96,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -107,6 +108,8 @@ import java.util.concurrent.ConcurrentHashMap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
+import br.com.terras.app.coins.detail.domain.ChartIndicatorProfileUiModel
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
@@ -138,6 +141,8 @@ import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisUiState
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisViewModel
 import br.com.terras.app.common.ai.AiAnalysisUiState
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
@@ -186,16 +191,31 @@ fun DetailActivityCompose(
     val isRealTimeActive by viewModel.isRealTimeActive.collectAsStateWithLifecycle()
     val isRealTimeAvailable by viewModel.isRealTimeAvailable.collectAsStateWithLifecycle()
     val staleSnapshotTimestampMillis by viewModel.staleSnapshotTimestampMillis.collectAsStateWithLifecycle()
-    val orderBookState by viewModel.orderBookState.collectAsStateWithLifecycle()
+    val isOrderBookAvailable by remember(viewModel) {
+        viewModel.orderBookState
+            .map { it !is OrderBookUiState.Hidden }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.orderBookState.value !is OrderBookUiState.Hidden)
+    val isOrderBookLoading by remember(viewModel) {
+        viewModel.orderBookState
+            .map { it is OrderBookUiState.Loading }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.orderBookState.value is OrderBookUiState.Loading)
     val whaleUiState by whaleViewModel.uiState.collectAsStateWithLifecycle()
     val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
     val isVwapIndicatorEnabled by viewModel.isVwapIndicatorEnabled.collectAsStateWithLifecycle()
     val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
     val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
+    val isWallsIndicatorEnabled by viewModel.isWallsIndicatorEnabled.collectAsStateWithLifecycle()
+    val chartLiquidityWallsOverlay by viewModel.chartLiquidityWallsOverlay.collectAsStateWithLifecycle()
     val chartIndicatorConfig by viewModel.chartIndicatorConfig.collectAsStateWithLifecycle()
     val isIndicatorSettingsVisible by viewModel.isIndicatorSettingsVisible.collectAsStateWithLifecycle()
+    val chartIndicatorProfiles by viewModel.chartIndicatorProfiles.collectAsStateWithLifecycle()
+    val activeIndicatorProfileId by viewModel.activeIndicatorProfileId.collectAsStateWithLifecycle()
+    val isActiveProfileModified by viewModel.isActiveProfileModified.collectAsStateWithLifecycle()
     val coinAlerts by viewModel.coinAlerts.collectAsStateWithLifecycle()
     val coinConfluenceAlerts by viewModel.coinConfluenceAlerts.collectAsStateWithLifecycle()
+    val usdToBrlRate by viewModel.usdToBrlRate.collectAsStateWithLifecycle()
     val tradingHorizon by viewModel.tradingHorizon.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
@@ -225,10 +245,10 @@ fun DetailActivityCompose(
         )
     }
 
-    LaunchedEffect(orderBookState) {
-        whaleViewModel.updateExternalOrderBookSnapshot(
-            (orderBookState as? OrderBookUiState.Visible)?.snapshot
-        )
+    LaunchedEffect(viewModel, whaleViewModel) {
+        viewModel.orderBookState.collect { latestOrderBookState ->
+            whaleViewModel.updateExternalOrderBookState(latestOrderBookState)
+        }
     }
 
     AnimatedContent(
@@ -262,7 +282,9 @@ fun DetailActivityCompose(
                 newsState = newsState,
                 insightsState = insightsState,
                 portfolioInsight = portfolioInsight,
-                orderBookState = orderBookState,
+                orderBookStateFlow = viewModel.orderBookState,
+                isOrderBookAvailable = isOrderBookAvailable,
+                isOrderBookLoading = isOrderBookLoading,
                 whaleUiState = whaleUiState,
                 onToggleWhaleSection = whaleViewModel::toggleExpanded,
                 onSetWhaleExpanded = whaleViewModel::setExpanded,
@@ -319,6 +341,8 @@ fun DetailActivityCompose(
                 isVwapIndicatorEnabled = isVwapIndicatorEnabled,
                 isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
                 isRsiIndicatorEnabled = isRsiIndicatorEnabled,
+                isWallsIndicatorEnabled = isWallsIndicatorEnabled,
+                wallsOverlay = chartLiquidityWallsOverlay,
                 chartIndicatorConfig = chartIndicatorConfig,
                 isIndicatorSettingsVisible = isIndicatorSettingsVisible,
                 onToggleChartIndicator = { indicator ->
@@ -335,6 +359,31 @@ fun DetailActivityCompose(
                 },
                 onResetIndicatorConfig = {
                     viewModel.handleIntent(DetailViewModel.DetailIntent.ResetChartIndicatorConfig)
+                },
+                chartIndicatorProfiles = chartIndicatorProfiles,
+                activeIndicatorProfileId = activeIndicatorProfileId,
+                isActiveProfileModified = isActiveProfileModified,
+                onSelectIndicatorProfile = { profileId ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartIndicatorProfile(profileId))
+                },
+                onSaveIndicatorProfile = { name, configOverride ->
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.SaveChartIndicatorProfile(
+                            name = name,
+                            configOverride = configOverride
+                        )
+                    )
+                },
+                onUpdateActiveIndicatorProfile = { profileId, configOverride ->
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.UpdateChartIndicatorProfile(
+                            profileId = profileId,
+                            configOverride = configOverride
+                        )
+                    )
+                },
+                onDeleteIndicatorProfile = { profileId ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.DeleteChartIndicatorProfile(profileId))
                 },
                 onAnalyzeChartWithAi = { isBarChart ->
                     viewModel.handleIntent(
@@ -385,7 +434,11 @@ fun DetailActivityCompose(
                                         .trimEnd('.')
                                     add("BOLL(${chartIndicatorConfig.bollPeriod},$stdStr)")
                                 }
-                                ChartOverlayIndicator.NONE, ChartOverlayIndicator.VWAP, ChartOverlayIndicator.VOL, ChartOverlayIndicator.RSI -> Unit
+                                ChartOverlayIndicator.NONE,
+                                ChartOverlayIndicator.VWAP,
+                                ChartOverlayIndicator.VOL,
+                                ChartOverlayIndicator.RSI,
+                                ChartOverlayIndicator.WALLS -> Unit
                             }
                             if (isVwapIndicatorEnabled) {
                                 val stdStr = String.format(Locale.US, "%.2f", chartIndicatorConfig.vwapStdDevMultiplier)
@@ -488,6 +541,7 @@ fun DetailActivityCompose(
                 },
                 coinAlerts = coinAlerts,
                 coinConfluenceAlerts = coinConfluenceAlerts,
+                usdToBrlRate = usdToBrlRate,
                 onCreatePriceAlert = { direction, targetPrice, frequency ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.CreatePriceAlert(
@@ -565,6 +619,9 @@ fun OnCoinDetailSuccess(
     insightsState: DetailViewModel.DetailState,
     portfolioInsight: CoinPortfolioInsightVO? = null,
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
+    orderBookStateFlow: StateFlow<OrderBookUiState>? = null,
+    isOrderBookAvailable: Boolean = orderBookState !is OrderBookUiState.Hidden,
+    isOrderBookLoading: Boolean = orderBookState is OrderBookUiState.Loading,
     whaleUiState: WhaleAnalysisUiState = WhaleAnalysisUiState(),
     onToggleWhaleSection: () -> Unit = {},
     onSetWhaleExpanded: (Boolean) -> Unit = {},
@@ -596,6 +653,8 @@ fun OnCoinDetailSuccess(
     isVwapIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
     isRsiIndicatorEnabled: Boolean = false,
+    isWallsIndicatorEnabled: Boolean = false,
+    wallsOverlay: ChartLiquidityWallsOverlay? = null,
     chartIndicatorConfig: ChartIndicatorConfig = ChartIndicatorConfig(),
     isIndicatorSettingsVisible: Boolean = false,
     onToggleChartIndicator: (ChartOverlayIndicator) -> Unit = {},
@@ -603,11 +662,19 @@ fun OnCoinDetailSuccess(
     onDismissIndicatorSettings: () -> Unit = {},
     onApplyIndicatorConfig: (ChartIndicatorConfig) -> Unit = {},
     onResetIndicatorConfig: () -> Unit = {},
+    chartIndicatorProfiles: List<ChartIndicatorProfileUiModel> = emptyList(),
+    activeIndicatorProfileId: Long? = null,
+    isActiveProfileModified: Boolean = false,
+    onSelectIndicatorProfile: (Long) -> Unit = {},
+    onSaveIndicatorProfile: (String, ChartIndicatorConfig?) -> Unit = { _, _ -> },
+    onUpdateActiveIndicatorProfile: (Long, ChartIndicatorConfig?) -> Unit = { _, _ -> },
+    onDeleteIndicatorProfile: (Long) -> Unit = {},
     aiChartAnalysisState: AiAnalysisUiState<AiChartAnalysisReport> = AiAnalysisUiState.Idle,
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
     aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
     coinAlerts: List<PriceAlertRecord> = emptyList(),
     coinConfluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
+    usdToBrlRate: Double? = null,
     onCreatePriceAlert: (PriceAlertDirection, Double, ConfluenceAlertFrequency) -> Unit = { _, _, _ -> },
     onTogglePriceAlert: (Long, Boolean) -> Unit = { _, _ -> },
     onDeletePriceAlert: (Long) -> Unit = {},
@@ -639,24 +706,26 @@ fun OnCoinDetailSuccess(
     var selectedDetailTab by rememberSaveable(state.coin.symbol) {
         mutableStateOf(DetailContentTab.NEWS)
     }
-    val isOrderBookAvailable = orderBookState !is OrderBookUiState.Hidden
     val confluenceResult = remember(
         selectedTradingHorizon,
         chartDetailState,
         whaleUiState.orderBookWalls,
         whaleUiState.isOrderBookWallsLoading,
         whaleUiState.isOrderBookUnavailable,
-        orderBookState,
+        isOrderBookAvailable,
+        isOrderBookLoading,
         whaleUiState.exchangeFlow,
         whaleUiState.hasLoadedOnce,
         whaleUiState.isLoading,
         whaleUiState.supportedNetworks,
-        state.coin
+        state.coin.priceChangePercentageList,
+        state.coin.extraPriceChangePercentageList,
+        state.coin.sentiment
     ) {
         val chartPoints = (chartDetailState as? SuccessChart)?.chart?.chartData.orEmpty()
-        val isObUnavailable = whaleUiState.isOrderBookUnavailable || orderBookState is OrderBookUiState.Hidden
+        val isObUnavailable = whaleUiState.isOrderBookUnavailable || !isOrderBookAvailable
         val isObLoading = !isObUnavailable &&
-            (whaleUiState.orderBookWalls == null || whaleUiState.isOrderBookWallsLoading || orderBookState is OrderBookUiState.Loading)
+            (whaleUiState.orderBookWalls == null || whaleUiState.isOrderBookWallsLoading || isOrderBookLoading)
         TradingConfluenceCalculator.calculate(
             TradingConfluenceInput(
                 horizon = selectedTradingHorizon,
@@ -700,7 +769,7 @@ fun OnCoinDetailSuccess(
     var selectedCandleIndex by remember(isBarChart, currentSelectedDays, state.coin.symbol) {
         mutableStateOf<Int?>(null)
     }
-    val quoteCurrency = stringResource(R.string.currency_quote_code)
+    val quoteCurrency = LocalActiveQuoteCurrency.current
     val volume24h = remember(state.coin.marketDataList) {
         state.coin.marketDataList
             .firstOrNull { it.first == "Trading Volume 24h" }
@@ -876,7 +945,7 @@ fun OnCoinDetailSuccess(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val isDark = isSystemInDarkTheme()
+                        val isDark = LocalIsDarkTheme.current
                         val upFlashColor = MaterialTheme.colorScheme.scrim
                         val downFlashColor = if (isDark) Color(0xFFFF6B63) else Color(0xFFE04838)
                         val defaultPriceColor = MaterialTheme.colorScheme.surface
@@ -1047,20 +1116,20 @@ fun OnCoinDetailSuccess(
                     ) {
                         val effectiveRealTimeActive = isRealTimeAvailable && isRealTimeActive
                         val totalPeriodButtons = primaryTimeframes.size + if (isRealTimeAvailable) 2 else 1
-                        val totalButtons = totalPeriodButtons + 2
+                        val totalButtons = totalPeriodButtons + 3
                         val spacingBetweenButtons = 4.dp
-                        val minGroupGap = 8.dp
-                        val extraMoreChipWidth = 12.dp
-                        val extraLiveChipWidth = if (isRealTimeAvailable) 12.dp else 0.dp
+                        val minGroupGap = 6.dp
+                        val extraMoreChipWidth = 10.dp
+                        val extraLiveChipWidth = if (isRealTimeAvailable) 10.dp else 0.dp
                         val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
-                            spacingBetweenButtons +
+                            (spacingBetweenButtons * 2) +
                             minGroupGap +
                             extraMoreChipWidth +
                             extraLiveChipWidth
                         val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
                             .coerceIn(26.dp, 36.dp)
-                        val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(42.dp, 54.dp)
-                        val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(42.dp, 54.dp)
+                        val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(40.dp, 52.dp)
+                        val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(38.dp, 50.dp)
                         val activeChipTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
                             Color(0xFF052E16)
                         } else {
@@ -1124,7 +1193,7 @@ fun OnCoinDetailSuccess(
                                             if (isMoreActive) {
                                                 MaterialTheme.colorScheme.scrim
                                             } else {
-                                                MaterialTheme.colorScheme.background
+                                                MaterialTheme.colorScheme.tertiary
                                             }
                                         )
                                         .clickable {
@@ -1156,12 +1225,13 @@ fun OnCoinDetailSuccess(
                                 horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val inactiveToggleBg = Color.Transparent
+                                val inactiveToggleBg = MaterialTheme.colorScheme.tertiary
+                                val toggleShape = RoundedCornerShape(8.dp)
 
                                 Box(
                                     modifier = Modifier
                                         .size(width = buttonWidth, height = 32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(toggleShape)
                                         .background(
                                             if (isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
                                         )
@@ -1170,7 +1240,7 @@ fun OnCoinDetailSuccess(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
+                                        painter = painterResource(id = R.drawable.ic_candlestick_chart_24dp),
                                         contentDescription = stringResource(R.string.detail_bar_chart_cd),
                                         tint = if (isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -1180,7 +1250,7 @@ fun OnCoinDetailSuccess(
                                 Box(
                                     modifier = Modifier
                                         .size(width = buttonWidth, height = 32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(toggleShape)
                                         .background(
                                             if (!isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
                                         )
@@ -1194,6 +1264,68 @@ fun OnCoinDetailSuccess(
                                         tint = if (!isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                }
+
+                                val activeIndicatorsCount =
+                                    (if (activeChartIndicator != ChartOverlayIndicator.NONE) 1 else 0) +
+                                        (if (isVwapIndicatorEnabled) 1 else 0) +
+                                        (if (isVolumeIndicatorEnabled) 1 else 0) +
+                                        (if (isRsiIndicatorEnabled) 1 else 0) +
+                                        (if (isWallsIndicatorEnabled && isRealTimeAvailable) 1 else 0)
+                                val hasActiveIndicators = activeIndicatorsCount > 0
+                                val indicatorsContentDesc = if (hasActiveIndicators) {
+                                    stringResource(R.string.chart_indicator_toolbar_active_cd, activeIndicatorsCount)
+                                } else {
+                                    stringResource(R.string.chart_indicator_toolbar_cd)
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = buttonWidth, height = 32.dp)
+                                        .clip(toggleShape)
+                                        .background(
+                                            if (hasActiveIndicators) {
+                                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
+                                            } else {
+                                                inactiveToggleBg
+                                            }
+                                        )
+                                        .testTag("chart_indicator_settings_button")
+                                        .clickable(onClick = onOpenIndicatorSettings),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_chart_indicators_24dp),
+                                        contentDescription = indicatorsContentDesc,
+                                        tint = if (hasActiveIndicators) {
+                                            MaterialTheme.colorScheme.scrim
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (hasActiveIndicators) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 2.dp, end = 2.dp)
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.scrim),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = activeIndicatorsCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                                fontSize = 8.5.sp,
+                                                lineHeight = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = activeChipTextColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1219,16 +1351,17 @@ fun OnCoinDetailSuccess(
                         ) {
                             secondaryTimeframes.forEach { timeframe ->
                                 val isSelected = !isRealTimeActive && currentSelectedDays == timeframe.value
+                                val optionShape = RoundedCornerShape(8.dp)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(30.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(optionShape)
                                         .background(
                                             if (isSelected) {
                                                 MaterialTheme.colorScheme.scrim
                                             } else {
-                                                Color.Transparent
+                                                MaterialTheme.colorScheme.tertiary
                                             }
                                         )
                                         .clickable {
@@ -1418,12 +1551,14 @@ fun OnCoinDetailSuccess(
                                         vwapData = vwapOverlay,
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
+                                        wallsData = wallsOverlay,
                                         modifier = Modifier.padding(
                                             bottom = if (
                                                 indicatorOverlay != null ||
                                                 vwapOverlay != null ||
                                                 volumeOverlay != null ||
-                                                rsiOverlay != null
+                                                rsiOverlay != null ||
+                                                wallsOverlay != null
                                             ) 4.dp else 0.dp
                                         )
                                     )
@@ -1460,6 +1595,7 @@ fun OnCoinDetailSuccess(
                                             vwapOverlay = vwapOverlay,
                                             volumeOverlay = volumeOverlay,
                                             rsiOverlay = rsiOverlay,
+                                            wallsOverlay = wallsOverlay,
                                             onSelectedCandleIndexChange = { selectedCandleIndex = it },
                                             isLive = liveModeActive
                                         )
@@ -1481,6 +1617,7 @@ fun OnCoinDetailSuccess(
                                             vwapOverlay = vwapOverlay,
                                             volumeOverlay = volumeOverlay,
                                             rsiOverlay = rsiOverlay,
+                                            wallsOverlay = wallsOverlay,
                                             selectedDays = currentChartState.days,
                                             coinSymbol = state.coin.symbol,
                                             isLive = liveModeActive
@@ -1498,16 +1635,6 @@ fun OnCoinDetailSuccess(
                             else -> {}
                         }
                     }
-
-                    ChartIndicatorControlRow(
-                        activeIndicator = activeChartIndicator,
-                        isVwapEnabled = isVwapIndicatorEnabled,
-                        isVolumeEnabled = isVolumeIndicatorEnabled,
-                        isRsiEnabled = isRsiIndicatorEnabled,
-                        config = chartIndicatorConfig,
-                        onToggleIndicator = onToggleChartIndicator,
-                        onOpenSettings = onOpenIndicatorSettings
-                    )
 
                     val activeSuccessChart = chartDetailState as? SuccessChart
                     val chartMarkers = portfolioInsight?.tradeMarkers.orEmpty()
@@ -1688,6 +1815,7 @@ fun OnCoinDetailSuccess(
                                 onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
                                 onSelectOrderBookRefreshInterval = onSelectWhaleOrderBookRefreshInterval,
                                 orderBookState = orderBookState,
+                                orderBookStateFlow = orderBookStateFlow,
                                 onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
                                 onHelpClick = { activeHelpTopic = it },
                                 embeddedInTab = true
@@ -2029,13 +2157,29 @@ fun OnCoinDetailSuccess(
                 config = chartIndicatorConfig,
                 onApply = onApplyIndicatorConfig,
                 onResetDefaults = onResetIndicatorConfig,
-                onDismiss = onDismissIndicatorSettings
+                onDismiss = onDismissIndicatorSettings,
+                activeIndicator = activeChartIndicator,
+                isVwapEnabled = isVwapIndicatorEnabled,
+                isVolumeEnabled = isVolumeIndicatorEnabled,
+                isRsiEnabled = isRsiIndicatorEnabled,
+                isWallsEnabled = isWallsIndicatorEnabled,
+                isWallsAvailable = isRealTimeAvailable,
+                onToggleIndicator = onToggleChartIndicator,
+                profiles = chartIndicatorProfiles,
+                activeProfileId = activeIndicatorProfileId,
+                isActiveProfileModified = isActiveProfileModified,
+                onSelectProfile = onSelectIndicatorProfile,
+                onSaveProfile = onSaveIndicatorProfile,
+                onUpdateActiveProfile = onUpdateActiveIndicatorProfile,
+                onDeleteProfile = onDeleteIndicatorProfile
             )
         }
 
         if (showPriceAlertSheet) {
-            val activeCurrency = remember { currentVsCurrency() }
-            val activeLocale = remember(activeCurrency) { localeForVsCurrency(activeCurrency) }
+            val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
+            val activeLocale = remember(activeCurrency) {
+                localeForVsCurrency(activeCurrency, br.com.terras.app.common.defaultContentLocale())
+            }
             val aboveWord = stringResource(R.string.alert_direction_above)
             val belowWord = stringResource(R.string.alert_direction_below)
             val shortHorizonWord = stringResource(R.string.analysis_confluence_horizon_short)
@@ -2094,6 +2238,8 @@ fun OnCoinDetailSuccess(
                 },
                 onToggleConfluenceAlert = onToggleConfluenceAlert,
                 onDeleteConfluenceAlert = onDeleteConfluenceAlert,
+                activeVsCurrency = activeCurrency,
+                usdToBrlRate = usdToBrlRate,
                 onDismiss = { showPriceAlertSheet = false }
             )
         }
@@ -2103,7 +2249,7 @@ fun OnCoinDetailSuccess(
 private val detailTimeFormatterCache = ConcurrentHashMap<String, DateTimeFormatter>()
 
 private fun formatDetailTimestamp(millis: Long, includeSeconds: Boolean): String {
-    val locale = Locale.getDefault()
+    val locale = br.com.terras.app.common.defaultContentLocale()
     val pattern = if (includeSeconds) "HH:mm:ss" else "HH:mm"
     val cacheKey = "$pattern|${locale.toLanguageTag()}"
     val formatter = detailTimeFormatterCache.getOrPut(cacheKey) {
@@ -2393,13 +2539,14 @@ private fun RealTimePeriodChip(
     val accentColor = MaterialTheme.colorScheme.scrim
     val selectedTextColor = if (accentColor.luminance() > 0.4f) Color(0xFF052E16) else Color.White
 
+    val chipShape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
             .height(height)
             .widthIn(min = width)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(chipShape)
             .background(
-                if (isActive) accentColor else MaterialTheme.colorScheme.background
+                if (isActive) accentColor else MaterialTheme.colorScheme.tertiary
             )
             .clickable(onClickLabel = stringResource(R.string.detail_rt_toggle_cd), onClick = onClick)
             .padding(horizontal = 6.dp),

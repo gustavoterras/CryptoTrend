@@ -39,6 +39,7 @@ import br.com.terras.app.portfolio.domain.model.SelectableCoinVO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -159,14 +160,26 @@ class OnChainWalletViewModelTest {
         override fun observeTransactions(): Flow<List<PortfolioTransactionRecord>> = transactions
         override fun buildSnapshot(
             transactions: List<PortfolioTransactionRecord>,
-            quotes: Map<String, PortfolioMarketQuote>
-        ): PortfolioSnapshot = calculator.calculate(transactions, quotes)
+            quotes: Map<String, PortfolioMarketQuote>,
+            locale: Locale,
+            targetVsCurrency: String,
+            usdToBrlRate: Double?
+        ): PortfolioSnapshot = calculator.calculate(
+            transactions = transactions,
+            quotes = quotes,
+            locale = locale,
+            targetVsCurrency = targetVsCurrency,
+            usdToBrlRate = usdToBrlRate
+        )
 
         override fun buildEvolutionChart(
             transactions: List<PortfolioTransactionRecord>,
             priceSeriesByCoin: Map<String, List<Pair<Long, Double>>>,
             quotes: Map<String, PortfolioMarketQuote>,
-            period: PortfolioEvolutionPeriod
+            period: PortfolioEvolutionPeriod,
+            locale: Locale,
+            targetVsCurrency: String,
+            usdToBrlRate: Double?
         ): PortfolioEvolutionVO = throw UnsupportedOperationException()
 
         override fun canApplyTimelineMutation(
@@ -191,7 +204,8 @@ class OnChainWalletViewModelTest {
         override suspend fun deleteTransaction(id: Long) = Unit
         override suspend fun replacePortfolioWithOnChainHoldings(
             holdings: List<OnChainHolding>,
-            quotePerUsd: Double
+            quotePerUsd: Double,
+            vsCurrency: String
         ) {
             replacedHoldings = holdings
         }

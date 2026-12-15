@@ -78,7 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatMoney
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -94,6 +96,7 @@ import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.portfolio.domain.model.PortfolioHoldingVO
@@ -964,7 +967,19 @@ private fun PortfolioSuccessContent(
     val isPrivacyMode = state.isPrivacyMode
     val palette = portfolioChartPalette()
     val othersSymbol = stringResource(R.string.portfolio_others_symbol)
-    val allocationSlices = remember(snapshot.holdings, palette, othersSymbol, isPrivacyMode) {
+    val activeQuoteCurrency = LocalActiveQuoteCurrency.current
+    val contentLocale = defaultContentLocale()
+    val moneyLocale = remember(activeQuoteCurrency, contentLocale) {
+        localeForVsCurrency(activeQuoteCurrency.lowercase(Locale.US), contentLocale)
+    }
+    val allocationSlices = remember(
+        snapshot.holdings,
+        palette,
+        othersSymbol,
+        isPrivacyMode,
+        moneyLocale,
+        contentLocale
+    ) {
         buildAllocationSlices(
             holdings = snapshot.holdings,
             palette = palette,
@@ -972,7 +987,9 @@ private fun PortfolioSuccessContent(
             othersSymbol = othersSymbol,
             othersLabelProvider = { count ->
                 context.getString(R.string.portfolio_others_label, count)
-            }
+            },
+            locale = moneyLocale,
+            contentLocale = contentLocale
         )
     }
 
@@ -1720,7 +1737,8 @@ private fun buildAllocationSlices(
     isPrivacyMode: Boolean = false,
     othersSymbol: String = "OTHERS",
     othersLabelProvider: (Int) -> String = { count -> "Others ($count)" },
-    locale: Locale = Locale.getDefault()
+    locale: Locale = br.com.terras.app.common.defaultMoneyLocale(),
+    contentLocale: Locale = defaultContentLocale()
 ): List<AllocationSlice> {
     if (holdings.isEmpty() || palette.isEmpty()) return emptyList()
     val positiveHoldings = holdings.filter { it.allocationPercentage > 0.0 }
@@ -1751,7 +1769,7 @@ private fun buildAllocationSlices(
             label = othersLabelProvider(rest.size),
             valueText = if (isPrivacyMode) PRIVACY_MASK_SHORT else restValue.formatMoney(locale),
             percentage = restPct.toFloat(),
-            percentageText = String.format(locale, "%.1f%%", restPct),
+            percentageText = String.format(contentLocale, "%.1f%%", restPct),
             color = palette.last(),
             rawValue = if (isPrivacyMode) null else restValue
         )

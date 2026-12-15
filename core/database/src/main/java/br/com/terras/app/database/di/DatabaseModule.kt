@@ -239,6 +239,54 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `chart_indicator_active_state` (
+                    `id` INTEGER NOT NULL,
+                    `activeOverlay` TEXT NOT NULL,
+                    `isVwapEnabled` INTEGER NOT NULL,
+                    `isVolumeEnabled` INTEGER NOT NULL,
+                    `isRsiEnabled` INTEGER NOT NULL,
+                    `isWallsEnabled` INTEGER NOT NULL,
+                    `configJson` TEXT NOT NULL,
+                    `activeProfileId` INTEGER,
+                    `updatedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `chart_indicator_profiles` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `activeOverlay` TEXT NOT NULL,
+                    `isVwapEnabled` INTEGER NOT NULL,
+                    `isVolumeEnabled` INTEGER NOT NULL,
+                    `isRsiEnabled` INTEGER NOT NULL,
+                    `isWallsEnabled` INTEGER NOT NULL,
+                    `configJson` TEXT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL,
+                    `updatedAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_chart_indicator_profiles_updatedAtMillis` ON `chart_indicator_profiles` (`updatedAtMillis`)"
+            )
+        }
+    }
+
+    private val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `portfolio_transactions` ADD COLUMN `quoteCurrency` TEXT NOT NULL DEFAULT 'usd'"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -256,7 +304,9 @@ object DatabaseModule {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
-                MIGRATION_8_9
+                MIGRATION_8_9,
+                MIGRATION_9_10,
+                MIGRATION_10_11
             )
             .fallbackToDestructiveMigration()
             .build()

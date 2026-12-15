@@ -15,22 +15,25 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,12 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,11 +57,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -84,6 +88,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -92,8 +98,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
 import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
+import br.com.terras.app.coins.detail.domain.ChartIndicatorProfileUiModel
+import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
@@ -103,6 +112,7 @@ import br.com.terras.app.coins.detail.domain.IndicatorLineSpec
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatShortNumber
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
@@ -732,20 +742,24 @@ fun ChartIndicatorControlRow(
     modifier: Modifier = Modifier,
     isVwapEnabled: Boolean = false,
     isVolumeEnabled: Boolean = false,
-    isRsiEnabled: Boolean = false
+    isRsiEnabled: Boolean = false,
+    isWallsEnabled: Boolean = false,
+    isWallsAvailable: Boolean = false
 ) {
     val activePeriodSummary = remember(
         activeIndicator,
         isVwapEnabled,
         isVolumeEnabled,
         isRsiEnabled,
+        isWallsEnabled,
         config
     ) {
         val overlayPart = when (activeIndicator) {
             ChartOverlayIndicator.NONE,
             ChartOverlayIndicator.VWAP,
             ChartOverlayIndicator.VOL,
-            ChartOverlayIndicator.RSI -> null
+            ChartOverlayIndicator.RSI,
+            ChartOverlayIndicator.WALLS -> null
             ChartOverlayIndicator.MA -> {
                 val specs = config.maLines.ifEmpty {
                     ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
@@ -784,7 +798,13 @@ fun ChartIndicatorControlRow(
         } else {
             null
         }
-        listOfNotNull(overlayPart, vwapPart, volPart, rsiPart)
+        val wallsPart = if (isWallsEnabled || activeIndicator == ChartOverlayIndicator.WALLS) {
+            val zones = config.wallZonePercents.ifEmpty { ChartIndicatorConfig.DEFAULT_WALL_PERCENTS }
+            "${zones.joinToString("/") { formatStdDevCompact(it) }}%"
+        } else {
+            null
+        }
+        listOfNotNull(overlayPart, vwapPart, volPart, rsiPart, wallsPart)
             .takeIf { it.isNotEmpty() }
             ?.joinToString(" • ")
     }
@@ -840,6 +860,14 @@ fun ChartIndicatorControlRow(
                 onClick = { onToggleIndicator(ChartOverlayIndicator.RSI) },
                 modifier = Modifier.testTag("chart_indicator_rsi")
             )
+            if (isWallsAvailable) {
+                IndicatorToggleChip(
+                    label = stringResource(R.string.chart_indicator_walls),
+                    selected = isWallsEnabled || activeIndicator == ChartOverlayIndicator.WALLS,
+                    onClick = { onToggleIndicator(ChartOverlayIndicator.WALLS) },
+                    modifier = Modifier.testTag("chart_indicator_walls")
+                )
+            }
         }
 
         val settingsShape = RoundedCornerShape(6.dp)
@@ -896,7 +924,7 @@ private fun IndicatorToggleChip(
     val accent = MaterialTheme.colorScheme.scrim
     val selectedTextColor = if (accent.luminance() > 0.4f) Color(0xFF052E16) else Color.White
     val bgColor by animateColorAsState(
-        targetValue = if (selected) accent else Color.Transparent,
+        targetValue = if (selected) accent else MaterialTheme.colorScheme.tertiary,
         animationSpec = tween(durationMillis = 160),
         label = "indicatorChipBg"
     )
@@ -934,9 +962,10 @@ fun ChartIndicatorReadoutStrip(
     modifier: Modifier = Modifier,
     vwapData: ChartIndicatorOverlayData? = null,
     volumeData: ChartVolumeOverlayData? = null,
-    rsiData: ChartRsiOverlayData? = null
+    rsiData: ChartRsiOverlayData? = null,
+    wallsData: ChartLiquidityWallsOverlay? = null
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val unavailableLabel = stringResource(R.string.chart_indicator_unavailable_value)
     val upVolColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
     val downVolColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
@@ -949,9 +978,11 @@ fun ChartIndicatorReadoutStrip(
     if (volumeData != null) lastVolumeData = volumeData
     var lastRsiData by remember { mutableStateOf(rsiData) }
     if (rsiData != null) lastRsiData = rsiData
+    var lastWallsData by remember { mutableStateOf(wallsData) }
+    if (wallsData != null) lastWallsData = wallsData
 
     AnimatedVisibility(
-        visible = overlayData != null || vwapData != null || volumeData != null || rsiData != null,
+        visible = overlayData != null || vwapData != null || volumeData != null || rsiData != null || wallsData != null,
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
             expandVertically(tween(240, easing = FastOutSlowInEasing)),
         exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
@@ -1157,6 +1188,122 @@ fun ChartIndicatorReadoutStrip(
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = wallsData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeWalls = wallsData ?: lastWallsData
+                if (activeWalls != null) {
+                    WallsReadoutGroup(
+                        walls = activeWalls,
+                        bidColor = upVolColor,
+                        askColor = downVolColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WallsReadoutGroup(
+    walls: ChartLiquidityWallsOverlay,
+    bidColor: Color,
+    askColor: Color
+) {
+    val label = stringResource(R.string.chart_indicator_walls_readout_label)
+    Row(
+        modifier = Modifier.testTag("chart_indicator_walls_readout"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+
+        if (walls.isLoading) {
+            Text(
+                text = stringResource(R.string.chart_indicator_walls_connecting),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+        } else if (!walls.hasWalls) {
+            Text(
+                text = stringResource(R.string.chart_indicator_walls_empty),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+        } else {
+            walls.strongestBid?.let { bid ->
+                val distSuffix = bid.distanceFormatted.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "▲",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = bidColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "${bid.priceFormatted} (${bid.notionalFormatted}$distSuffix)",
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            walls.strongestAsk?.let { ask ->
+                val distSuffix = ask.distanceFormatted.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "▼",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = askColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "${ask.priceFormatted} (${ask.notionalFormatted}$distSuffix)",
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
     }
 }
@@ -1238,10 +1385,26 @@ fun ChartIndicatorSettingsSheet(
     config: ChartIndicatorConfig,
     onApply: (ChartIndicatorConfig) -> Unit,
     onResetDefaults: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    activeIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
+    isVwapEnabled: Boolean = false,
+    isVolumeEnabled: Boolean = false,
+    isRsiEnabled: Boolean = false,
+    isWallsEnabled: Boolean = false,
+    isWallsAvailable: Boolean = true,
+    onToggleIndicator: (ChartOverlayIndicator) -> Unit = {},
+    profiles: List<ChartIndicatorProfileUiModel> = emptyList(),
+    activeProfileId: Long? = null,
+    isActiveProfileModified: Boolean = false,
+    onSelectProfile: (Long) -> Unit = {},
+    onSaveProfile: (name: String, configOverride: ChartIndicatorConfig?) -> Unit = { _, _ -> },
+    onUpdateActiveProfile: (profileId: Long, configOverride: ChartIndicatorConfig?) -> Unit = { _, _ -> },
+    onDeleteProfile: (Long) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedIndicator by remember { mutableStateOf<ChartOverlayIndicator?>(null) }
+    var showSaveProfileDialog by remember { mutableStateOf(false) }
+    var dismissAfterSaveProfile by remember { mutableStateOf(false) }
 
     BackHandler(enabled = selectedIndicator != null) {
         selectedIndicator = null
@@ -1299,6 +1462,15 @@ fun ChartIndicatorSettingsSheet(
     }
     var vwapBandColorHex by remember(config) { mutableLongStateOf(config.vwapBandColorHex) }
 
+    val wallDraftPercents = remember(config) {
+        val initial = config.wallZonePercents.ifEmpty {
+            ChartIndicatorConfig.DEFAULT_WALL_PERCENTS
+        }
+        mutableStateListOf<String>().apply {
+            addAll(initial.map { formatStdDevCompact(it) })
+        }
+    }
+
     val rangeErrorText = stringResource(R.string.chart_indicator_period_range_error)
     val duplicateErrorText = stringResource(R.string.chart_indicator_duplicate_period_error)
 
@@ -1350,6 +1522,7 @@ fun ChartIndicatorSettingsSheet(
     val parsedBollStdDev = bollStdDevText.trim().replace(',', '.').toDoubleOrNull()
     val parsedVwapDays = vwapDaysText.trim().toIntOrNull()
     val parsedVwapStdDev = vwapStdDevText.trim().replace(',', '.').toDoubleOrNull()
+    val parsedWallPercents = wallDraftPercents.map { it.trim().replace(',', '.').toDoubleOrNull() }
 
     val bollPeriodError = when {
         parsedBollPeriod == null || parsedBollPeriod !in ChartIndicatorConfig.MIN_BOLL_PERIOD..ChartIndicatorConfig.MAX_BOLL_PERIOD ->
@@ -1374,6 +1547,18 @@ fun ChartIndicatorSettingsSheet(
             stringResource(R.string.chart_indicator_error_boll_stddev)
         else -> null
     }
+    val wallRangeErrorText = stringResource(R.string.chart_indicator_walls_error_range)
+    val wallDuplicateErrorText = stringResource(R.string.chart_indicator_walls_error_duplicate)
+    val wallZoneErrors = parsedWallPercents.mapIndexed { index, pct ->
+        when {
+            pct == null || !pct.isFinite() ||
+                pct !in ChartIndicatorConfig.MIN_WALL_PERCENT..ChartIndicatorConfig.MAX_WALL_PERCENT ->
+                wallRangeErrorText
+            parsedWallPercents.take(index).any { prev -> prev != null && abs(prev - pct) < 0.0001 } ->
+                wallDuplicateErrorText
+            else -> null
+        }
+    }
 
     val resolvedVwapStdDev = if (vwapShowBands) {
         parsedVwapStdDev
@@ -1392,6 +1577,7 @@ fun ChartIndicatorSettingsSheet(
         bollStdDevError == null &&
         vwapDaysError == null &&
         vwapStdDevError == null &&
+        wallZoneErrors.all { it == null } &&
         parsedBollPeriod != null &&
         parsedBollStdDev != null &&
         parsedVwapDays != null &&
@@ -1399,7 +1585,8 @@ fun ChartIndicatorSettingsSheet(
         maDraftLines.isNotEmpty() &&
         emaDraftLines.isNotEmpty() &&
         volDraftLines.isNotEmpty() &&
-        rsiDraftLines.isNotEmpty()
+        rsiDraftLines.isNotEmpty() &&
+        wallDraftPercents.size in 1..ChartIndicatorConfig.MAX_WALL_ZONES
     ) {
         val maSpecs = maDraftLines.mapIndexedNotNull { idx, item ->
             val p = parsedMaPeriods[idx] ?: return@mapIndexedNotNull null
@@ -1417,6 +1604,7 @@ fun ChartIndicatorSettingsSheet(
             val p = parsedRsiPeriods[idx] ?: return@mapIndexedNotNull null
             IndicatorLineSpec(period = p, colorHex = item.colorHex)
         }
+        val wallSpecs = parsedWallPercents.filterNotNull().sorted()
         ChartIndicatorConfig.fromCustomLines(
             maLines = maSpecs,
             emaLines = emaSpecs,
@@ -1431,7 +1619,8 @@ fun ChartIndicatorSettingsSheet(
             vwapLineColorHex = vwapLineColorHex,
             vwapShowBands = vwapShowBands,
             vwapStdDevMultiplier = resolvedVwapStdDev,
-            vwapBandColorHex = vwapBandColorHex
+            vwapBandColorHex = vwapBandColorHex,
+            wallZonePercents = wallSpecs
         ).takeIf { it.isValid() }
     } else {
         null
@@ -1443,6 +1632,15 @@ fun ChartIndicatorSettingsSheet(
         Color.White
     }
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bodyScrollState = rememberScrollState()
+    LaunchedEffect(Unit) {
+        runCatching { sheetState.expand() }
+    }
+    LaunchedEffect(selectedIndicator) {
+        bodyScrollState.scrollTo(0)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1450,22 +1648,26 @@ fun ChartIndicatorSettingsSheet(
         contentColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = WindowInsets(0, 0, 0, 0),
-        modifier = Modifier.testTag("chart_indicator_settings_sheet")
+        modifier = Modifier
+            .padding(top = statusBarTopPadding)
+            .testTag("chart_indicator_settings_sheet")
     ) {
+        val currentStepIndicator = selectedIndicator
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .widthIn(max = 600.dp)
+                .fillMaxHeight()
+                .align(Alignment.CenterHorizontally)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val currentStepIndicator = selectedIndicator
-
+            // Pinned Header
             if (currentStepIndicator == null) {
-                // STEP 1: Indicator Selection List (Scalable, flat, cardless)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = stringResource(R.string.chart_indicator_settings_title),
@@ -1479,20 +1681,117 @@ fun ChartIndicatorSettingsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            } else {
+                val stepTitle = when (currentStepIndicator) {
+                    ChartOverlayIndicator.MA -> stringResource(R.string.chart_indicator_section_ma)
+                    ChartOverlayIndicator.EMA -> stringResource(R.string.chart_indicator_section_ema)
+                    ChartOverlayIndicator.BOLL -> stringResource(R.string.chart_indicator_section_boll)
+                    ChartOverlayIndicator.VWAP -> stringResource(R.string.chart_indicator_section_vwap)
+                    ChartOverlayIndicator.VOL -> stringResource(R.string.chart_indicator_section_vol)
+                    ChartOverlayIndicator.RSI -> stringResource(R.string.chart_indicator_section_rsi)
+                    ChartOverlayIndicator.WALLS -> stringResource(R.string.chart_indicator_section_walls)
+                    ChartOverlayIndicator.NONE -> stringResource(R.string.chart_indicator_settings_title)
+                }
 
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
+                val isCurrentStepEnabled = when (currentStepIndicator) {
+                    ChartOverlayIndicator.MA -> activeIndicator == ChartOverlayIndicator.MA
+                    ChartOverlayIndicator.EMA -> activeIndicator == ChartOverlayIndicator.EMA
+                    ChartOverlayIndicator.BOLL -> activeIndicator == ChartOverlayIndicator.BOLL
+                    ChartOverlayIndicator.VWAP -> isVwapEnabled
+                    ChartOverlayIndicator.VOL -> isVolumeEnabled
+                    ChartOverlayIndicator.RSI -> isRsiEnabled
+                    ChartOverlayIndicator.WALLS -> isWallsEnabled
+                    ChartOverlayIndicator.NONE -> false
+                }
+                val stepToggleCd = stringResource(R.string.chart_indicator_toggle_cd, stepTitle)
 
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { selectedIndicator = null },
+                        modifier = Modifier.testTag("indicator_step_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.chart_indicator_step_back_cd),
+                            tint = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = stepTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (currentStepIndicator != ChartOverlayIndicator.NONE) {
+                        Switch(
+                            checked = isCurrentStepEnabled,
+                            onCheckedChange = { onToggleIndicator(currentStepIndicator) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = activeAccentTextColor,
+                                checkedTrackColor = MaterialTheme.colorScheme.scrim
+                            ),
+                            modifier = Modifier
+                                .semantics { contentDescription = stepToggleCd }
+                                .testTag("indicator_step_toggle_switch")
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            // Bounded Scrollable Body
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(bodyScrollState)
+            ) {
+                if (currentStepIndicator == null) {
+                    val activeProfile = profiles.firstOrNull { it.id == activeProfileId }
+                    val hasPendingDraftChanges = draftConfig != null && draftConfig != config
+                    val effectiveProfileModified = isActiveProfileModified || hasPendingDraftChanges
+                    // STEP 1: Saved Profiles + Indicator Selection & Activation List
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        IndicatorProfilesSection(
+                            profiles = profiles,
+                            activeProfileId = activeProfileId,
+                            isActiveProfileModified = effectiveProfileModified,
+                            onSelectProfile = onSelectProfile,
+                            onOpenSaveDialog = {
+                                dismissAfterSaveProfile = false
+                                showSaveProfileDialog = true
+                            },
+                            onDeleteProfile = onDeleteProfile
+                        )
+
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
                     IndicatorSelectorRow(
                         code = stringResource(R.string.chart_indicator_ma),
                         title = stringResource(R.string.chart_indicator_section_ma),
                         summary = maDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
                         colorHexes = maDraftLines.map { it.colorHex },
+                        isEnabled = activeIndicator == ChartOverlayIndicator.MA,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.MA) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.MA },
-                        testTag = "indicator_select_ma"
+                        testTag = "indicator_select_ma",
+                        toggleTestTag = "indicator_toggle_ma"
                     )
 
                     HorizontalDivider(
@@ -1505,8 +1804,12 @@ fun ChartIndicatorSettingsSheet(
                         title = stringResource(R.string.chart_indicator_section_ema),
                         summary = emaDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
                         colorHexes = emaDraftLines.map { it.colorHex },
+                        isEnabled = activeIndicator == ChartOverlayIndicator.EMA,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.EMA) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.EMA },
-                        testTag = "indicator_select_ema"
+                        testTag = "indicator_select_ema",
+                        toggleTestTag = "indicator_toggle_ema"
                     )
 
                     HorizontalDivider(
@@ -1519,8 +1822,12 @@ fun ChartIndicatorSettingsSheet(
                         title = stringResource(R.string.chart_indicator_section_boll),
                         summary = "${bollPeriodText.ifBlank { "—" }}, ${bollStdDevText.ifBlank { "—" }}σ",
                         colorHexes = listOf(bollUpperColorHex, bollMiddleColorHex, bollLowerColorHex),
+                        isEnabled = activeIndicator == ChartOverlayIndicator.BOLL,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.BOLL) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.BOLL },
-                        testTag = "indicator_select_boll"
+                        testTag = "indicator_select_boll",
+                        toggleTestTag = "indicator_toggle_boll"
                     )
 
                     HorizontalDivider(
@@ -1544,8 +1851,12 @@ fun ChartIndicatorSettingsSheet(
                         title = stringResource(R.string.chart_indicator_section_vwap),
                         summary = vwapSummary,
                         colorHexes = vwapPreviewColors,
+                        isEnabled = isVwapEnabled,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.VWAP) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.VWAP },
-                        testTag = "indicator_select_vwap"
+                        testTag = "indicator_select_vwap",
+                        toggleTestTag = "indicator_toggle_vwap"
                     )
 
                     HorizontalDivider(
@@ -1558,8 +1869,12 @@ fun ChartIndicatorSettingsSheet(
                         title = stringResource(R.string.chart_indicator_section_vol),
                         summary = volDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
                         colorHexes = volDraftLines.map { it.colorHex },
+                        isEnabled = isVolumeEnabled,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.VOL) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.VOL },
-                        testTag = "indicator_select_vol"
+                        testTag = "indicator_select_vol",
+                        toggleTestTag = "indicator_toggle_vol"
                     )
 
                     HorizontalDivider(
@@ -1572,56 +1887,43 @@ fun ChartIndicatorSettingsSheet(
                         title = stringResource(R.string.chart_indicator_section_rsi),
                         summary = rsiDraftLines.joinToString(" / ") { it.periodText.ifBlank { "—" } },
                         colorHexes = rsiDraftLines.map { it.colorHex },
+                        isEnabled = isRsiEnabled,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.RSI) },
                         onClick = { selectedIndicator = ChartOverlayIndicator.RSI },
-                        testTag = "indicator_select_rsi"
+                        testTag = "indicator_select_rsi",
+                        toggleTestTag = "indicator_toggle_rsi"
                     )
-                }
-            } else {
-                // STEP 2: Configuration of the Selected Indicator (Flat, cardless, dropdown for colors)
-                val stepTitle = when (currentStepIndicator) {
-                    ChartOverlayIndicator.MA -> stringResource(R.string.chart_indicator_section_ma)
-                    ChartOverlayIndicator.EMA -> stringResource(R.string.chart_indicator_section_ema)
-                    ChartOverlayIndicator.BOLL -> stringResource(R.string.chart_indicator_section_boll)
-                    ChartOverlayIndicator.VWAP -> stringResource(R.string.chart_indicator_section_vwap)
-                    ChartOverlayIndicator.VOL -> stringResource(R.string.chart_indicator_section_vol)
-                    ChartOverlayIndicator.RSI -> stringResource(R.string.chart_indicator_section_rsi)
-                    ChartOverlayIndicator.NONE -> stringResource(R.string.chart_indicator_settings_title)
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = { selectedIndicator = null },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("indicator_step_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.chart_indicator_step_back_cd),
-                            tint = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.size(20.dp)
+                    if (isWallsAvailable) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        val wallsSummary = wallDraftPercents.joinToString(" / ") {
+                            "${it.ifBlank { "—" }}%"
+                        }
+                        IndicatorSelectorRow(
+                            code = stringResource(R.string.chart_indicator_walls),
+                            title = stringResource(R.string.chart_indicator_section_walls),
+                            summary = wallsSummary,
+                            colorHexes = listOf(
+                                ChartIndicatorConfig.COLOR_EMERALD,
+                                ChartIndicatorConfig.COLOR_ROSE
+                            ),
+                            isEnabled = isWallsEnabled,
+                            activeThumbColor = activeAccentTextColor,
+                            onToggle = { onToggleIndicator(ChartOverlayIndicator.WALLS) },
+                            onClick = { selectedIndicator = ChartOverlayIndicator.WALLS },
+                            testTag = "indicator_select_walls",
+                            toggleTestTag = "indicator_toggle_walls"
                         )
                     }
-                    Text(
-                        text = stepTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
-
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-
-                when (currentStepIndicator) {
+                } else {
+                    // STEP 2: Configuration of the Selected Indicator (Flat, cardless, dropdown for colors)
+                    when (currentStepIndicator) {
                     ChartOverlayIndicator.MA -> {
                         IndicatorFlatLineListSection(
                             sectionPrefixTag = "indicator_ma",
@@ -1930,7 +2232,46 @@ fun ChartIndicatorSettingsSheet(
                         }
                     }
 
+                    ChartOverlayIndicator.WALLS -> {
+                        WallsZoneListSection(
+                            zonePercents = wallDraftPercents,
+                            errors = wallZoneErrors,
+                            onAddZone = {
+                                if (wallDraftPercents.size < ChartIndicatorConfig.MAX_WALL_ZONES) {
+                                    val existing = wallDraftPercents.mapNotNull {
+                                        it.trim().replace(',', '.').toDoubleOrNull()
+                                    }
+                                    val maxExisting = existing.maxOrNull() ?: 0.0
+                                    val nextPercent = ChartIndicatorConfig.SUGGESTED_WALL_PERCENTS
+                                        .firstOrNull { candidate ->
+                                            candidate > maxExisting &&
+                                                existing.none { abs(it - candidate) < 0.0001 }
+                                        }
+                                        ?: ChartIndicatorConfig.SUGGESTED_WALL_PERCENTS
+                                            .firstOrNull { candidate ->
+                                                existing.none { abs(it - candidate) < 0.0001 }
+                                            }
+                                        ?: (maxExisting + 5.0).coerceAtMost(ChartIndicatorConfig.MAX_WALL_PERCENT)
+                                    wallDraftPercents.add(formatStdDevCompact(nextPercent))
+                                }
+                            },
+                            onUpdateZone = { index, newText ->
+                                val filtered = newText.filter { it.isDigit() || it == '.' || it == ',' }
+                                val sepCount = filtered.count { it == '.' || it == ',' }
+                                if (sepCount <= 1 && filtered.length <= 5 && index in wallDraftPercents.indices) {
+                                    wallDraftPercents[index] = filtered
+                                }
+                            },
+                            onRemoveZone = { index ->
+                                if (wallDraftPercents.size > 1 && index in wallDraftPercents.indices) {
+                                    wallDraftPercents.removeAt(index)
+                                }
+                            }
+                        )
+                    }
+
                     ChartOverlayIndicator.NONE -> Unit
+                }
                 }
             }
 
@@ -1986,6 +2327,12 @@ fun ChartIndicatorSettingsSheet(
                                     defaults.rsiLines.map { EditableIndicatorLine(it.period.toString(), it.colorHex) }
                                 )
                             }
+                            ChartOverlayIndicator.WALLS -> {
+                                wallDraftPercents.clear()
+                                wallDraftPercents.addAll(
+                                    defaults.wallZonePercents.map { formatStdDevCompact(it) }
+                                )
+                            }
                             else -> {
                                 maDraftLines.clear()
                                 maDraftLines.addAll(
@@ -2013,6 +2360,10 @@ fun ChartIndicatorSettingsSheet(
                                 vwapShowBands = defaults.vwapShowBands
                                 vwapStdDevText = formatStdDevCompact(defaults.vwapStdDevMultiplier)
                                 vwapBandColorHex = defaults.vwapBandColorHex
+                                wallDraftPercents.clear()
+                                wallDraftPercents.addAll(
+                                    defaults.wallZonePercents.map { formatStdDevCompact(it) }
+                                )
                                 onResetDefaults()
                             }
                         }
@@ -2036,10 +2387,18 @@ fun ChartIndicatorSettingsSheet(
                     )
                 }
 
+                val activeProfileForFooter = profiles.firstOrNull { it.id == activeProfileId }
+
                 Button(
                     onClick = {
                         if (draftConfig != null) {
-                            onApply(draftConfig)
+                            if (activeProfileForFooter != null) {
+                                onUpdateActiveProfile(activeProfileForFooter.id, draftConfig)
+                                onDismiss()
+                            } else {
+                                dismissAfterSaveProfile = true
+                                showSaveProfileDialog = true
+                            }
                         }
                     },
                     enabled = draftConfig != null,
@@ -2053,10 +2412,16 @@ fun ChartIndicatorSettingsSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .testTag("chart_indicator_apply_button")
+                        .testTag("chart_indicator_save_button")
                 ) {
                     Text(
-                        text = stringResource(R.string.chart_indicator_apply),
+                        text = stringResource(
+                            if (activeProfileForFooter != null) {
+                                R.string.chart_indicator_update_profile
+                            } else {
+                                R.string.chart_indicator_save
+                            }
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -2066,6 +2431,464 @@ fun ChartIndicatorSettingsSheet(
             }
         }
     }
+
+    if (showSaveProfileDialog) {
+        val currentSummary = buildCurrentSetupSummary(
+            activeIndicator = activeIndicator,
+            isVwapEnabled = isVwapEnabled,
+            isVolumeEnabled = isVolumeEnabled,
+            isRsiEnabled = isRsiEnabled,
+            isWallsEnabled = isWallsEnabled,
+            config = draftConfig ?: config
+        )
+        SaveIndicatorProfileDialog(
+            existingProfileNames = profiles.map { it.name },
+            activeIndicatorsSummary = currentSummary,
+            activeAccentTextColor = activeAccentTextColor,
+            onDismiss = {
+                showSaveProfileDialog = false
+                dismissAfterSaveProfile = false
+            },
+            onConfirmSave = { profileName ->
+                onSaveProfile(profileName, draftConfig)
+                val shouldDismissSheet = dismissAfterSaveProfile
+                showSaveProfileDialog = false
+                dismissAfterSaveProfile = false
+                if (shouldDismissSheet) {
+                    onDismiss()
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun IndicatorProfilesSection(
+    profiles: List<ChartIndicatorProfileUiModel>,
+    activeProfileId: Long?,
+    isActiveProfileModified: Boolean,
+    onSelectProfile: (Long) -> Unit,
+    onOpenSaveDialog: () -> Unit,
+    onDeleteProfile: (Long) -> Unit
+) {
+    val activeProfile = profiles.firstOrNull { it.id == activeProfileId }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+            .testTag("chart_indicator_profiles_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.chart_indicator_profiles_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (activeProfile != null && isActiveProfileModified) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_profile_modified_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.scrim,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("chart_indicator_profile_modified_badge")
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = onOpenSaveDialog,
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .testTag("chart_indicator_profile_save_button")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_profile_save_cta),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.scrim,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (profiles.isEmpty()) {
+            Text(
+                text = stringResource(R.string.chart_indicator_profiles_empty_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("chart_indicator_profiles_empty_hint")
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                profiles.forEach { profile ->
+                    val isSelected = profile.id == activeProfileId
+                    val deleteCd = stringResource(R.string.chart_indicator_profile_delete_cd, profile.name)
+                    Surface(
+                        onClick = { onSelectProfile(profile.id) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.scrim
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("chart_indicator_profile_chip_${profile.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.scrim,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = profile.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.scrim
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 150.dp)
+                                    )
+                                    profile.colorHexes.forEach { hex ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(hex))
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = profile.activeIndicatorsSummary.ifBlank {
+                                        stringResource(R.string.chart_indicator_profile_none_active)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 190.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onDeleteProfile(profile.id) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("chart_indicator_profile_delete_${profile.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = deleteCd,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveIndicatorProfileDialog(
+    existingProfileNames: List<String>,
+    activeIndicatorsSummary: String,
+    activeAccentTextColor: Color,
+    onDismiss: () -> Unit,
+    onConfirmSave: (String) -> Unit
+) {
+    var nameText by remember { mutableStateOf("") }
+    var hasAttemptedSubmit by remember { mutableStateOf(false) }
+
+    val trimmedName = nameText.trim()
+    val duplicateExists = existingProfileNames.any { it.trim().equals(trimmedName, ignoreCase = true) }
+    val errorText = when {
+        trimmedName.isEmpty() && hasAttemptedSubmit ->
+            stringResource(R.string.chart_indicator_profile_error_empty)
+        duplicateExists ->
+            stringResource(R.string.chart_indicator_profile_error_duplicate)
+        else -> null
+    }
+    val suggestions = listOf(
+        stringResource(R.string.chart_indicator_profile_suggestion_daytrade),
+        stringResource(R.string.chart_indicator_profile_suggestion_swing),
+        stringResource(R.string.chart_indicator_profile_suggestion_scalp)
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .testTag("save_indicator_profile_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.chart_indicator_profile_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = activeIndicatorsSummary.ifBlank {
+                            stringResource(R.string.chart_indicator_profile_none_active)
+                        },
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { input -> nameText = input.take(32) },
+                        singleLine = true,
+                        isError = errorText != null,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.chart_indicator_profile_dialog_name_label),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.chart_indicator_profile_dialog_name_placeholder),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.surface
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.scrim,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            errorBorderColor = MaterialTheme.colorScheme.error,
+                            focusedLabelColor = MaterialTheme.colorScheme.scrim,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            errorLabelColor = MaterialTheme.colorScheme.error,
+                            cursorColor = MaterialTheme.colorScheme.scrim,
+                            focusedTextColor = MaterialTheme.colorScheme.surface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_indicator_profile_name_input")
+                    )
+
+                    if (errorText != null) {
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    suggestions.forEach { suggestion ->
+                        Surface(
+                            onClick = { nameText = suggestion },
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.surface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_indicator_profile_cancel_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_profile_dialog_cancel),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            hasAttemptedSubmit = true
+                            if (trimmedName.isNotEmpty() && !duplicateExists) {
+                                onConfirmSave(trimmedName)
+                            }
+                        },
+                        enabled = trimmedName.isNotEmpty() && !duplicateExists,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.scrim,
+                            contentColor = activeAccentTextColor,
+                            disabledContainerColor = MaterialTheme.colorScheme.outlineVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_indicator_profile_confirm_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_profile_dialog_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildCurrentSetupSummary(
+    activeIndicator: ChartOverlayIndicator,
+    isVwapEnabled: Boolean,
+    isVolumeEnabled: Boolean,
+    isRsiEnabled: Boolean,
+    isWallsEnabled: Boolean,
+    config: ChartIndicatorConfig
+): String {
+    val parts = mutableListOf<String>()
+    when (activeIndicator) {
+        ChartOverlayIndicator.MA ->
+            parts += "MA(${config.maLines.joinToString("/") { it.period.toString() }})"
+        ChartOverlayIndicator.EMA ->
+            parts += "EMA(${config.emaLines.joinToString("/") { it.period.toString() }})"
+        ChartOverlayIndicator.BOLL ->
+            parts += "BOLL(${config.bollPeriod})"
+        else -> Unit
+    }
+    if (isVwapEnabled) {
+        parts += "VWAP(${config.vwapDays}d)"
+    }
+    if (isVolumeEnabled) {
+        parts += "VOL"
+    }
+    if (isRsiEnabled) {
+        parts += "RSI(${config.rsiLines.joinToString("/") { it.period.toString() }})"
+    }
+    if (isWallsEnabled) {
+        parts += "WALLS"
+    }
+    return parts.joinToString(" • ")
 }
 
 @Composable
@@ -2074,69 +2897,107 @@ private fun IndicatorSelectorRow(
     title: String,
     summary: String,
     colorHexes: List<Long>,
+    isEnabled: Boolean,
+    activeThumbColor: Color,
+    onToggle: () -> Unit,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    toggleTestTag: String
 ) {
+    val toggleCd = stringResource(R.string.chart_indicator_toggle_cd, title)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp)
-            .testTag(testTag),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .heightIn(min = 54.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(12.dp),
+            color = Color.Transparent,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 52.dp)
+                .testTag(testTag)
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = code,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.scrim
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                colorHexes.forEach { hex ->
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(hex))
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isEnabled) {
+                                MaterialTheme.colorScheme.scrim
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.surface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        colorHexes.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                            )
+                        }
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
+        Switch(
+            checked = isEnabled,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = activeThumbColor,
+                checkedTrackColor = MaterialTheme.colorScheme.scrim
+            ),
+            modifier = Modifier
+                .semantics { contentDescription = toggleCd }
+                .testTag(toggleTestTag)
         )
     }
 }
@@ -2171,17 +3032,20 @@ private fun IndicatorFlatLineListSection(
             )
 
             if (canAddMore) {
-                Text(
-                    text = stringResource(R.string.chart_indicator_add_line),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.scrim,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onAddLine)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("${sectionPrefixTag}_add_line_button")
-                )
+                Surface(
+                    onClick = onAddLine,
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.testTag("${sectionPrefixTag}_add_line_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_add_line),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.scrim,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -2229,6 +3093,99 @@ private fun IndicatorFlatLineListSection(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.chart_indicator_remove_line_cd),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WallsZoneListSection(
+    zonePercents: List<String>,
+    errors: List<String?>,
+    onAddZone: () -> Unit,
+    onUpdateZone: (index: Int, newText: String) -> Unit,
+    onRemoveZone: (index: Int) -> Unit
+) {
+    val canAddMore = zonePercents.size < ChartIndicatorConfig.MAX_WALL_ZONES
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.chart_indicator_walls_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.chart_indicator_walls_header,
+                    zonePercents.size,
+                    ChartIndicatorConfig.MAX_WALL_ZONES
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.surface
+            )
+
+            if (canAddMore) {
+                Surface(
+                    onClick = onAddZone,
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.testTag("indicator_walls_add_zone_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.chart_indicator_walls_add_zone),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.scrim,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        zonePercents.forEachIndexed { index, percentText ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                IndicatorNumericField(
+                    value = percentText,
+                    onValueChange = { onUpdateZone(index, it) },
+                    label = stringResource(R.string.chart_indicator_walls_zone_label, index + 1),
+                    errorMessage = errors.getOrNull(index),
+                    dotColor = null,
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("indicator_walls_zone_${index + 1}_input")
+                )
+
+                if (zonePercents.size > 1) {
+                    IconButton(
+                        onClick = { onRemoveZone(index) },
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .size(36.dp)
+                            .testTag("indicator_walls_remove_zone_${index + 1}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.chart_indicator_walls_remove_zone_cd),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -2293,96 +3250,146 @@ private fun IndicatorColorDropdown(
     val shape = RoundedCornerShape(10.dp)
 
     Box(modifier = modifier) {
-        Row(
+        Surface(
+            onClick = { expanded = true },
+            shape = shape,
+            color = Color.Transparent,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (expanded) {
+                    MaterialTheme.colorScheme.scrim
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
-                .clip(shape)
-                .border(
-                    width = 1.dp,
-                    color = if (expanded) {
-                        MaterialTheme.colorScheme.scrim
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                    shape = shape
-                )
-                .clickable { expanded = true }
-                .padding(horizontal = 12.dp)
-                .testTag("${tagPrefix}_dropdown"),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .testTag("${tagPrefix}_dropdown")
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(selectedColor)
-                )
-                Text(
-                    text = selectedLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(selectedColor)
+                    )
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = stringResource(R.string.chart_indicator_color_label),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-
-            Icon(
-                imageVector = Icons.Outlined.ArrowDropDown,
-                contentDescription = stringResource(R.string.chart_indicator_color_label),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
         }
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.background(MaterialTheme.colorScheme.background)
-        ) {
-            ChartIndicatorConfig.PRESET_COLOR_HEXES.forEachIndexed { idx, colorHex ->
-                val optionColor = Color(colorHex)
-                val optionLabel = indicatorColorLabel(colorHex)
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(optionColor)
-                            )
-                            Text(
-                                text = optionLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (colorHex == selectedColorHex) {
-                                    FontWeight.Bold
-                                } else {
-                                    FontWeight.Normal
+        if (expanded) {
+            Dialog(onDismissRequest = { expanded = false }) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 320.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_color_label),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        ChartIndicatorConfig.PRESET_COLOR_HEXES.forEachIndexed { idx, colorHex ->
+                            val optionColor = Color(colorHex)
+                            val optionLabel = indicatorColorLabel(colorHex)
+                            val isSelected = colorHex == selectedColorHex
+                            Surface(
+                                onClick = {
+                                    onSelectColor(colorHex)
+                                    expanded = false
                                 },
-                                color = if (colorHex == selectedColorHex) {
-                                    MaterialTheme.colorScheme.scrim
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.08f)
                                 } else {
-                                    MaterialTheme.colorScheme.surface
+                                    Color.Transparent
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("${tagPrefix}_$idx")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(optionColor)
+                                    )
+                                    Text(
+                                        text = optionLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.scrim
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.scrim,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
-                    },
-                    onClick = {
-                        onSelectColor(colorHex)
-                        expanded = false
-                    },
-                    modifier = Modifier.testTag("${tagPrefix}_$idx")
-                )
+                    }
+                }
             }
         }
     }
@@ -2394,7 +3401,7 @@ private fun IndicatorNumericField(
     onValueChange: (String) -> Unit,
     label: String,
     errorMessage: String?,
-    dotColor: Color,
+    dotColor: Color?,
     keyboardType: KeyboardType,
     modifier: Modifier = Modifier
 ) {
@@ -2409,12 +3416,14 @@ private fun IndicatorNumericField(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
+                    if (dotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
@@ -2463,4 +3472,3 @@ private fun formatStdDevCompact(value: Double): String {
         String.format(Locale.US, "%.1f", value)
     }
 }
-

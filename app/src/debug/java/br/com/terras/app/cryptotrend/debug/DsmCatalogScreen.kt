@@ -205,7 +205,7 @@ fun DsmCatalogScreen(
                             color = if (selected) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                MaterialTheme.colorScheme.background
+                                MaterialTheme.colorScheme.primary
                             },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
@@ -279,6 +279,8 @@ fun DsmCatalogScreen(
             if (showControls) {
                 item(key = "ripple_buttons") { RippleButtonsCatalogSection() }
                 item(key = "div_buttons") { CatalogDivider() }
+                item(key = "ripple_text_fields") { TextFieldsCatalogSection() }
+                item(key = "div_text_fields") { CatalogDivider() }
                 item(key = "segmented_control") { SegmentedControlCatalogSection() }
                 item(key = "div_segmented") { CatalogDivider() }
                 item(key = "animated_actions") { AnimatedActionsCatalogSection() }
@@ -292,6 +294,8 @@ fun DsmCatalogScreen(
             if (showCharts) {
                 item(key = "donut_chart") { DonutChartCatalogSection() }
                 item(key = "div_donut") { CatalogDivider() }
+                item(key = "odometer_text") { OdometerCatalogSection() }
+                item(key = "div_odometer") { CatalogDivider() }
                 item(key = "sparklines") { SparklineAndTrendCatalogSection() }
                 if (showLists) {
                     item(key = "div_sparkline") { CatalogDivider() }

@@ -1,7 +1,11 @@
 package br.com.terras.app.portfolio.domain
 
+import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.toChartAxisTime
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
@@ -51,9 +55,12 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         period: PortfolioEvolutionPeriod,
         nowMillis: Long = System.currentTimeMillis(),
         sampleCount: Int = DEFAULT_SAMPLE_COUNT,
-        locale: Locale = Locale.getDefault(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        locale: Locale = defaultMoneyLocale(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
     ): PortfolioEvolutionVO {
+        val contentLocale = defaultContentLocale()
         val chronological = transactions.sortedWith(
             compareBy<PortfolioTransactionRecord> { it.timestamp }.thenBy { it.id }
         )
@@ -94,7 +101,9 @@ class PortfolioEvolutionCalculator @Inject constructor() {
                 applyTransaction(
                     tx = tx,
                     holdings = holdings,
-                    trackPeriodInflow = isInsidePeriodAfterStart
+                    trackPeriodInflow = isInsidePeriodAfterStart,
+                    targetVsCurrency = targetVsCurrency,
+                    usdToBrlRate = usdToBrlRate
                 )
                 if (isInsidePeriodAfterStart) {
                     val cid = tx.coinId.trim().lowercase()
@@ -163,7 +172,8 @@ class PortfolioEvolutionCalculator @Inject constructor() {
             normalizedQuotes = normalizedQuotes,
             period = period,
             nowMillis = nowMillis,
-            locale = locale
+            locale = locale,
+            contentLocale = contentLocale
         )
 
         val firstPoint = points.first()
@@ -205,7 +215,7 @@ class PortfolioEvolutionCalculator @Inject constructor() {
             currentValueFormatted = lastPoint.portfolioValue.formatMoney(locale),
             investedCapitalFormatted = lastPoint.investedCapital.formatMoney(locale),
             periodChangeValueFormatted = periodChangeValue.formatSignedMoney(locale),
-            periodChangePercentageFormatted = periodChangePercentage.formatPercentage(locale),
+            periodChangePercentageFormatted = periodChangePercentage.formatPercentage(contentLocale),
             topGainers = topGainers,
             topLosers = topLosers
         )
@@ -240,7 +250,8 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         normalizedQuotes: Map<String, PortfolioMarketQuote>,
         period: PortfolioEvolutionPeriod,
         nowMillis: Long,
-        locale: Locale
+        locale: Locale,
+        contentLocale: Locale
     ): Pair<List<PortfolioPeriodMoverVO>, List<PortfolioPeriodMoverVO>> {
         val candidateIds = if (period == PortfolioEvolutionPeriod.ALL) {
             holdings.keys
@@ -311,7 +322,7 @@ class PortfolioEvolutionCalculator @Inject constructor() {
                 periodPnLValue = periodPnLValue,
                 periodReturnPercentage = periodReturnPercentage,
                 periodPnLValueFormatted = periodPnLValue.formatSignedMoney(locale),
-                periodReturnPercentageFormatted = periodReturnPercentage.formatPercentage(locale),
+                periodReturnPercentageFormatted = periodReturnPercentage.formatPercentage(contentLocale),
                 trend = trend
             )
         }
@@ -336,7 +347,9 @@ class PortfolioEvolutionCalculator @Inject constructor() {
     private fun applyTransaction(
         tx: PortfolioTransactionRecord,
         holdings: MutableMap<String, HoldingState>,
-        trackPeriodInflow: Boolean
+        trackPeriodInflow: Boolean,
+        targetVsCurrency: String,
+        usdToBrlRate: Double?
     ) {
         val coinId = tx.coinId.trim().lowercase()
         if (coinId.isEmpty()) return
@@ -345,11 +358,18 @@ class PortfolioEvolutionCalculator @Inject constructor() {
         if (tx.coinName.isNotBlank()) state.name = tx.coinName.trim()
         if (tx.coinImageUrl.isNotBlank()) state.imageUrl = tx.coinImageUrl.trim()
 
+        val convertedUnitPrice = resolveConvertedAmount(
+            amount = tx.unitPrice.coerceAtLeast(0.0),
+            storedVsCurrency = tx.vsCurrency,
+            targetVsCurrency = targetVsCurrency,
+            usdToBrlRate = usdToBrlRate
+        ).first.coerceAtLeast(0.0)
+
         when (tx.type) {
             PortfolioTransactionType.BUY,
             PortfolioTransactionType.TRANSFER_IN -> {
                 val qty = tx.quantity.coerceAtLeast(0.0)
-                val unitPrice = tx.unitPrice.coerceAtLeast(0.0)
+                val unitPrice = convertedUnitPrice
                 val cost = qty * unitPrice
                 state.quantity += qty
                 state.costBasis += cost
@@ -364,7 +384,7 @@ class PortfolioEvolutionCalculator @Inject constructor() {
                 val outQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(state.quantity)
                 if (outQty > QUANTITY_EPSILON && state.quantity > QUANTITY_EPSILON) {
                     val avgCost = state.costBasis / state.quantity
-                    val refPrice = tx.unitPrice.coerceAtLeast(0.0)
+                    val refPrice = convertedUnitPrice
                     if (tx.type == PortfolioTransactionType.SELL) {
                         state.realizedPnL += (refPrice - avgCost) * outQty
                     }
