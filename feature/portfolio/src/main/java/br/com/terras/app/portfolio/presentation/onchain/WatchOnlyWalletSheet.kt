@@ -24,8 +24,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -33,9 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -72,6 +67,13 @@ import br.com.terras.app.common.onchain.WalletNetworkFamily
 import br.com.terras.app.common.onchain.WalletSecurityBlockReason
 import br.com.terras.app.common.onchain.WalletValidationResult
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.AppTabBar
+import br.com.terras.app.dsm.ui.component.AppTabItem
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
 
@@ -141,62 +143,25 @@ fun WatchOnlyWalletSheet(
                 }
             }
 
-            // Mode selector (flat underline TabRow)
             val selectedTabIndex = if (state.mode == WatchOnlyMode.IMPORT_FROM_SCRATCH) 0 else 1
-            TabRow(
-                selectedTabIndex = selectedTabIndex,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.surface,
-                indicator = { positions ->
-                    if (selectedTabIndex < positions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier
-                                .tabIndicatorOffset(positions[selectedTabIndex])
-                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-                            height = 2.5.dp,
-                            color = MaterialTheme.colorScheme.scrim
-                        )
-                    }
-                },
-                divider = {
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            ) {
-                Tab(
-                    selected = selectedTabIndex == 0,
-                    onClick = {
-                        showClipboardEmptyNotice = false
-                        onModeChange(WatchOnlyMode.IMPORT_FROM_SCRATCH)
-                    },
-                    modifier = Modifier.testTag("watchonly_mode_import_tab"),
-                    text = {
-                        Text(
-                            text = stringResource(R.string.watchonly_mode_import),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selectedTabIndex == 0) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-                Tab(
-                    selected = selectedTabIndex == 1,
-                    onClick = {
-                        showClipboardEmptyNotice = false
-                        onModeChange(WatchOnlyMode.EPHEMERAL_INSIGHTS)
-                    },
-                    modifier = Modifier.testTag("watchonly_mode_insights_tab"),
-                    text = {
-                        Text(
-                            text = stringResource(R.string.watchonly_mode_insights),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selectedTabIndex == 1) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+            val importLabel = stringResource(R.string.watchonly_mode_import)
+            val insightsLabel = stringResource(R.string.watchonly_mode_insights)
+            val modeTabs = remember(importLabel, insightsLabel) {
+                listOf(
+                    AppTabItem(title = importLabel, testTag = "watchonly_mode_import_tab"),
+                    AppTabItem(title = insightsLabel, testTag = "watchonly_mode_insights_tab")
                 )
             }
+            AppTabBar(
+                tabs = modeTabs,
+                selectedTabIndex = selectedTabIndex,
+                onSelectTab = { index ->
+                    showClipboardEmptyNotice = false
+                    onModeChange(
+                        if (index == 0) WatchOnlyMode.IMPORT_FROM_SCRATCH else WatchOnlyMode.EPHEMERAL_INSIGHTS
+                    )
+                }
+            )
 
             if (state.fetchedPortfolio == null) {
                 WatchOnlyAddressInputSection(
@@ -262,23 +227,16 @@ internal fun WatchOnlyAddressInputSection(
     onScanQrClick: () -> Unit,
     onSubmit: () -> Unit
 ) {
-    val accentColor = MaterialTheme.colorScheme.scrim
-    val selectionColors = remember(accentColor) {
-        TextSelectionColors(
-            handleColor = accentColor,
-            backgroundColor = accentColor.copy(alpha = 0.25f)
-        )
-    }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        OutlinedTextField(
+        RippleTextField(
             value = addressInput,
             onValueChange = onAddressChange,
-            label = { Text(stringResource(R.string.watchonly_address_label)) },
-            placeholder = { Text(stringResource(R.string.watchonly_address_placeholder)) },
+            label = stringResource(R.string.watchonly_address_label),
+            placeholder = stringResource(R.string.watchonly_address_placeholder),
+            singleLine = false,
             maxLines = 3,
             isError = validation is WalletValidationResult.SecurityBlocked ||
                 validation is WalletValidationResult.InvalidFormat,
@@ -320,79 +278,47 @@ internal fun WatchOnlyAddressInputSection(
                     }
                 }
             },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = MaterialTheme.colorScheme.surface,
-                unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                cursorColor = MaterialTheme.colorScheme.scrim,
-                selectionColors = selectionColors,
-                errorBorderColor = MaterialTheme.colorScheme.error,
-                errorLabelColor = MaterialTheme.colorScheme.error,
-                errorCursorColor = MaterialTheme.colorScheme.error
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("watchonly_address_input")
+            size = RippleTextFieldSize.FILL,
+            modifier = Modifier.testTag("watchonly_address_input")
         )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedButton(
-                onClick = onPasteClick,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            RippleButton(
+                text = stringResource(R.string.watchonly_action_paste),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_content_copy_24dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("watchonly_paste_btn")
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_content_copy_24dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = stringResource(R.string.watchonly_action_paste),
-                    color = MaterialTheme.colorScheme.surface,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+                    .testTag("watchonly_paste_btn"),
+                onClick = onPasteClick
+            )
 
-            OutlinedButton(
-                onClick = onScanQrClick,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            RippleButton(
+                text = stringResource(R.string.watchonly_action_scan_qr),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("watchonly_qr_btn")
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = stringResource(R.string.watchonly_action_scan_qr),
-                    color = MaterialTheme.colorScheme.surface,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+                    .testTag("watchonly_qr_btn"),
+                onClick = onScanQrClick
+            )
         }
 
         WalletValidationFeedbackBanner(validation = validation)
@@ -444,27 +370,18 @@ internal fun WatchOnlyAddressInputSection(
             }
         }
 
-        Button(
-            onClick = onSubmit,
+        RippleButton(
+            text = if (mode == WatchOnlyMode.IMPORT_FROM_SCRATCH) {
+                stringResource(R.string.watchonly_action_fetch)
+            } else {
+                stringResource(R.string.watchonly_action_analyze)
+            },
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.PRIMARY,
             enabled = validation is WalletValidationResult.Valid && !isFetching,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.scrim,
-                contentColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 50.dp)
-                .testTag("watchonly_submit_btn")
-        ) {
-            Text(
-                text = if (mode == WatchOnlyMode.IMPORT_FROM_SCRATCH) {
-                    stringResource(R.string.watchonly_action_fetch)
-                } else {
-                    stringResource(R.string.watchonly_action_analyze)
-                },
-                fontWeight = FontWeight.Bold
-            )
-        }
+            modifier = Modifier.testTag("watchonly_submit_btn"),
+            onClick = onSubmit
+        )
     }
 }
 
@@ -725,30 +642,21 @@ internal fun WatchOnlyFetchedPreviewSection(
                 )
             }
             val uniqueAssetCount = portfolio.holdings.map { it.coinGeckoId.lowercase(Locale.US) }.distinct().size
-            Button(
-                onClick = onConfirmImport,
-                enabled = !isImporting,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.scrim,
-                    contentColor = Color.White
+            RippleButton(
+                text = stringResource(
+                    if (isEmptyPortfolio) {
+                        R.string.portfolio_empty_import_confirm_cta
+                    } else {
+                        R.string.watchonly_action_confirm_import
+                    },
+                    uniqueAssetCount
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 50.dp)
-                    .testTag("watchonly_confirm_import_btn")
-            ) {
-                Text(
-                    text = stringResource(
-                        if (isEmptyPortfolio) {
-                            R.string.portfolio_empty_import_confirm_cta
-                        } else {
-                            R.string.watchonly_action_confirm_import
-                        },
-                        uniqueAssetCount
-                    ),
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
+                enabled = !isImporting,
+                modifier = Modifier.testTag("watchonly_confirm_import_btn"),
+                onClick = onConfirmImport
+            )
         }
 
         if (mode == WatchOnlyMode.EPHEMERAL_INSIGHTS && portfolio.holdings.isNotEmpty()) {
@@ -781,30 +689,20 @@ private fun OnChainAiDiagnosticBlock(
 ) {
     when (aiState) {
         is AiAnalysisUiState.Idle -> {
-            OutlinedButton(
-                onClick = onTrigger,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("watchonly_ai_trigger_btn")
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.scrim,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = stringResource(R.string.watchonly_action_analyze),
-                    color = MaterialTheme.colorScheme.surface,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            RippleButton(
+                text = stringResource(R.string.watchonly_action_analyze),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("watchonly_ai_trigger_btn"),
+                onClick = onTrigger
+            )
         }
         is AiAnalysisUiState.Loading -> {
             Row(

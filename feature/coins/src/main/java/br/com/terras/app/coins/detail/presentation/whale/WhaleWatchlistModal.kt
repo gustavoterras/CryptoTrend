@@ -22,15 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -51,6 +46,11 @@ import br.com.terras.app.common.onchain.WalletNetworkFamily
 import br.com.terras.app.common.onchain.WalletSecurityBlockReason
 import br.com.terras.app.common.onchain.WalletValidationResult
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -101,24 +101,35 @@ fun WhaleAddWalletModal(
                 )
             }
 
-            OutlinedTextField(
+            RippleTextField(
                 value = state.addWalletAddressInput,
                 onValueChange = onAddressChange,
-                label = { Text(stringResource(R.string.whale_add_modal_address_label)) },
-                placeholder = { Text(stringResource(R.string.watchonly_address_placeholder)) },
-                singleLine = true,
+                label = stringResource(R.string.whale_add_modal_address_label),
+                placeholder = stringResource(R.string.watchonly_address_placeholder),
                 isError = state.addWalletValidation is WalletValidationResult.SecurityBlocked ||
                     state.addWalletValidation is WalletValidationResult.InvalidFormat,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("whale_wallet_address_input")
+                size = RippleTextFieldSize.FILL,
+                modifier = Modifier.testTag("whale_wallet_address_input")
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                RippleButton(
+                    text = stringResource(R.string.whale_add_modal_paste),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.SECONDARY,
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_content_copy_24dp),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("whale_wallet_paste_button"),
                     onClick = {
                         val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
                         if (pasted.isNotEmpty()) {
@@ -126,26 +137,23 @@ fun WhaleAddWalletModal(
                         } else {
                             Toast.makeText(context, clipboardEmptyText, Toast.LENGTH_SHORT).show()
                         }
+                    }
+                )
+
+                RippleButton(
+                    text = stringResource(R.string.whale_add_modal_scan_qr),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.SECONDARY,
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                     },
-                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("whale_wallet_paste_button")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_content_copy_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.whale_add_modal_paste),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                OutlinedButton(
+                        .testTag("whale_wallet_qr_button"),
                     onClick = {
                         scanWhaleQrAddress(
                             context = context,
@@ -154,24 +162,8 @@ fun WhaleAddWalletModal(
                                 Toast.makeText(context, qrUnavailableText, Toast.LENGTH_SHORT).show()
                             }
                         )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("whale_wallet_qr_button")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.whale_add_modal_scan_qr),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
+                    }
+                )
             }
 
             WhaleAddressValidationFeedback(validation = state.addWalletValidation)
@@ -206,15 +198,13 @@ fun WhaleAddWalletModal(
                 }
             }
 
-            OutlinedTextField(
+            RippleTextField(
                 value = state.addWalletLabelInput,
                 onValueChange = onLabelChange,
-                label = { Text(stringResource(R.string.whale_add_modal_label_field)) },
-                placeholder = { Text(stringResource(R.string.whale_add_modal_label_placeholder)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("whale_wallet_label_input")
+                label = stringResource(R.string.whale_add_modal_label_field),
+                placeholder = stringResource(R.string.whale_add_modal_label_placeholder),
+                size = RippleTextFieldSize.FILL,
+                modifier = Modifier.testTag("whale_wallet_label_input")
             )
 
             Row(
@@ -239,32 +229,15 @@ fun WhaleAddWalletModal(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            Button(
-                onClick = onSave,
+            RippleButton(
+                text = if (state.isSavingWallet) "" else stringResource(R.string.whale_add_modal_save),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
                 enabled = validResult != null && !state.isSavingWallet,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.scrim
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("whale_save_wallet_button")
-            ) {
-                if (state.isSavingWallet) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.whale_add_modal_save),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+                isLoading = state.isSavingWallet,
+                modifier = Modifier.testTag("whale_save_wallet_button"),
+                onClick = onSave
+            )
         }
     }
 }

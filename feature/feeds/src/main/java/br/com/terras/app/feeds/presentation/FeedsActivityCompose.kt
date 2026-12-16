@@ -56,7 +56,7 @@ fun FeedsActivityCompose(
 ) {
     Scaffold(
         topBar = {
-            StickyHeaderView()
+            StickyHeaderView(title = stringResource(R.string.nav_news))
         }
     ) { innerPadding ->
         val feedsState by viewModel.feeds.collectAsState()

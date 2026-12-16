@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -30,9 +30,9 @@ import br.com.terras.app.dsm.ui.theme.DSMTheme
 @Composable
 fun CoinListItemShimmerRow(
     modifier: Modifier = Modifier,
-    variantIndex: Int = 0
+    variantIndex: Int = 0,
+    brush: Brush = ShimmerEffect()
 ) {
-    val brush = ShimmerEffect()
     val variant = ((variantIndex % 3) + 3) % 3
     val symbolWidth = when (variant) {
         0 -> 88.dp
@@ -79,13 +79,13 @@ fun CoinListItemShimmerRow(
                     modifier = Modifier
                         .width(symbolWidth)
                         .height(14.dp)
-                        .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                        .background(brush = brush, shape = CircleShape)
                 )
                 Box(
                     modifier = Modifier
                         .width(metaWidth)
                         .height(10.dp)
-                        .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                        .background(brush = brush, shape = CircleShape)
                 )
             }
         }
@@ -152,13 +152,13 @@ fun CoinListItemShimmerRow(
                 modifier = Modifier
                     .width(priceWidth)
                     .height(14.dp)
-                    .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                    .background(brush = brush, shape = CircleShape)
             )
             Box(
                 modifier = Modifier
                     .width(changeWidth)
                     .height(10.dp)
-                    .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                    .background(brush = brush, shape = CircleShape)
             )
         }
     }
@@ -169,10 +169,11 @@ fun CoinListItemShimmerRow(
 private fun CoinListItemShimmerPreview() {
     DSMTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
+            val brush = ShimmerEffect()
             Column {
-                CoinListItemShimmerRow(variantIndex = 0)
-                CoinListItemShimmerRow(variantIndex = 1)
-                CoinListItemShimmerRow(variantIndex = 2)
+                CoinListItemShimmerRow(variantIndex = 0, brush = brush)
+                CoinListItemShimmerRow(variantIndex = 1, brush = brush)
+                CoinListItemShimmerRow(variantIndex = 2, brush = brush)
             }
         }
     }

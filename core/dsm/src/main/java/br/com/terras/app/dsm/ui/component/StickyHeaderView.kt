@@ -2,20 +2,22 @@ package br.com.terras.app.dsm.ui.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -27,6 +29,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -35,8 +39,13 @@ import br.com.terras.app.dsm.ui.theme.DSMTheme
 val LocalOpenSettingsDrawer = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalIsDrawerOpen = staticCompositionLocalOf { false }
 
+private val StickyHeaderHeight = 60.dp
+private val StickyHeaderLogoTouchSize = 48.dp
+private val StickyHeaderLogoVisualSize = 38.dp
+
 @Composable
 fun StickyHeaderView(
+    title: String? = null,
     onOpenMenu: (() -> Unit)? = LocalOpenSettingsDrawer.current,
     isOpen: Boolean = LocalIsDrawerOpen.current,
     trailingAction: @Composable (() -> Unit)? = null
@@ -57,24 +66,14 @@ fun StickyHeaderView(
             .fillMaxWidth()
             .background(color = MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .padding(
-                start = 18.dp,
-                end = 18.dp,
-                top = 10.dp,
-                bottom = 10.dp
-            ),
+            .height(StickyHeaderHeight)
+            .padding(start = 13.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val logoModifier = Modifier
-            .size(38.dp)
+        val logoContainerModifier = Modifier
+            .size(StickyHeaderLogoTouchSize)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.scrim)
-            .graphicsLayer {
-                rotationZ = rotation
-                scaleX = scale
-                scaleY = scale
-            }
             .let { mod ->
                 if (onOpenMenu != null) {
                     mod
@@ -85,15 +84,46 @@ fun StickyHeaderView(
                 }
             }
 
-        Box(
-            modifier = logoModifier,
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            androidx.compose.foundation.Image(
-                painter = painterResource(id = R.drawable.crypto_trend_logo),
-                contentDescription = stringResource(R.string.drawer_menu_open_cd),
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(
+                modifier = logoContainerModifier,
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(StickyHeaderLogoVisualSize)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.scrim)
+                        .graphicsLayer {
+                            rotationZ = rotation
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.crypto_trend_logo),
+                        contentDescription = stringResource(R.string.drawer_menu_open_cd),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            if (!title.isNullOrBlank()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("sticky_header_title")
+                )
+            }
         }
 
         trailingAction?.invoke()
@@ -105,7 +135,7 @@ fun StickyHeaderView(
 private fun StickyHeaderViewPreview() {
     DSMTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
-            StickyHeaderView()
+            StickyHeaderView(title = stringResource(R.string.nav_market))
         }
     }
 }

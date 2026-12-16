@@ -48,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
+import br.com.terras.app.dsm.ui.component.AppTabBarSkeleton
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 
@@ -85,14 +86,14 @@ internal fun OnCoinDetailLoading(
                             modifier = Modifier
                                 .width(84.dp)
                                 .height(16.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                         Box(
                             modifier = Modifier
                                 .width(26.dp)
                                 .height(12.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                     }
@@ -114,17 +115,21 @@ internal fun OnCoinDetailLoading(
                 },
                 actions = {
                     Row(
-                        modifier = Modifier.padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         repeat(3) {
                             Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(brush)
-                            )
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(brush)
+                                )
+                            }
                         }
                     }
                 }
@@ -183,7 +188,7 @@ internal fun OnCoinDetailLoading(
                             modifier = Modifier
                                 .width(146.dp)
                                 .height(16.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                     }
@@ -215,7 +220,7 @@ internal fun OnCoinDetailLoading(
                             modifier = Modifier
                                 .width(78.dp)
                                 .height(16.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                     }
@@ -228,46 +233,13 @@ internal fun OnCoinDetailLoading(
 
 @Composable
 private fun DetailContentTabBarSkeleton(brush: Brush) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .height(48.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(54.dp, 48.dp, 54.dp, 40.dp).forEachIndexed { index, width ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(width)
-                            .height(13.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(brush)
-                    )
-                    if (index == 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth(0.76f)
-                                .height(2.dp)
-                                .background(brush)
-                        )
-                    }
-                }
-            }
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 18.dp),
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-    }
+    AppTabBarSkeleton(
+        tabLabelWidths = listOf(46.dp, 44.dp, 46.dp, 36.dp),
+        tabWeights = listOf(1.05f, 1.05f, 1.02f, 0.88f),
+        showIcons = true,
+        selectedTabIndex = 0,
+        brush = brush
+    )
 }
 
 @Composable
@@ -282,7 +254,7 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
             modifier = Modifier
                 .width(164.dp)
                 .height(34.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(brush)
         )
 
@@ -305,14 +277,14 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
                         modifier = Modifier
                             .width(86.dp)
                             .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .width(44.dp)
                             .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -326,7 +298,7 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
                         modifier = Modifier
                             .width(104.dp)
                             .height(11.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -346,14 +318,14 @@ private fun DetailHeaderStatsSkeleton(brush: Brush) {
                             modifier = Modifier
                                 .width(54.dp)
                                 .height(11.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                         Box(
                             modifier = Modifier
                                 .width(68.dp)
                                 .height(11.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                     }
@@ -393,20 +365,17 @@ internal fun DetailChartSkeleton(
             ) {
                 val primaryCount = DaysOfChart.primaryEntries.size
                 val totalPeriodButtons = primaryCount + 2
-                val totalButtons = totalPeriodButtons + 2
+                val totalButtons = totalPeriodButtons + 3
                 val spacingBetweenButtons = 4.dp
-                val minGroupGap = 8.dp
-                val extraMoreChipWidth = 12.dp
-                val extraLiveChipWidth = 12.dp
+                val minGroupGap = 6.dp
+                val extraLiveChipWidth = 10.dp
                 val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
-                    spacingBetweenButtons +
+                    (spacingBetweenButtons * 2) +
                     minGroupGap +
-                    extraMoreChipWidth +
                     extraLiveChipWidth
                 val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
                     .coerceIn(26.dp, 36.dp)
-                val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(42.dp, 54.dp)
-                val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(42.dp, 54.dp)
+                val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(38.dp, 50.dp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -417,33 +386,37 @@ internal fun DetailChartSkeleton(
                         horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Standalone rectangular Live button
                         Box(
                             modifier = Modifier
                                 .size(width = rtChipWidth, height = 32.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(brush)
                         )
+                        // Rounded primary timeframe pills matching SegmentedControl
                         repeat(primaryCount) {
                             Box(
                                 modifier = Modifier
                                     .size(width = buttonWidth, height = 32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
                                     .background(brush)
                             )
                         }
+                        // Rounded '+' secondary timeframe pill
                         Box(
                             modifier = Modifier
-                                .size(width = moreChipWidth, height = 32.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(width = buttonWidth, height = 32.dp)
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                     }
 
+                    // 3 standalone rectangular action buttons (candlestick, line, indicators)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(2) {
+                        repeat(3) {
                             Box(
                                 modifier = Modifier
                                     .size(width = buttonWidth, height = 32.dp)
@@ -516,7 +489,7 @@ internal fun DetailChartSkeleton(
                             modifier = Modifier
                                 .width(if (index % 2 == 0) 46.dp else 40.dp)
                                 .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(brush)
                         )
                         if (index != 3) {
@@ -538,7 +511,7 @@ internal fun DetailChartSkeleton(
                         modifier = Modifier
                             .width(34.dp)
                             .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -636,56 +609,12 @@ internal fun DetailChartSkeleton(
                                     modifier = Modifier
                                         .width(16.dp)
                                         .height(8.dp)
-                                        .clip(RoundedCornerShape(3.dp))
+                                        .clip(CircleShape)
                                         .background(brush)
                                 )
                             }
                         }
                     }
-                }
-            }
-        }
-
-        if (showControlsPlaceholder) {
-                // Bottom indicator control row skeleton (MA, EMA, BOLL, VWAP, VOL, RSI + settings button)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(24.dp, 28.dp, 34.dp, 34.dp, 26.dp, 24.dp).forEach { chipWidth ->
-                        Box(
-                            modifier = Modifier
-                                .width(chipWidth)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(brush)
-                        )
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(brush)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(brush)
-                    )
                 }
             }
         }
@@ -709,28 +638,28 @@ internal fun DetailInsightsSkeleton(
                     modifier = Modifier
                         .fillMaxWidth(if (index == 0) 0.58f else 0.48f)
                         .height(14.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.95f)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.72f)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
                 Box(
                     modifier = Modifier
                         .width(68.dp)
                         .height(9.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
             }
@@ -775,21 +704,21 @@ internal fun DetailNewsSkeleton(
                         modifier = Modifier
                             .fillMaxWidth(0.92f)
                             .height(14.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.66f)
                             .height(14.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
                             .height(11.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -797,7 +726,7 @@ internal fun DetailNewsSkeleton(
                     modifier = Modifier
                         .width(54.dp)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
             }

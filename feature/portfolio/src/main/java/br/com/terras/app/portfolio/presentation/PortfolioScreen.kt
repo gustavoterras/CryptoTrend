@@ -32,13 +32,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -88,13 +85,21 @@ import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
 import br.com.terras.app.dsm.ui.component.AnimatedAddFab
 import br.com.terras.app.dsm.ui.component.AnimatedAiButton
+import br.com.terras.app.dsm.ui.component.AppTabBar
+import br.com.terras.app.dsm.ui.component.AppTabBarSkeleton
+import br.com.terras.app.dsm.ui.component.AppTabItem
 import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
+import br.com.terras.app.dsm.ui.component.liquidGlassScrollSync
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
+import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
@@ -117,6 +122,8 @@ import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.airbnb.lottie.compose.rememberLottieDynamicProperties
 import com.airbnb.lottie.compose.rememberLottieDynamicProperty
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.Locale
 
 private const val PRIVACY_MASK_LONG = "••••••"
@@ -136,6 +143,9 @@ fun PortfolioActivityCompose(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
+    val isTransactionEditorOpen by remember(viewModel) {
+        viewModel.editorState.map { it.isOpen }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     var showAiSheet by remember { mutableStateOf(false) }
 
     val onIntent = remember(viewModel) { viewModel::handleIntent }
@@ -149,6 +159,7 @@ fun PortfolioActivityCompose(
     PortfolioScreenContent(
         uiState = uiState,
         watchOnlyState = watchOnlyState,
+        isAddTransactionOpen = isTransactionEditorOpen,
         onIntent = onIntent,
         onCoinClick = onCoinClick,
         onOpenAiAnalysis = onOpenAiAnalysis,
@@ -335,6 +346,7 @@ fun PortfolioScreenContent(
     onCoinClick: (String) -> Unit,
     onOpenAiAnalysis: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
+    isAddTransactionOpen: Boolean = false,
     watchOnlyState: WatchOnlyUiState = WatchOnlyUiState(),
     onStartEmptyImport: () -> Unit = {},
     onEmptyImportAddressChange: (String) -> Unit = {},
@@ -344,10 +356,13 @@ fun PortfolioScreenContent(
     onEmptyImportConfirm: () -> Unit = {},
     onEmptyImportReset: () -> Unit = {}
 ) {
+    val addFabBackdrop = rememberLiquidGlassBackdropState()
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             StickyHeaderView(
+                title = stringResource(R.string.nav_portfolio),
                 trailingAction = if (uiState is PortfolioUiState.Content) {
                     {
                         Row(
@@ -407,43 +422,58 @@ fun PortfolioScreenContent(
             if (uiState is PortfolioUiState.Content) {
                 AnimatedAddFab(
                     onClick = { onIntent(PortfolioIntent.OpenNewTransaction()) },
-                    testTag = "portfolio_add_fab"
+                    isSelected = isAddTransactionOpen,
+                    testTag = "portfolio_add_fab",
+                    backdropState = addFabBackdrop
                 )
             }
         }
     ) { innerPadding ->
-        when (uiState) {
-            is PortfolioUiState.Loading -> {
-                PortfolioLoadingView(topPadding = innerPadding.calculateTopPadding())
-            }
-            is PortfolioUiState.Empty -> {
-                PortfolioEmptyView(
-                    topPadding = innerPadding.calculateTopPadding(),
-                    watchOnlyState = watchOnlyState,
-                    onAddFirstOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) },
-                    onStartEmptyImport = onStartEmptyImport,
-                    onEmptyImportAddressChange = onEmptyImportAddressChange,
-                    onEmptyImportQrError = onEmptyImportQrError,
-                    onEmptyImportFetch = onEmptyImportFetch,
-                    onEmptyImportRequestAi = onEmptyImportRequestAi,
-                    onEmptyImportConfirm = onEmptyImportConfirm,
-                    onEmptyImportReset = onEmptyImportReset
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlassBackdropSource(
+                    state = addFabBackdrop,
+                    enabled = uiState is PortfolioUiState.Content
                 )
-            }
-            is PortfolioUiState.Content -> {
-                PullToRefreshWrapper(
-                    isRefreshing = uiState.isRefreshing,
-                    onRefresh = { onIntent(PortfolioIntent.Refresh) },
-                    indicatorTopPadding = innerPadding.calculateTopPadding(),
-                    indicatorTestTag = "portfolio_pull_to_refresh"
-                ) {
-                    PortfolioSuccessContent(
-                        state = uiState,
+                .liquidGlassScrollSync(
+                    state = addFabBackdrop,
+                    enabled = uiState is PortfolioUiState.Content
+                )
+        ) {
+            when (uiState) {
+                is PortfolioUiState.Loading -> {
+                    PortfolioLoadingView(topPadding = innerPadding.calculateTopPadding())
+                }
+                is PortfolioUiState.Empty -> {
+                    PortfolioEmptyView(
                         topPadding = innerPadding.calculateTopPadding(),
-                        onIntent = onIntent,
-                        onCoinClick = onCoinClick,
-                        onOpenAiAnalysis = onOpenAiAnalysis
+                        watchOnlyState = watchOnlyState,
+                        onAddFirstOperation = { onIntent(PortfolioIntent.OpenNewTransaction()) },
+                        onStartEmptyImport = onStartEmptyImport,
+                        onEmptyImportAddressChange = onEmptyImportAddressChange,
+                        onEmptyImportQrError = onEmptyImportQrError,
+                        onEmptyImportFetch = onEmptyImportFetch,
+                        onEmptyImportRequestAi = onEmptyImportRequestAi,
+                        onEmptyImportConfirm = onEmptyImportConfirm,
+                        onEmptyImportReset = onEmptyImportReset
                     )
+                }
+                is PortfolioUiState.Content -> {
+                    PullToRefreshWrapper(
+                        isRefreshing = uiState.isRefreshing,
+                        onRefresh = { onIntent(PortfolioIntent.Refresh) },
+                        indicatorTopPadding = innerPadding.calculateTopPadding(),
+                        indicatorTestTag = "portfolio_pull_to_refresh"
+                    ) {
+                        PortfolioSuccessContent(
+                            state = uiState,
+                            topPadding = innerPadding.calculateTopPadding(),
+                            onIntent = onIntent,
+                            onCoinClick = onCoinClick,
+                            onOpenAiAnalysis = onOpenAiAnalysis
+                        )
+                    }
                 }
             }
         }
@@ -474,13 +504,13 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                 Box(
                     modifier = Modifier
                         .size(width = 76.dp, height = 13.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
                 Box(
                     modifier = Modifier
                         .size(width = 184.dp, height = 36.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(shimmerBrush)
                 )
             }
@@ -500,13 +530,13 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                     Box(
                         modifier = Modifier
                             .size(width = 76.dp, height = 12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(shimmerBrush)
                     )
                     Box(
                         modifier = Modifier
                             .size(width = 44.dp, height = 12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(shimmerBrush)
                     )
                 }
@@ -524,13 +554,13 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                             Box(
                                 modifier = Modifier
                                     .size(width = 54.dp, height = 11.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmerBrush)
                             )
                             Box(
                                 modifier = Modifier
                                     .size(width = valueWidth, height = 11.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmerBrush)
                             )
                         }
@@ -544,45 +574,13 @@ private fun PortfolioLoadingView(topPadding: Dp) {
             color = MaterialTheme.colorScheme.outlineVariant
         )
 
-        // Subtab bar skeleton (Ativos | Evolução | Histórico)
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(50.dp, 64.dp, 62.dp).forEachIndexed { index, width ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = width, height = 14.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(shimmerBrush)
-                        )
-                        if (index == 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth(0.76f)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                                    .background(shimmerBrush)
-                            )
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-        }
+        // Subtab bar skeleton matching AppTabBar (Ativos | Evolução | Histórico)
+        AppTabBarSkeleton(
+            tabLabelWidths = listOf(42.dp, 54.dp, 52.dp),
+            showIcons = true,
+            selectedTabIndex = 0,
+            brush = shimmerBrush
+        )
 
         // Allocation section skeleton (title + donut ring + legend pills)
         Column(
@@ -594,7 +592,7 @@ private fun PortfolioLoadingView(topPadding: Dp) {
             Box(
                 modifier = Modifier
                     .size(width = 76.dp, height = 16.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(shimmerBrush)
             )
 
@@ -639,13 +637,13 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                             Box(
                                 modifier = Modifier
                                     .size(width = 48.dp, height = 10.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmerBrush)
                             )
                             Box(
                                 modifier = Modifier
                                     .size(width = 74.dp, height = 18.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmerBrush)
                             )
                         }
@@ -653,14 +651,14 @@ private fun PortfolioLoadingView(topPadding: Dp) {
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         repeat(4) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(26.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
                                     .background(shimmerBrush)
                             )
                         }
@@ -694,17 +692,17 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                             .clip(CircleShape)
                             .background(shimmerBrush)
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box(
                             modifier = Modifier
                                 .size(width = 96.dp, height = 14.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmerBrush)
                         )
                         Box(
                             modifier = Modifier
                                 .size(width = 124.dp, height = 11.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmerBrush)
                         )
                     }
@@ -714,18 +712,18 @@ private fun PortfolioLoadingView(topPadding: Dp) {
                         .weight(1f)
                         .padding(start = 8.dp),
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(width = 76.dp, height = 14.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(shimmerBrush)
                     )
                     Box(
                         modifier = Modifier
                             .size(width = 88.dp, height = 11.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(shimmerBrush)
                     )
                 }
@@ -902,55 +900,36 @@ private fun PortfolioEmptyChoiceSection(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Button(
-            onClick = onAddManually,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.scrim,
-                contentColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
-                .testTag("portfolio_empty_cta")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = stringResource(R.string.portfolio_empty_option_manual),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        RippleButton(
+            text = stringResource(R.string.portfolio_empty_option_manual),
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.PRIMARY,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            modifier = Modifier.testTag("portfolio_empty_cta"),
+            onClick = onAddManually
+        )
 
-        OutlinedButton(
-            onClick = onImportWallet,
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.surface
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
-                .testTag("portfolio_empty_import_btn")
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.scrim,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = stringResource(R.string.portfolio_empty_option_import),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface
-            )
-        }
+        RippleButton(
+            text = stringResource(R.string.portfolio_empty_option_import),
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.SECONDARY,
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            modifier = Modifier.testTag("portfolio_empty_import_btn"),
+            onClick = onImportWallet
+        )
     }
 }
 
@@ -1023,56 +1002,38 @@ private fun PortfolioSuccessContent(
 
         item(key = "subtab_bar", contentType = "subtab_bar") {
             val selectedIdx = PortfolioSubTab.entries.indexOf(state.activeTab).coerceAtLeast(0)
-            TabRow(
-                selectedTabIndex = selectedIdx,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.surface,
-                indicator = { tabPositions ->
-                    if (selectedIdx < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier
-                                .tabIndicatorOffset(tabPositions[selectedIdx])
-                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-                            height = 3.dp,
-                            color = MaterialTheme.colorScheme.scrim
-                        )
-                    }
-                },
-                divider = {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
+            val assetsLabel = stringResource(PortfolioSubTab.ASSETS.labelRes)
+            val evolutionLabel = stringResource(PortfolioSubTab.EVOLUTION.labelRes)
+            val historyLabel = stringResource(PortfolioSubTab.HISTORY.labelRes)
+            val subTabs = remember(assetsLabel, evolutionLabel, historyLabel) {
+                listOf(
+                    AppTabItem(
+                        title = assetsLabel,
+                        iconRes = R.drawable.ic_portfolio_24dp,
+                        testTag = "portfolio_subtab_assets"
+                    ),
+                    AppTabItem(
+                        title = evolutionLabel,
+                        iconRes = R.drawable.ic_trending_up_24dp,
+                        testTag = "portfolio_subtab_evolution"
+                    ),
+                    AppTabItem(
+                        title = historyLabel,
+                        iconRes = R.drawable.ic_schedule_24dp,
+                        testTag = "portfolio_subtab_history"
                     )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("portfolio_subtab_control")
-            ) {
-                PortfolioSubTab.entries.forEachIndexed { index, tab ->
-                    val isSelected = selectedIdx == index
-                    val tabTag = when (tab) {
-                        PortfolioSubTab.ASSETS -> "portfolio_subtab_assets"
-                        PortfolioSubTab.EVOLUTION -> "portfolio_subtab_evolution"
-                        PortfolioSubTab.HISTORY -> "portfolio_subtab_history"
-                    }
-                    Tab(
-                        selected = isSelected,
-                        onClick = { onIntent(PortfolioIntent.SelectSubTab(tab)) },
-                        selectedContentColor = MaterialTheme.colorScheme.surface,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag(tabTag),
-                        text = {
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                }
+                )
             }
+            AppTabBar(
+                tabs = subTabs,
+                selectedTabIndex = selectedIdx,
+                onSelectTab = { index ->
+                    PortfolioSubTab.entries.getOrNull(index)?.let {
+                        onIntent(PortfolioIntent.SelectSubTab(it))
+                    }
+                },
+                modifier = Modifier.testTag("portfolio_subtab_control")
+            )
         }
 
         when (state.activeTab) {

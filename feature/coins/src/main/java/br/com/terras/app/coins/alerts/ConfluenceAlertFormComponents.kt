@@ -32,8 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,8 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -76,6 +72,11 @@ import br.com.terras.app.database.alerts.ConfluenceAlertFrequency
 import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.ConfluenceTradeType
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -296,67 +297,42 @@ internal fun ConfluenceAlertFormFields(
         }
 
         // Target score input (-100..+100) with +/- sign flip button for IMEs without minus key
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
-                value = targetScoreInput,
-                onValueChange = { updated ->
-                    onTargetScoreInputChange(updated)
-                    onClearValidationError()
-                },
-                label = {
-                    Text(stringResource(R.string.alert_confluence_target_score_label))
-                },
-                placeholder = {
-                    Text(stringResource(R.string.alert_confluence_target_score_placeholder))
-                },
-                trailingIcon = {
-                    TextButton(
-                        onClick = {
-                            val current = parseConfluenceTargetScoreInput(targetScoreInput)
-                            val flipped = when {
-                                current != null && current != 0 -> (-current).toString()
-                                targetScoreInput.startsWith("-") -> targetScoreInput.removePrefix("-")
-                                else -> "-${targetScoreInput.removePrefix("+")}"
-                            }
-                            onTargetScoreInputChange(flipped)
-                            onClearValidationError()
-                        },
-                        modifier = Modifier.testTag("confluence_alert_flip_sign_button")
-                    ) {
-                        Text(
-                            text = "+/-",
-                            style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.scrim
-                        )
-                    }
-                },
-                singleLine = true,
-                isError = showValidationError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = MaterialTheme.colorScheme.surface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    cursorColor = MaterialTheme.colorScheme.scrim
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("confluence_alert_score_input")
-            )
-
-            if (showValidationError) {
-                Text(
-                    text = stringResource(R.string.alert_confluence_error_invalid_score),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
+        RippleTextField(
+            value = targetScoreInput,
+            onValueChange = { updated ->
+                onTargetScoreInputChange(updated)
+                onClearValidationError()
+            },
+            label = stringResource(R.string.alert_confluence_target_score_label),
+            placeholder = stringResource(R.string.alert_confluence_target_score_placeholder),
+            trailingIcon = {
+                TextButton(
+                    onClick = {
+                        val current = parseConfluenceTargetScoreInput(targetScoreInput)
+                        val flipped = when {
+                            current != null && current != 0 -> (-current).toString()
+                            targetScoreInput.startsWith("-") -> targetScoreInput.removePrefix("-")
+                            else -> "-${targetScoreInput.removePrefix("+")}"
+                        }
+                        onTargetScoreInputChange(flipped)
+                        onClearValidationError()
+                    },
+                    modifier = Modifier.testTag("confluence_alert_flip_sign_button")
+                ) {
+                    Text(
+                        text = "+/-",
+                        style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.scrim
+                    )
+                }
+            },
+            isError = showValidationError,
+            errorMessage = stringResource(R.string.alert_confluence_error_invalid_score),
+            size = RippleTextFieldSize.FILL,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.testTag("confluence_alert_score_input")
+        )
 
         // Frequency dropdown selector (Only once / Once a day / Always)
         AlertFrequencyDropdown(
@@ -708,7 +684,13 @@ internal fun EditConfluenceAlertSheet(
                 onSelectFrequency = { selectedFrequency = it }
             )
 
-            Button(
+            RippleButton(
+                text = stringResource(R.string.alert_screen_save_changes),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
+                modifier = Modifier
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .testTag("edit_confluence_alert_save_button"),
                 onClick = {
                     val parsed = parseConfluenceTargetScoreInput(targetScoreInput)
                     if (parsed == null) {
@@ -723,25 +705,8 @@ internal fun EditConfluenceAlertSheet(
                             )
                         )
                     }
-                },
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp)
-                    .heightIn(min = 52.dp)
-                    .testTag("edit_confluence_alert_save_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.alert_screen_save_changes),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                }
+            )
         }
     }
 }

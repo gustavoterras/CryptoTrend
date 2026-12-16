@@ -49,8 +49,6 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
@@ -61,8 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -113,6 +109,11 @@ import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
@@ -502,21 +503,11 @@ private fun CoinPickerContent(
     onQueryChange: (String) -> Unit,
     onSelectCoin: (SelectableCoinVO) -> Unit
 ) {
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = MaterialTheme.colorScheme.scrim,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-        focusedTextColor = MaterialTheme.colorScheme.surface,
-        unfocusedTextColor = MaterialTheme.colorScheme.surface,
-        cursorColor = MaterialTheme.colorScheme.scrim
-    )
-
-    OutlinedTextField(
+    RippleTextField(
         value = pickerState.query,
         onValueChange = onQueryChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tx_coin_search_input"),
-        placeholder = {
+        modifier = Modifier.testTag("tx_coin_search_input"),
+        placeholderContent = {
             TypewriterSearchPlaceholder(
                 text = stringResource(R.string.tx_picker_placeholder),
                 isSearchOpen = true,
@@ -541,9 +532,7 @@ private fun CoinPickerContent(
                 }
             }
         },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        colors = fieldColors,
+        size = RippleTextFieldSize.FILL,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
     )
 
@@ -642,14 +631,14 @@ private fun CoinPickerSkeleton() {
                             modifier = Modifier
                                 .fillMaxWidth(nameFraction)
                                 .height(14.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmerBrush)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.22f)
                                 .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmerBrush)
                         )
                     }
@@ -657,7 +646,7 @@ private fun CoinPickerSkeleton() {
                 Box(
                     modifier = Modifier
                         .size(width = 72.dp, height = 14.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
             }
@@ -728,16 +717,6 @@ private fun TransactionFormContent(
     onOpenDatePicker: () -> Unit,
     onOpenTimePicker: () -> Unit
 ) {
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = MaterialTheme.colorScheme.scrim,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-        focusedTextColor = MaterialTheme.colorScheme.surface,
-        unfocusedTextColor = MaterialTheme.colorScheme.surface,
-        focusedLabelColor = MaterialTheme.colorScheme.scrim,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        cursorColor = MaterialTheme.colorScheme.scrim
-    )
-
     val parsedQty = PortfolioViewModel.parseFlexibleDouble(editorState.quantityInput) ?: 0.0
     val parsedTotal = PortfolioViewModel.parseFlexibleDouble(editorState.totalAmountInput) ?: 0.0
     val parsedPrice = PortfolioViewModel.parseFlexibleDouble(editorState.unitPriceInput) ?: 0.0
@@ -1065,11 +1044,11 @@ private fun TransactionFormContent(
             }
         }
 
-        OutlinedTextField(
+        RippleTextField(
             value = editorState.unitPriceInput,
             onValueChange = { onIntent(PortfolioIntent.UpdateUnitPriceInput(it)) },
-            label = { Text(stringResource(R.string.tx_unit_price_label)) },
-            placeholder = { Text(stringResource(R.string.tx_unit_price_placeholder)) },
+            label = stringResource(R.string.tx_unit_price_label),
+            placeholder = stringResource(R.string.tx_unit_price_placeholder),
             trailingIcon = {
                 IconButton(
                     onClick = { onIntent(PortfolioIntent.UseCurrentMarketPrice) },
@@ -1091,16 +1070,12 @@ private fun TransactionFormContent(
                     }
                 }
             },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = fieldColors,
+            size = RippleTextFieldSize.FILL,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Next
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("tx_unit_price_input")
+            modifier = Modifier.testTag("tx_unit_price_input")
         )
 
         Row(
@@ -1109,11 +1084,11 @@ private fun TransactionFormContent(
         ) {
             Box(modifier = Modifier.weight(1.2f)) {
                 val selectDateCd = stringResource(R.string.tx_date_select_cd)
-                OutlinedTextField(
+                RippleTextField(
                     value = editorState.timestamp.toFormatDate(),
                     onValueChange = {},
                     readOnly = true,
-                    label = {
+                    labelContent = {
                         Text(
                             text = stringResource(R.string.tx_date_label),
                             maxLines = 1,
@@ -1127,10 +1102,7 @@ private fun TransactionFormContent(
                             tint = MaterialTheme.colorScheme.scrim
                         )
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    size = RippleTextFieldSize.FILL
                 )
                 Box(
                     modifier = Modifier
@@ -1147,11 +1119,11 @@ private fun TransactionFormContent(
 
             Box(modifier = Modifier.weight(0.8f)) {
                 val selectTimeCd = stringResource(R.string.tx_time_select_cd)
-                OutlinedTextField(
+                RippleTextField(
                     value = editorState.timestamp.toChartHour(),
                     onValueChange = {},
                     readOnly = true,
-                    label = {
+                    labelContent = {
                         Text(
                             text = stringResource(R.string.tx_time_label),
                             maxLines = 1,
@@ -1166,10 +1138,7 @@ private fun TransactionFormContent(
                             modifier = Modifier.size(20.dp)
                         )
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    size = RippleTextFieldSize.FILL
                 )
                 Box(
                     modifier = Modifier
@@ -1185,18 +1154,14 @@ private fun TransactionFormContent(
             }
         }
 
-        OutlinedTextField(
+        RippleTextField(
             value = editorState.noteInput,
             onValueChange = { onIntent(PortfolioIntent.UpdateNoteInput(it)) },
-            label = { Text(stringResource(R.string.tx_note_label)) },
-            placeholder = { Text(stringResource(R.string.tx_note_placeholder)) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = fieldColors,
+            label = stringResource(R.string.tx_note_label),
+            placeholder = stringResource(R.string.tx_note_placeholder),
+            size = RippleTextFieldSize.FILL,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("tx_note_input")
+            modifier = Modifier.testTag("tx_note_input")
         )
 
         editorState.validationError?.let { errorMsg ->
@@ -1225,40 +1190,23 @@ private fun TransactionFormContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Button(
-            onClick = { onIntent(PortfolioIntent.SaveTransaction) },
-            enabled = canConfirm,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.scrim,
-                contentColor = Color.White,
-                disabledContainerColor = MaterialTheme.colorScheme.tertiary,
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp)
-                .height(52.dp)
-                .testTag("tx_save_btn")
-        ) {
-            if (editorState.isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
-                )
+        RippleButton(
+            text = if (editorState.isSaving) {
+                ""
+            } else if (editorState.editingTransactionId != null) {
+                stringResource(R.string.tx_save_changes)
             } else {
-                Text(
-                    text = if (editorState.editingTransactionId != null) {
-                        stringResource(R.string.tx_save_changes)
-                    } else {
-                        stringResource(R.string.tx_confirm_operation)
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+                stringResource(R.string.tx_confirm_operation)
+            },
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.PRIMARY,
+            enabled = canConfirm,
+            isLoading = editorState.isSaving,
+            modifier = Modifier
+                .padding(bottom = 12.dp)
+                .testTag("tx_save_btn"),
+            onClick = { onIntent(PortfolioIntent.SaveTransaction) }
+        )
     }
 }
 

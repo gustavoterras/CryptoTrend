@@ -699,7 +699,7 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `WHEN LoadChart intent is dispatched while RT active THEN disables RT mode`() = runBlocking {
+    fun `WHEN LoadChart intent is dispatched while RT active THEN keeps RT mode active`() = runBlocking {
         coEvery { userCase.getDetailById("bitcoin") } returns Result.success(mockCoinDetailVOStub)
         coEvery { userCase.getChartDetailById("bitcoin", 7) } returns Result.success(mockCoinChartDetailVOStub)
 
@@ -708,7 +708,7 @@ class DetailViewModelTest {
         Assert.assertTrue(viewModel.isRealTimeActive.value)
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 7))
-        Assert.assertFalse(viewModel.isRealTimeActive.value)
+        Assert.assertTrue(viewModel.isRealTimeActive.value)
     }
 
     @Test

@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +60,9 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AiMetaPill
 import br.com.terras.app.dsm.ui.component.AiSheetTextStyles
 import br.com.terras.app.dsm.ui.component.AiStatusBadge
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
 import br.com.terras.app.dsm.ui.component.rememberCoinInlineContent
@@ -667,28 +668,23 @@ internal fun PortfolioAiSimulatorSection(
             }
         }
 
-        Button(
-            onClick = { onApplyTransaction(firstTargetCoin) },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = singleColor,
-                contentColor = MaterialTheme.colorScheme.background
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("portfolio_ai_sim_apply_button")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.ai_portfolio_sim_apply_cta),
-                style = AiSheetTextStyles.normalBold
-            )
-        }
+        RippleButton(
+            text = stringResource(R.string.ai_portfolio_sim_apply_cta),
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.PRIMARY,
+            containerColor = singleColor,
+            contentColor = MaterialTheme.colorScheme.background,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            modifier = Modifier.testTag("portfolio_ai_sim_apply_button"),
+            onClick = { onApplyTransaction(firstTargetCoin) }
+        )
     }
 }
 

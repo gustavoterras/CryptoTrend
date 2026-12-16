@@ -15,11 +15,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,29 +37,38 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -70,8 +79,11 @@ import androidx.navigation.compose.rememberNavController
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun FloatBottomNavigation(
@@ -79,13 +91,16 @@ fun FloatBottomNavigation(
     navController: NavController,
     isCollapsed: Boolean = false,
     onExpandRequest: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdropState: LiquidGlassBackdropState? = LocalLiquidGlassBackdrop.current
 ) {
     if (items.isEmpty()) return
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val hapticFeedback = LocalHapticFeedback.current
+    val isDark = LocalIsDarkTheme.current
+    val density = LocalDensity.current
 
     val matchedIndex = items.indexOfFirst { item ->
         currentDestination?.hierarchy?.any {
@@ -106,16 +121,31 @@ fun FloatBottomNavigation(
         lastSelectedIndex.coerceIn(0, items.lastIndex)
     }
 
+    val navigateToIndex = remember(navController, items) {
+        { index: Int ->
+            val target = items.getOrNull(index) ?: return@remember
+            navController.navigate(target.destination) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+    val currentNavigateToIndex by rememberUpdatedState(navigateToIndex)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+
+    // Capsule pop / settle spring when expanding or collapsing
     val capsuleScale = remember { Animatable(1f) }
     var previousCollapsed by remember { mutableStateOf(isCollapsed) }
     LaunchedEffect(isCollapsed) {
         if (isCollapsed != previousCollapsed) {
             previousCollapsed = isCollapsed
             if (!isCollapsed) {
-                // Spring pop when expanding capsule back out
                 capsuleScale.snapTo(0.92f)
                 capsuleScale.animateTo(
-                    targetValue = 1.04f,
+                    targetValue = 1.045f,
                     animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
                 )
                 capsuleScale.animateTo(
@@ -126,7 +156,6 @@ fun FloatBottomNavigation(
                     )
                 )
             } else {
-                // Subtle settle when collapsing into single icon
                 capsuleScale.snapTo(1.03f)
                 capsuleScale.animateTo(
                     targetValue = 1f,
@@ -139,94 +168,263 @@ fun FloatBottomNavigation(
         }
     }
 
+    // Track unscaled local center X of each tab button inside the inner capsule container
+    var innerContainerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val itemCenterXMap = remember { mutableStateMapOf<Int, Float>() }
+
+    // Interactive horizontal drag-to-scrub across the Liquid Glass capsule
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFingerX by remember { mutableFloatStateOf(0f) }
+    var scrubHoveredIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    LaunchedEffect(isCollapsed) {
+        if (isCollapsed) {
+            isScrubbing = false
+        }
+    }
+
+    val paddingPx = with(density) { 6.dp.toPx() }
+    val buttonSizePx = with(density) { 48.dp.toPx() }
+    val dropletWidthDp = 48.dp
+    val dropletHeightDp = 46.dp
+    val dropletWidthPx = with(density) { dropletWidthDp.toPx() }
+    val stretchDistancePx = with(density) { 88.dp.toPx() }
+
+    val targetCenterX = itemCenterXMap[selectedIndex] ?: (buttonSizePx / 2f)
+    val animatedCenterX by animateFloatAsState(
+        targetValue = if (isScrubbing) scrubFingerX else targetCenterX,
+        animationSpec = if (isScrubbing) {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessHigh
+            )
+        } else {
+            spring(
+                dampingRatio = 0.72f,
+                stiffness = 380f
+            )
+        },
+        label = "liquidGlassDropletX"
+    )
+
+    val scrubMagnify by animateFloatAsState(
+        targetValue = if (isScrubbing) 1.13f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "liquidGlassDropletScrubScale"
+    )
+
+    val dropletTravelDelta = abs(animatedCenterX - (if (isScrubbing) scrubFingerX else targetCenterX))
+    val liquidStretch = (dropletTravelDelta / stretchDistancePx).coerceIn(0f, 1f)
+    val dropletScaleX = scrubMagnify * (1f + liquidStretch * 0.22f)
+    val dropletScaleY = scrubMagnify * (1f - liquidStretch * 0.08f)
+
+    val glassBaseTint = if (isDark) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        Color.White
+    }
+    val accentEmerald = MaterialTheme.colorScheme.scrim
+    val ambientShadowColor = if (isDark) {
+        Color.Black.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.20f)
+    }
+    val spotShadowColor = if (isDark) {
+        Color.Black.copy(alpha = 0.78f)
+    } else {
+        accentEmerald.copy(alpha = 0.22f)
+    }
+
+    val horizontalBias by animateFloatAsState(
+        targetValue = if (isCollapsed) -1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "floatingNavHorizontalBias"
+    )
+
     Box(
         modifier = modifier
+            .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(bottom = 16.dp, start = 24.dp, end = 24.dp),
-        contentAlignment = Alignment.Center
+            .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
+        contentAlignment = BiasAlignment(horizontalBias = horizontalBias, verticalBias = 0f)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.96f),
-            tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        // Soft floating shadow shell (drawn outside the clipped glass surface)
+        Box(
             modifier = Modifier
                 .graphicsLayer {
                     scaleX = capsuleScale.value
                     scaleY = capsuleScale.value
                 }
+                .shadow(
+                    elevation = if (isDark) 20.dp else 14.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = ambientShadowColor,
+                    spotColor = spotShadowColor
+                )
+                .liquidGlassSurface(
+                    backdropState = backdropState,
+                    shape = CircleShape,
+                    isDark = isDark,
+                    baseTint = glassBaseTint,
+                    accentTint = accentEmerald,
+                    blurRadius = 20.dp,
+                    lensCenterXProvider = { paddingPx + animatedCenterX },
+                    lensRadiusProvider = { (dropletWidthPx * 0.62f) * scrubMagnify },
+                    lensZoomProvider = { if (isScrubbing) 1.38f else 1.05f + liquidStretch * 0.2f }
+                )
                 .testTag("floating_bottom_navigation")
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .padding(6.dp)
-                    .animateContentSize(
+                    .onGloballyPositioned { coords ->
+                        innerContainerCoords = coords
+                    }
+                    .pointerInput(isCollapsed, items.size) {
+                        if (isCollapsed || items.size <= 1) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                val centers = itemCenterXMap.entries.sortedBy { it.key }
+                                if (centers.isEmpty()) return@detectHorizontalDragGestures
+                                val minX = centers.first().value
+                                val maxX = centers.last().value
+                                isScrubbing = true
+                                scrubFingerX = startOffset.x.coerceIn(minX, maxX)
+                                val nearest = centers.minByOrNull { abs(it.value - scrubFingerX) }?.key
+                                    ?: currentSelectedIndex
+                                scrubHoveredIndex = nearest
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val centers = itemCenterXMap.entries.sortedBy { it.key }
+                                if (centers.isEmpty()) return@detectHorizontalDragGestures
+                                val minX = centers.first().value
+                                val maxX = centers.last().value
+                                scrubFingerX = (scrubFingerX + dragAmount).coerceIn(minX, maxX)
+                                val nearest = centers.minByOrNull { abs(it.value - scrubFingerX) }?.key
+                                    ?: scrubHoveredIndex
+                                if (nearest != scrubHoveredIndex) {
+                                    scrubHoveredIndex = nearest
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                val chosen = scrubHoveredIndex
+                                isScrubbing = false
+                                if (chosen != currentSelectedIndex) {
+                                    currentNavigateToIndex(chosen)
+                                }
+                            },
+                            onDragCancel = {
+                                isScrubbing = false
+                                scrubHoveredIndex = currentSelectedIndex
+                            }
+                        )
+                    }
+            ) {
+                // Single cohesive gliding Liquid Glass droplet indicator behind the tab icons
+                if (itemCenterXMap.containsKey(selectedIndex)) {
+                    LiquidGlassDroplet(
+                        isDark = isDark,
+                        accentColor = accentEmerald,
+                        secondaryContainer = MaterialTheme.colorScheme.secondaryContainer,
+                        isEmphasized = isScrubbing,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset {
+                                IntOffset(
+                                    x = (animatedCenterX - dropletWidthPx / 2f).roundToInt(),
+                                    y = 0
+                                )
+                            }
+                            .size(width = dropletWidthDp, height = dropletHeightDp)
+                            .graphicsLayer {
+                                scaleX = dropletScaleX
+                                scaleY = dropletScaleY
+                            }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.animateContentSize(
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
                         )
                     ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEachIndexed { index, item ->
-                    val isSelected = index == selectedIndex
-                    val isVisible = !isCollapsed || isSelected
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items.forEachIndexed { index, item ->
+                        val isSelected = index == selectedIndex
+                        val isHighlighted = if (isScrubbing) index == scrubHoveredIndex else isSelected
+                        val isVisible = !isCollapsed || isSelected
 
-                    AnimatedVisibility(
-                        visible = isVisible,
-                        enter = fadeIn(animationSpec = tween(220)) +
-                            expandHorizontally(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMedium
+                        AnimatedVisibility(
+                            visible = isVisible,
+                            enter = fadeIn(animationSpec = tween(220)) +
+                                expandHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    expandFrom = Alignment.CenterHorizontally
+                                ) +
+                                scaleIn(
+                                    initialScale = 0.8f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
                                 ),
-                                expandFrom = Alignment.CenterHorizontally
-                            ) +
-                            scaleIn(
-                                initialScale = 0.8f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium
+                            exit = fadeOut(animationSpec = tween(150)) +
+                                shrinkHorizontally(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                    shrinkTowards = Alignment.CenterHorizontally
+                                ) +
+                                scaleOut(
+                                    targetScale = 0.8f,
+                                    animationSpec = tween(150)
                                 )
-                            ),
-                        exit = fadeOut(animationSpec = tween(150)) +
-                            shrinkHorizontally(
-                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                                shrinkTowards = Alignment.CenterHorizontally
-                            ) +
-                            scaleOut(
-                                targetScale = 0.8f,
-                                animationSpec = tween(150)
-                            )
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (index > selectedIndex) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (index > selectedIndex) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
 
-                            FloatingNavIconButton(
-                                item = item,
-                                isSelected = isSelected,
-                                isCollapsed = isCollapsed,
-                                onClick = {
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isCollapsed) {
-                                        onExpandRequest()
-                                    } else {
-                                        navController.navigate(item.destination) {
-                                            popUpTo(navController.graph.findStartDestination().id) {
-                                                saveState = true
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = true
+                                FloatingNavIconButton(
+                                    item = item,
+                                    isSelected = isSelected,
+                                    isHighlighted = isHighlighted,
+                                    isCollapsed = isCollapsed,
+                                    isDark = isDark,
+                                    onPositioned = { itemCoords ->
+                                        val parentCoords = innerContainerCoords
+                                        if (parentCoords != null && parentCoords.isAttached && itemCoords.isAttached) {
+                                            val localX = parentCoords.localPositionOf(itemCoords, Offset.Zero).x
+                                            itemCenterXMap[index] = localX + itemCoords.size.width / 2f
+                                        }
+                                    },
+                                    onClick = {
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (isCollapsed) {
+                                            onExpandRequest()
+                                        } else {
+                                            navigateToIndex(index)
                                         }
                                     }
-                                }
-                            )
+                                )
 
-                            if (index < selectedIndex) {
-                                Spacer(modifier = Modifier.width(6.dp))
+                                if (index < selectedIndex) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
                             }
                         }
                     }
@@ -240,7 +438,10 @@ fun FloatBottomNavigation(
 private fun FloatingNavIconButton(
     item: BottomNavItem,
     isSelected: Boolean,
+    isHighlighted: Boolean,
     isCollapsed: Boolean,
+    isDark: Boolean,
+    onPositioned: (LayoutCoordinates) -> Unit,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -291,10 +492,10 @@ private fun FloatingNavIconButton(
                         )
                     }
                     launch {
-                        selectionTilt.snapTo(-12f)
+                        selectionTilt.snapTo(-10f)
                         selectionTilt.animateTo(
-                            targetValue = 7f,
-                            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)
+                            targetValue = 6f,
+                            animationSpec = tween(durationMillis = 125, easing = FastOutSlowInEasing)
                         )
                         selectionTilt.animateTo(
                             targetValue = 0f,
@@ -331,39 +532,14 @@ private fun FloatingNavIconButton(
         }
     }
 
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(220),
-        label = "floatingNavContainerColor"
-    )
-    val pillScale by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0.6f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "floatingNavPillScale"
-    )
     val iconTint by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.scrim
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        targetValue = when {
+            isHighlighted -> MaterialTheme.colorScheme.scrim
+            isDark -> Color.White.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.66f)
         },
-        animationSpec = tween(220),
+        animationSpec = tween(180),
         label = "floatingNavIconTint"
-    )
-    val dotScale by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "floatingNavDotScale"
     )
 
     val haloColor = MaterialTheme.colorScheme.scrim
@@ -372,6 +548,7 @@ private fun FloatingNavIconButton(
         modifier = Modifier
             .size(48.dp)
             .minimumInteractiveComponentSize()
+            .onGloballyPositioned(onPositioned)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -391,29 +568,17 @@ private fun FloatingNavIconButton(
             .testTag("floating_nav_item_${item.title.lowercase()}"),
         contentAlignment = Alignment.Center
     ) {
-        // Animated active pill backdrop
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .graphicsLayer {
-                    scaleX = pillScale
-                    scaleY = pillScale
-                }
-                .clip(CircleShape)
-                .background(containerColor)
-        )
-
-        // Expanding emerald halo shockwave when selected
+        // Expanding emerald glass ripple ring when selected
         if (showHaloPulse) {
             Canvas(modifier = Modifier.size(48.dp)) {
                 val t = haloPulseProgress.value
                 val radius = (11.dp + 12.dp * t).toPx()
-                val alpha = (1f - t).coerceIn(0f, 1f) * 0.55f
+                val alpha = (1f - t).coerceIn(0f, 1f) * 0.50f
                 drawCircle(
                     color = haloColor.copy(alpha = alpha),
                     radius = radius,
                     center = Offset(size.width / 2f, size.height / 2f),
-                    style = Stroke(width = (2.dp * (1f - t * 0.6f)).toPx())
+                    style = Stroke(width = (1.8.dp * (1f - t * 0.6f)).toPx())
                 )
             }
         }
@@ -428,29 +593,13 @@ private fun FloatingNavIconButton(
             tint = iconTint,
             modifier = Modifier
                 .size(23.dp)
-                .offset(y = if (isSelected) (-1).dp else 0.dp)
                 .graphicsLayer {
-                    val effectiveScale = if (isSelected) selectionBounce.value.coerceAtLeast(1.06f) else 1f
+                    val effectiveScale = if (isHighlighted) selectionBounce.value.coerceAtLeast(1.06f) else 1f
                     scaleX = effectiveScale
                     scaleY = effectiveScale
                     rotationZ = selectionTilt.value
                     translationY = selectionOffsetY.value
                 }
-        )
-
-        // Micro active indicator dot at bottom of active pill
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 5.dp)
-                .size(4.dp)
-                .graphicsLayer {
-                    scaleX = dotScale
-                    scaleY = dotScale
-                    alpha = dotScale.coerceIn(0f, 1f)
-                }
-                .clip(CircleShape)
-                .background(haloColor)
         )
     }
 }
@@ -460,6 +609,7 @@ private fun FloatingNavIconButton(
 fun FloatBottomNavigationPreview() {
     val items = listOf(
         BottomNavItem("Mercado", android.R.drawable.star_on, "Mercado"),
+        BottomNavItem("Carteira", android.R.drawable.ic_menu_compass, "Carteira"),
         BottomNavItem("Notícias", android.R.drawable.sym_action_call, "Notícias")
     )
 

@@ -46,17 +46,12 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -112,6 +107,11 @@ import br.com.terras.app.coins.detail.domain.IndicatorLineSpec
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatShortNumber
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -2285,7 +2285,13 @@ fun ChartIndicatorSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                RippleButton(
+                    text = stringResource(R.string.chart_indicator_reset_defaults),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.SECONDARY,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chart_indicator_reset_button"),
                     onClick = {
                         val defaults = ChartIndicatorConfig()
                         when (selectedIndicator) {
@@ -2367,29 +2373,25 @@ fun ChartIndicatorSettingsSheet(
                                 onResetDefaults()
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.surface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("chart_indicator_reset_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.chart_indicator_reset_defaults),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    }
+                )
 
                 val activeProfileForFooter = profiles.firstOrNull { it.id == activeProfileId }
 
-                Button(
+                RippleButton(
+                    text = stringResource(
+                        if (activeProfileForFooter != null) {
+                            R.string.chart_indicator_update_profile
+                        } else {
+                            R.string.chart_indicator_save
+                        }
+                    ),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
+                    enabled = draftConfig != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chart_indicator_save_button"),
                     onClick = {
                         if (draftConfig != null) {
                             if (activeProfileForFooter != null) {
@@ -2400,34 +2402,8 @@ fun ChartIndicatorSettingsSheet(
                                 showSaveProfileDialog = true
                             }
                         }
-                    },
-                    enabled = draftConfig != null,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.scrim,
-                        contentColor = activeAccentTextColor,
-                        disabledContainerColor = MaterialTheme.colorScheme.outlineVariant,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("chart_indicator_save_button")
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (activeProfileForFooter != null) {
-                                R.string.chart_indicator_update_profile
-                            } else {
-                                R.string.chart_indicator_save
-                            }
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -2721,55 +2697,17 @@ private fun SaveIndicatorProfileDialog(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(
-                        value = nameText,
-                        onValueChange = { input -> nameText = input.take(32) },
-                        singleLine = true,
-                        isError = errorText != null,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.chart_indicator_profile_dialog_name_label),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.chart_indicator_profile_dialog_name_placeholder),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.surface
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            errorBorderColor = MaterialTheme.colorScheme.error,
-                            focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            errorLabelColor = MaterialTheme.colorScheme.error,
-                            cursorColor = MaterialTheme.colorScheme.scrim,
-                            focusedTextColor = MaterialTheme.colorScheme.surface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_indicator_profile_name_input")
-                    )
-
-                    if (errorText != null) {
-                        Text(
-                            text = errorText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
-                }
+                RippleTextField(
+                    value = nameText,
+                    onValueChange = { input -> nameText = input.take(32) },
+                    label = stringResource(R.string.chart_indicator_profile_dialog_name_label),
+                    placeholder = stringResource(R.string.chart_indicator_profile_dialog_name_placeholder),
+                    isError = errorText != null,
+                    errorMessage = errorText,
+                    shape = RoundedCornerShape(12.dp),
+                    size = RippleTextFieldSize.FILL,
+                    modifier = Modifier.testTag("save_indicator_profile_name_input")
+                )
 
                 Row(
                     modifier = Modifier
@@ -2803,55 +2741,31 @@ private fun SaveIndicatorProfileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.surface
-                        ),
+                    RippleButton(
+                        text = stringResource(R.string.chart_indicator_profile_dialog_cancel),
+                        size = RippleButtonSize.FILL,
+                        variant = RippleButtonVariant.SECONDARY,
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
-                            .testTag("save_indicator_profile_cancel_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.chart_indicator_profile_dialog_cancel),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                            .testTag("save_indicator_profile_cancel_button"),
+                        onClick = onDismiss
+                    )
 
-                    Button(
+                    RippleButton(
+                        text = stringResource(R.string.chart_indicator_profile_dialog_save),
+                        size = RippleButtonSize.FILL,
+                        variant = RippleButtonVariant.PRIMARY,
+                        enabled = trimmedName.isNotEmpty() && !duplicateExists,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_indicator_profile_confirm_button"),
                         onClick = {
                             hasAttemptedSubmit = true
                             if (trimmedName.isNotEmpty() && !duplicateExists) {
                                 onConfirmSave(trimmedName)
                             }
-                        },
-                        enabled = trimmedName.isNotEmpty() && !duplicateExists,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.scrim,
-                            contentColor = activeAccentTextColor,
-                            disabledContainerColor = MaterialTheme.colorScheme.outlineVariant,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("save_indicator_profile_confirm_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.chart_indicator_profile_dialog_save),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        }
+                    )
                 }
             }
         }
@@ -3405,64 +3319,41 @@ private fun IndicatorNumericField(
     keyboardType: KeyboardType,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            isError = errorMessage != null,
-            label = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (dotColor != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                    }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+    RippleTextField(
+        value = value,
+        onValueChange = onValueChange,
+        isError = errorMessage != null,
+        errorMessage = errorMessage,
+        labelContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (dotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
                     )
                 }
-            },
-            textStyle = MaterialTheme.typography.bodyMedium.asMoneyStyle().copy(
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.surface
-            ),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            shape = RoundedCornerShape(10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                errorBorderColor = MaterialTheme.colorScheme.error,
-                focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                errorLabelColor = MaterialTheme.colorScheme.error,
-                cursorColor = MaterialTheme.colorScheme.scrim,
-                focusedTextColor = MaterialTheme.colorScheme.surface,
-                unfocusedTextColor = MaterialTheme.colorScheme.surface
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (errorMessage != null) {
-            Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp)
-            )
-        }
-    }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        textStyle = MaterialTheme.typography.bodyMedium.asMoneyStyle().copy(
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.surface
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        shape = RoundedCornerShape(10.dp),
+        size = RippleTextFieldSize.FILL,
+        modifier = modifier
+    )
 }
 
 private fun formatStdDevCompact(value: Double): String {

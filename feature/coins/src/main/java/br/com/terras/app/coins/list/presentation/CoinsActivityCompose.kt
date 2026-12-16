@@ -100,15 +100,21 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.AnimatedSearchClearButton
 import br.com.terras.app.dsm.ui.component.AnimatedSearchFab
+import br.com.terras.app.dsm.ui.component.AppTabBar
+import br.com.terras.app.dsm.ui.component.AppTabItem
 import br.com.terras.app.dsm.ui.component.CoinListItemShimmerRow
 import br.com.terras.app.dsm.ui.component.CoinListItemView
 import br.com.terras.app.dsm.ui.component.MarketSortBar
 import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StaleCacheBanner
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
+import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
+import br.com.terras.app.dsm.ui.component.liquidGlassScrollSync
+import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
@@ -139,6 +145,8 @@ fun CoinsActivityCompose(
     val rwaLazyListState = rememberLazyListState()
     val globalMarketCollapseState = rememberGlobalMarketCollapseState()
     val globalMarketNestedScroll = rememberGlobalMarketNestedScrollConnection(globalMarketCollapseState)
+    val searchFabBackdrop = rememberLiquidGlassBackdropState()
+    val showSearchFab = selectedTabIndex in 1..3
 
     val isCurrentSearchOpen = when (selectedTabIndex) {
         1 -> isCryptoSearchOpen
@@ -199,6 +207,7 @@ fun CoinsActivityCompose(
     Scaffold(
         topBar = {
             StickyHeaderView(
+                title = stringResource(R.string.nav_market),
                 trailingAction = {
                     AlertsHeaderButton(
                         activeCount = activeAlertsCount,
@@ -254,7 +263,8 @@ fun CoinsActivityCompose(
                             }
                         }
                     },
-                    testTag = "market_search_fab"
+                    testTag = "market_search_fab",
+                    backdropState = searchFabBackdrop
                 )
             }
         }
@@ -263,6 +273,14 @@ fun CoinsActivityCompose(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
+                .liquidGlassBackdropSource(
+                    state = searchFabBackdrop,
+                    enabled = showSearchFab
+                )
+                .liquidGlassScrollSync(
+                    state = searchFabBackdrop,
+                    enabled = showSearchFab
+                )
                 .nestedScroll(globalMarketNestedScroll)
         ) {
             GlobalMarketHeaderHost(
@@ -625,6 +643,7 @@ private fun MarketCoinsTabContent(
 
 @Composable
 private fun OnCoinsListLoading() {
+    val brush = ShimmerEffect()
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 100.dp),
@@ -633,7 +652,7 @@ private fun OnCoinsListLoading() {
             .testTag("coins_list_skeleton")
     ) {
         items(10, contentType = { "coin_shimmer_row" }) { index ->
-            CoinListItemShimmerRow(variantIndex = index)
+            CoinListItemShimmerRow(variantIndex = index, brush = brush)
         }
     }
 }
@@ -704,13 +723,14 @@ private fun OnCoinsListSuccess(
         }
         if (isLoadingMore) {
             item(key = "coins_pagination_loader", contentType = "pagination_loader") {
+                val paginationBrush = ShimmerEffect()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("coins_pagination_loader")
                 ) {
-                    CoinListItemShimmerRow(variantIndex = 0)
-                    CoinListItemShimmerRow(variantIndex = 1)
+                    CoinListItemShimmerRow(variantIndex = 0, brush = paginationBrush)
+                    CoinListItemShimmerRow(variantIndex = 1, brush = paginationBrush)
                 }
             }
         }
@@ -723,148 +743,35 @@ private fun MarketTabRow(
     selectedTabIndex: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val tabBounds = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .testTag("markets_tab_bar")
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEachIndexed { index, (title, iconRes) ->
-                    val isSelected = selectedTabIndex == index
-                    val tabTag = when (index) {
-                        0 -> "markets_tab_favorites"
-                        1 -> "markets_tab_crypto"
-                        2 -> "markets_tab_trending"
-                        else -> "markets_tab_rwa"
-                    }
-                    val tabWeight = when (index) {
-                        0 -> 1.12f
-                        1 -> 0.90f
-                        2 -> 1.16f
-                        else -> 0.82f
-                    }
-                    Tab(
-                        selected = isSelected,
-                        onClick = { onSelectTab(index) },
-                        selectedContentColor = MaterialTheme.colorScheme.scrim,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .weight(tabWeight)
-                            .onGloballyPositioned { coords ->
-                                tabBounds[index] =
-                                    coords.positionInParent().x.toInt() to coords.size.width
-                            }
-                            .testTag(tabTag)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val iconScaleState = animateFloatAsState(
-                                targetValue = if (isSelected) 1.16f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                ),
-                                label = "marketTabIconScale"
-                            )
-                            val labelScaleState = animateFloatAsState(
-                                targetValue = if (isSelected) 1.03f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                ),
-                                label = "marketTabLabelScale"
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.graphicsLayer {
-                                    val s = labelScaleState.value
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = iconRes),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .graphicsLayer {
-                                            val s = iconScaleState.value
-                                            scaleX = s
-                                            scaleY = s
-                                        }
-                                )
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+    val tabItems = remember(tabs) {
+        tabs.mapIndexed { index, (title, iconRes) ->
+            val tabTag = when (index) {
+                0 -> "markets_tab_favorites"
+                1 -> "markets_tab_crypto"
+                2 -> "markets_tab_trending"
+                else -> "markets_tab_rwa"
             }
-
-            tabBounds[selectedTabIndex]?.let { (targetX, targetWidth) ->
-                val indicatorOffsetPxState = animateFloatAsState(
-                    targetValue = targetX.toFloat(),
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "marketTabIndicatorOffset"
-                )
-                val indicatorWidthPxState = animateFloatAsState(
-                    targetValue = targetWidth.toFloat(),
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "marketTabIndicatorWidth"
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .layout { measurable, constraints ->
-                            val w = indicatorWidthPxState.value.toInt().coerceAtLeast(0)
-                            val placeable = measurable.measure(
-                                constraints.copy(minWidth = w, maxWidth = w)
-                            )
-                            layout(w, placeable.height) {
-                                placeable.placeRelative(
-                                    indicatorOffsetPxState.value.toInt(),
-                                    0
-                                )
-                            }
-                        }
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                        .background(MaterialTheme.colorScheme.scrim)
-                )
+            val tabWeight = when (index) {
+                0 -> 1.12f
+                1 -> 0.90f
+                2 -> 1.16f
+                else -> 0.82f
             }
+            AppTabItem(
+                title = title,
+                iconRes = iconRes,
+                testTag = tabTag,
+                weight = tabWeight
+            )
         }
-
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
     }
+
+    AppTabBar(
+        tabs = tabItems,
+        selectedTabIndex = selectedTabIndex,
+        onSelectTab = onSelectTab,
+        modifier = Modifier.testTag("markets_tab_bar")
+    )
 }
 
 @Composable

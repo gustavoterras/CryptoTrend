@@ -20,22 +20,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -48,6 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.common.onchain.WalletValidationResult
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 
 /**
  * Inline import view displayed inside the empty Portfolio screen when the
@@ -67,14 +65,6 @@ fun PortfolioEmptyImportSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-
-    val accentColor = MaterialTheme.colorScheme.scrim
-    val selectionColors = remember(accentColor) {
-        TextSelectionColors(
-            handleColor = accentColor,
-            backgroundColor = accentColor.copy(alpha = 0.25f)
-        )
-    }
 
     BackHandler(onBack = onBack)
 
@@ -135,11 +125,12 @@ fun PortfolioEmptyImportSection(
 
             if (state.fetchedPortfolio == null) {
                 // Public wallet address input
-                OutlinedTextField(
+                RippleTextField(
                     value = state.addressInput,
                     onValueChange = onAddressChange,
-                    label = { Text(stringResource(R.string.watchonly_address_label)) },
-                    placeholder = { Text(stringResource(R.string.watchonly_address_placeholder)) },
+                    label = stringResource(R.string.watchonly_address_label),
+                    placeholder = stringResource(R.string.watchonly_address_placeholder),
+                    singleLine = false,
                     maxLines = 3,
                     isError = state.validation is WalletValidationResult.SecurityBlocked ||
                         state.validation is WalletValidationResult.InvalidFormat,
@@ -171,24 +162,8 @@ fun PortfolioEmptyImportSection(
                     } else {
                         null
                     },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.surface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        cursorColor = MaterialTheme.colorScheme.scrim,
-                        selectionColors = selectionColors,
-                        errorBorderColor = MaterialTheme.colorScheme.error,
-                        errorLabelColor = MaterialTheme.colorScheme.error,
-                        errorCursorColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("portfolio_empty_import_address_input")
+                    size = RippleTextFieldSize.FILL,
+                    modifier = Modifier.testTag("portfolio_empty_import_address_input")
                 )
 
                 WalletValidationFeedbackBanner(validation = state.validation)
@@ -254,62 +229,41 @@ fun PortfolioEmptyImportSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                RippleButton(
+                    text = stringResource(R.string.watchonly_action_scan_qr),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.SECONDARY,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("portfolio_empty_import_qr_btn"),
                     onClick = {
                         QrWalletScanner.scanQrAddress(
                             context = context,
                             onResult = onAddressChange,
                             onError = onQrError
                         )
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.surface
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 52.dp)
-                        .testTag("portfolio_empty_import_qr_btn")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.scrim,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = stringResource(R.string.watchonly_action_scan_qr),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.surface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    }
+                )
 
-                Button(
-                    onClick = onFetchWallet,
+                RippleButton(
+                    text = stringResource(R.string.watchonly_action_fetch),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
                     enabled = state.validation is WalletValidationResult.Valid && !state.isFetching,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.scrim,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = 52.dp)
-                        .testTag("portfolio_empty_import_submit_btn")
-                ) {
-                    Text(
-                        text = stringResource(R.string.watchonly_action_fetch),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                        .testTag("portfolio_empty_import_submit_btn"),
+                    onClick = onFetchWallet
+                )
             }
         }
     }

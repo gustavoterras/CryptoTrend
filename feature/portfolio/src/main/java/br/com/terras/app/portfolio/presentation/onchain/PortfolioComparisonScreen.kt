@@ -27,17 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,6 +64,11 @@ import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.onchain.PortfolioComparison
 import br.com.terras.app.common.onchain.WalletValidationResult
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
 
@@ -162,62 +162,41 @@ fun PortfolioComparisonScreenCompose(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        RippleButton(
+                            text = stringResource(R.string.watchonly_action_scan_qr),
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.SECONDARY,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("comparison_qr_btn"),
                             onClick = {
                                 QrWalletScanner.scanQrAddress(
                                     context = context,
                                     onResult = viewModel::onComparisonTargetAddressChanged,
                                     onError = viewModel::onComparisonQrError
                                 )
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.surface
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 52.dp)
-                                .testTag("comparison_qr_btn")
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.scrim,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = stringResource(R.string.watchonly_action_scan_qr),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.surface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                            }
+                        )
 
-                        Button(
-                            onClick = viewModel::runPortfolioComparison,
+                        RippleButton(
+                            text = stringResource(R.string.portfolio_shortcut_compare),
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.PRIMARY,
                             enabled = canCompare,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.scrim,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 52.dp)
-                                .testTag("comparison_submit_btn")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.portfolio_shortcut_compare),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                                .testTag("comparison_submit_btn"),
+                            onClick = viewModel::runPortfolioComparison
+                        )
                     }
                 } else {
                     Column(
@@ -443,20 +422,13 @@ private fun ComparisonAddressField(
     onValueChange: (String) -> Unit,
     onDone: () -> Unit
 ) {
-    val accentColor = MaterialTheme.colorScheme.scrim
-    val selectionColors = remember(accentColor) {
-        TextSelectionColors(
-            handleColor = accentColor,
-            backgroundColor = accentColor.copy(alpha = 0.25f)
-        )
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        RippleTextField(
             value = value,
             onValueChange = onValueChange,
-            label = { Text(label) },
-            placeholder = { Text(stringResource(R.string.watchonly_address_placeholder)) },
+            label = label,
+            placeholder = stringResource(R.string.watchonly_address_placeholder),
+            singleLine = false,
             maxLines = 3,
             isError = validation is WalletValidationResult.SecurityBlocked ||
                 validation is WalletValidationResult.InvalidFormat,
@@ -482,24 +454,8 @@ private fun ComparisonAddressField(
             } else {
                 null
             },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = MaterialTheme.colorScheme.surface,
-                unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                cursorColor = MaterialTheme.colorScheme.scrim,
-                selectionColors = selectionColors,
-                errorBorderColor = MaterialTheme.colorScheme.error,
-                errorLabelColor = MaterialTheme.colorScheme.error,
-                errorCursorColor = MaterialTheme.colorScheme.error
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(inputTag)
+            size = RippleTextFieldSize.FILL,
+            modifier = Modifier.testTag(inputTag)
         )
 
         WalletValidationFeedbackBanner(validation = validation)
@@ -778,40 +734,22 @@ private fun ComparisonAiSection(
             is AiAnalysisUiState.Error -> stringResource(R.string.comparison_ai_trigger)
         }
 
-        OutlinedButton(
-            onClick = onRequestAi,
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.surface
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .testTag("comparison_ai_trigger_btn")
-        ) {
-            if (aiState is AiAnalysisUiState.Loading || aiState is AiAnalysisUiState.Streaming) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.scrim
-                )
-            } else {
+        val isAiLoading = aiState is AiAnalysisUiState.Loading || aiState is AiAnalysisUiState.Streaming
+        RippleButton(
+            text = buttonLabel,
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.SECONDARY,
+            isLoading = isAiLoading,
+            leadingIcon = {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.scrim,
                     modifier = Modifier.size(18.dp)
                 )
-            }
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = buttonLabel,
-                color = MaterialTheme.colorScheme.surface,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+            },
+            modifier = Modifier.testTag("comparison_ai_trigger_btn"),
+            onClick = onRequestAi
+        )
 
         if (aiState is AiAnalysisUiState.Success) {
             Text(

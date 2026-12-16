@@ -1201,7 +1201,7 @@ private fun WhaleAnalysisSkeleton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(CircleShape)
                     .background(brush)
             )
         }
@@ -1221,7 +1221,7 @@ private fun WhaleAnalysisSkeleton(
                 modifier = Modifier
                     .width(128.dp)
                     .height(14.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(brush)
             )
         }
@@ -1236,14 +1236,14 @@ private fun WhaleAnalysisSkeleton(
                         modifier = Modifier
                             .width(56.dp)
                             .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .width(74.dp)
                             .height(13.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -1254,7 +1254,7 @@ private fun WhaleAnalysisSkeleton(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(CircleShape)
                 .background(brush)
         )
         // Grouped Outflow/Inflow bar pairs matching WhaleGroupedFlowChart 152dp height
@@ -1282,14 +1282,14 @@ private fun WhaleAnalysisSkeleton(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(outFrac)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(inFrac)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                             .background(brush)
                     )
                 }
@@ -1301,14 +1301,15 @@ private fun WhaleAnalysisSkeleton(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant
             )
-            WhaleTransactionsPreviewSkeleton()
+            WhaleTransactionsPreviewSkeleton(brush = brush)
         }
     }
 }
 
 @Composable
-private fun WhaleTransactionsPreviewSkeleton() {
-    val brush = ShimmerEffect()
+private fun WhaleTransactionsPreviewSkeleton(
+    brush: androidx.compose.ui.graphics.Brush = ShimmerEffect()
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1317,7 +1318,7 @@ private fun WhaleTransactionsPreviewSkeleton() {
             modifier = Modifier
                 .width(120.dp)
                 .height(14.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(CircleShape)
                 .background(brush)
         )
         repeat(3) {
@@ -1333,14 +1334,14 @@ private fun WhaleTransactionsPreviewSkeleton() {
                         modifier = Modifier
                             .width(136.dp)
                             .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .width(92.dp)
                             .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }
@@ -1352,14 +1353,14 @@ private fun WhaleTransactionsPreviewSkeleton() {
                         modifier = Modifier
                             .width(68.dp)
                             .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                     Box(
                         modifier = Modifier
                             .width(42.dp)
                             .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
                             .background(brush)
                     )
                 }

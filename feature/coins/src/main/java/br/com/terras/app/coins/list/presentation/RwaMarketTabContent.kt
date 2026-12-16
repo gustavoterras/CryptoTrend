@@ -50,7 +50,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,6 +100,7 @@ import br.com.terras.app.dsm.ui.component.MarketSortColumn
 import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
@@ -289,6 +289,7 @@ private fun RwaSearchInputBar(
 
 @Composable
 private fun RwaListLoading() {
+    val brush = ShimmerEffect()
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 100.dp),
@@ -297,7 +298,7 @@ private fun RwaListLoading() {
             .testTag("rwa_list_skeleton")
     ) {
         items(10, contentType = { "rwa_shimmer_row" }) { index ->
-            CoinListItemShimmerRow(variantIndex = index)
+            CoinListItemShimmerRow(variantIndex = index, brush = brush)
         }
     }
 }
@@ -361,13 +362,14 @@ private fun RwaListSuccess(
         }
         if (isLoadingMore) {
             item(key = "rwa_pagination_loader", contentType = "pagination_loader") {
+                val paginationBrush = ShimmerEffect()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("rwa_pagination_loader")
                 ) {
-                    CoinListItemShimmerRow(variantIndex = 0)
-                    CoinListItemShimmerRow(variantIndex = 1)
+                    CoinListItemShimmerRow(variantIndex = 0, brush = paginationBrush)
+                    CoinListItemShimmerRow(variantIndex = 1, brush = paginationBrush)
                 }
             }
         }
@@ -814,13 +816,8 @@ private fun RwaDetailSheetOverlay(
 
                 when (state) {
                     is RwaDetailSheetState.Loading -> {
-                        LinearProgressIndicator(
-                            color = MaterialTheme.colorScheme.scrim,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp)
-                                .testTag("rwa_detail_tokens_loading")
+                        RwaTokensSkeleton(
+                            modifier = Modifier.testTag("rwa_detail_tokens_loading")
                         )
                     }
                     is RwaDetailSheetState.Ready -> {
@@ -852,6 +849,77 @@ private fun RwaDetailSheetOverlay(
                 }
             }
         }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RwaTokensSkeleton(
+    modifier: Modifier = Modifier
+) {
+    val brush = ShimmerEffect()
+    Column(modifier = modifier.fillMaxWidth()) {
+        repeat(2) { index ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (index == 0) 56.dp else 48.dp)
+                                .height(14.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(if (index == 0) 92.dp else 78.dp)
+                                .height(11.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(if (index == 0) 118.dp else 104.dp)
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(brush)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(64.dp)
+                        .height(11.dp)
+                        .clip(CircleShape)
+                        .background(brush)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(brush)
+                )
+            }
+            if (index == 0) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
             }
         }
     }

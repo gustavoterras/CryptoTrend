@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -444,20 +445,20 @@ private fun TradingConfluenceSkeleton() {
                 Box(
                     modifier = Modifier
                         .size(width = 116.dp, height = 28.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
                 Box(
                     modifier = Modifier
                         .size(width = 104.dp, height = 12.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
             }
             Box(
                 modifier = Modifier
                     .size(width = 52.dp, height = 30.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(shimmerBrush)
             )
         }
@@ -478,7 +479,7 @@ private fun TradingConfluenceSkeleton() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
             }
@@ -489,19 +490,19 @@ private fun TradingConfluenceSkeleton() {
                 Box(
                     modifier = Modifier
                         .size(width = 50.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
                 Box(
                     modifier = Modifier
                         .size(width = 44.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
                 Box(
                     modifier = Modifier
                         .size(width = 52.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(CircleShape)
                         .background(shimmerBrush)
                 )
             }

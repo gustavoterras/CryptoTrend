@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.R
 import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
+import br.com.terras.app.dsm.ui.component.AppTabBarSkeleton
 import br.com.terras.app.dsm.ui.component.CoinListItemShimmerRow
 import br.com.terras.app.dsm.ui.component.CoinListItemView
 import br.com.terras.app.dsm.ui.component.OdometerText
@@ -339,9 +340,15 @@ internal fun ShimmerCatalogSection() {
                 .clip(RoundedCornerShape(12.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
         ) {
-            CoinListItemShimmerRow(variantIndex = 0)
-            CoinListItemShimmerRow(variantIndex = 1)
-            CoinListItemShimmerRow(variantIndex = 2)
+            AppTabBarSkeleton(
+                tabLabelWidths = listOf(48.dp, 44.dp, 50.dp),
+                showIcons = true,
+                selectedTabIndex = 0,
+                brush = brush
+            )
+            CoinListItemShimmerRow(variantIndex = 0, brush = brush)
+            CoinListItemShimmerRow(variantIndex = 1, brush = brush)
+            CoinListItemShimmerRow(variantIndex = 2, brush = brush)
         }
     }
 }

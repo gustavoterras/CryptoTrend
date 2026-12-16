@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +41,7 @@ fun FeedsItemShimmerCompose(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -48,32 +49,32 @@ fun FeedsItemShimmerCompose(
                             .height(190.dp)
                             .background(brush = brush, shape = RoundedCornerShape(14.dp))
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(if (index % 2 == 0) 0.90f else 0.82f)
                                 .height(16.dp)
-                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                                .background(brush = brush, shape = CircleShape)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.72f)
                                 .height(12.dp)
-                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                                .background(brush = brush, shape = CircleShape)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.54f)
                                 .height(12.dp)
-                                .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                                .background(brush = brush, shape = CircleShape)
                         )
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.End)
-                            .width(60.dp)
+                            .width(64.dp)
                             .height(12.dp)
-                            .background(brush = brush, shape = RoundedCornerShape(4.dp))
+                            .background(brush = brush, shape = CircleShape)
                     )
                 }
                 HorizontalDivider(

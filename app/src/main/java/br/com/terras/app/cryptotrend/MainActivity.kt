@@ -76,7 +76,10 @@ import br.com.terras.app.dsm.ui.component.FloatBottomNavigation
 import br.com.terras.app.dsm.ui.component.FullScreenOverlayHostState
 import br.com.terras.app.dsm.ui.component.LocalFullScreenOverlayHost
 import br.com.terras.app.dsm.ui.component.LocalIsDrawerOpen
+import br.com.terras.app.dsm.ui.component.LocalLiquidGlassBackdrop
 import br.com.terras.app.dsm.ui.component.LocalOpenSettingsDrawer
+import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
+import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.navigation.Screen
 import dagger.hilt.android.AndroidEntryPoint
@@ -282,18 +285,29 @@ class MainActivity : ComponentActivity() {
             scope.launch { drawerState.close() }
         }
 
+        val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
+        LaunchedEffect(currentDestination?.route, showBottomBar) {
+            if (showBottomBar) {
+                withFrameNanos { }
+                liquidGlassBackdrop.notifyBackdropChanged()
+            }
+        }
+
         var isBottomBarCollapsed by rememberSaveable { mutableStateOf(false) }
         val currentCollapsed by rememberUpdatedState(isBottomBarCollapsed)
         var accumulatedScrollPx by remember { mutableFloatStateOf(0f) }
         val collapseThresholdPx = with(LocalDensity.current) { 12.dp.toPx() }
 
-        val nestedScrollConnection = remember(collapseThresholdPx) {
+        val nestedScrollConnection = remember(collapseThresholdPx, liquidGlassBackdrop) {
             object : NestedScrollConnection {
                 override fun onPostScroll(
                     consumed: Offset,
                     available: Offset,
                     source: NestedScrollSource
                 ): Offset {
+                    if (currentShowBottomBar && (abs(consumed.y) > 0.5f || abs(consumed.x) > 0.5f)) {
+                        liquidGlassBackdrop.notifyBackdropChanged()
+                    }
                     if (source == NestedScrollSource.UserInput && currentShowBottomBar && !currentCollapsed) {
                         val deltaY = abs(consumed.y)
                         if (deltaY > 0.5f) {
@@ -349,14 +363,24 @@ class MainActivity : ComponentActivity() {
         ) {
             CompositionLocalProvider(
                 LocalOpenSettingsDrawer provides openDrawerCallback,
-                LocalIsDrawerOpen provides drawerState.isOpen
+                LocalIsDrawerOpen provides drawerState.isOpen,
+                LocalLiquidGlassBackdrop provides liquidGlassBackdrop
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(nestedScrollConnection)
                 ) {
-                    NavigationGraph(navController = navController)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .liquidGlassBackdropSource(
+                                state = liquidGlassBackdrop,
+                                enabled = showBottomBar
+                            )
+                    ) {
+                        NavigationGraph(navController = navController)
+                    }
 
                     AnimatedVisibility(
                         visible = showBottomBar,
@@ -371,7 +395,8 @@ class MainActivity : ComponentActivity() {
                             onExpandRequest = {
                                 accumulatedScrollPx = 0f
                                 isBottomBarCollapsed = false
-                            }
+                            },
+                            backdropState = liquidGlassBackdrop
                         )
                     }
                 }

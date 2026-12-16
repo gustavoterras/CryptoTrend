@@ -1,10 +1,8 @@
 package br.com.terras.app.dsm.ui.component
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,16 +18,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.FILL
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.LARGE
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.MEDIUM
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.SMALL
 import kotlinx.coroutines.delay
 
 enum class RippleTextFieldSize {
-    SMALL, MEDIUM, LARGE
+    SMALL, MEDIUM, LARGE, FILL
 }
 
 enum class RippleTextFieldVariant {
@@ -42,15 +43,26 @@ fun RippleTextField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     label: String? = null,
+    labelContent: (@Composable () -> Unit)? = null,
     placeholder: String? = null,
+    placeholderContent: (@Composable () -> Unit)? = null,
     animatedHints: List<String> = emptyList(),
     leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
+    prefix: @Composable (() -> Unit)? = null,
+    suffix: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
     isError: Boolean = false,
     errorMessage: String? = null,
     helperText: String? = null,
+    helperColor: Color? = null,
     singleLine: Boolean = true,
-    size: RippleTextFieldSize = LARGE,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    shape: Shape = RoundedCornerShape(14.dp),
+    textStyle: TextStyle? = null,
+    size: RippleTextFieldSize = FILL,
     variant: RippleTextFieldVariant = RippleTextFieldVariant.OUTLINED,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
@@ -84,11 +96,46 @@ fun RippleTextField(
     }
 
     val actualPlaceholder: (@Composable () -> Unit)? = when {
+        placeholderContent != null -> placeholderContent
         value.isEmpty() && animatedHints.isNotEmpty() -> {
-            { Text(displayedHint.ifEmpty { placeholder ?: "" }, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) }
+            {
+                Text(
+                    text = displayedHint.ifEmpty { placeholder ?: "" },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
         }
         placeholder != null -> {
-            { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) }
+            {
+                Text(
+                    text = placeholder,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
+        }
+        else -> null
+    }
+
+    val actualLabel: (@Composable () -> Unit)? = labelContent ?: label?.let { { Text(it) } }
+
+    val actualSupportingText: (@Composable () -> Unit)? = when {
+        isError && !errorMessage.isNullOrBlank() -> {
+            {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+        !helperText.isNullOrBlank() -> {
+            {
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = helperColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         else -> null
     }
@@ -96,68 +143,58 @@ fun RippleTextField(
     val colors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = when (variant) {
             RippleTextFieldVariant.PRIMARY -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-            RippleTextFieldVariant.OUTLINED -> MaterialTheme.colorScheme.primary
+            RippleTextFieldVariant.OUTLINED -> Color.Transparent
             RippleTextFieldVariant.FILLED -> MaterialTheme.colorScheme.tertiary
         },
         unfocusedContainerColor = when (variant) {
             RippleTextFieldVariant.PRIMARY -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)
-            RippleTextFieldVariant.OUTLINED -> MaterialTheme.colorScheme.primary
+            RippleTextFieldVariant.OUTLINED -> Color.Transparent
             RippleTextFieldVariant.FILLED -> MaterialTheme.colorScheme.tertiary
         },
-        disabledContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f),
+        disabledContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
         focusedBorderColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.scrim,
         unfocusedBorderColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
+        disabledBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
         errorBorderColor = MaterialTheme.colorScheme.error,
         focusedTextColor = MaterialTheme.colorScheme.surface,
         unfocusedTextColor = MaterialTheme.colorScheme.surface,
+        disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
         focusedLabelColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.scrim,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        cursorColor = MaterialTheme.colorScheme.scrim
     )
 
-    Column(modifier = sizingModifier) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = true,
-            readOnly = false,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            label = label?.let { { Text(it) } },
-            placeholder = actualPlaceholder,
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon,
-            isError = isError,
-            singleLine = singleLine,
-            shape = RoundedCornerShape(12.dp),
-            colors = colors,
-            keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions
-        )
-
-        if (isError && !errorMessage.isNullOrBlank()) {
-            Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
-            )
-        } else if (!helperText.isNullOrBlank()) {
-            Text(
-                text = helperText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
-            )
-        }
-    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = sizingModifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = textStyle ?: MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+        label = actualLabel,
+        placeholder = actualPlaceholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        prefix = prefix,
+        suffix = suffix,
+        supportingText = actualSupportingText,
+        isError = isError,
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        shape = shape,
+        colors = colors,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions
+    )
 }
 
-@Composable
 private fun Modifier.getRippleTextFieldSize(size: RippleTextFieldSize): Modifier {
-    val config = LocalConfiguration.current
     return when (size) {
-        SMALL -> wrapContentSize()
-        MEDIUM -> width(config.screenWidthDp.dp / 2)
+        SMALL -> wrapContentWidth()
+        MEDIUM -> fillMaxWidth(0.5f)
         LARGE -> fillMaxWidth().padding(horizontal = 18.dp)
+        FILL -> fillMaxWidth()
     }
 }

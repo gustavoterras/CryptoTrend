@@ -64,6 +64,9 @@ import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatShortMoney
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.AppTabBar
+import br.com.terras.app.dsm.ui.component.AppTabBarSkeleton
+import br.com.terras.app.dsm.ui.component.AppTabItem
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
@@ -221,13 +224,13 @@ private fun PortfolioEvolutionSkeleton() {
             Box(
                 modifier = Modifier
                     .size(width = 76.dp, height = 12.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(shimmer)
             )
             Box(
                 modifier = Modifier
                     .size(width = 120.dp, height = 12.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(shimmer)
             )
         }
@@ -271,7 +274,7 @@ private fun PortfolioEvolutionSkeleton() {
                 Box(
                     modifier = Modifier
                         .size(width = 40.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmer)
                 )
             }
@@ -299,13 +302,13 @@ private fun PortfolioEvolutionSkeleton() {
                         Box(
                             modifier = Modifier
                                 .size(width = 56.dp, height = 10.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmer)
                         )
                         Box(
                             modifier = Modifier
                                 .size(width = 76.dp, height = 14.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmer)
                         )
                     }
@@ -329,52 +332,23 @@ private fun PortfolioEvolutionSkeleton() {
                 Box(
                     modifier = Modifier
                         .size(width = 128.dp, height = 15.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(shimmer)
                 )
                 Box(
                     modifier = Modifier
                         .size(width = 36.dp, height = 18.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(shimmer)
                 )
             }
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    repeat(2) { index ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 86.dp, height = 14.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(shimmer)
-                            )
-                            if (index == 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth(0.76f)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                                        .background(shimmer)
-                                )
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            }
+            AppTabBarSkeleton(
+                tabLabelWidths = listOf(84.dp, 84.dp),
+                showIcons = false,
+                selectedTabIndex = 0,
+                brush = shimmer
+            )
 
             repeat(3) { index ->
                 Row(
@@ -398,13 +372,13 @@ private fun PortfolioEvolutionSkeleton() {
                             Box(
                                 modifier = Modifier
                                     .size(width = 48.dp, height = 13.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmer)
                             )
                             Box(
                                 modifier = Modifier
                                     .size(width = 82.dp, height = 10.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
                                     .background(shimmer)
                             )
                         }
@@ -416,13 +390,13 @@ private fun PortfolioEvolutionSkeleton() {
                         Box(
                             modifier = Modifier
                                 .size(width = 72.dp, height = 13.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(shimmer)
                         )
                         Box(
                             modifier = Modifier
                                 .size(width = 50.dp, height = 16.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(CircleShape)
                                 .background(shimmer)
                         )
                     }
@@ -1010,61 +984,28 @@ private fun PortfolioEvolutionMoversSection(
         }
 
         val selectedTabIndex = EvolutionMoversTab.entries.indexOf(selectedTab).coerceAtLeast(0)
-        TabRow(
-            selectedTabIndex = selectedTabIndex,
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.surface,
-            indicator = { tabPositions ->
-                if (selectedTabIndex < tabPositions.size) {
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier
-                            .tabIndicatorOffset(tabPositions[selectedTabIndex])
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-                        height = 3.dp,
-                        color = MaterialTheme.colorScheme.scrim
-                    )
-                }
-            },
-            divider = {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
+        val gainersLabel = stringResource(R.string.portfolio_evolution_top_gainers)
+        val losersLabel = stringResource(R.string.portfolio_evolution_top_losers)
+        val moverTabs = remember(gainersLabel, losersLabel) {
+            listOf(
+                AppTabItem(
+                    title = gainersLabel,
+                    testTag = "evolution_movers_gainers_tab"
+                ),
+                AppTabItem(
+                    title = losersLabel,
+                    testTag = "evolution_movers_losers_tab"
                 )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("evolution_movers_tab_bar")
-        ) {
-            EvolutionMoversTab.entries.forEachIndexed { index, tab ->
-                val isSelected = selectedTabIndex == index
-                val (label, testTag) = when (tab) {
-                    EvolutionMoversTab.GAINERS -> {
-                        stringResource(R.string.portfolio_evolution_top_gainers) to
-                            "evolution_movers_gainers_tab"
-                    }
-                    EvolutionMoversTab.LOSERS -> {
-                        stringResource(R.string.portfolio_evolution_top_losers) to
-                            "evolution_movers_losers_tab"
-                    }
-                }
-                Tab(
-                    selected = isSelected,
-                    onClick = { selectedTab = tab },
-                    selectedContentColor = MaterialTheme.colorScheme.surface,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag(testTag),
-                    text = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-            }
+            )
         }
+        AppTabBar(
+            tabs = moverTabs,
+            selectedTabIndex = selectedTabIndex,
+            onSelectTab = { index ->
+                EvolutionMoversTab.entries.getOrNull(index)?.let { selectedTab = it }
+            },
+            modifier = Modifier.testTag("evolution_movers_tab_bar")
+        )
 
         if (displayedMovers.isEmpty()) {
             Text(

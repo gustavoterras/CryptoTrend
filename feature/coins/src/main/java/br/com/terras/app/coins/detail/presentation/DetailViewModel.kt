@@ -685,7 +685,6 @@ class DetailViewModel @Inject constructor(
         when (intent) {
             is DetailIntent.LoadDetail -> getDetailById(intent.id)
             is DetailIntent.LoadChart -> {
-                stopRealTime()
                 resetChartAiState()
                 getChartById(intent.id, intent.days)
             }

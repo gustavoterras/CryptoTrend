@@ -42,17 +42,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -112,7 +107,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
-import br.com.terras.app.dsm.ui.component.RippleTextFieldVariant
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -463,53 +458,36 @@ fun PriceAlertQuickSheet(
             }
 
             // Mode selector: Price vs Confluence
-            val modeTrackShape = RoundedCornerShape(10.dp)
             val activeModeColor = if (LocalIsDarkTheme.current) {
                 MaterialTheme.colorScheme.background
             } else {
                 MaterialTheme.colorScheme.primary
             }
-            Row(
+            val modes = listOf(QuickAlertMode.PRICE, QuickAlertMode.CONFLUENCE)
+            SegmentedControl(
+                items = listOf(
+                    stringResource(R.string.alert_mode_price),
+                    stringResource(R.string.alert_mode_confluence)
+                ),
+                defaultSelectedItemIndex = modes.indexOf(activeMode).coerceAtLeast(0),
+                equalWidth = true,
+                itemHeight = 48.dp,
+                itemSpacing = 4.dp,
+                chipHorizontalPadding = 12.dp,
+                chipVerticalPadding = 10.dp,
+                color = activeModeColor,
+                unselectedColor = Color.Transparent,
+                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+                trackColor = MaterialTheme.colorScheme.tertiary,
+                trackPadding = 3.dp,
+                itemTestTags = modes.map { "quick_alert_mode_${it.name.lowercase(Locale.US)}" },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(modeTrackShape)
-                    .background(MaterialTheme.colorScheme.tertiary)
-                    .padding(3.dp)
                     .testTag("quick_alert_mode_selector"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    QuickAlertMode.PRICE to stringResource(R.string.alert_mode_price),
-                    QuickAlertMode.CONFLUENCE to stringResource(R.string.alert_mode_confluence)
-                ).forEach { (mode, label) ->
-                    val selected = activeMode == mode
-                    val modeOptionShape = RoundedCornerShape(8.dp)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(modeOptionShape)
-                            .background(if (selected) activeModeColor else Color.Transparent)
-                            .clickable { activeMode = mode }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("quick_alert_mode_${mode.name.lowercase(Locale.US)}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.scrim
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                onItemSelection = { index ->
+                    modes.getOrNull(index)?.let { activeMode = it }
                 }
-            }
+            )
 
             AnimatedVisibility(visible = showPermissionWarning) {
                 NotificationPermissionWarningCard(
@@ -599,58 +577,29 @@ fun PriceAlertQuickSheet(
                 }
 
                 // Target price input
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = targetPriceInput,
-                        onValueChange = { updated ->
-                            targetPriceInput = updated
-                            showValidationError = false
-                        },
-                        label = {
-                            Text(stringResource(R.string.alert_target_price_label, quoteCurrencyCode))
-                        },
-                        placeholder = {
-                            Text(stringResource(R.string.alert_target_price_placeholder))
-                        },
-                        singleLine = true,
-                        isError = showValidationError,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = MaterialTheme.colorScheme.surface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            cursorColor = MaterialTheme.colorScheme.scrim
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("alert_target_price_input")
-                    )
-
-                    if (showValidationError) {
-                        Text(
-                            text = stringResource(R.string.alert_error_invalid_price),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
+                RippleTextField(
+                    value = targetPriceInput,
+                    onValueChange = { updated ->
+                        targetPriceInput = updated
+                        showValidationError = false
+                    },
+                    label = stringResource(R.string.alert_target_price_label, quoteCurrencyCode),
+                    placeholder = stringResource(R.string.alert_target_price_placeholder),
+                    isError = showValidationError,
+                    errorMessage = stringResource(R.string.alert_error_invalid_price),
+                    helperText = distancePercent?.let {
+                        stringResource(
+                            R.string.alert_distance_from_current,
+                            it.formatPercentage()
                         )
-                    } else if (distancePercent != null) {
-                        Text(
-                            text = stringResource(
-                                R.string.alert_distance_from_current,
-                                distancePercent.formatPercentage()
-                            ),
-                            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                            color = if (distancePercent >= 0.0) {
-                                MaterialTheme.colorScheme.scrim
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            }
-                        )
-                    }
-                }
+                    },
+                    helperColor = distancePercent?.let {
+                        if (it >= 0.0) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.error
+                    },
+                    size = RippleTextFieldSize.FILL,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.testTag("alert_target_price_input")
+                )
 
                 AlertFrequencyDropdown(
                     selectedFrequency = priceAlertFrequency,
@@ -837,48 +786,30 @@ private fun QuickAlertBottomActions(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onOpenAllAlerts != null) {
-            OutlinedButton(
-                onClick = onOpenAllAlerts,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            RippleButton(
+                text = stringResource(R.string.alert_screen_open_all_cta),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .heightIn(min = 52.dp)
-                    .testTag("alert_open_all_screen_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.alert_screen_open_all_cta),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.surface,
-                    textAlign = TextAlign.Center
-                )
-            }
+                    .testTag("alert_open_all_screen_button"),
+                onClick = onOpenAllAlerts
+            )
         }
 
-        Button(
-            onClick = onCreateClick,
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = Color.White
-            ),
+        RippleButton(
+            text = stringResource(R.string.alert_create_cta),
+            size = RippleButtonSize.FILL,
+            variant = RippleButtonVariant.PRIMARY,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .heightIn(min = 52.dp)
-                .testTag(createButtonTestTag)
-        ) {
-            Text(
-                text = stringResource(R.string.alert_create_cta),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-        }
+                .testTag(createButtonTestTag),
+            onClick = onCreateClick
+        )
     }
 }
 
@@ -1140,20 +1071,13 @@ internal fun NotificationPermissionWarningCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        OutlinedButton(
-            onClick = onOpenSettings,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.inversePrimary),
-            modifier = Modifier
-                .heightIn(min = 40.dp)
-                .testTag("alert_open_settings_button")
-        ) {
-            Text(
-                text = stringResource(R.string.alert_permission_open_settings),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.surface
-            )
-        }
+        RippleButton(
+            text = stringResource(R.string.alert_permission_open_settings),
+            size = RippleButtonSize.SMALL,
+            variant = RippleButtonVariant.SECONDARY,
+            modifier = Modifier.testTag("alert_open_settings_button"),
+            onClick = onOpenSettings
+        )
     }
 }
 

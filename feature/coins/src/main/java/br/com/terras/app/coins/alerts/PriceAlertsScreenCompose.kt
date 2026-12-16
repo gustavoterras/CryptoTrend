@@ -37,16 +37,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -103,6 +99,11 @@ import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.airbnb.lottie.LottieProperty
@@ -1116,63 +1117,32 @@ private fun EditPriceAlertSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = targetPriceInput,
-                    onValueChange = { updated ->
-                        targetPriceInput = updated
-                        showValidationError = false
-                    },
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.alert_target_price_label,
-                                effectiveCurrency.uppercase(Locale.US)
-                            )
-                        )
-                    },
-                    placeholder = {
-                        Text(stringResource(R.string.alert_target_price_placeholder))
-                    },
-                    singleLine = true,
-                    isError = showValidationError,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.surface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedLabelColor = MaterialTheme.colorScheme.scrim,
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        cursorColor = MaterialTheme.colorScheme.scrim
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_alert_target_price_input")
-                )
-
-                if (showValidationError) {
-                    Text(
-                        text = stringResource(R.string.alert_error_invalid_price),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
+            RippleTextField(
+                value = targetPriceInput,
+                onValueChange = { updated ->
+                    targetPriceInput = updated
+                    showValidationError = false
+                },
+                label = stringResource(
+                    R.string.alert_target_price_label,
+                    effectiveCurrency.uppercase(Locale.US)
+                ),
+                placeholder = stringResource(R.string.alert_target_price_placeholder),
+                isError = showValidationError,
+                errorMessage = stringResource(R.string.alert_error_invalid_price),
+                helperText = distancePercent?.let {
+                    stringResource(
+                        R.string.alert_distance_from_current,
+                        it.formatPercentage()
                     )
-                } else if (distancePercent != null) {
-                    Text(
-                        text = stringResource(
-                            R.string.alert_distance_from_current,
-                            distancePercent.formatPercentage()
-                        ),
-                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                        color = if (distancePercent >= 0.0) {
-                            MaterialTheme.colorScheme.scrim
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        }
-                    )
-                }
-            }
+                },
+                helperColor = distancePercent?.let {
+                    if (it >= 0.0) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.error
+                },
+                size = RippleTextFieldSize.FILL,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.testTag("edit_alert_target_price_input")
+            )
 
             AlertFrequencyDropdown(
                 selectedFrequency = selectedFrequency,
@@ -1180,7 +1150,13 @@ private fun EditPriceAlertSheet(
                 testTagPrefix = "edit_price"
             )
 
-            Button(
+            RippleButton(
+                text = stringResource(R.string.alert_screen_save_changes),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
+                modifier = Modifier
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .testTag("edit_alert_save_button"),
                 onClick = {
                     val target = parseAlertTargetPriceInput(targetPriceInput)
                     if (target == null) {
@@ -1188,25 +1164,8 @@ private fun EditPriceAlertSheet(
                     } else {
                         onSave(selectedDirection, target, selectedFrequency, effectiveCurrency)
                     }
-                },
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp)
-                    .heightIn(min = 52.dp)
-                    .testTag("edit_alert_save_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.alert_screen_save_changes),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                }
+            )
         }
     }
 }

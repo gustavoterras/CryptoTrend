@@ -87,6 +87,8 @@ import com.airbnb.lottie.compose.rememberLottieDynamicProperties
 import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1100,11 +1102,6 @@ fun OnCoinDetailSuccess(
                 var isMoreTimeframesExpanded by rememberSaveable { mutableStateOf(false) }
                 val primaryTimeframes = DaysOfChart.primaryEntries
                 val secondaryTimeframes = DaysOfChart.secondaryEntries
-                val activeSecondaryTimeframe = if (isRealTimeActive) {
-                    null
-                } else {
-                    secondaryTimeframes.firstOrNull { it.value == currentSelectedDays }
-                }
 
                 Column(
                     modifier = Modifier.fillMaxWidth()
@@ -1119,16 +1116,13 @@ fun OnCoinDetailSuccess(
                         val totalButtons = totalPeriodButtons + 3
                         val spacingBetweenButtons = 4.dp
                         val minGroupGap = 6.dp
-                        val extraMoreChipWidth = 10.dp
                         val extraLiveChipWidth = if (isRealTimeAvailable) 10.dp else 0.dp
                         val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
                             (spacingBetweenButtons * 2) +
                             minGroupGap +
-                            extraMoreChipWidth +
                             extraLiveChipWidth
                         val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
                             .coerceIn(26.dp, 36.dp)
-                        val moreChipWidth = (buttonWidth + extraMoreChipWidth).coerceIn(40.dp, 52.dp)
                         val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(38.dp, 50.dp)
                         val activeChipTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
                             Color(0xFF052E16)
@@ -1160,10 +1154,8 @@ fun OnCoinDetailSuccess(
 
                                 SegmentedControl(
                                     items = primaryTimeframes.map { day -> day.text },
-                                    defaultSelectedItemIndex = if (effectiveRealTimeActive) {
-                                        -1
-                                    } else {
-                                        primaryTimeframes.indexOfFirst { it.value == currentSelectedDays }
+                                    defaultSelectedItemIndex = primaryTimeframes.indexOfFirst {
+                                        it.value == currentSelectedDays
                                     },
                                     useFixedWidth = true,
                                     itemWidth = buttonWidth,
@@ -1179,46 +1171,19 @@ fun OnCoinDetailSuccess(
                                     selectedDaysOfChart(selected)
                                 }
 
-                                val isMoreActive = activeSecondaryTimeframe != null
-                                val moreButtonLabel = activeSecondaryTimeframe?.text
-                                    ?: stringResource(R.string.chart_timeframe_more)
-                                val moreArrow = if (isMoreTimeframesExpanded) "▴" else "▾"
-                                val moreShape = RoundedCornerShape(8.dp)
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = moreChipWidth, height = 32.dp)
-                                        .clip(moreShape)
-                                        .background(
-                                            if (isMoreActive) {
-                                                MaterialTheme.colorScheme.scrim
-                                            } else {
-                                                MaterialTheme.colorScheme.tertiary
-                                            }
-                                        )
-                                        .clickable {
-                                            isMoreTimeframesExpanded = !isMoreTimeframesExpanded
-                                        }
-                                        .testTag("chart_timeframe_more_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$moreButtonLabel $moreArrow",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isMoreActive || isMoreTimeframesExpanded) {
-                                            FontWeight.Bold
-                                        } else {
-                                            FontWeight.Medium
-                                        },
-                                        color = when {
-                                            isMoreActive -> activeChipTextColor
-                                            isMoreTimeframesExpanded -> MaterialTheme.colorScheme.scrim
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                TimeframeSpinnerButton(
+                                    secondaryTimeframes = secondaryTimeframes,
+                                    currentSelectedDays = currentSelectedDays,
+                                    isExpanded = isMoreTimeframesExpanded,
+                                    onExpandedChange = { isMoreTimeframesExpanded = it },
+                                    onSelectTimeframe = { timeframe ->
+                                        isMoreTimeframesExpanded = false
+                                        currentSelectedDays = timeframe.value
+                                        selectedDaysOfChart(timeframe.value)
+                                    },
+                                    buttonWidth = buttonWidth,
+                                    activeChipTextColor = activeChipTextColor
+                                )
                             }
 
                             Row(
@@ -1266,125 +1231,24 @@ fun OnCoinDetailSuccess(
                                     )
                                 }
 
-                                val activeIndicatorsCount =
-                                    (if (activeChartIndicator != ChartOverlayIndicator.NONE) 1 else 0) +
-                                        (if (isVwapIndicatorEnabled) 1 else 0) +
-                                        (if (isVolumeIndicatorEnabled) 1 else 0) +
-                                        (if (isRsiIndicatorEnabled) 1 else 0) +
-                                        (if (isWallsIndicatorEnabled && isRealTimeAvailable) 1 else 0)
-                                val hasActiveIndicators = activeIndicatorsCount > 0
-                                val indicatorsContentDesc = if (hasActiveIndicators) {
-                                    stringResource(R.string.chart_indicator_toolbar_active_cd, activeIndicatorsCount)
-                                } else {
-                                    stringResource(R.string.chart_indicator_toolbar_cd)
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = buttonWidth, height = 32.dp)
-                                        .clip(toggleShape)
-                                        .background(
-                                            if (hasActiveIndicators) {
-                                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
-                                            } else {
-                                                inactiveToggleBg
-                                            }
-                                        )
-                                        .testTag("chart_indicator_settings_button")
-                                        .clickable(onClick = onOpenIndicatorSettings),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_chart_indicators_24dp),
-                                        contentDescription = indicatorsContentDesc,
-                                        tint = if (hasActiveIndicators) {
-                                            MaterialTheme.colorScheme.scrim
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    if (hasActiveIndicators) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = 2.dp, end = 2.dp)
-                                                .size(13.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.scrim),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = activeIndicatorsCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                                                fontSize = 8.5.sp,
-                                                lineHeight = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = activeChipTextColor,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
+                                IndicatorSpinnerButton(
+                                    activeChartIndicator = activeChartIndicator,
+                                    isVwapIndicatorEnabled = isVwapIndicatorEnabled,
+                                    isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
+                                    isRsiIndicatorEnabled = isRsiIndicatorEnabled,
+                                    isWallsIndicatorEnabled = isWallsIndicatorEnabled,
+                                    isRealTimeAvailable = isRealTimeAvailable,
+                                    buttonWidth = buttonWidth,
+                                    activeChipTextColor = activeChipTextColor,
+                                    onOpenIndicatorSettings = {
+                                        isMoreTimeframesExpanded = false
+                                        onOpenIndicatorSettings()
+                                    },
+                                    onToggleChartIndicator = { indicator ->
+                                        isMoreTimeframesExpanded = false
+                                        onToggleChartIndicator(indicator)
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = isMoreTimeframesExpanded,
-                        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                        exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
-                    ) {
-                        val activeMoreTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
-                            Color(0xFF052E16)
-                        } else {
-                            Color.White
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, top = 6.dp)
-                                .testTag("chart_timeframe_more_panel"),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            secondaryTimeframes.forEach { timeframe ->
-                                val isSelected = !isRealTimeActive && currentSelectedDays == timeframe.value
-                                val optionShape = RoundedCornerShape(8.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(30.dp)
-                                        .clip(optionShape)
-                                        .background(
-                                            if (isSelected) {
-                                                MaterialTheme.colorScheme.scrim
-                                            } else {
-                                                MaterialTheme.colorScheme.tertiary
-                                            }
-                                        )
-                                        .clickable {
-                                            isMoreTimeframesExpanded = false
-                                            currentSelectedDays = timeframe.value
-                                            selectedDaysOfChart(timeframe.value)
-                                        }
-                                        .testTag("chart_timeframe_more_option_${timeframe.text}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = timeframe.text,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) {
-                                            activeMoreTextColor
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                )
                             }
                         }
                     }

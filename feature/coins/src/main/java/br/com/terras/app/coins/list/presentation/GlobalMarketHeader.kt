@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -870,7 +871,7 @@ private fun GlobalMarketSideBySideShimmer(
                         .padding(bottom = 2.dp)
                         .width(24.dp)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
             }
@@ -893,7 +894,7 @@ private fun GlobalMarketSideBySideShimmer(
                     modifier = Modifier
                         .width(42.dp)
                         .height(13.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
                 Box(
@@ -901,7 +902,7 @@ private fun GlobalMarketSideBySideShimmer(
                         .widthIn(max = 64.dp)
                         .fillMaxWidth()
                         .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
             }
@@ -924,14 +925,14 @@ private fun GlobalMarketSideBySideShimmer(
                     modifier = Modifier
                         .width(60.dp)
                         .height(13.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
                 Box(
                     modifier = Modifier
                         .width(30.dp)
                         .height(11.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .background(brush)
                 )
             }
@@ -950,7 +951,7 @@ private fun GlobalMarketSideBySideShimmer(
                 modifier = Modifier
                     .width(58.dp)
                     .height(13.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(brush)
             )
         }
@@ -982,7 +983,7 @@ private fun ShimmerHeaderSectionColumn(
                 modifier = Modifier
                     .width(titleWidth)
                     .height(9.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(CircleShape)
                     .background(brush)
             )
         }

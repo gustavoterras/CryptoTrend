@@ -44,6 +44,7 @@ import br.com.terras.app.dsm.ui.component.CoinListItemView
 import br.com.terras.app.dsm.ui.component.MarketSortBar
 import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
+import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
@@ -93,7 +94,7 @@ fun FavoriteActivityCompose(
     if (showTopBar) {
         Scaffold(
             topBar = {
-                StickyHeaderView()
+                StickyHeaderView(title = stringResource(R.string.tab_favorites))
             }
         ) { innerPadding ->
             FavoritesContentBody(
@@ -178,6 +179,7 @@ private fun FavoritesContentBody(
 
 @Composable
 private fun OnFavoritesLoading() {
+    val brush = ShimmerEffect()
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
@@ -189,7 +191,7 @@ private fun OnFavoritesLoading() {
             count = 8,
             contentType = { "favorite_shimmer_row" }
         ) { index ->
-            CoinListItemShimmerRow(variantIndex = index)
+            CoinListItemShimmerRow(variantIndex = index, brush = brush)
         }
     }
 }

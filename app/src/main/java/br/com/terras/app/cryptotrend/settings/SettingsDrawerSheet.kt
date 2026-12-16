@@ -1,14 +1,13 @@
 package br.com.terras.app.cryptotrend.settings
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,7 +41,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +52,9 @@ import br.com.terras.app.common.settings.AppSettingsState
 import br.com.terras.app.common.settings.AppThemeMode
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
-import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 
 @Composable
 fun SettingsDrawerSheet(
@@ -202,15 +200,13 @@ private fun DrawerHeader(onCloseDrawer: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.scrim),
+                    .clip(CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_show_chart_24dp),
+                Image(
+                    painter = painterResource(id = R.drawable.crypto_trend_logo),
                     contentDescription = stringResource(R.string.splash_logo_content_description),
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -336,106 +332,29 @@ private fun <T> DrawerSegmentedOptionsRow(
     } else {
         MaterialTheme.colorScheme.primary
     }
+    val selectedIndex = options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
 
-    Surface(
+    SegmentedControl(
+        items = options.map { it.label },
+        defaultSelectedItemIndex = selectedIndex,
+        equalWidth = true,
+        itemHeight = 48.dp,
+        itemSpacing = 4.dp,
+        chipHorizontalPadding = 8.dp,
+        chipVerticalPadding = 10.dp,
+        color = selectedPillColor,
+        unselectedColor = Color.Transparent,
+        selectedTextColorOverride = MaterialTheme.colorScheme.surface,
+        trackColor = MaterialTheme.colorScheme.tertiary,
+        trackPadding = 4.dp,
+        itemTestTags = options.map { it.testTag },
+        itemBadges = options.map { it.badge },
+        showSelectionDot = true,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.tertiary
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            options.forEach { option ->
-                val isSelected = option.value == selectedValue
-                val containerColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        selectedPillColor
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = tween(durationMillis = 180),
-                    label = "drawerSegmentContainer"
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.surface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    animationSpec = tween(durationMillis = 180),
-                    label = "drawerSegmentContent"
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.RadioButton) { onSelect(option.value) }
-                        .semantics { selected = isSelected }
-                        .testTag(option.testTag),
-                    shape = RoundedCornerShape(10.dp),
-                    color = containerColor
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (option.badge != null) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                        }
-                                    )
-                                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = option.badge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.scrim
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        } else if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.scrim)
-                            )
-                        }
-
-                        Text(
-                            text = option.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = contentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+        onItemSelection = { index ->
+            options.getOrNull(index)?.let { onSelect(it.value) }
         }
-    }
+    )
 }
 
 @ThemePreviews

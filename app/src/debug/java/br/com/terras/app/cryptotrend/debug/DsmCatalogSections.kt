@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -235,7 +234,7 @@ internal fun StickyHeaderCatalogSection() {
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                 .consumeWindowInsets(WindowInsets.statusBars)
         ) {
-            StickyHeaderView()
+            StickyHeaderView(title = stringResource(DsmR.string.nav_market))
         }
     }
 }
@@ -252,7 +251,7 @@ internal fun FloatBottomNavCatalogSection() {
 
     CatalogSectionBlock(
         title = stringResource(R.string.dsm_sec_bottom_nav),
-        subtitle = "Capsule bottom navigation with spring collapse"
+        subtitle = "Liquid Glass floating capsule with live refraction & drag-to-scrub"
     ) {
         NavHost(
             navController = previewNavController,
@@ -274,22 +273,16 @@ internal fun FloatBottomNavCatalogSection() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
-                onClick = { isCollapsed = !isCollapsed },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("dsm_toggle_bottom_nav_collapse"),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Text(
-                    text = stringResource(
-                        R.string.dsm_action_toggle_collapse,
-                        stringResource(if (isCollapsed) R.string.dsm_state_on else R.string.dsm_state_off)
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.surface
-                )
-            }
+            RippleButton(
+                text = stringResource(
+                    R.string.dsm_action_toggle_collapse,
+                    stringResource(if (isCollapsed) R.string.dsm_state_on else R.string.dsm_state_off)
+                ),
+                size = RippleButtonSize.SMALL,
+                variant = RippleButtonVariant.SECONDARY,
+                modifier = Modifier.testTag("dsm_toggle_bottom_nav_collapse"),
+                onClick = { isCollapsed = !isCollapsed }
+            )
 
             Box(
                 modifier = Modifier.consumeWindowInsets(WindowInsets(0, 0, 0, 0)),
@@ -331,13 +324,12 @@ internal fun RippleButtonsCatalogSection() {
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
             Text(
-                text = "Variants (PRIMARY, SECONDARY, OUTLINED)",
+                text = "Variants (PRIMARY, SECONDARY)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             RippleButton(text = "PRIMARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.PRIMARY) { clickCount++ }
             RippleButton(text = "SECONDARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.SECONDARY) { clickCount++ }
-            RippleButton(text = "OUTLINED Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.OUTLINED) { clickCount++ }
         }
     }
 }
@@ -352,22 +344,16 @@ internal fun SegmentedControlCatalogSection() {
         title = stringResource(R.string.dsm_sec_segmented),
         subtitle = stringResource(R.string.dsm_label_selected, periods[selectedEqualIndex])
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.tertiary,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            SegmentedControl(
-                items = periods,
-                defaultSelectedItemIndex = selectedEqualIndex,
-                equalWidth = true,
-                unselectedColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(6.dp),
-                onItemSelection = { selectedEqualIndex = it }
-            )
-        }
+        SegmentedControl(
+            items = periods,
+            defaultSelectedItemIndex = selectedEqualIndex,
+            equalWidth = true,
+            unselectedColor = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.tertiary,
+            trackPadding = 6.dp,
+            modifier = Modifier.fillMaxWidth(),
+            onItemSelection = { selectedEqualIndex = it }
+        )
 
         SegmentedControl(
             items = listOf("BRL", "USD", "BTC"),
@@ -442,22 +428,16 @@ internal fun MarketSortBarCatalogSection() {
         title = stringResource(R.string.dsm_sec_sort_bar),
         subtitle = stateLabel
     ) {
-        OutlinedButton(
-            onClick = { hasFavoriteColumn = !hasFavoriteColumn },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("dsm_toggle_favorite_col"),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Text(
-                text = stringResource(
-                    R.string.dsm_action_favorite_col,
-                    stringResource(if (hasFavoriteColumn) R.string.dsm_state_on else R.string.dsm_state_off)
-                ),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.surface
-            )
-        }
+        RippleButton(
+            text = stringResource(
+                R.string.dsm_action_favorite_col,
+                stringResource(if (hasFavoriteColumn) R.string.dsm_state_on else R.string.dsm_state_off)
+            ),
+            size = RippleButtonSize.SMALL,
+            variant = RippleButtonVariant.SECONDARY,
+            modifier = Modifier.testTag("dsm_toggle_favorite_col"),
+            onClick = { hasFavoriteColumn = !hasFavoriteColumn }
+        )
 
         Surface(
             color = MaterialTheme.colorScheme.background,

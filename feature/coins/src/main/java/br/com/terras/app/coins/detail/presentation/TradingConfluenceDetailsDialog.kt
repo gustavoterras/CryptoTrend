@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,9 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.painterResource
@@ -52,6 +48,9 @@ import br.com.terras.app.coins.detail.domain.ConfluencePillarType
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
 import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
 import kotlin.math.abs
@@ -206,67 +205,43 @@ internal fun TradingConfluenceDetailsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp)
-                    .heightIn(min = 52.dp),
+                    .padding(top = 8.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onCreateAlertClick != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onCreateAlertClick()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("confluence_details_create_alert_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                    RippleButton(
+                        text = stringResource(R.string.alert_confluence_create_from_signal_cta),
+                        size = RippleButtonSize.FILL,
+                        variant = RippleButtonVariant.SECONDARY,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        leadingIcon = {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_notifications_active_24dp),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.scrim,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.alert_confluence_create_from_signal_cta),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.surface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("confluence_details_create_alert_button"),
+                        onClick = {
+                            onDismiss()
+                            onCreateAlertClick()
                         }
-                    }
-                }
-
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag("confluence_details_sheet_confirm")
-                ) {
-                    Text(
-                        text = stringResource(R.string.analysis_help_got_it),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
                     )
                 }
+
+                RippleButton(
+                    text = stringResource(R.string.analysis_help_got_it),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("confluence_details_sheet_confirm"),
+                    onClick = onDismiss
+                )
             }
         }
     }
