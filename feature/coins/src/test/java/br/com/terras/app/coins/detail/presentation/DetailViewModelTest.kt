@@ -44,7 +44,9 @@ import br.com.terras.app.common.ai.AiPortfolioHealth
 import br.com.terras.app.common.ai.AiPortfolioHistoryEntry
 import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
@@ -623,7 +625,7 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
         Assert.assertTrue(viewModel.isRealTimeActive.value)
-        val expectedVs = if (Locale.getDefault().language.equals("pt", ignoreCase = true)) "brl" else "usd"
+        val expectedVs = currentVsCurrency()
         Assert.assertEquals("bitcoin", webSocketService.lastRequestedCoinId)
         Assert.assertEquals("BTC", webSocketService.lastRequestedSymbol)
         Assert.assertEquals(expectedVs, webSocketService.lastRequestedVsCurrency)
@@ -642,7 +644,7 @@ class DetailViewModelTest {
 
         val updatedDetail = (viewModel.detail.value as SuccessDetail).coin
         Assert.assertEquals(525.75, updatedDetail.rawPrice, 0.0001)
-        Assert.assertEquals(525.75.formatLivePrice(), updatedDetail.price)
+        Assert.assertEquals(525.75.formatLivePrice(localeForVsCurrency(expectedVs)), updatedDetail.price)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.trendColor)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.priceChangePercentageList.first().trendColor)
         Assert.assertEquals(liveTimestamp, viewModel.lastUpdatedAtMillis.value)
@@ -663,7 +665,7 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin"))
 
-        val expectedVs = if (Locale.getDefault().language.equals("pt", ignoreCase = true)) "brl" else "usd"
+        val expectedVs = currentVsCurrency()
 
         // Invalid NaN, <= 0, wrong coin, wrong currency
         webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", expectedVs, Double.NaN))
@@ -690,7 +692,8 @@ class DetailViewModelTest {
             tick = tick,
             expectedCoinId = "shiba-inu",
             expectedVsCurrency = "usd",
-            locale = Locale.US
+            locale = Locale.US,
+            contentLocale = Locale.US
         )
 
         Assert.assertNotNull(validated)
@@ -727,14 +730,15 @@ class DetailViewModelTest {
             isLive = true
         )
 
+        val expectedPair = "BTC-${currentVsCurrency().uppercase(Locale.US)}"
         viewModel.orderBookState.test {
             Assert.assertEquals(OrderBookUiState.Hidden, awaitItem())
 
             viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
-            Assert.assertEquals(OrderBookUiState.Collapsed("BTC-USD"), awaitItem())
+            Assert.assertEquals(OrderBookUiState.Collapsed(expectedPair), awaitItem())
 
             viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleOrderBookExpanded(true))
-            Assert.assertEquals(OrderBookUiState.Loading("BTC-USD"), awaitItem())
+            Assert.assertEquals(OrderBookUiState.Loading(expectedPair), awaitItem())
             Assert.assertEquals("BTC", orderBookService.lastRequestedSymbol)
             Assert.assertEquals(OrderBookMultiplier.DEFAULT, orderBookService.lastMultiplierFlow?.value)
 
@@ -784,11 +788,12 @@ class DetailViewModelTest {
 
             availabilityGate.complete(true)
 
+            val expectedPair = "BTC-${currentVsCurrency().uppercase(Locale.US)}"
             Assert.assertEquals(SuccessDetail(detailResult), viewModel.detail.value)
-            Assert.assertEquals(OrderBookUiState.Collapsed("BTC-USD"), awaitItem())
+            Assert.assertEquals(OrderBookUiState.Collapsed(expectedPair), awaitItem())
 
             viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleOrderBookExpanded(true))
-            Assert.assertEquals(OrderBookUiState.Loading("BTC-USD"), awaitItem())
+            Assert.assertEquals(OrderBookUiState.Loading(expectedPair), awaitItem())
             Assert.assertEquals(1, orderBookService.availabilityCalls)
             cancelAndIgnoreRemainingEvents()
         }

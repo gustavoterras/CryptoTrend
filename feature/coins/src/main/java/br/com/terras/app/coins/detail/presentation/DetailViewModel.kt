@@ -2493,7 +2493,8 @@ class DetailViewModel @Inject constructor(
         tick: LivePriceTick,
         expectedCoinId: String,
         expectedVsCurrency: String,
-        locale: Locale = defaultMoneyLocale()
+        locale: Locale = defaultMoneyLocale(),
+        contentLocale: Locale = defaultContentLocale()
     ): ValidatedLiveTick? {
         if (!tick.price.isFinite() || tick.price <= 0.0) return null
         if (tick.coinId.isNotBlank() && !tick.coinId.equals(expectedCoinId, ignoreCase = true)) {
@@ -2504,7 +2505,7 @@ class DetailViewModel @Inject constructor(
         }
         val formattedPrice = tick.price.formatLivePrice(locale).takeIf { it.isNotBlank() } ?: return null
         val validChange = tick.change24h?.takeIf { it.isFinite() }
-        val formattedChange = validChange?.formatPercentage(defaultContentLocale())
+        val formattedChange = validChange?.formatPercentage(contentLocale)
         val timestamp = tick.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         return ValidatedLiveTick(
             price = tick.price,
