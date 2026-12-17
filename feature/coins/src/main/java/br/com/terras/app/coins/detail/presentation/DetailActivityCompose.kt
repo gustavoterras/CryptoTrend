@@ -166,6 +166,7 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.StaleCacheBanner
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.feeds.domain.model.ArticleVO
@@ -927,7 +928,7 @@ fun OnCoinDetailSuccess(
                     .verticalScroll(rememberScrollState())
                     .padding(
                         top = 4.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 20.dp
+                        bottom = innerPadding.calculateBottomPadding() + AppBottomSpacing.BottomActionPadding
                     ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

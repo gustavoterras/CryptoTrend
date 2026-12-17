@@ -69,6 +69,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
 
@@ -123,10 +124,15 @@ fun PortfolioComparisonScreenCompose(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 12.dp,
+                    bottom = AppBottomSpacing.BottomActionPadding
+                ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -158,7 +164,7 @@ fun PortfolioComparisonScreenCompose(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 4.dp),
+                            .padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

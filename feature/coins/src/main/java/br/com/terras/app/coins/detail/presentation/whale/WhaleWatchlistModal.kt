@@ -10,12 +10,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +56,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -73,18 +78,24 @@ fun WhaleAddWalletModal(
     val qrUnavailableText = stringResource(R.string.watchonly_qr_unavailable)
     val clipboardEmptyText = stringResource(R.string.watchonly_clipboard_empty)
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background,
-        modifier = Modifier.testTag("whale_add_wallet_sheet")
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier
+            .padding(top = statusBarTopPadding)
+            .testTag("whale_add_wallet_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

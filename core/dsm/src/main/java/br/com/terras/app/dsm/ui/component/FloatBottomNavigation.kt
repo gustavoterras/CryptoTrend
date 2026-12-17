@@ -78,6 +78,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.coroutineScope
@@ -251,7 +252,11 @@ fun FloatBottomNavigation(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
+            .padding(
+                bottom = AppBottomSpacing.FloatingEdgePadding,
+                start = AppBottomSpacing.FloatingEdgePadding,
+                end = AppBottomSpacing.FloatingEdgePadding
+            ),
         contentAlignment = BiasAlignment(horizontalBias = horizontalBias, verticalBias = 0f)
     ) {
         // Soft floating shadow shell (drawn outside the clipped glass surface)

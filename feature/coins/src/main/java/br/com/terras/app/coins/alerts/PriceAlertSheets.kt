@@ -108,6 +108,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -416,7 +417,7 @@ fun PriceAlertQuickSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header
@@ -780,7 +781,7 @@ private fun QuickAlertBottomActions(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 16.dp)
+            .padding(top = 8.dp)
             .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -854,7 +855,7 @@ fun PriceAlertsManagerSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

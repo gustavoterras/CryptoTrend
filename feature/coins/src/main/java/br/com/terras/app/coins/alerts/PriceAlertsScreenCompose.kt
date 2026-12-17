@@ -105,6 +105,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
@@ -280,12 +281,10 @@ internal fun PriceAlertsScreenContent(
             indicatorTestTag = "alerts_pull_to_refresh"
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 4.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 28.dp
+                    bottom = innerPadding.calculateBottomPadding() + AppBottomSpacing.BottomActionPadding
                 )
             ) {
                 item(key = "top_message") {
@@ -1039,7 +1038,7 @@ private fun EditPriceAlertSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
@@ -1155,7 +1154,7 @@ private fun EditPriceAlertSheet(
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.PRIMARY,
                 modifier = Modifier
-                    .padding(top = 8.dp, bottom = 4.dp)
+                    .padding(top = 8.dp)
                     .testTag("edit_alert_save_button"),
                 onClick = {
                     val target = parseAlertTargetPriceInput(targetPriceInput)

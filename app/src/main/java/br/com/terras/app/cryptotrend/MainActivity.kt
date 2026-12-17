@@ -77,12 +77,16 @@ import br.com.terras.app.dsm.ui.component.FullScreenOverlayHostState
 import br.com.terras.app.dsm.ui.component.LocalFullScreenOverlayHost
 import br.com.terras.app.dsm.ui.component.LocalIsDrawerOpen
 import br.com.terras.app.dsm.ui.component.LocalLiquidGlassBackdrop
+import br.com.terras.app.dsm.ui.component.LocalMenuIconAnimationState
+import br.com.terras.app.dsm.ui.component.LocalOnMenuIconAnimationCompleted
 import br.com.terras.app.dsm.ui.component.LocalOpenSettingsDrawer
+import br.com.terras.app.dsm.ui.component.MenuIconAnimationState
 import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
 import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.navigation.Screen
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -272,6 +276,22 @@ class MainActivity : ComponentActivity() {
                 it.hasRoute<Screen.PriceAlerts>() ||
                 it.hasRoute<Screen.PortfolioComparison>()
         } == true
+        val isOnHome = currentDestination?.hierarchy?.any {
+            it.hasRoute<Screen.CoinsList>()
+        } == true
+        var menuIconAnimationState by rememberSaveable {
+            mutableStateOf(
+                if (showSplash) MenuIconAnimationState.Waiting else MenuIconAnimationState.Completed
+            )
+        }
+
+        LaunchedEffect(isOnHome, showSplash, menuIconAnimationState) {
+            if (isOnHome && !showSplash && menuIconAnimationState == MenuIconAnimationState.Waiting) {
+                delay(180L)
+                menuIconAnimationState = MenuIconAnimationState.Playing
+            }
+        }
+
         val showBottomBar = !isFullScreenDestination
         val currentShowBottomBar by rememberUpdatedState(showBottomBar)
 
@@ -364,6 +384,10 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalOpenSettingsDrawer provides openDrawerCallback,
                 LocalIsDrawerOpen provides drawerState.isOpen,
+                LocalMenuIconAnimationState provides menuIconAnimationState,
+                LocalOnMenuIconAnimationCompleted provides {
+                    menuIconAnimationState = MenuIconAnimationState.Completed
+                },
                 LocalLiquidGlassBackdrop provides liquidGlassBackdrop
             ) {
                 Box(

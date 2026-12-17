@@ -117,6 +117,7 @@ import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -147,7 +148,6 @@ fun PortfolioTransactionSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navigationBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(editorState.step) {
@@ -179,7 +179,7 @@ fun PortfolioTransactionSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = maxOf(navigationBarBottomPadding, 24.dp))
+                .padding(bottom = AppBottomSpacing.BottomActionPadding)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -289,17 +289,6 @@ fun PortfolioTransactionSheet(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
-
-                IconButton(
-                    onClick = { onIntent(PortfolioIntent.DismissEditor) },
-                    modifier = Modifier.testTag("tx_sheet_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.tx_sheet_close_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
@@ -1202,9 +1191,7 @@ private fun TransactionFormContent(
             variant = RippleButtonVariant.PRIMARY,
             enabled = canConfirm,
             isLoading = editorState.isSaving,
-            modifier = Modifier
-                .padding(bottom = 12.dp)
-                .testTag("tx_save_btn"),
+            modifier = Modifier.testTag("tx_save_btn"),
             onClick = { onIntent(PortfolioIntent.SaveTransaction) }
         )
     }

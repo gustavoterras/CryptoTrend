@@ -249,7 +249,7 @@ fun DetailChartAiSheet(
                     AiRetryButton(
                         onClick = onRetry,
                         testTag = "detail_ai_chart_retry_button",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                     )
                 }
                 is AiAnalysisUiState.Success -> {
@@ -258,7 +258,7 @@ fun DetailChartAiSheet(
                             label = stringResource(R.string.ai_chart_reanalyze_button),
                             onClick = onRetry,
                             testTag = "detail_ai_chart_reanalyze_button",
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                         )
                     }
                 }

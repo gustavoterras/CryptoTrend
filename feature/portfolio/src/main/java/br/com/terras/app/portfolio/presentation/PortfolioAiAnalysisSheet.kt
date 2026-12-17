@@ -180,7 +180,7 @@ fun PortfolioAiAnalysisSheet(
                     AiRetryButton(
                         onClick = onRetry,
                         testTag = "portfolio_ai_retry_button",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                     )
                 }
                 is AiAnalysisUiState.Success -> {
@@ -188,7 +188,7 @@ fun PortfolioAiAnalysisSheet(
                         label = stringResource(R.string.ai_portfolio_new_analysis),
                         onClick = onRetry,
                         testTag = "portfolio_ai_reanalyze_button",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                     )
                 }
                 else -> Unit

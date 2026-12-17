@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -100,6 +103,7 @@ import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
 import br.com.terras.app.dsm.ui.component.liquidGlassScrollSync
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
@@ -764,13 +768,22 @@ private fun PortfolioEmptyView(
     onEmptyImportReset: () -> Unit
 ) {
     var showInlineImport by remember { mutableStateOf(false) }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val effectiveBottomPadding = maxOf(
+        imeBottom + AppBottomSpacing.BottomActionPadding,
+        navBarBottom + AppBottomSpacing.FloatingNavClearance
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = topPadding, bottom = 96.dp)
-            .imePadding()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = topPadding + 8.dp,
+                bottom = effectiveBottomPadding
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         AnimatedContent(

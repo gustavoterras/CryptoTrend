@@ -39,7 +39,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -246,7 +247,6 @@ fun AiAnalysisBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navigationBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val view = LocalView.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -316,6 +316,7 @@ fun AiAnalysisBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = minSheetHeight, max = maxSheetHeight)
+                    .navigationBarsPadding()
                     .imePadding(),
                 content = {
                     Column(
@@ -452,7 +453,7 @@ fun AiAnalysisBottomSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = navigationBarBottomPadding + 16.dp),
+                            .padding(bottom = AppBottomSpacing.BottomActionPadding),
                         contentAlignment = Alignment.Center
                     ) {
                         bottomBar()
@@ -486,7 +487,8 @@ fun AiAnalysisBottomSheet(
                 message = shareFeedback,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = navigationBarBottomPadding + 78.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 78.dp)
             )
         }
     }

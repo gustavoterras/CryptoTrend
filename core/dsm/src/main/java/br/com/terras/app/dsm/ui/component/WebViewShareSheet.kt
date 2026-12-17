@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import java.net.URI
 import java.util.Locale
 
@@ -194,6 +196,7 @@ internal fun WebViewShareBottomSheet(
         contentColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.60f),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
         dragHandle = {
             BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -208,7 +211,7 @@ internal fun WebViewShareBottomSheet(
                     .widthIn(max = 600.dp)
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
+                    .padding(bottom = AppBottomSpacing.BottomActionPadding)
                     .testTag("webview_share_sheet"),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {

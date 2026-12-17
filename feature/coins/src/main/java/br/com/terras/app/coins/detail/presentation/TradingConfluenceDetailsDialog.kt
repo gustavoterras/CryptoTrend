@@ -1,36 +1,29 @@
 package br.com.terras.app.coins.detail.presentation
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +41,8 @@ import br.com.terras.app.coins.detail.domain.ConfluencePillarType
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
 import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.cryptotrend.core.dsm.R
-import br.com.terras.app.dsm.ui.component.RippleButton
-import br.com.terras.app.dsm.ui.component.RippleButtonSize
-import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
-import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +53,6 @@ internal fun TradingConfluenceDetailsBottomSheet(
     verdictColor: Color,
     buyColor: Color,
     sellColor: Color,
-    onCreateAlertClick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -107,25 +96,23 @@ internal fun TradingConfluenceDetailsBottomSheet(
                 .align(Alignment.CenterHorizontally)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = stringResource(R.string.analysis_confluence_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface
                 )
                 Text(
                     text = "$horizonLabel · $activePillarsLabel",
-                    style = MaterialTheme.typography.labelSmall.merge(
+                    style = MaterialTheme.typography.bodySmall.merge(
                         TextStyle(fontFeatureSettings = "tnum")
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -201,48 +188,6 @@ internal fun TradingConfluenceDetailsBottomSheet(
                 lineHeight = 15.sp,
                 modifier = Modifier.testTag("confluence_disclaimer_text")
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onCreateAlertClick != null) {
-                    RippleButton(
-                        text = stringResource(R.string.alert_confluence_create_from_signal_cta),
-                        size = RippleButtonSize.FILL,
-                        variant = RippleButtonVariant.SECONDARY,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_notifications_active_24dp),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("confluence_details_create_alert_button"),
-                        onClick = {
-                            onDismiss()
-                            onCreateAlertClick()
-                        }
-                    )
-                }
-
-                RippleButton(
-                    text = stringResource(R.string.analysis_help_got_it),
-                    size = RippleButtonSize.FILL,
-                    variant = RippleButtonVariant.PRIMARY,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("confluence_details_sheet_confirm"),
-                    onClick = onDismiss
-                )
-            }
         }
     }
 }

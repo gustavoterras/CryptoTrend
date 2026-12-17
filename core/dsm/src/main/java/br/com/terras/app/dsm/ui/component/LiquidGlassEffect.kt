@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -258,6 +260,7 @@ fun Modifier.liquidGlassSurface(
     lensRadiusProvider: () -> Float = { 0f },
     lensZoomProvider: () -> Float = { 1f }
 ): Modifier = composed {
+    val backdropFallbackColor = MaterialTheme.colorScheme.background
     var targetWindowOffset by remember { mutableStateOf(Offset.Zero) }
     val effectRenderNode = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -316,10 +319,10 @@ fun Modifier.liquidGlassSurface(
             } else {
                 Brush.linearGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.94f),
-                        0.38f to Color.White.copy(alpha = 0.45f),
-                        0.72f to accentTint.copy(alpha = 0.22f),
-                        1.0f to Color.White.copy(alpha = 0.76f)
+                        0.0f to Color.White.copy(alpha = 0.96f),
+                        0.36f to Color.Black.copy(alpha = 0.12f),
+                        0.72f to accentTint.copy(alpha = 0.24f),
+                        1.0f to Color.Black.copy(alpha = 0.10f)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(size.width, size.height)
@@ -329,7 +332,7 @@ fun Modifier.liquidGlassSurface(
             val innerShadowBorderColor = if (isDark) {
                 Color.Black.copy(alpha = 0.26f)
             } else {
-                Color.Black.copy(alpha = 0.06f)
+                Color.Black.copy(alpha = 0.09f)
             }
 
             onDrawWithContent {
@@ -362,6 +365,7 @@ fun Modifier.liquidGlassSurface(
                         blurPx = blurPx,
                         padPx = padPx,
                         isDark = isDark,
+                        backdropFallbackColor = backdropFallbackColor,
                         lensCenterX = lensCenterXProvider(),
                         lensRadius = lensRadiusProvider(),
                         lensZoom = lensZoomProvider()
@@ -432,6 +436,7 @@ private fun drawLiveRefractedBackdrop(
     blurPx: Float,
     padPx: Int,
     isDark: Boolean,
+    backdropFallbackColor: Color,
     lensCenterX: Float,
     lensRadius: Float,
     lensZoom: Float
@@ -447,6 +452,7 @@ private fun drawLiveRefractedBackdrop(
     effectNode.setPosition(0, 0, effectW, effectH)
     val recordingCanvas = effectNode.beginRecording()
     try {
+        recordingCanvas.drawColor(backdropFallbackColor.toArgb())
         recordingCanvas.translate(-(dx - padPx), -(dy - padPx))
         recordingCanvas.drawRenderNode(sourceNode)
     } finally {

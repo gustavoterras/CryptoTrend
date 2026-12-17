@@ -208,6 +208,7 @@ fun CoinsActivityCompose(
         topBar = {
             StickyHeaderView(
                 title = stringResource(R.string.nav_market),
+                animateMenuEntrance = true,
                 trailingAction = {
                     AlertsHeaderButton(
                         activeCount = activeAlertsCount,

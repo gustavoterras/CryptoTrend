@@ -558,7 +558,7 @@
     <string name="alert_screen_edit_cd">Edit alert</string>
     <string name="alert_screen_edit_title">Edit Price Alert</string>
     <string name="alert_screen_save_changes">Save changes</string>
-    <string name="alert_screen_open_all_cta">Manage all alerts</string>
+    <string name="alert_screen_open_all_cta">Manage alerts</string>
     <string name="alert_screen_pause_all">Pause all</string>
     <string name="alert_screen_resume_all">Resume all</string>
     <string name="alert_screen_no_filter_results">No alerts match your current filter.</string>

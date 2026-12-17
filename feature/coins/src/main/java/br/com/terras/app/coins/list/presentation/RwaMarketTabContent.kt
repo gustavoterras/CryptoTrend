@@ -103,6 +103,7 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -608,7 +609,7 @@ private fun RwaDetailSheetOverlay(
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
-                        .padding(bottom = 24.dp)
+                        .padding(bottom = AppBottomSpacing.BottomActionPadding)
                 ) {
             // Header row: Logo + Name/Symbol/Type + Close
             Row(

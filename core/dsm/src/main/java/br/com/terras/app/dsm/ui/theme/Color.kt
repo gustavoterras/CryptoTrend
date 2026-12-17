@@ -2,20 +2,20 @@ package br.com.terras.app.dsm.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val md_theme_light_primary = Color(0xFFFFFFFF)
+val md_theme_light_primary = Color(0xFFF3F6FA)
 val md_theme_light_secondary = Color(0xFF0D8756)
-val md_theme_light_tertiary = Color(0xFFD4DFEE)
+val md_theme_light_tertiary = Color(0xFFE6ECF4)
 val md_theme_light_error = Color(0xFFE04838)
-val md_theme_light_background = Color(0xFFE8EEF5)
+val md_theme_light_background = Color(0xFFFFFFFF)
 val md_theme_light_surface = Color(0xFF111827)
 val md_theme_light_outline = Color(0xFF7D8B9D)
 val md_theme_light_inverseSurface = Color(0xFF1E222B)
 val md_theme_light_inversePrimary = Color(0xFFD97706)
 val md_theme_light_shadow = Color(0xFF000000)
 val md_theme_light_surfaceTint = Color(0xFF0D8756)
-val md_theme_light_outlineVariant = Color(0xFFCBD5E1)
+val md_theme_light_outlineVariant = Color(0xFFDCE4EE)
 val md_theme_light_scrim = Color(0xFF0E9F66)
-val md_theme_light_secondary_container = Color(0xFFD6F3E6)
+val md_theme_light_secondary_container = Color(0xFFDDF5EB)
 val md_theme_light_on_secondary_container = Color(0xFF076E44)
 val md_theme_light_on_surface_variant = Color(0xFF4B5563)
 

@@ -78,6 +78,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -631,7 +632,7 @@ internal fun EditConfluenceAlertSheet(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
@@ -689,7 +690,7 @@ internal fun EditConfluenceAlertSheet(
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.PRIMARY,
                 modifier = Modifier
-                    .padding(top = 8.dp, bottom = 4.dp)
+                    .padding(top = 8.dp)
                     .testTag("edit_confluence_alert_save_button"),
                 onClick = {
                     val parsed = parseConfluenceTargetScoreInput(targetScoreInput)

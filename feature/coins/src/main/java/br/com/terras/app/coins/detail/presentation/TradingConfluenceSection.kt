@@ -167,7 +167,6 @@ internal fun TradingConfluenceSection(
             verdictColor = verdictAccentColor,
             buyColor = buyColor,
             sellColor = sellColor,
-            onCreateAlertClick = onCreateAlertClick,
             onDismiss = { showDetailsDialog = false }
         )
     }

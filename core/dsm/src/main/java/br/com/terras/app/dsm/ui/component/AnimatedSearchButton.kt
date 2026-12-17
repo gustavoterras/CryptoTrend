@@ -15,14 +15,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -109,15 +107,6 @@ fun AnimatedSearchFab(
         },
         animationSpec = tween(durationMillis = 200),
         label = "searchFabIconTint"
-    )
-
-    val dotScale by animateFloatAsState(
-        targetValue = if (isSearchOpen) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "searchFabDotScale"
     )
 
     val iconBounce = remember { Animatable(1f) }
@@ -293,18 +282,16 @@ fun AnimatedSearchFab(
                             )
                     },
                     label = "searchFabIconMorph",
-                    modifier = Modifier
-                        .offset(y = if (isSearchOpen) (-1).dp else 0.dp)
-                        .graphicsLayer {
-                            val effectiveScale = if (isSearchOpen) {
-                                iconBounce.value.coerceAtLeast(1.04f)
-                            } else {
-                                iconBounce.value
-                            }
-                            scaleX = effectiveScale
-                            scaleY = effectiveScale
-                            rotationZ = iconRotation.value
+                    modifier = Modifier.graphicsLayer {
+                        val effectiveScale = if (isSearchOpen) {
+                            iconBounce.value.coerceAtLeast(1.04f)
+                        } else {
+                            iconBounce.value
                         }
+                        scaleX = effectiveScale
+                        scaleY = effectiveScale
+                        rotationZ = iconRotation.value
+                    }
                 ) { open ->
                     if (open) {
                         Icon(
@@ -322,20 +309,6 @@ fun AnimatedSearchFab(
                         )
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 5.dp)
-                        .size(4.dp)
-                        .graphicsLayer {
-                            scaleX = dotScale
-                            scaleY = dotScale
-                            alpha = dotScale.coerceIn(0f, 1f)
-                        }
-                        .clip(CircleShape)
-                        .background(haloColor)
-                )
             }
         }
     }
