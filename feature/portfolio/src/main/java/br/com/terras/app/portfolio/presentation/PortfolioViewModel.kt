@@ -251,6 +251,8 @@ class PortfolioViewModel @Inject constructor(
 
     private var lastFetchedCoinIds: Set<String> = emptySet()
     private val chartSeriesCache = mutableMapOf<Pair<String, Int>, List<Pair<Long, Double>>>()
+    private var evolutionDirty: Boolean = true
+    private var activeEvolutionFetchKey: Triple<PortfolioEvolutionPeriod, Int, List<String>>? = null
     private var quotesJob: Job? = null
     private var evolutionJob: Job? = null
     private var pickerSearchJob: Job? = null
@@ -401,6 +403,8 @@ class PortfolioViewModel @Inject constructor(
                         lastFetchedCoinIds = emptySet()
                         _quotes.value = emptyMap()
                         chartSeriesCache.clear()
+                        evolutionDirty = true
+                        activeEvolutionFetchKey = null
                         _coinPickerState.update { it.copy(topCoins = emptyList()) }
                         val records = _transactions.value.orEmpty()
                         val coinIds = records.map { it.coinId.trim().lowercase() }
@@ -408,12 +412,16 @@ class PortfolioViewModel @Inject constructor(
                             .distinct()
                         if (coinIds.isNotEmpty()) {
                             refreshMarketQuotes(coinIds, showRefreshingIndicator = false)
-                            ensureEvolutionChart(
-                                records = records,
-                                coinIds = coinIds,
-                                period = _selectedEvolutionPeriod.value,
-                                forceRefresh = true
-                            )
+                            if (_activeTab.value == PortfolioSubTab.EVOLUTION) {
+                                ensureEvolutionChart(
+                                    records = records,
+                                    period = _selectedEvolutionPeriod.value,
+                                    forceRefresh = true
+                                )
+                            } else {
+                                evolutionJob?.cancel()
+                                _evolutionState.value = PortfolioEvolutionState.Loading
+                            }
                         }
                         val openEditor = _editorState.value
                         if (openEditor.isOpen) {
@@ -425,8 +433,10 @@ class PortfolioViewModel @Inject constructor(
                                 fetchSelectedCoinPrice(selectedCoin)
                             }
                         }
-                    } else {
+                    } else if (_activeTab.value == PortfolioSubTab.EVOLUTION) {
                         rebuildEvolutionFromCacheIfReady()
+                    } else {
+                        evolutionDirty = true
                     }
                 }
         }
@@ -455,6 +465,7 @@ class PortfolioViewModel @Inject constructor(
         viewModelScope.launch {
             useCase.observeTransactions().collect { records ->
                 _transactions.value = records
+                evolutionDirty = true
                 val coinIds = records.map { it.coinId.trim().lowercase() }
                     .filter { it.isNotEmpty() }
                     .toSet()
@@ -463,17 +474,19 @@ class PortfolioViewModel @Inject constructor(
                     lastFetchedCoinIds = emptySet()
                     _isOfflineFallback.value = false
                     evolutionJob?.cancel()
+                    activeEvolutionFetchKey = null
                     _evolutionState.value = PortfolioEvolutionState.Loading
                 } else {
                     if (!lastFetchedCoinIds.containsAll(coinIds)) {
                         refreshMarketQuotes(coinIds.toList(), showRefreshingIndicator = false)
                     }
-                    ensureEvolutionChart(
-                        records = records,
-                        coinIds = coinIds.toList(),
-                        period = _selectedEvolutionPeriod.value,
-                        forceRefresh = false
-                    )
+                    if (_activeTab.value == PortfolioSubTab.EVOLUTION) {
+                        ensureEvolutionChart(
+                            records = records,
+                            period = _selectedEvolutionPeriod.value,
+                            forceRefresh = false
+                        )
+                    }
                 }
             }
         }
@@ -490,13 +503,14 @@ class PortfolioViewModel @Inject constructor(
                 if (ids.isNotEmpty()) {
                     refreshMarketQuotes(ids, showRefreshingIndicator = true)
                     val records = _transactions.value.orEmpty()
-                    if (records.isNotEmpty()) {
+                    if (records.isNotEmpty() && _activeTab.value == PortfolioSubTab.EVOLUTION) {
                         ensureEvolutionChart(
                             records = records,
-                            coinIds = ids,
                             period = _selectedEvolutionPeriod.value,
-                            forceRefresh = true
+                            forceRefresh = false
                         )
+                    } else if (records.isNotEmpty()) {
+                        evolutionDirty = true
                     }
                 }
             }
@@ -507,19 +521,16 @@ class PortfolioViewModel @Inject constructor(
             }
             is PortfolioIntent.SelectEvolutionPeriod -> {
                 if (_selectedEvolutionPeriod.value == intent.period &&
+                    !evolutionDirty &&
                     _evolutionState.value is PortfolioEvolutionState.Ready
                 ) {
                     return
                 }
                 _selectedEvolutionPeriod.value = intent.period
                 val records = _transactions.value.orEmpty()
-                val ids = records.map { it.coinId.trim().lowercase() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                if (records.isNotEmpty() && ids.isNotEmpty()) {
+                if (records.isNotEmpty()) {
                     ensureEvolutionChart(
                         records = records,
-                        coinIds = ids,
                         period = intent.period,
                         forceRefresh = false
                     )
@@ -527,13 +538,9 @@ class PortfolioViewModel @Inject constructor(
             }
             is PortfolioIntent.RetryEvolutionChart -> {
                 val records = _transactions.value.orEmpty()
-                val ids = records.map { it.coinId.trim().lowercase() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                if (records.isNotEmpty() && ids.isNotEmpty()) {
+                if (records.isNotEmpty()) {
                     ensureEvolutionChart(
                         records = records,
-                        coinIds = ids,
                         period = _selectedEvolutionPeriod.value,
                         forceRefresh = true
                     )
@@ -542,16 +549,12 @@ class PortfolioViewModel @Inject constructor(
             is PortfolioIntent.SelectSubTab -> {
                 _activeTab.value = intent.tab
                 if (intent.tab == PortfolioSubTab.EVOLUTION &&
-                    _evolutionState.value !is PortfolioEvolutionState.Ready
+                    (evolutionDirty || _evolutionState.value !is PortfolioEvolutionState.Ready)
                 ) {
                     val records = _transactions.value.orEmpty()
-                    val ids = records.map { it.coinId.trim().lowercase() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                    if (records.isNotEmpty() && ids.isNotEmpty()) {
+                    if (records.isNotEmpty()) {
                         ensureEvolutionChart(
                             records = records,
-                            coinIds = ids,
                             period = _selectedEvolutionPeriod.value,
                             forceRefresh = false
                         )
@@ -997,6 +1000,13 @@ class PortfolioViewModel @Inject constructor(
                         if (fetchedIcons.isNotEmpty()) {
                             _coinIconsBySymbol.update { it + fetchedIcons }
                         }
+                        val nowMillis = System.currentTimeMillis()
+                        fetched.forEach { (coinId, quote) ->
+                            val sparklineSeries = quote.toSparklineSeries(fallbackNowMillis = nowMillis)
+                            if (sparklineSeries.isNotEmpty()) {
+                                chartSeriesCache[coinId.trim().lowercase() to SPARKLINE_BUCKET_DAYS] = sparklineSeries
+                            }
+                        }
                     }
                     val previousQuotes = _quotes.value
                     val updatedQuotes = previousQuotes + fetched
@@ -1007,7 +1017,11 @@ class PortfolioViewModel @Inject constructor(
                     lastFetchedCoinIds = lastFetchedCoinIds + coinIds.toSet()
                     _isOfflineFallback.value = false
                     if (quotesChanged) {
-                        rebuildEvolutionFromCacheIfReady()
+                        if (_activeTab.value == PortfolioSubTab.EVOLUTION) {
+                            rebuildEvolutionFromCacheIfReady()
+                        } else {
+                            evolutionDirty = true
+                        }
                     }
                 }
                 .onFailure {
@@ -1017,41 +1031,167 @@ class PortfolioViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Canonicalizes fetch buckets to at most 2 granularities per coin:
+     * - 7 days (served directly from batch `/coins/markets?sparkline=true` at 0 extra requests for 1D & 7D)
+     * - 365 days (single Room-cached fetch reused across 30D, 90D, and ALL)
+     */
     private fun resolveFetchDaysForPeriod(
         records: List<PortfolioTransactionRecord>,
         period: PortfolioEvolutionPeriod
     ): Int {
-        if (period != PortfolioEvolutionPeriod.ALL) return period.days
-        val earliestTs = records.minOfOrNull { it.timestamp } ?: return period.days
-        val elapsedDays = ((System.currentTimeMillis() - earliestTs).coerceAtLeast(0L) / 86_400_000L).toInt() + 1
-        return when {
-            elapsedDays <= 1 -> 1
-            elapsedDays <= 7 -> 7
-            elapsedDays <= 30 -> 30
-            elapsedDays <= 90 -> 90
-            else -> 365
+        return when (period) {
+            PortfolioEvolutionPeriod.DAY,
+            PortfolioEvolutionPeriod.WEEK -> SPARKLINE_BUCKET_DAYS
+            PortfolioEvolutionPeriod.MONTH,
+            PortfolioEvolutionPeriod.THREE_MONTHS -> LONG_HISTORY_BUCKET_DAYS
+            PortfolioEvolutionPeriod.ALL -> {
+                val earliestTs = records.minOfOrNull { it.timestamp } ?: return LONG_HISTORY_BUCKET_DAYS
+                val elapsedDays = ((System.currentTimeMillis() - earliestTs).coerceAtLeast(0L) / MILLIS_PER_DAY).toInt() + 1
+                if (elapsedDays <= SPARKLINE_BUCKET_DAYS) {
+                    SPARKLINE_BUCKET_DAYS
+                } else {
+                    LONG_HISTORY_BUCKET_DAYS
+                }
+            }
         }
+    }
+
+    /**
+     * Returns only coins that actually affect the chart in [period] (non-zero balance at window start
+     * or transacted during the window), ordered by estimated value descending so major holdings are
+     * prioritized and long-tail dust doesn't exhaust CoinGecko's rate limit.
+     */
+    private fun resolveActiveEvolutionCoinIds(
+        records: List<PortfolioTransactionRecord>,
+        period: PortfolioEvolutionPeriod,
+        quotes: Map<String, PortfolioMarketQuote>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<String> {
+        if (records.isEmpty()) return emptyList()
+
+        val chronological = records.sortedWith(
+            compareBy<PortfolioTransactionRecord> { it.timestamp }.thenBy { it.id }
+        )
+        val startMillis = if (period == PortfolioEvolutionPeriod.ALL) {
+            0L
+        } else {
+            (nowMillis - period.days.toLong() * MILLIS_PER_DAY).coerceAtLeast(0L)
+        }
+
+        val qtyBeforeStart = mutableMapOf<String, Double>()
+        val qtyAtEnd = mutableMapOf<String, Double>()
+        val lastPriceByCoin = mutableMapOf<String, Double>()
+        val transactedInPeriod = mutableSetOf<String>()
+
+        chronological.forEach { tx ->
+            val coinId = tx.coinId.trim().lowercase()
+            if (coinId.isEmpty()) return@forEach
+
+            val delta = when (tx.type) {
+                PortfolioTransactionType.BUY,
+                PortfolioTransactionType.TRANSFER_IN -> tx.quantity.coerceAtLeast(0.0)
+                PortfolioTransactionType.SELL,
+                PortfolioTransactionType.TRANSFER_OUT -> -tx.quantity.coerceAtLeast(0.0)
+            }
+            if (tx.unitPrice > 0.0) {
+                lastPriceByCoin[coinId] = tx.unitPrice
+            }
+            val updatedEnd = ((qtyAtEnd[coinId] ?: 0.0) + delta).coerceAtLeast(0.0)
+            qtyAtEnd[coinId] = if (updatedEnd <= EVOLUTION_QTY_EPSILON) 0.0 else updatedEnd
+
+            if (tx.timestamp < startMillis) {
+                qtyBeforeStart[coinId] = qtyAtEnd[coinId] ?: 0.0
+            } else {
+                transactedInPeriod.add(coinId)
+            }
+        }
+
+        val activeCoins = linkedSetOf<String>()
+        qtyBeforeStart.forEach { (coinId, qty) ->
+            if (qty > EVOLUTION_QTY_EPSILON) activeCoins.add(coinId)
+        }
+        activeCoins.addAll(transactedInPeriod)
+
+        return activeCoins
+            .sortedByDescending { coinId ->
+                val price = quotes[coinId]?.currentPrice ?: lastPriceByCoin[coinId] ?: 0.0
+                val peakQty = maxOf(qtyAtEnd[coinId] ?: 0.0, qtyBeforeStart[coinId] ?: 0.0)
+                peakQty * price
+            }
+    }
+
+    private fun seedSparklinesFromQuotes(coinIds: List<String>) {
+        val currentQuotes = _quotes.value
+        if (currentQuotes.isEmpty()) return
+        val nowMillis = System.currentTimeMillis()
+        coinIds.forEach { coinId ->
+            if ((coinId to SPARKLINE_BUCKET_DAYS) !in chartSeriesCache) {
+                val sparkline = currentQuotes[coinId]?.toSparklineSeries(fallbackNowMillis = nowMillis).orEmpty()
+                if (sparkline.isNotEmpty()) {
+                    chartSeriesCache[coinId to SPARKLINE_BUCKET_DAYS] = sparkline
+                }
+            }
+        }
+    }
+
+    private fun cachedSeriesForCoins(
+        coinIds: List<String>,
+        fetchDays: Int,
+        allowWiderFallback: Boolean = false
+    ): Map<String, List<Pair<Long, Double>>> {
+        val result = linkedMapOf<String, List<Pair<Long, Double>>>()
+        coinIds.forEach { coinId ->
+            val exact = chartSeriesCache[coinId to fetchDays]
+            val series = when {
+                exact != null && exact.isNotEmpty() -> exact
+                allowWiderFallback && fetchDays < LONG_HISTORY_BUCKET_DAYS -> {
+                    chartSeriesCache[coinId to LONG_HISTORY_BUCKET_DAYS]?.takeIf { it.isNotEmpty() }
+                }
+                else -> null
+            }
+            if (series != null) {
+                result[coinId] = series
+            }
+        }
+        return result
     }
 
     private fun ensureEvolutionChart(
         records: List<PortfolioTransactionRecord>,
-        coinIds: List<String>,
         period: PortfolioEvolutionPeriod,
         forceRefresh: Boolean
     ) {
-        if (records.isEmpty() || coinIds.isEmpty()) return
+        if (records.isEmpty()) return
 
         val fetchDays = resolveFetchDaysForPeriod(records, period)
+        val activeCoinIds = resolveActiveEvolutionCoinIds(records, period, _quotes.value)
+        if (activeCoinIds.isEmpty()) {
+            evolutionDirty = false
+            _evolutionState.value = PortfolioEvolutionState.Ready(
+                buildEvolutionChartForActiveCurrency(
+                    records = records,
+                    series = emptyMap(),
+                    period = period
+                )
+            )
+            return
+        }
+
+        if (fetchDays <= SPARKLINE_BUCKET_DAYS) {
+            seedSparklinesFromQuotes(activeCoinIds)
+        }
+
+        val networkCandidateCoinIds = activeCoinIds.take(MAX_EVOLUTION_CHART_COINS)
         val missingCoinIds = if (forceRefresh) {
-            coinIds
+            networkCandidateCoinIds
         } else {
-            coinIds.filter { (it to fetchDays) !in chartSeriesCache }
+            networkCandidateCoinIds.filter { (it to fetchDays) !in chartSeriesCache }
         }
 
         if (missingCoinIds.isEmpty()) {
-            val cachedSeries = coinIds.mapNotNull { coinId ->
-                chartSeriesCache[coinId to fetchDays]?.let { coinId to it }
-            }.toMap()
+            val cachedSeries = cachedSeriesForCoins(activeCoinIds, fetchDays, allowWiderFallback = true)
+            evolutionDirty = false
             _evolutionState.value = PortfolioEvolutionState.Ready(
                 buildEvolutionChartForActiveCurrency(
                     records = records,
@@ -1062,19 +1202,39 @@ class PortfolioViewModel @Inject constructor(
             return
         }
 
+        val fetchKey = Triple(period, fetchDays, missingCoinIds)
+        if (!forceRefresh && evolutionJob?.isActive == true && activeEvolutionFetchKey == fetchKey) {
+            return
+        }
+
         evolutionJob?.cancel()
+        activeEvolutionFetchKey = fetchKey
         evolutionJob = viewModelScope.launch {
-            _evolutionState.value = PortfolioEvolutionState.Loading
-            useCase.getCoinsMarketCharts(missingCoinIds, fetchDays)
-                .onSuccess { fetchedMap ->
-                    fetchedMap.forEach { (coinId, series) ->
-                        chartSeriesCache[coinId to fetchDays] = series
+            try {
+                _evolutionState.value = PortfolioEvolutionState.Loading
+
+                // For 1D/7D, if batch quotes (with sparkline_in_7d) are currently loading,
+                // wait briefly for them to populate the 7d sparkline cache before firing /market_chart.
+                if (fetchDays <= SPARKLINE_BUCKET_DAYS && quotesJob?.isActive == true) {
+                    quotesJob?.join()
+                    seedSparklinesFromQuotes(activeCoinIds)
+                }
+
+                val remainingMissing = if (forceRefresh) {
+                    if (fetchDays <= SPARKLINE_BUCKET_DAYS) {
+                        networkCandidateCoinIds.filter { (it to SPARKLINE_BUCKET_DAYS) !in chartSeriesCache }
+                    } else {
+                        networkCandidateCoinIds
                     }
-                    val combinedSeries = coinIds.mapNotNull { coinId ->
-                        chartSeriesCache[coinId to fetchDays]?.let { coinId to it }
-                    }.toMap()
+                } else {
+                    networkCandidateCoinIds.filter { (it to fetchDays) !in chartSeriesCache }
+                }
+
+                if (remainingMissing.isEmpty()) {
                     val latestRecords = _transactions.value.orEmpty()
                     if (latestRecords.isNotEmpty()) {
+                        val combinedSeries = cachedSeriesForCoins(activeCoinIds, fetchDays, allowWiderFallback = true)
+                        evolutionDirty = false
                         _evolutionState.value = PortfolioEvolutionState.Ready(
                             buildEvolutionChartForActiveCurrency(
                                 records = latestRecords,
@@ -1083,23 +1243,47 @@ class PortfolioViewModel @Inject constructor(
                             )
                         )
                     }
+                    return@launch
                 }
-                .onFailure {
-                    val cachedAny = coinIds.mapNotNull { coinId ->
-                        chartSeriesCache[coinId to fetchDays]?.let { coinId to it }
-                    }.toMap()
-                    if (cachedAny.isNotEmpty()) {
-                        _evolutionState.value = PortfolioEvolutionState.Ready(
-                            buildEvolutionChartForActiveCurrency(
-                                records = _transactions.value.orEmpty(),
-                                series = cachedAny,
-                                period = period
+
+                useCase.getCoinsMarketCharts(remainingMissing, fetchDays)
+                    .onSuccess { fetchedMap ->
+                        fetchedMap.forEach { (coinId, series) ->
+                            chartSeriesCache[coinId to fetchDays] = series
+                        }
+                        val combinedSeries = cachedSeriesForCoins(activeCoinIds, fetchDays, allowWiderFallback = true)
+                        val latestRecords = _transactions.value.orEmpty()
+                        if (latestRecords.isNotEmpty()) {
+                            evolutionDirty = false
+                            _evolutionState.value = PortfolioEvolutionState.Ready(
+                                buildEvolutionChartForActiveCurrency(
+                                    records = latestRecords,
+                                    series = combinedSeries,
+                                    period = period
+                                )
                             )
-                        )
-                    } else {
-                        _evolutionState.value = PortfolioEvolutionState.Error
+                        }
                     }
+                    .onFailure {
+                        val cachedAny = cachedSeriesForCoins(activeCoinIds, fetchDays, allowWiderFallback = true)
+                        if (cachedAny.isNotEmpty()) {
+                            evolutionDirty = false
+                            _evolutionState.value = PortfolioEvolutionState.Ready(
+                                buildEvolutionChartForActiveCurrency(
+                                    records = _transactions.value.orEmpty(),
+                                    series = cachedAny,
+                                    period = period
+                                )
+                            )
+                        } else {
+                            _evolutionState.value = PortfolioEvolutionState.Error
+                        }
+                    }
+            } finally {
+                if (activeEvolutionFetchKey == fetchKey) {
+                    activeEvolutionFetchKey = null
                 }
+            }
         }
     }
 
@@ -1109,13 +1293,13 @@ class PortfolioViewModel @Inject constructor(
         if (_evolutionState.value !is PortfolioEvolutionState.Ready) return
         val period = _selectedEvolutionPeriod.value
         val fetchDays = resolveFetchDaysForPeriod(records, period)
-        val coinIds = records.map { it.coinId.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-        val cachedSeries = coinIds.mapNotNull { coinId ->
-            chartSeriesCache[coinId to fetchDays]?.let { coinId to it }
-        }.toMap()
-        if (cachedSeries.isNotEmpty()) {
+        val activeCoinIds = resolveActiveEvolutionCoinIds(records, period, _quotes.value)
+        if (fetchDays <= SPARKLINE_BUCKET_DAYS) {
+            seedSparklinesFromQuotes(activeCoinIds)
+        }
+        val cachedSeries = cachedSeriesForCoins(activeCoinIds, fetchDays, allowWiderFallback = true)
+        if (cachedSeries.isNotEmpty() || activeCoinIds.isEmpty()) {
+            evolutionDirty = false
             _evolutionState.value = PortfolioEvolutionState.Ready(
                 buildEvolutionChartForActiveCurrency(
                     records = records,
@@ -1430,15 +1614,11 @@ class PortfolioViewModel @Inject constructor(
     private fun availableQuantityForCoin(
         coinId: String,
         excludingTransactionId: Long?
-    ): Double {
-        val records = _transactions.value.orEmpty()
-        val filtered = records.filterNot {
-            excludingTransactionId != null && it.id == excludingTransactionId
-        }
-        return useCase.buildSnapshot(filtered, emptyMap())
-            .availableQuantitiesByCoin[coinId.trim().lowercase()]
-            ?: 0.0
-    }
+    ): Double = useCase.availableQuantityForCoin(
+        transactions = _transactions.value.orEmpty(),
+        coinId = coinId,
+        excludingTransactionId = excludingTransactionId
+    )
 
     private fun saveTransaction() {
         val state = _editorState.value
@@ -1653,6 +1833,11 @@ class PortfolioViewModel @Inject constructor(
     }
 
     companion object {
+        private const val SPARKLINE_BUCKET_DAYS = 7
+        private const val LONG_HISTORY_BUCKET_DAYS = 365
+        private const val MAX_EVOLUTION_CHART_COINS = 8
+        private const val MILLIS_PER_DAY = 86_400_000L
+        private const val EVOLUTION_QTY_EPSILON = 1e-10
         private const val MAX_RECENT_PORTFOLIO_TRANSACTIONS = 6
         private const val MAX_HISTORICAL_PORTFOLIO_ANALYSES = 6
         private const val MAX_HISTORY_REPORT_CHARS = 1800

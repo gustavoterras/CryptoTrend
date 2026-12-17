@@ -39,7 +39,9 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
         if (snapshot != null && cachedDtos != null) {
             val age = cacheStore.currentTimeMillis() - snapshot.fetchedAtMillis
             if (age <= QUOTES_TTL_MILLIS) {
-                return Result.success(cachedDtos.mapNotNull { it.toDomainOrNull() }.associateBy { it.id })
+                return Result.success(
+                    cachedDtos.mapNotNull { it.toDomainOrNull(snapshot.fetchedAtMillis) }.associateBy { it.id }
+                )
             }
         }
 
@@ -48,18 +50,25 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
                 val response = circuitBreaker.execute(ProviderId.COINGECKO) {
                     api.getMarketQuotesByIds(cleanedIds.joinToString(","))
                 }
+                val fetchedAt = cacheStore.currentTimeMillis()
                 cacheStore.putSnapshot(
                     cacheKey = key,
                     category = CATEGORY_PORTFOLIO_QUOTES,
                     currency = currency,
-                    payloadJson = cacheStore.encodePayload(response)
+                    payloadJson = cacheStore.encodePayload(response),
+                    fetchedAtMillis = fetchedAt
                 )
-                Result.success(response.mapNotNull { it.toDomainOrNull() }.associateBy { it.id })
+                Result.success(
+                    response.mapNotNull { it.toDomainOrNull(fetchedAt) }.associateBy { it.id }
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (cachedDtos != null) {
-                    Result.success(cachedDtos.mapNotNull { it.toDomainOrNull() }.associateBy { it.id })
+                    val staleAt = snapshot?.fetchedAtMillis ?: cacheStore.currentTimeMillis()
+                    Result.success(
+                        cachedDtos.mapNotNull { it.toDomainOrNull(staleAt) }.associateBy { it.id }
+                    )
                 } else {
                     Result.failure(e)
                 }
@@ -75,7 +84,7 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
         if (snapshot != null && cachedDtos != null) {
             val age = cacheStore.currentTimeMillis() - snapshot.fetchedAtMillis
             if (age <= TOP_COINS_TTL_MILLIS) {
-                return Result.success(cachedDtos.mapNotNull { it.toDomainOrNull() })
+                return Result.success(cachedDtos.mapNotNull { it.toDomainOrNull(snapshot.fetchedAtMillis) })
             }
         }
 
@@ -84,18 +93,21 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
                 val response = circuitBreaker.execute(ProviderId.COINGECKO) {
                     api.getTopMarketCoins(perPage = limit)
                 }
+                val fetchedAt = cacheStore.currentTimeMillis()
                 cacheStore.putSnapshot(
                     cacheKey = key,
                     category = CATEGORY_PORTFOLIO_TOP,
                     currency = currency,
-                    payloadJson = cacheStore.encodePayload(response)
+                    payloadJson = cacheStore.encodePayload(response),
+                    fetchedAtMillis = fetchedAt
                 )
-                Result.success(response.mapNotNull { it.toDomainOrNull() })
+                Result.success(response.mapNotNull { it.toDomainOrNull(fetchedAt) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (cachedDtos != null) {
-                    Result.success(cachedDtos.mapNotNull { it.toDomainOrNull() })
+                    val staleAt = snapshot?.fetchedAtMillis ?: cacheStore.currentTimeMillis()
+                    Result.success(cachedDtos.mapNotNull { it.toDomainOrNull(staleAt) })
                 } else {
                     Result.failure(e)
                 }
@@ -107,14 +119,30 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
         val normalizedId = coinId.trim().lowercase()
         if (normalizedId.isEmpty()) return Result.success(emptyList())
         val currency = currentVsCurrency()
-        val key = "portfolio_chart:$normalizedId:$days:$currency"
+        val key = chartCacheKey(normalizedId, days, currency)
 
-        val snapshot = cacheStore.getSnapshot(key)
-        val cachedDto = snapshot?.let { cacheStore.decodeOrNull<PortfolioMarketChartDto>(it.payloadJson) }
-        if (snapshot != null && cachedDto != null) {
-            val age = cacheStore.currentTimeMillis() - snapshot.fetchedAtMillis
-            if (age <= CHART_TTL_MILLIS) {
-                return Result.success(cachedDto.toSeries())
+        // Check exact bucket first, then wider cached superset buckets (e.g. 365d covers 90d & 30d)
+        // so switching periods never triggers redundant CoinGecko /market_chart requests.
+        var bestStaleSeries: List<Pair<Long, Double>>? = null
+        val candidateDays = buildList {
+            add(days)
+            SUPERSET_CHART_BUCKETS.forEach { bucket ->
+                if (bucket > days) add(bucket)
+            }
+        }
+        val now = cacheStore.currentTimeMillis()
+        for (candidate in candidateDays) {
+            val candidateKey = chartCacheKey(normalizedId, candidate, currency)
+            val snapshot = cacheStore.getSnapshot(candidateKey) ?: continue
+            val cachedDto = cacheStore.decodeOrNull<PortfolioMarketChartDto>(snapshot.payloadJson) ?: continue
+            val series = cachedDto.toSeries()
+            if (series.isEmpty()) continue
+            val age = now - snapshot.fetchedAtMillis
+            if (age <= chartTtlForDays(candidate)) {
+                return Result.success(series)
+            }
+            if (bestStaleSeries == null) {
+                bestStaleSeries = series
             }
         }
 
@@ -133,13 +161,22 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (cachedDto != null) {
-                    Result.success(cachedDto.toSeries())
+                if (bestStaleSeries != null) {
+                    Result.success(bestStaleSeries)
                 } else {
                     Result.failure(e)
                 }
             }
         }
+    }
+
+    private fun chartCacheKey(coinId: String, days: Int, currency: String): String =
+        "portfolio_chart:$coinId:$days:$currency"
+
+    private fun chartTtlForDays(days: Int): Long = when {
+        days <= 7 -> CHART_TTL_MILLIS
+        days <= 90 -> CHART_MEDIUM_TTL_MILLIS
+        else -> CHART_LONG_TTL_MILLIS
     }
 
     private fun PortfolioMarketChartDto.toSeries(): List<Pair<Long, Double>> =
@@ -150,15 +187,20 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
             if (ts > 0L && price.isFinite() && price >= 0.0) ts to price else null
         }.sortedBy { it.first }
 
-    private fun PortfolioMarketCoinDto.toDomainOrNull(): PortfolioMarketQuote? {
+    private fun PortfolioMarketCoinDto.toDomainOrNull(fetchedAtMillis: Long): PortfolioMarketQuote? {
         val price = currentPrice ?: return null
+        val sparklinePrices = sparklineIn7d?.price
+            ?.filter { it.isFinite() && it >= 0.0 }
+            .orEmpty()
         return PortfolioMarketQuote(
             id = id.trim().lowercase(),
             symbol = symbol.trim().uppercase(),
             name = name.trim(),
             imageUrl = image.trim(),
             currentPrice = price,
-            priceChangePercentage24h = priceChangePercentage24h ?: 0.0
+            priceChangePercentage24h = priceChangePercentage24h ?: 0.0,
+            sparklineIn7dPrices = sparklinePrices,
+            sparklineFetchedAtMillis = if (sparklinePrices.size >= 2) fetchedAtMillis else 0L
         )
     }
 
@@ -169,6 +211,10 @@ class PortfolioMarketRepositoryImpl @Inject constructor(
 
         internal const val QUOTES_TTL_MILLIS = 2 * 60_000L
         internal const val TOP_COINS_TTL_MILLIS = 10 * 60_000L
-        internal const val CHART_TTL_MILLIS = 15 * 60_000L
+        internal const val CHART_TTL_MILLIS = 30 * 60_000L
+        internal const val CHART_MEDIUM_TTL_MILLIS = 60 * 60_000L
+        internal const val CHART_LONG_TTL_MILLIS = 6 * 60 * 60_000L
+
+        private val SUPERSET_CHART_BUCKETS = listOf(90, 365)
     }
 }

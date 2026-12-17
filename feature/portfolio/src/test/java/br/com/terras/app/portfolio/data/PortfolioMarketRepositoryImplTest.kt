@@ -5,6 +5,7 @@ import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.portfolio.network.ApiServicePortfolio
 import br.com.terras.app.portfolio.network.PortfolioMarketChartDto
 import br.com.terras.app.portfolio.network.PortfolioMarketCoinDto
+import br.com.terras.app.portfolio.network.PortfolioSparklineDto
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -112,5 +113,53 @@ class PortfolioMarketRepositoryImplTest {
         coEvery { api.getCoinMarketChart("bitcoin", 7) } throws RuntimeException("HTTP 429")
         val fallback = repository.getCoinMarketChart("bitcoin", 7).getOrThrow()
         Assert.assertEquals(2, fallback.size)
+    }
+
+    @Test
+    fun `getMarketQuotes maps sparkline_in_7d prices into 7d hourly series`() = runBlocking {
+        val btcDto = PortfolioMarketCoinDto(
+            id = "bitcoin",
+            symbol = "btc",
+            name = "Bitcoin",
+            image = "https://example.com/btc.png",
+            currentPrice = 95000.0,
+            priceChangePercentage24h = 2.1,
+            sparklineIn7d = PortfolioSparklineDto(price = listOf(90_000.0, 92_500.0, 95_000.0))
+        )
+        coEvery { api.getMarketQuotesByIds("bitcoin") } returns listOf(btcDto)
+
+        val quote = repository.getMarketQuotes(listOf("bitcoin")).getOrThrow()["bitcoin"]!!
+        Assert.assertEquals(listOf(90_000.0, 92_500.0, 95_000.0), quote.sparklineIn7dPrices)
+
+        val series = quote.toSparklineSeries()
+        Assert.assertEquals(3, series.size)
+        Assert.assertEquals(90_000.0, series.first().second, 0.001)
+        Assert.assertEquals(95_000.0, series.last().second, 0.001)
+        Assert.assertTrue(series.last().first > series.first().first)
+    }
+
+    @Test
+    fun `getCoinMarketChart reuses cached 365d superset bucket for 30d and 90d without network calls`() = runBlocking {
+        val dto365 = PortfolioMarketChartDto(
+            prices = listOf(
+                listOf(1_690_000_000_000.0, 60_000.0),
+                listOf(1_700_000_000_000.0, 90_000.0),
+                listOf(1_705_000_000_000.0, 95_000.0)
+            )
+        )
+        coEvery { api.getCoinMarketChart("bitcoin", 365) } returns dto365
+
+        val yearSeries = repository.getCoinMarketChart("bitcoin", 365).getOrThrow()
+        Assert.assertEquals(3, yearSeries.size)
+
+        // Requesting 30d and 90d within 6h TTL should reuse the cached 365d superset with zero extra API calls
+        cacheStore.nowMillis += 30 * 60_000L
+        val monthSeries = repository.getCoinMarketChart("bitcoin", 30).getOrThrow()
+        val quarterSeries = repository.getCoinMarketChart("bitcoin", 90).getOrThrow()
+        Assert.assertEquals(3, monthSeries.size)
+        Assert.assertEquals(3, quarterSeries.size)
+        coVerify(exactly = 1) { api.getCoinMarketChart("bitcoin", 365) }
+        coVerify(exactly = 0) { api.getCoinMarketChart("bitcoin", 30) }
+        coVerify(exactly = 0) { api.getCoinMarketChart("bitcoin", 90) }
     }
 }

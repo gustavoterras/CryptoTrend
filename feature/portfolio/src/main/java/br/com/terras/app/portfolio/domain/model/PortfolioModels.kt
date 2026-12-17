@@ -13,8 +13,36 @@ data class PortfolioMarketQuote(
     val name: String,
     val imageUrl: String,
     val currentPrice: Double,
-    val priceChangePercentage24h: Double
-)
+    val priceChangePercentage24h: Double,
+    val sparklineIn7dPrices: List<Double> = emptyList(),
+    val sparklineFetchedAtMillis: Long = 0L
+) {
+    /**
+     * Reconstructs a timestamped 7-day hourly price series from CoinGecko's `sparkline_in_7d`
+     * array bundled inside the batch `/coins/markets` response, avoiding per-coin `/market_chart`
+     * calls for 1D and 7D portfolio evolution charts.
+     */
+    fun toSparklineSeries(fallbackNowMillis: Long = System.currentTimeMillis()): List<Pair<Long, Double>> {
+        val validPrices = sparklineIn7dPrices.filter { it.isFinite() && it >= 0.0 }
+        if (validPrices.size < 2) return emptyList()
+        val endMillis = sparklineFetchedAtMillis.takeIf { it > 0L } ?: fallbackNowMillis
+        val spanMillis = SEVEN_DAYS_MILLIS
+        val stepMillis = spanMillis.toDouble() / (validPrices.size - 1).toDouble()
+        val startMillis = (endMillis - spanMillis).coerceAtLeast(0L)
+        return validPrices.mapIndexed { idx, price ->
+            val ts = if (idx == validPrices.lastIndex) {
+                endMillis
+            } else {
+                startMillis + (stepMillis * idx).toLong()
+            }
+            ts to price
+        }
+    }
+
+    private companion object {
+        private const val SEVEN_DAYS_MILLIS = 7L * 86_400_000L
+    }
+}
 
 @Immutable
 data class SelectableCoinVO(

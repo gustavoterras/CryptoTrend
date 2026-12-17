@@ -10,13 +10,19 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class PortfolioSparklineDto(
+    @SerialName("price") val price: List<Double> = emptyList()
+)
+
+@Serializable
 data class PortfolioMarketCoinDto(
     @SerialName("id") val id: String,
     @SerialName("symbol") val symbol: String,
     @SerialName("name") val name: String,
     @SerialName("image") val image: String = "",
     @SerialName("current_price") val currentPrice: Double? = null,
-    @SerialName("price_change_percentage_24h") val priceChangePercentage24h: Double? = null
+    @SerialName("price_change_percentage_24h") val priceChangePercentage24h: Double? = null,
+    @SerialName("sparkline_in_7d") val sparklineIn7d: PortfolioSparklineDto? = null
 )
 
 @Serializable
@@ -46,7 +52,7 @@ class ApiServicePortfolio(
         url("$baseUrl$COINS_MARKET_DATA_ROUTE")
         parameter(PARAM_IDS, ids)
         parameter(PARAM_VS_CURRENCY, currentVsCurrency())
-        parameter(PARAM_SPARKLINE, false)
+        parameter(PARAM_SPARKLINE, true)
     }.body()
 
     suspend fun getTopMarketCoins(perPage: Int = 25): List<PortfolioMarketCoinDto> = client.get {

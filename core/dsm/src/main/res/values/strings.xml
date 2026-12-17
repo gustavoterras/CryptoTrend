@@ -193,6 +193,8 @@
     <string name="portfolio_delete_dialog_message">Delete this %1$s of %2$s %3$s (%4$s)?</string>
     <string name="portfolio_type_buy_lower">buy</string>
     <string name="portfolio_type_sell_lower">sell</string>
+    <string name="portfolio_type_transfer_in_lower">transfer in</string>
+    <string name="portfolio_type_transfer_out_lower">transfer out</string>
     <string name="portfolio_protected_dialog_title">Protected transaction</string>
     <string name="portfolio_empty_title">Your Crypto Portfolio</string>
     <string name="portfolio_empty_description">Choose how you want to start: record your transactions manually or import a public wallet automatically.</string>

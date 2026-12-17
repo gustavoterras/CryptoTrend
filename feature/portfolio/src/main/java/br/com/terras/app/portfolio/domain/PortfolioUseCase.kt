@@ -6,6 +6,7 @@ import br.com.terras.app.common.onchain.OnChainHolding
 import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.network.resilience.CircuitBreakerOpenException
 import br.com.terras.app.portfolio.data.PortfolioMarketRepository
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod
 import br.com.terras.app.portfolio.domain.model.PortfolioEvolutionVO
@@ -17,7 +18,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 interface PortfolioUseCase {
@@ -46,6 +50,16 @@ interface PortfolioUseCase {
         candidateTransaction: PortfolioTransactionRecord?,
         excludingTransactionId: Long? = null
     ): Boolean
+
+    fun availableQuantityForCoin(
+        transactions: List<PortfolioTransactionRecord>,
+        coinId: String,
+        excludingTransactionId: Long? = null
+    ): Double = PortfolioCalculator().availableQuantityForCoin(
+        transactions = transactions,
+        coinId = coinId,
+        excludingTransactionId = excludingTransactionId
+    )
 
     suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>>
     suspend fun getCoinsMarketCharts(
@@ -119,6 +133,16 @@ class PortfolioUseCaseImpl @Inject constructor(
         excludingTransactionId = excludingTransactionId
     )
 
+    override fun availableQuantityForCoin(
+        transactions: List<PortfolioTransactionRecord>,
+        coinId: String,
+        excludingTransactionId: Long?
+    ): Double = calculator.availableQuantityForCoin(
+        transactions = transactions,
+        coinId = coinId,
+        excludingTransactionId = excludingTransactionId
+    )
+
     override suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>> =
         marketRepository.getMarketQuotes(coinIds)
 
@@ -129,18 +153,37 @@ class PortfolioUseCaseImpl @Inject constructor(
         val cleaned = coinIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
         if (cleaned.isEmpty()) return Result.success(emptyMap())
         return coroutineScope {
+            // Bound concurrent CoinGecko /market_chart requests so burst limits aren't tripped,
+            // and short-circuit queued requests as soon as a 429 / open circuit breaker occurs.
+            val semaphore = Semaphore(permits = MAX_CONCURRENT_CHART_FETCHES)
+            val rateLimited = AtomicBoolean(false)
+
             val results = cleaned.map { coinId ->
-                async { coinId to marketRepository.getCoinMarketChart(coinId, days) }
+                async {
+                    semaphore.withPermit {
+                        if (rateLimited.get()) {
+                            coinId to null
+                        } else {
+                            val res = marketRepository.getCoinMarketChart(coinId, days)
+                            res.exceptionOrNull()?.let { err ->
+                                if (isRateLimitFailure(err)) {
+                                    rateLimited.set(true)
+                                }
+                            }
+                            coinId to res
+                        }
+                    }
+                }
             }.awaitAll()
 
             val collected = linkedMapOf<String, List<Pair<Long, Double>>>()
             var firstFailure: Throwable? = null
             results.forEach { (coinId, result) ->
-                result.onSuccess { series ->
+                result?.onSuccess { series ->
                     if (series.isNotEmpty()) {
                         collected[coinId] = series
                     }
-                }.onFailure { err ->
+                }?.onFailure { err ->
                     if (firstFailure == null) firstFailure = err
                 }
             }
@@ -150,6 +193,19 @@ class PortfolioUseCaseImpl @Inject constructor(
                 Result.success(collected)
             }
         }
+    }
+
+    private fun isRateLimitFailure(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is CircuitBreakerOpenException) return true
+            val msg = current.message.orEmpty()
+            if (msg.contains("429") || msg.contains("too many requests", ignoreCase = true)) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     override suspend fun getTopSelectableCoins(): Result<List<SelectableCoinVO>> {
@@ -226,5 +282,9 @@ class PortfolioUseCaseImpl @Inject constructor(
             )
         }
         localRepository.replaceAllTransactions(records)
+    }
+
+    companion object {
+        private const val MAX_CONCURRENT_CHART_FETCHES = 2
     }
 }

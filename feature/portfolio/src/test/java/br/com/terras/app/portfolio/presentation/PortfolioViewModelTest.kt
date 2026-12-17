@@ -112,6 +112,7 @@ class PortfolioViewModelTest {
     ) : PortfolioMarketRepository {
         var quotesFetchCount = 0
         var chartFetchCount = 0
+        val chartFetchCalls = mutableListOf<Pair<String, Int>>()
 
         override suspend fun getMarketQuotes(coinIds: List<String>): Result<Map<String, PortfolioMarketQuote>> {
             quotesFetchCount++
@@ -126,6 +127,7 @@ class PortfolioViewModelTest {
             days: Int
         ): Result<List<Pair<Long, Double>>> {
             chartFetchCount++
+            chartFetchCalls += coinId to days
             val now = System.currentTimeMillis()
             val start = now - days * 86_400_000L
             return Result.success(
@@ -570,7 +572,7 @@ class PortfolioViewModelTest {
     }
 
     @Test
-    fun `selecting evolution period loads chart and caches period series`() = runTest {
+    fun `selecting evolution period loads lazily on evolution tab and shares canonical buckets`() = runTest {
         localRepo.insertTransaction(
             PortfolioTransactionRecord(
                 coinId = "bitcoin",
@@ -585,11 +587,26 @@ class PortfolioViewModelTest {
         )
         advanceUntilIdle()
 
+        // Default tab is ASSETS -> zero evolution /market_chart requests should fire eagerly
         val initialState = viewModel.uiState.value as PortfolioUiState.Content
-        assertEquals(PortfolioEvolutionPeriod.DAY, initialState.selectedEvolutionPeriod)
-        assertTrue(initialState.evolutionState is PortfolioEvolutionState.Ready)
-        val fetchesAfterDay = marketRepo.chartFetchCount
+        assertEquals(PortfolioSubTab.ASSETS, initialState.activeTab)
+        assertEquals(0, marketRepo.chartFetchCount)
 
+        // Opening EVOLUTION tab loads the default DAY period via canonical 7d bucket
+        viewModel.handleIntent(PortfolioIntent.SelectSubTab(PortfolioSubTab.EVOLUTION))
+        advanceUntilIdle()
+        val evolutionInitial = viewModel.uiState.value as PortfolioUiState.Content
+        assertEquals(PortfolioEvolutionPeriod.DAY, evolutionInitial.selectedEvolutionPeriod)
+        assertTrue(evolutionInitial.evolutionState is PortfolioEvolutionState.Ready)
+        val fetchesAfterDay = marketRepo.chartFetchCount
+        assertEquals(1, fetchesAfterDay)
+
+        // WEEK shares the canonical 7d bucket -> zero extra requests
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.WEEK))
+        advanceUntilIdle()
+        assertEquals(fetchesAfterDay, marketRepo.chartFetchCount)
+
+        // MONTH fetches canonical 365d bucket once
         viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.MONTH))
         advanceUntilIdle()
         val monthState = viewModel.uiState.value as PortfolioUiState.Content
@@ -597,18 +614,115 @@ class PortfolioViewModelTest {
         assertTrue(monthState.evolutionState is PortfolioEvolutionState.Ready)
         val fetchesAfterMonth = marketRepo.chartFetchCount
         assertEquals(fetchesAfterDay + 1, fetchesAfterMonth)
+        assertEquals("bitcoin" to 365, marketRepo.chartFetchCalls.last())
 
-        // Switching back to cached DAY period should reuse cache without refetching
-        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.DAY))
+        // THREE_MONTHS and ALL reuse the same 365d cache -> zero extra requests
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.THREE_MONTHS))
         advanceUntilIdle()
         assertEquals(fetchesAfterMonth, marketRepo.chartFetchCount)
 
-        // Selecting ALL period resolves Ready state
         viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.ALL))
         advanceUntilIdle()
         val allState = viewModel.uiState.value as PortfolioUiState.Content
         assertEquals(PortfolioEvolutionPeriod.ALL, allState.selectedEvolutionPeriod)
         assertTrue(allState.evolutionState is PortfolioEvolutionState.Ready)
+        assertEquals(fetchesAfterMonth, marketRepo.chartFetchCount)
+
+        // Switching back to cached DAY period reuses cache without refetching
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.DAY))
+        advanceUntilIdle()
+        assertEquals(fetchesAfterMonth, marketRepo.chartFetchCount)
+    }
+
+    @Test
+    fun `evolution 1D and 7D use batch quote sparklines with zero market_chart calls`() = runTest {
+        val now = System.currentTimeMillis()
+        marketRepo.quotesResult = Result.success(
+            mapOf(
+                "bitcoin" to PortfolioMarketQuote(
+                    id = "bitcoin",
+                    symbol = "BTC",
+                    name = "Bitcoin",
+                    imageUrl = "https://img/btc.png",
+                    currentPrice = 400_000.0,
+                    priceChangePercentage24h = 2.5,
+                    sparklineIn7dPrices = List(168) { idx -> 380_000.0 + idx * 120.0 },
+                    sparklineFetchedAtMillis = now
+                )
+            )
+        )
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 350_000.0,
+                timestamp = now - 30L * 86_400_000L
+            )
+        )
+        advanceUntilIdle()
+
+        viewModel.handleIntent(PortfolioIntent.SelectSubTab(PortfolioSubTab.EVOLUTION))
+        advanceUntilIdle()
+        assertTrue((viewModel.uiState.value as PortfolioUiState.Content).evolutionState is PortfolioEvolutionState.Ready)
+        assertEquals(0, marketRepo.chartFetchCount)
+
+        viewModel.handleIntent(PortfolioIntent.SelectEvolutionPeriod(PortfolioEvolutionPeriod.WEEK))
+        advanceUntilIdle()
+        assertTrue((viewModel.uiState.value as PortfolioUiState.Content).evolutionState is PortfolioEvolutionState.Ready)
+        assertEquals(0, marketRepo.chartFetchCount)
+    }
+
+    @Test
+    fun `evolution skips closed historical positions when fetching charts for recent periods`() = runTest {
+        val now = System.currentTimeMillis()
+        val sixtyDaysAgo = now - 60L * 86_400_000L
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "ethereum",
+                coinSymbol = "ETH",
+                coinName = "Ethereum",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 2.0,
+                unitPrice = 10_000.0,
+                timestamp = sixtyDaysAgo
+            )
+        )
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "ethereum",
+                coinSymbol = "ETH",
+                coinName = "Ethereum",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.SELL,
+                quantity = 2.0,
+                unitPrice = 12_000.0,
+                timestamp = sixtyDaysAgo + 86_400_000L
+            )
+        )
+        localRepo.insertTransaction(
+            PortfolioTransactionRecord(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                type = PortfolioTransactionType.BUY,
+                quantity = 1.0,
+                unitPrice = 300_000.0,
+                timestamp = sixtyDaysAgo
+            )
+        )
+        advanceUntilIdle()
+
+        viewModel.handleIntent(PortfolioIntent.SelectSubTab(PortfolioSubTab.EVOLUTION))
+        advanceUntilIdle()
+
+        assertTrue((viewModel.uiState.value as PortfolioUiState.Content).evolutionState is PortfolioEvolutionState.Ready)
+        assertEquals(listOf("bitcoin" to 7), marketRepo.chartFetchCalls)
     }
 
     @Test

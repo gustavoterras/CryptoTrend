@@ -193,6 +193,8 @@
     <string name="portfolio_delete_dialog_message">Deseja excluir esta %1$s de %2$s %3$s (%4$s)?</string>
     <string name="portfolio_type_buy_lower">compra</string>
     <string name="portfolio_type_sell_lower">venda</string>
+    <string name="portfolio_type_transfer_in_lower">transferência de entrada</string>
+    <string name="portfolio_type_transfer_out_lower">transferência de saída</string>
     <string name="portfolio_protected_dialog_title">Operação protegida</string>
     <string name="portfolio_empty_title">Seu Portfólio Cripto</string>
     <string name="portfolio_empty_description">Escolha como deseja começar: registre suas operações manualmente ou importe uma carteira pública automaticamente.</string>

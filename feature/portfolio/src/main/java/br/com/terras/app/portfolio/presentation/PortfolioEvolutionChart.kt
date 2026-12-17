@@ -22,12 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -67,6 +62,9 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AppTabBar
 import br.com.terras.app.dsm.ui.component.AppTabBarSkeleton
 import br.com.terras.app.dsm.ui.component.AppTabItem
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
@@ -177,13 +175,13 @@ fun PortfolioEvolutionSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    TextButton(onClick = onRetry) {
-                        Text(
-                            text = stringResource(R.string.action_retry),
-                            color = MaterialTheme.colorScheme.scrim,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    RippleButton(
+                        text = stringResource(R.string.action_retry),
+                        variant = RippleButtonVariant.SECONDARY,
+                        size = RippleButtonSize.MEDIUM,
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("portfolio_evolution_retry_btn")
+                    )
                 }
             }
             is PortfolioEvolutionState.Ready -> {

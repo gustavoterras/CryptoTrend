@@ -307,6 +307,43 @@ class PortfolioCalculator @Inject constructor() {
         return true
     }
 
+    fun availableQuantityForCoin(
+        transactions: List<PortfolioTransactionRecord>,
+        coinId: String,
+        excludingTransactionId: Long? = null
+    ): Double {
+        val normalizedCoin = coinId.trim().lowercase()
+        if (normalizedCoin.isEmpty()) return 0.0
+
+        val coinTxs = transactions.asSequence()
+            .filter { tx ->
+                (excludingTransactionId == null || tx.id != excludingTransactionId) &&
+                    tx.coinId.trim().lowercase() == normalizedCoin
+            }
+            .sortedWith(compareBy<PortfolioTransactionRecord> { it.timestamp }.thenBy { it.id })
+
+        var held = 0.0
+        coinTxs.forEach { tx ->
+            when (tx.type) {
+                PortfolioTransactionType.BUY,
+                PortfolioTransactionType.TRANSFER_IN -> {
+                    held += tx.quantity.coerceAtLeast(0.0)
+                }
+                PortfolioTransactionType.SELL,
+                PortfolioTransactionType.TRANSFER_OUT -> {
+                    val removeQty = tx.quantity.coerceAtLeast(0.0).coerceAtMost(held)
+                    if (removeQty > QUANTITY_EPSILON && held > QUANTITY_EPSILON) {
+                        held -= removeQty
+                        if (held <= QUANTITY_EPSILON) {
+                            held = 0.0
+                        }
+                    }
+                }
+            }
+        }
+        return if (held > QUANTITY_EPSILON) held else 0.0
+    }
+
     private fun Double.formatSignedMoney(locale: Locale): String = when {
         this > DISPLAY_VALUE_EPSILON -> "+${this.formatMoney(locale)}"
         this < -DISPLAY_VALUE_EPSILON -> "-${abs(this).formatMoney(locale)}"

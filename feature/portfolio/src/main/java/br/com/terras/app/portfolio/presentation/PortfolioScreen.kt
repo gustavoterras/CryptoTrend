@@ -42,10 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -162,6 +158,19 @@ fun PortfolioActivityCompose(
         }
     }
 
+    val onStartEmptyImport = remember(onChainViewModel) {
+        { onChainViewModel.resetWatchOnlySession(WatchOnlyMode.IMPORT_FROM_SCRATCH) }
+    }
+    val onEmptyImportAddressChange = remember(onChainViewModel) { onChainViewModel::onWatchOnlyAddressChanged }
+    val onEmptyImportQrError = remember(onChainViewModel) { onChainViewModel::onWatchOnlyQrError }
+    val onEmptyImportFetch = remember(onChainViewModel) { onChainViewModel::fetchWatchOnlyWallet }
+    val onEmptyImportRequestAi = remember(onChainViewModel) {
+        { onChainViewModel.requestOnChainAiDiagnostic() }
+    }
+    val onEmptyImportConfirm = remember(onChainViewModel) {
+        { onChainViewModel.confirmImportFromScratch() }
+    }
+
     PortfolioScreenContent(
         uiState = uiState,
         watchOnlyState = watchOnlyState,
@@ -170,17 +179,13 @@ fun PortfolioActivityCompose(
         onCoinClick = onCoinClick,
         onOpenAiAnalysis = onOpenAiAnalysis,
         onOpenComparison = onOpenComparison,
-        onStartEmptyImport = {
-            onChainViewModel.resetWatchOnlySession(WatchOnlyMode.IMPORT_FROM_SCRATCH)
-        },
-        onEmptyImportAddressChange = onChainViewModel::onWatchOnlyAddressChanged,
-        onEmptyImportQrError = onChainViewModel::onWatchOnlyQrError,
-        onEmptyImportFetch = onChainViewModel::fetchWatchOnlyWallet,
-        onEmptyImportRequestAi = { onChainViewModel.requestOnChainAiDiagnostic() },
-        onEmptyImportConfirm = { onChainViewModel.confirmImportFromScratch() },
-        onEmptyImportReset = {
-            onChainViewModel.resetWatchOnlySession(WatchOnlyMode.IMPORT_FROM_SCRATCH)
-        }
+        onStartEmptyImport = onStartEmptyImport,
+        onEmptyImportAddressChange = onEmptyImportAddressChange,
+        onEmptyImportQrError = onEmptyImportQrError,
+        onEmptyImportFetch = onEmptyImportFetch,
+        onEmptyImportRequestAi = onEmptyImportRequestAi,
+        onEmptyImportConfirm = onEmptyImportConfirm,
+        onEmptyImportReset = onStartEmptyImport
     )
 
     if (showAiSheet) {
@@ -292,10 +297,11 @@ private fun PortfolioDeleteDialogsHost(
             textContentColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             title = { Text(stringResource(R.string.portfolio_delete_dialog_title)) },
             text = {
-                val typeLabel = if (tx.type == PortfolioTransactionType.BUY) {
-                    stringResource(R.string.portfolio_type_buy_lower)
-                } else {
-                    stringResource(R.string.portfolio_type_sell_lower)
+                val typeLabel = when (tx.type) {
+                    PortfolioTransactionType.BUY -> stringResource(R.string.portfolio_type_buy_lower)
+                    PortfolioTransactionType.SELL -> stringResource(R.string.portfolio_type_sell_lower)
+                    PortfolioTransactionType.TRANSFER_IN -> stringResource(R.string.portfolio_type_transfer_in_lower)
+                    PortfolioTransactionType.TRANSFER_OUT -> stringResource(R.string.portfolio_type_transfer_out_lower)
                 }
                 Text(
                     stringResource(
@@ -1044,14 +1050,18 @@ private fun PortfolioSuccessContent(
                     )
                 )
             }
-            AppTabBar(
-                tabs = subTabs,
-                selectedTabIndex = selectedIdx,
-                onSelectTab = { index ->
+            val onSelectTab = remember(onIntent) {
+                { index: Int ->
                     PortfolioSubTab.entries.getOrNull(index)?.let {
                         onIntent(PortfolioIntent.SelectSubTab(it))
                     }
-                },
+                    Unit
+                }
+            }
+            AppTabBar(
+                tabs = subTabs,
+                selectedTabIndex = selectedIdx,
+                onSelectTab = onSelectTab,
                 modifier = Modifier.testTag("portfolio_subtab_control")
             )
         }
@@ -1152,12 +1162,20 @@ private fun PortfolioSuccessContent(
             }
             PortfolioSubTab.EVOLUTION -> {
                 item(key = "evolution_section", contentType = "evolution_section") {
+                    val onSelectPeriod = remember(onIntent) {
+                        { period: br.com.terras.app.portfolio.domain.model.PortfolioEvolutionPeriod ->
+                            onIntent(PortfolioIntent.SelectEvolutionPeriod(period))
+                        }
+                    }
+                    val onRetryEvolution = remember(onIntent) {
+                        { onIntent(PortfolioIntent.RetryEvolutionChart) }
+                    }
                     PortfolioEvolutionSection(
                         evolutionState = state.evolutionState,
                         selectedPeriod = state.selectedEvolutionPeriod,
                         isPrivacyMode = isPrivacyMode,
-                        onSelectPeriod = { onIntent(PortfolioIntent.SelectEvolutionPeriod(it)) },
-                        onRetry = { onIntent(PortfolioIntent.RetryEvolutionChart) },
+                        onSelectPeriod = onSelectPeriod,
+                        onRetry = onRetryEvolution,
                         onCoinClick = onCoinClick
                     )
                 }

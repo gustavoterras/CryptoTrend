@@ -493,8 +493,9 @@ class OnChainWalletViewModel @Inject constructor(
                     if (isPortuguese) "Resposta vazia da IA." else "Empty AI response."
                 )
                 val nowMillis = System.currentTimeMillis()
-                val sideATotal = if (isPortuguese) formatBrl(comparison.sideA.totalValueBrl) else formatUsd(comparison.sideA.totalValueUsd)
-                val sideBTotal = if (isPortuguese) formatBrl(comparison.sideB.totalValueBrl) else formatUsd(comparison.sideB.totalValueUsd)
+                val isBrl = br.com.terras.app.common.currentVsCurrency().equals("brl", ignoreCase = true)
+                val sideATotal = if (isBrl) formatBrl(comparison.sideA.totalValueBrl) else formatUsd(comparison.sideA.totalValueUsd)
+                val sideBTotal = if (isBrl) formatBrl(comparison.sideB.totalValueBrl) else formatUsd(comparison.sideB.totalValueUsd)
                 val savedEntry = runCatching {
                     aiHistoryRepository.saveComparisonAnalysis(
                         sideALabel = comparison.sideA.title,
@@ -542,13 +543,20 @@ class OnChainWalletViewModel @Inject constructor(
 
         val coinIds = txs.map { it.coinId.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }.distinct()
         val quotes = portfolioUseCase.getMarketQuotes(coinIds).getOrDefault(emptyMap())
-        val snapshot = portfolioUseCase.buildSnapshot(txs, quotes)
+        val activeCurrency = br.com.terras.app.common.currentVsCurrency()
+        val isBrl = activeCurrency.equals("brl", ignoreCase = true)
+        val fx = usdToBrlRate.takeIf { it.isFinite() && it > 0.0 } ?: 5.20
+        val snapshot = portfolioUseCase.buildSnapshot(
+            transactions = txs,
+            quotes = quotes,
+            targetVsCurrency = activeCurrency,
+            usdToBrlRate = fx
+        )
         if (snapshot.holdings.isEmpty()) return null
 
-        val fx = usdToBrlRate.takeIf { it.isFinite() && it > 0.0 } ?: 5.20
         val holdings = snapshot.holdings.map { h ->
-            val valueUsd = if (isPortuguese) h.currentValue / fx else h.currentValue
-            val valueBrl = if (isPortuguese) h.currentValue else h.currentValue * fx
+            val valueUsd = if (isBrl) h.currentValue / fx else h.currentValue
+            val valueBrl = if (isBrl) h.currentValue else h.currentValue * fx
             val inferredNetwork = inferPrimaryNetworkForSymbol(h.symbol)
             OnChainHolding(
                 coinGeckoId = h.coinId,
