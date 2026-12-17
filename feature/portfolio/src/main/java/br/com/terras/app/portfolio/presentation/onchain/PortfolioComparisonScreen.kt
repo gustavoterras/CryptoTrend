@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -164,7 +166,8 @@ fun PortfolioComparisonScreenCompose(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = 8.dp)
+                            .height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -172,16 +175,9 @@ fun PortfolioComparisonScreenCompose(
                             text = stringResource(R.string.watchonly_action_scan_qr),
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.SECONDARY,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("comparison_qr_btn"),
                             onClick = {
                                 QrWalletScanner.scanQrAddress(
@@ -197,9 +193,9 @@ fun PortfolioComparisonScreenCompose(
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.PRIMARY,
                             enabled = canCompare,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("comparison_submit_btn"),
                             onClick = viewModel::runPortfolioComparison
                         )
@@ -746,13 +742,6 @@ private fun ComparisonAiSection(
             size = RippleButtonSize.FILL,
             variant = RippleButtonVariant.SECONDARY,
             isLoading = isAiLoading,
-            leadingIcon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
             modifier = Modifier.testTag("comparison_ai_trigger_btn"),
             onClick = onRequestAi
         )

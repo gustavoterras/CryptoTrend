@@ -12,12 +12,12 @@ object AppBottomSpacing {
     val FloatingEdgePadding = 16.dp
 
     /** Distance from system navigation bar (or IME) to bottom-pinned action buttons and sheet footers. */
-    val BottomActionPadding = 16.dp
+    val BottomActionPadding = 32.dp
 
     /**
      * Vertical clearance above the system navigation bar needed for content on tabs
      * where the 60.dp floating bottom navigation bar (at FloatingEdgePadding = 16.dp) is visible:
-     * 16.dp bottom gap + 60.dp floating bar height + 16.dp breathing room above it = 92.dp.
+     * 16.dp bottom gap + 60.dp floating bar height + 32.dp breathing room above it = 108.dp.
      */
-    val FloatingNavClearance = 92.dp
+    val FloatingNavClearance = 108.dp
 }

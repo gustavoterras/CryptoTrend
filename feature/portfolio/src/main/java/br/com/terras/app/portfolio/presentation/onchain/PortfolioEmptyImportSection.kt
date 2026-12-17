@@ -4,12 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -225,7 +227,8 @@ fun PortfolioEmptyImportSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
+                    .padding(top = 8.dp)
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -233,16 +236,9 @@ fun PortfolioEmptyImportSection(
                     text = stringResource(R.string.watchonly_action_scan_qr),
                     size = RippleButtonSize.FILL,
                     variant = RippleButtonVariant.SECONDARY,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("portfolio_empty_import_qr_btn"),
                     onClick = {
                         QrWalletScanner.scanQrAddress(
@@ -258,9 +254,9 @@ fun PortfolioEmptyImportSection(
                     size = RippleButtonSize.FILL,
                     variant = RippleButtonVariant.PRIMARY,
                     enabled = state.validation is WalletValidationResult.Valid && !state.isFetching,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("portfolio_empty_import_submit_btn"),
                     onClick = onFetchWallet
                 )

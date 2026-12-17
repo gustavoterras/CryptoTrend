@@ -24,8 +24,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +36,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -162,27 +161,29 @@ fun DayTradeParamsCard(
                         fontWeight = FontWeight.SemiBold,
                         color = singleColor.copy(alpha = 0.84f)
                     )
-                    Row(
+                    SegmentedControl(
+                        items = listOf(
+                            stringResource(R.string.ai_daytrade_direction_long),
+                            stringResource(R.string.ai_daytrade_direction_short)
+                        ),
+                        defaultSelectedItemIndex = if (state.isLongDirection) 0 else 1,
+                        equalWidth = true,
+                        itemHeight = 48.dp,
+                        itemSpacing = 4.dp,
+                        chipHorizontalPadding = 10.dp,
+                        chipVerticalPadding = 10.dp,
+                        color = accentContainer,
+                        unselectedColor = Color.Transparent,
+                        selectedTextColorOverride = onAccentContainer,
+                        trackColor = singleColor.copy(alpha = 0.08f),
+                        trackPadding = 3.dp,
+                        itemTestTags = listOf("day_trade_direction_long", "day_trade_direction_short"),
+                        enabled = !isSubmitting,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DayTradeOptionChip(
-                            label = stringResource(R.string.ai_daytrade_direction_long),
-                            selected = state.isLongDirection,
-                            enabled = !isSubmitting,
-                            onClick = { onSelectDirection(true) },
-                            testTag = "day_trade_direction_long",
-                            modifier = Modifier.weight(1f)
-                        )
-                        DayTradeOptionChip(
-                            label = stringResource(R.string.ai_daytrade_direction_short),
-                            selected = !state.isLongDirection,
-                            enabled = !isSubmitting,
-                            onClick = { onSelectDirection(false) },
-                            testTag = "day_trade_direction_short",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                        onItemSelection = { index ->
+                            onSelectDirection(index == 0)
+                        }
+                    )
                 }
 
                 // Capital / budget input
@@ -234,27 +235,29 @@ fun DayTradeParamsCard(
                         fontWeight = FontWeight.SemiBold,
                         color = singleColor.copy(alpha = 0.84f)
                     )
-                    Row(
+                    SegmentedControl(
+                        items = listOf(
+                            stringResource(R.string.ai_daytrade_risk_mode_percent),
+                            stringResource(R.string.ai_daytrade_risk_mode_fixed, state.currencyCode)
+                        ),
+                        defaultSelectedItemIndex = if (state.isPercentRiskMode) 0 else 1,
+                        equalWidth = true,
+                        itemHeight = 48.dp,
+                        itemSpacing = 4.dp,
+                        chipHorizontalPadding = 10.dp,
+                        chipVerticalPadding = 10.dp,
+                        color = accentContainer,
+                        unselectedColor = Color.Transparent,
+                        selectedTextColorOverride = onAccentContainer,
+                        trackColor = singleColor.copy(alpha = 0.08f),
+                        trackPadding = 3.dp,
+                        itemTestTags = listOf("day_trade_risk_mode_percent", "day_trade_risk_mode_fixed"),
+                        enabled = !isSubmitting,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DayTradeOptionChip(
-                            label = stringResource(R.string.ai_daytrade_risk_mode_percent),
-                            selected = state.isPercentRiskMode,
-                            enabled = !isSubmitting,
-                            onClick = { onSelectRiskMode(true) },
-                            testTag = "day_trade_risk_mode_percent",
-                            modifier = Modifier.weight(1f)
-                        )
-                        DayTradeOptionChip(
-                            label = stringResource(R.string.ai_daytrade_risk_mode_fixed, state.currencyCode),
-                            selected = !state.isPercentRiskMode,
-                            enabled = !isSubmitting,
-                            onClick = { onSelectRiskMode(false) },
-                            testTag = "day_trade_risk_mode_fixed",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                        onItemSelection = { index ->
+                            onSelectRiskMode(index == 0)
+                        }
+                    )
 
                     OutlinedTextField(
                         value = state.riskInput,
@@ -378,81 +381,23 @@ fun DayTradeParamsCard(
                     )
                 }
 
-                Button(
+                RippleButton(
+                    text = stringResource(R.string.ai_daytrade_submit_cta),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
+                    enabled = state.canSubmit && !isSubmitting,
+                    isLoading = isSubmitting,
+                    containerColor = accentContainer,
+                    contentColor = onAccentContainer,
+                    modifier = Modifier.testTag("day_trade_submit_button"),
                     onClick = {
                         keyboardController?.hide()
                         onSubmit()
-                    },
-                    enabled = state.canSubmit && !isSubmitting,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentContainer,
-                        contentColor = onAccentContainer,
-                        disabledContainerColor = singleColor.copy(alpha = 0.10f),
-                        disabledContentColor = singleColor.copy(alpha = 0.38f)
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("day_trade_submit_button")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(
-                        text = stringResource(R.string.ai_daytrade_submit_cta),
-                        style = AiSheetTextStyles.normalBold
-                    )
-                }
+                    }
+                )
             androidx.compose.material3.HorizontalDivider(
                 thickness = 1.dp,
                 color = singleColor.copy(alpha = 0.12f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun DayTradeOptionChip(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    val singleColor = MaterialTheme.colorScheme.surface
-    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
-    val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accentContainer else singleColor.copy(alpha = 0.05f),
-        border = BorderStroke(
-            1.dp,
-            if (selected) accentContainer else singleColor.copy(alpha = 0.18f)
-        ),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics { role = Role.Tab }
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) onAccentContainer else singleColor.copy(alpha = 0.84f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

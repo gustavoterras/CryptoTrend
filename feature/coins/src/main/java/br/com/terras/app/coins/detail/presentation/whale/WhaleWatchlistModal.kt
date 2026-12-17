@@ -8,10 +8,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -37,12 +39,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.common.onchain.BlockchainNetwork
@@ -55,8 +57,10 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -124,22 +128,19 @@ fun WhaleAddWalletModal(
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 RippleButton(
                     text = stringResource(R.string.whale_add_modal_paste),
                     size = RippleButtonSize.FILL,
                     variant = RippleButtonVariant.SECONDARY,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_content_copy_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("whale_wallet_paste_button"),
                     onClick = {
                         val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
@@ -155,15 +156,9 @@ fun WhaleAddWalletModal(
                     text = stringResource(R.string.whale_add_modal_scan_qr),
                     size = RippleButtonSize.FILL,
                     variant = RippleButtonVariant.SECONDARY,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("whale_wallet_qr_button"),
                     onClick = {
                         scanWhaleQrAddress(
@@ -188,24 +183,29 @@ fun WhaleAddWalletModal(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.surface
                     )
-                    Row(
+                    val evmNetworks = BlockchainNetwork.entries.filter {
+                        it.family == WalletNetworkFamily.EVM
+                    }
+                    SegmentedControl(
+                        items = evmNetworks.map { it.displayName },
+                        defaultSelectedItemIndex = evmNetworks
+                            .indexOf(state.addWalletSelectedNetwork)
+                            .coerceAtLeast(0),
+                        equalWidth = false,
+                        itemHeight = 48.dp,
+                        itemSpacing = 8.dp,
+                        chipHorizontalPadding = 14.dp,
+                        chipVerticalPadding = 10.dp,
+                        color = MaterialTheme.colorScheme.scrim,
+                        unselectedColor = MaterialTheme.colorScheme.tertiary,
+                        itemTestTags = evmNetworks.map { "whale_network_chip_${it.name.lowercase()}" },
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BlockchainNetwork.entries
-                            .filter { it.family == WalletNetworkFamily.EVM }
-                            .forEach { network ->
-                                val selected = state.addWalletSelectedNetwork == network
-                                WhaleChoicePill(
-                                    label = network.displayName,
-                                    selected = selected,
-                                    onClick = { onNetworkSelected(network) },
-                                    testTag = "whale_network_chip_${network.name.lowercase()}"
-                                )
-                            }
-                    }
+                        onItemSelection = { index ->
+                            evmNetworks.getOrNull(index)?.let(onNetworkSelected)
+                        }
+                    )
                 }
             }
 
@@ -218,25 +218,33 @@ fun WhaleAddWalletModal(
                 modifier = Modifier.testTag("whale_wallet_label_input")
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WhaleChoicePill(
-                    label = stringResource(R.string.whale_add_modal_scope_coin, state.coinSymbol),
-                    selected = state.addWalletCoinScoped,
-                    onClick = { onScopeChanged(true) },
-                    testTag = "whale_scope_coin_chip",
-                    modifier = Modifier.weight(1f)
-                )
-                WhaleChoicePill(
-                    label = stringResource(R.string.whale_add_modal_scope_all),
-                    selected = !state.addWalletCoinScoped,
-                    onClick = { onScopeChanged(false) },
-                    testTag = "whale_scope_all_chip",
-                    modifier = Modifier.weight(1f)
-                )
+            val activePillColor = if (LocalIsDarkTheme.current) {
+                MaterialTheme.colorScheme.background
+            } else {
+                MaterialTheme.colorScheme.primary
             }
+            SegmentedControl(
+                items = listOf(
+                    stringResource(R.string.whale_add_modal_scope_coin, state.coinSymbol),
+                    stringResource(R.string.whale_add_modal_scope_all)
+                ),
+                defaultSelectedItemIndex = if (state.addWalletCoinScoped) 0 else 1,
+                equalWidth = true,
+                itemHeight = 48.dp,
+                itemSpacing = 4.dp,
+                chipHorizontalPadding = 10.dp,
+                chipVerticalPadding = 10.dp,
+                color = activePillColor,
+                unselectedColor = Color.Transparent,
+                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+                trackColor = MaterialTheme.colorScheme.tertiary,
+                trackPadding = 3.dp,
+                itemTestTags = listOf("whale_scope_coin_chip", "whale_scope_all_chip"),
+                modifier = Modifier.fillMaxWidth(),
+                onItemSelection = { index ->
+                    onScopeChanged(index == 0)
+                }
+            )
 
             Spacer(modifier = Modifier.height(2.dp))
 
@@ -328,46 +336,6 @@ private fun WhaleAddressValidationFeedback(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun WhaleChoicePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.scrim.copy(alpha = 0.18f)
-        } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.06f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.surface,
-                maxLines = 1
-            )
         }
     }
 }

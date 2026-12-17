@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -294,22 +296,19 @@ internal fun WatchOnlyAddressInputSection(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             RippleButton(
                 text = stringResource(R.string.watchonly_action_paste),
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.SECONDARY,
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_content_copy_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("watchonly_paste_btn"),
                 onClick = onPasteClick
             )
@@ -318,15 +317,9 @@ internal fun WatchOnlyAddressInputSection(
                 text = stringResource(R.string.watchonly_action_scan_qr),
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.SECONDARY,
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("watchonly_qr_btn"),
                 onClick = onScanQrClick
             )
@@ -704,13 +697,6 @@ private fun OnChainAiDiagnosticBlock(
                 text = stringResource(R.string.watchonly_action_analyze),
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.SECONDARY,
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
                 modifier = Modifier.testTag("watchonly_ai_trigger_btn"),
                 onClick = onTrigger
             )

@@ -20,6 +20,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -2282,7 +2283,9 @@ fun ChartIndicatorSettingsSheet(
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2292,6 +2295,7 @@ fun ChartIndicatorSettingsSheet(
                     variant = RippleButtonVariant.SECONDARY,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("chart_indicator_reset_button"),
                     onClick = {
                         val defaults = ChartIndicatorConfig()
@@ -2392,6 +2396,7 @@ fun ChartIndicatorSettingsSheet(
                     enabled = draftConfig != null,
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .testTag("chart_indicator_save_button"),
                     onClick = {
                         if (draftConfig != null) {
@@ -2739,8 +2744,11 @@ private fun SaveIndicatorProfileDialog(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     RippleButton(
                         text = stringResource(R.string.chart_indicator_profile_dialog_cancel),
@@ -2748,6 +2756,7 @@ private fun SaveIndicatorProfileDialog(
                         variant = RippleButtonVariant.SECONDARY,
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .testTag("save_indicator_profile_cancel_button"),
                         onClick = onDismiss
                     )
@@ -2759,6 +2768,7 @@ private fun SaveIndicatorProfileDialog(
                         enabled = trimmedName.isNotEmpty() && !duplicateExists,
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .testTag("save_indicator_profile_confirm_button"),
                         onClick = {
                             hasAttemptedSubmit = true

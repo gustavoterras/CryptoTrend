@@ -272,30 +272,28 @@ fun WebViewScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center
                         )
-                        Button(
+                        RippleButton(
+                            text = stringResource(R.string.action_retry),
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.PRIMARY,
+                            modifier = Modifier.testTag("webview_retry_button"),
                             onClick = {
                                 renderProcessCrashed = false
                                 reloadAttempt += 1
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("webview_retry_button")
-                        ) {
-                            Text(text = stringResource(R.string.action_retry))
-                        }
-                        OutlinedButton(
+                            }
+                        )
+                        RippleButton(
+                            text = stringResource(R.string.webview_open_external_browser),
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.SECONDARY,
+                            modifier = Modifier.testTag("webview_open_browser_button"),
                             onClick = {
                                 runCatching {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
                                     context.startActivity(intent)
                                 }
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("webview_open_browser_button")
-                        ) {
-                            Text(text = stringResource(R.string.webview_open_external_browser))
-                        }
+                            }
+                        )
                     }
                 }
 

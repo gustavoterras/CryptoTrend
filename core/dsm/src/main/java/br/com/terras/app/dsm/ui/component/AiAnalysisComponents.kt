@@ -1023,29 +1023,15 @@ fun AiRetryButton(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val singleColor = MaterialTheme.colorScheme.surface
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = singleColor,
-            contentColor = MaterialTheme.colorScheme.background
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Refresh,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.size(8.dp))
-        Text(
-            text = stringResource(R.string.action_retry),
-            style = AiSheetTextStyles.normalBold
-        )
-    }
+    RippleButton(
+        text = stringResource(R.string.action_retry),
+        size = RippleButtonSize.FILL,
+        variant = RippleButtonVariant.PRIMARY,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.background,
+        modifier = modifier.testTag(testTag),
+        onClick = onClick
+    )
 }
 
 @Composable
@@ -1315,27 +1301,15 @@ fun AiRefreshButton(
     modifier: Modifier = Modifier
 ) {
     val singleColor = MaterialTheme.colorScheme.surface
-    OutlinedButton(
-        onClick = onClick,
-        border = BorderStroke(1.dp, singleColor.copy(alpha = 0.22f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Refresh,
-            contentDescription = null,
-            tint = singleColor,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.size(8.dp))
-        Text(
-            text = label,
-            style = AiSheetTextStyles.normalBold,
-            color = singleColor
-        )
-    }
+    RippleButton(
+        text = label,
+        size = RippleButtonSize.FILL,
+        variant = RippleButtonVariant.SECONDARY,
+        containerColor = singleColor.copy(alpha = 0.08f),
+        contentColor = singleColor,
+        modifier = modifier.testTag(testTag),
+        onClick = onClick
+    )
 }
 
 data class AiHistoryChipItem(

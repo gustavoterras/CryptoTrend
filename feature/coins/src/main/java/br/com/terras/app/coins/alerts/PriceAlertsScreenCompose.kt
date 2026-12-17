@@ -104,8 +104,10 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
@@ -332,49 +334,42 @@ internal fun PriceAlertsScreenContent(
                 }
 
                 item(key = "filter_tabs") {
-                    Row(
+                    val filterTabs = listOf(
+                        AlertFilterTab.ALL,
+                        AlertFilterTab.PRICE,
+                        AlertFilterTab.CONFLUENCE
+                    )
+                    val activePillColor = if (LocalIsDarkTheme.current) {
+                        MaterialTheme.colorScheme.background
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    SegmentedControl(
+                        items = listOf(
+                            stringResource(R.string.alert_manager_tab_all, totalAlertsCount),
+                            stringResource(R.string.alert_manager_tab_price, alerts.size),
+                            stringResource(R.string.alert_manager_tab_confluence, confluenceAlerts.size)
+                        ),
+                        defaultSelectedItemIndex = filterTabs.indexOf(selectedFilter).coerceAtLeast(0),
+                        equalWidth = true,
+                        itemHeight = 48.dp,
+                        itemSpacing = 4.dp,
+                        chipHorizontalPadding = 8.dp,
+                        chipVerticalPadding = 10.dp,
+                        color = activePillColor,
+                        unselectedColor = Color.Transparent,
+                        selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+                        trackColor = MaterialTheme.colorScheme.tertiary,
+                        trackPadding = 3.dp,
+                        itemTestTags = filterTabs.map { "alerts_filter_${it.name.lowercase(Locale.US)}" },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .testTag("alerts_filter_tabs"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            AlertFilterTab.ALL to stringResource(R.string.alert_manager_tab_all, totalAlertsCount),
-                            AlertFilterTab.PRICE to stringResource(R.string.alert_manager_tab_price, alerts.size),
-                            AlertFilterTab.CONFLUENCE to stringResource(R.string.alert_manager_tab_confluence, confluenceAlerts.size)
-                        ).forEach { (tab, label) ->
-                            val selected = selectedFilter == tab
-                            val accent = MaterialTheme.colorScheme.scrim
-                            Surface(
-                                onClick = { selectedFilter = tab },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.tertiary,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("alerts_filter_${tab.name.lowercase(Locale.US)}")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                        onItemSelection = { index ->
+                            filterTabs.getOrNull(index)?.let { selectedFilter = it }
                         }
-                    }
+                    )
                     HorizontalDivider(
                         thickness = 1.dp,
                         color = MaterialTheme.colorScheme.outlineVariant
@@ -1087,33 +1082,41 @@ private fun EditPriceAlertSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.surface
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    DirectionOptionChip(
-                        label = "▲ ${stringResource(R.string.alert_direction_above)}",
-                        selected = selectedDirection == PriceAlertDirection.ABOVE,
-                        accentColor = MaterialTheme.colorScheme.scrim,
-                        onClick = { selectedDirection = PriceAlertDirection.ABOVE },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("edit_alert_direction_above_chip")
-                    )
-                    DirectionOptionChip(
-                        label = "▼ ${stringResource(R.string.alert_direction_below)}",
-                        selected = selectedDirection == PriceAlertDirection.BELOW,
-                        accentColor = MaterialTheme.colorScheme.error,
-                        onClick = { selectedDirection = PriceAlertDirection.BELOW },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("edit_alert_direction_below_chip")
-                    )
+                val activePillColor = if (LocalIsDarkTheme.current) {
+                    MaterialTheme.colorScheme.background
+                } else {
+                    MaterialTheme.colorScheme.primary
                 }
+                val directions = listOf(PriceAlertDirection.ABOVE, PriceAlertDirection.BELOW)
+                SegmentedControl(
+                    items = listOf(
+                        "▲ ${stringResource(R.string.alert_direction_above)}",
+                        "▼ ${stringResource(R.string.alert_direction_below)}"
+                    ),
+                    defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
+                    equalWidth = true,
+                    itemHeight = 48.dp,
+                    itemSpacing = 4.dp,
+                    chipHorizontalPadding = 10.dp,
+                    chipVerticalPadding = 10.dp,
+                    color = activePillColor,
+                    unselectedColor = Color.Transparent,
+                    selectedTextColorOverride = if (selectedDirection == PriceAlertDirection.ABOVE) {
+                        MaterialTheme.colorScheme.scrim
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    trackColor = MaterialTheme.colorScheme.tertiary,
+                    trackPadding = 3.dp,
+                    itemTestTags = listOf(
+                        "edit_alert_direction_above_chip",
+                        "edit_alert_direction_below_chip"
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    onItemSelection = { index ->
+                        directions.getOrNull(index)?.let { selectedDirection = it }
+                    }
+                )
             }
 
             RippleTextField(

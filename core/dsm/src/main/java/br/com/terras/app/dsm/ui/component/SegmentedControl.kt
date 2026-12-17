@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -80,6 +81,7 @@ fun SegmentedControl(
     itemTestTags: List<String> = emptyList(),
     itemBadges: List<String?> = emptyList(),
     showSelectionDot: Boolean = false,
+    enabled: Boolean = true,
     onItemSelection: (selectedItemIndex: Int) -> Unit
 ) {
     val selectedIndex = remember(defaultSelectedItemIndex) { mutableIntStateOf(defaultSelectedItemIndex) }
@@ -140,7 +142,9 @@ fun SegmentedControl(
 
     val content: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
-            modifier = rowModifier.drawBehind {
+            modifier = rowModifier
+                .then(if (!enabled) Modifier.alpha(0.55f) else Modifier)
+                .drawBehind {
                 if (unselectedColor != Color.Transparent) {
                     for (index in items.indices) {
                         val rect = itemBounds[index] ?: continue
@@ -220,7 +224,7 @@ fun SegmentedControl(
                             }
                         }
                         .clip(chipShape)
-                        .clickable(role = Role.RadioButton) {
+                        .clickable(enabled = enabled, role = Role.RadioButton) {
                             selectedIndex.intValue = index
                             onItemSelection(index)
                         }

@@ -114,10 +114,12 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -741,81 +743,94 @@ private fun TransactionFormContent(
         ) {
 
         // BUY / SELL / TRANSFER segmented toggle
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OperationTypeChip(
-                label = stringResource(R.string.tx_type_buy),
-                selected = editorState.type == PortfolioTransactionType.BUY,
-                selectedContainer = TrendColor.UP.color,
-                selectedContent = TrendColor.UP.onColor,
-                onClick = { onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.BUY)) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tx_type_buy")
-            )
-            OperationTypeChip(
-                label = stringResource(R.string.tx_type_sell),
-                selected = editorState.type == PortfolioTransactionType.SELL,
-                selectedContainer = TrendColor.DOWN.color,
-                selectedContent = TrendColor.DOWN.onColor,
-                onClick = { onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.SELL)) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tx_type_sell")
-            )
-            OperationTypeChip(
-                label = stringResource(R.string.tx_type_transfer),
-                selected = editorState.type.isTransfer,
-                selectedContainer = MaterialTheme.colorScheme.scrim,
-                selectedContent = Color.White,
-                onClick = {
-                    val targetType = if (editorState.type.isTransfer) {
-                        editorState.type
-                    } else {
-                        PortfolioTransactionType.TRANSFER_IN
-                    }
-                    onIntent(PortfolioIntent.UpdateEditorType(targetType))
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tx_type_transfer")
-            )
+        val txTypeSelectedIndex = when {
+            editorState.type == PortfolioTransactionType.BUY -> 0
+            editorState.type == PortfolioTransactionType.SELL -> 1
+            else -> 2
         }
+        val txTypeActiveColor = when (txTypeSelectedIndex) {
+            0 -> TrendColor.UP.color
+            1 -> TrendColor.DOWN.color
+            else -> MaterialTheme.colorScheme.scrim
+        }
+        val txTypeActiveTextColor = when (txTypeSelectedIndex) {
+            0 -> TrendColor.UP.onColor
+            1 -> TrendColor.DOWN.onColor
+            else -> Color.White
+        }
+        SegmentedControl(
+            items = listOf(
+                stringResource(R.string.tx_type_buy),
+                stringResource(R.string.tx_type_sell),
+                stringResource(R.string.tx_type_transfer)
+            ),
+            defaultSelectedItemIndex = txTypeSelectedIndex,
+            equalWidth = true,
+            itemHeight = 48.dp,
+            itemSpacing = 4.dp,
+            chipHorizontalPadding = 6.dp,
+            chipVerticalPadding = 10.dp,
+            color = txTypeActiveColor,
+            unselectedColor = Color.Transparent,
+            selectedTextColorOverride = txTypeActiveTextColor,
+            trackColor = MaterialTheme.colorScheme.tertiary,
+            trackPadding = 3.dp,
+            itemTestTags = listOf("tx_type_buy", "tx_type_sell", "tx_type_transfer"),
+            modifier = Modifier.fillMaxWidth(),
+            onItemSelection = { index ->
+                when (index) {
+                    0 -> onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.BUY))
+                    1 -> onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.SELL))
+                    else -> {
+                        val targetType = if (editorState.type.isTransfer) {
+                            editorState.type
+                        } else {
+                            PortfolioTransactionType.TRANSFER_IN
+                        }
+                        onIntent(PortfolioIntent.UpdateEditorType(targetType))
+                    }
+                }
+            }
+        )
 
         AnimatedVisibility(
             visible = editorState.type.isTransfer,
             enter = fadeIn(tween(180)) + expandVertically(tween(200)),
             exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TransferSubtypeChip(
-                    label = stringResource(R.string.tx_transfer_in),
-                    selected = editorState.type == PortfolioTransactionType.TRANSFER_IN,
-                    selectedAccent = MaterialTheme.colorScheme.scrim,
-                    onClick = {
-                        onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.TRANSFER_IN))
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tx_transfer_in")
-                )
-                TransferSubtypeChip(
-                    label = stringResource(R.string.tx_transfer_out),
-                    selected = editorState.type == PortfolioTransactionType.TRANSFER_OUT,
-                    selectedAccent = MaterialTheme.colorScheme.scrim,
-                    onClick = {
-                        onIntent(PortfolioIntent.UpdateEditorType(PortfolioTransactionType.TRANSFER_OUT))
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tx_transfer_out")
-                )
+            val activePillColor = if (LocalIsDarkTheme.current) {
+                MaterialTheme.colorScheme.background
+            } else {
+                MaterialTheme.colorScheme.primary
             }
+            val transferSubtypes = listOf(
+                PortfolioTransactionType.TRANSFER_IN,
+                PortfolioTransactionType.TRANSFER_OUT
+            )
+            SegmentedControl(
+                items = listOf(
+                    stringResource(R.string.tx_transfer_in),
+                    stringResource(R.string.tx_transfer_out)
+                ),
+                defaultSelectedItemIndex = transferSubtypes.indexOf(editorState.type).coerceAtLeast(0),
+                equalWidth = true,
+                itemHeight = 48.dp,
+                itemSpacing = 4.dp,
+                chipHorizontalPadding = 10.dp,
+                chipVerticalPadding = 10.dp,
+                color = activePillColor,
+                unselectedColor = Color.Transparent,
+                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+                trackColor = MaterialTheme.colorScheme.tertiary,
+                trackPadding = 3.dp,
+                itemTestTags = listOf("tx_transfer_in", "tx_transfer_out"),
+                modifier = Modifier.fillMaxWidth(),
+                onItemSelection = { index ->
+                    transferSubtypes.getOrNull(index)?.let { subtype ->
+                        onIntent(PortfolioIntent.UpdateEditorType(subtype))
+                    }
+                }
+            )
         }
 
         if (editorState.type.isOutflow) {
@@ -1194,88 +1209,6 @@ private fun TransactionFormContent(
             modifier = Modifier.testTag("tx_save_btn"),
             onClick = { onIntent(PortfolioIntent.SaveTransaction) }
         )
-    }
-}
-
-@Composable
-private fun OperationTypeChip(
-    label: String,
-    selected: Boolean,
-    selectedContainer: Color,
-    selectedContent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var textSize by remember(label) { mutableStateOf(13.sp) }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) selectedContainer else MaterialTheme.colorScheme.tertiary,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) selectedContent.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.RadioButton, onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = textSize,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { layoutResult ->
-                    if (layoutResult.didOverflowWidth && textSize.value > 10.5f) {
-                        textSize = (textSize.value - 0.5f).sp
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun TransferSubtypeChip(
-    label: String,
-    selected: Boolean,
-    selectedAccent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) selectedAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) selectedAccent else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.RadioButton, onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) selectedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 

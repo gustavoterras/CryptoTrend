@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -808,20 +810,13 @@ private fun PortfolioEmptyView(
                     }
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PortfolioEmptyChoiceSection(
-                        onAddManually = onAddFirstOperation,
-                        onImportWallet = {
-                            onStartEmptyImport()
-                            showInlineImport = true
-                        }
-                    )
-                }
+                PortfolioEmptyChoiceSection(
+                    onAddManually = onAddFirstOperation,
+                    onImportWallet = {
+                        onStartEmptyImport()
+                        showInlineImport = true
+                    }
+                )
             }
         }
     }
@@ -878,71 +873,83 @@ private fun PortfolioEmptyChoiceSection(
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("portfolio_empty_watermark"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .fillMaxSize()
+            .testTag("portfolio_empty_watermark")
     ) {
-        LottieAnimation(
-            composition = composition,
-            iterations = LottieConstants.IterateForever,
-            speed = 0.85f,
-            dynamicProperties = dynamicProperties,
+        Box(
             modifier = Modifier
-                .size(180.dp)
-                .alpha(0.28f)
-                .semantics { contentDescription = emptyContentDescription }
-                .testTag("portfolio_empty_lottie")
-        )
-
-        Text(
-            text = stringResource(R.string.portfolio_empty_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.surface,
-            textAlign = TextAlign.Center
-        )
-
-        Text(
-            text = stringResource(R.string.portfolio_empty_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            lineHeight = 20.sp
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        RippleButton(
-            text = stringResource(R.string.portfolio_empty_option_manual),
-            size = RippleButtonSize.FILL,
-            variant = RippleButtonVariant.PRIMARY,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LottieAnimation(
+                    composition = composition,
+                    iterations = LottieConstants.IterateForever,
+                    speed = 0.85f,
+                    dynamicProperties = dynamicProperties,
+                    modifier = Modifier
+                        .size(180.dp)
+                        .alpha(0.28f)
+                        .semantics { contentDescription = emptyContentDescription }
+                        .testTag("portfolio_empty_lottie")
                 )
-            },
-            modifier = Modifier.testTag("portfolio_empty_cta"),
-            onClick = onAddManually
-        )
 
-        RippleButton(
-            text = stringResource(R.string.portfolio_empty_option_import),
-            size = RippleButtonSize.FILL,
-            variant = RippleButtonVariant.SECONDARY,
-            leadingIcon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = stringResource(R.string.portfolio_empty_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    textAlign = TextAlign.Center
                 )
-            },
-            modifier = Modifier.testTag("portfolio_empty_import_btn"),
-            onClick = onImportWallet
-        )
+
+                Text(
+                    text = stringResource(R.string.portfolio_empty_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RippleButton(
+                text = stringResource(R.string.portfolio_empty_option_import),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("portfolio_empty_import_btn"),
+                onClick = onImportWallet
+            )
+
+            RippleButton(
+                text = stringResource(R.string.portfolio_empty_option_manual),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("portfolio_empty_cta"),
+                onClick = onAddManually
+            )
+        }
     }
 }
 

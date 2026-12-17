@@ -63,6 +63,7 @@ import br.com.terras.app.dsm.ui.component.AiStatusBadge
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
 import br.com.terras.app.dsm.ui.component.rememberCoinInlineContent
@@ -348,50 +349,27 @@ internal fun PortfolioAiModeTabs(
         }
     )
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = singleColor.copy(alpha = 0.06f),
-        border = BorderStroke(1.dp, singleColor.copy(alpha = 0.12f)),
+    SegmentedControl(
+        items = tabs.map { it.second },
+        defaultSelectedItemIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0),
+        equalWidth = true,
+        itemHeight = 48.dp,
+        itemSpacing = 4.dp,
+        chipHorizontalPadding = 8.dp,
+        chipVerticalPadding = 10.dp,
+        color = accentContainer,
+        unselectedColor = Color.Transparent,
+        selectedTextColorOverride = onAccentContainer,
+        trackColor = singleColor.copy(alpha = 0.08f),
+        trackPadding = 3.dp,
+        itemTestTags = tabs.map { (tab, _) -> "portfolio_ai_tab_${tab.name.lowercase(Locale.US)}" },
         modifier = modifier
             .fillMaxWidth()
-            .testTag("portfolio_ai_section_tabs")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            tabs.forEach { (tab, label) ->
-                val selected = tab == selectedTab
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) accentContainer else Color.Transparent,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectTab(tab) }
-                        .semantics { role = Role.Tab }
-                        .testTag("portfolio_ai_tab_${tab.name.lowercase(Locale.US)}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) onAccentContainer else singleColor.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            .testTag("portfolio_ai_section_tabs"),
+        onItemSelection = { index ->
+            tabs.getOrNull(index)?.first?.let(onSelectTab)
         }
-    }
+    )
 }
 
 @Composable
@@ -674,14 +652,6 @@ internal fun PortfolioAiSimulatorSection(
             variant = RippleButtonVariant.PRIMARY,
             containerColor = singleColor,
             contentColor = MaterialTheme.colorScheme.background,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
             modifier = Modifier.testTag("portfolio_ai_sim_apply_button"),
             onClick = { onApplyTransaction(firstTargetCoin) }
         )

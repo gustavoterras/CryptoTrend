@@ -49,6 +49,7 @@ import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
 import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.TradingVerdict
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -177,78 +178,36 @@ private fun TradingHorizonSelector(
     selectedHorizon: TradingHorizon,
     onSelectHorizon: (TradingHorizon) -> Unit
 ) {
-    val trackShape = RoundedCornerShape(10.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(trackShape)
-            .background(MaterialTheme.colorScheme.tertiary)
-            .padding(3.dp)
-            .testTag("confluence_horizon_selector"),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        TradingHorizonOption(
-            label = stringResource(R.string.analysis_confluence_horizon_short),
-            isSelected = selectedHorizon == TradingHorizon.SHORT_TERM,
-            onClick = { onSelectHorizon(TradingHorizon.SHORT_TERM) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("confluence_horizon_short")
-        )
-        TradingHorizonOption(
-            label = stringResource(R.string.analysis_confluence_horizon_swing),
-            isSelected = selectedHorizon == TradingHorizon.SWING,
-            onClick = { onSelectHorizon(TradingHorizon.SWING) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("confluence_horizon_swing")
-        )
-    }
-}
-
-@Composable
-private fun TradingHorizonOption(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val activeBg = if (LocalIsDarkTheme.current) {
+    val activePillColor = if (LocalIsDarkTheme.current) {
         MaterialTheme.colorScheme.background
     } else {
         MaterialTheme.colorScheme.primary
     }
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) activeBg else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
-        label = "horizonBg"
+    val horizons = listOf(TradingHorizon.SHORT_TERM, TradingHorizon.SWING)
+    SegmentedControl(
+        items = listOf(
+            stringResource(R.string.analysis_confluence_horizon_short),
+            stringResource(R.string.analysis_confluence_horizon_swing)
+        ),
+        defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
+        equalWidth = true,
+        itemHeight = 48.dp,
+        itemSpacing = 4.dp,
+        chipHorizontalPadding = 12.dp,
+        chipVerticalPadding = 10.dp,
+        color = activePillColor,
+        unselectedColor = Color.Transparent,
+        selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+        trackColor = MaterialTheme.colorScheme.tertiary,
+        trackPadding = 3.dp,
+        itemTestTags = listOf("confluence_horizon_short", "confluence_horizon_swing"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("confluence_horizon_selector"),
+        onItemSelection = { index ->
+            horizons.getOrNull(index)?.let(onSelectHorizon)
+        }
     )
-    val textColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 180),
-        label = "horizonText"
-    )
-    val optionShape = RoundedCornerShape(8.dp)
-
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(optionShape)
-            .background(containerColor)
-            .semantics { selected = isSelected }
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = textColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
 }
 
 @Composable

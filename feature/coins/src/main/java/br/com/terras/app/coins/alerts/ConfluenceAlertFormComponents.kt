@@ -77,8 +77,10 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
+import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -179,6 +181,12 @@ internal fun ConfluenceAlertFormFields(
             )
         }
 
+        val activePillColor = if (LocalIsDarkTheme.current) {
+            MaterialTheme.colorScheme.background
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+
         // Horizon: Short-Term vs Swing
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -187,33 +195,32 @@ internal fun ConfluenceAlertFormFields(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.surface
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DirectionOptionChip(
-                    label = stringResource(R.string.analysis_confluence_horizon_short),
-                    selected = selectedHorizon == ConfluenceAlertHorizon.SHORT_TERM,
-                    accentColor = MaterialTheme.colorScheme.scrim,
-                    onClick = { onSelectHorizon(ConfluenceAlertHorizon.SHORT_TERM) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("confluence_alert_horizon_short_chip")
-                )
-                DirectionOptionChip(
-                    label = stringResource(R.string.analysis_confluence_horizon_swing),
-                    selected = selectedHorizon == ConfluenceAlertHorizon.SWING,
-                    accentColor = MaterialTheme.colorScheme.scrim,
-                    onClick = { onSelectHorizon(ConfluenceAlertHorizon.SWING) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("confluence_alert_horizon_swing_chip")
-                )
-            }
+            val horizons = listOf(ConfluenceAlertHorizon.SHORT_TERM, ConfluenceAlertHorizon.SWING)
+            SegmentedControl(
+                items = listOf(
+                    stringResource(R.string.analysis_confluence_horizon_short),
+                    stringResource(R.string.analysis_confluence_horizon_swing)
+                ),
+                defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
+                equalWidth = true,
+                itemHeight = 48.dp,
+                itemSpacing = 4.dp,
+                chipHorizontalPadding = 12.dp,
+                chipVerticalPadding = 10.dp,
+                color = activePillColor,
+                unselectedColor = Color.Transparent,
+                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
+                trackColor = MaterialTheme.colorScheme.tertiary,
+                trackPadding = 3.dp,
+                itemTestTags = listOf(
+                    "confluence_alert_horizon_short_chip",
+                    "confluence_alert_horizon_swing_chip"
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                onItemSelection = { index ->
+                    horizons.getOrNull(index)?.let(onSelectHorizon)
+                }
+            )
         }
 
         // Score condition: Above (Buy zone) or Below (Sell zone)
@@ -224,33 +231,36 @@ internal fun ConfluenceAlertFormFields(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.surface
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DirectionOptionChip(
-                    label = "▲ ${stringResource(R.string.alert_confluence_condition_above)}",
-                    selected = selectedCondition == ConfluenceAlertCondition.ABOVE,
-                    accentColor = buyColor,
-                    onClick = { onSelectCondition(ConfluenceAlertCondition.ABOVE) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("confluence_alert_condition_above_chip")
-                )
-                DirectionOptionChip(
-                    label = "▼ ${stringResource(R.string.alert_confluence_condition_below)}",
-                    selected = selectedCondition == ConfluenceAlertCondition.BELOW,
-                    accentColor = sellColor,
-                    onClick = { onSelectCondition(ConfluenceAlertCondition.BELOW) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("confluence_alert_condition_below_chip")
-                )
-            }
+            val conditions = listOf(ConfluenceAlertCondition.ABOVE, ConfluenceAlertCondition.BELOW)
+            SegmentedControl(
+                items = listOf(
+                    "▲ ${stringResource(R.string.alert_confluence_condition_above)}",
+                    "▼ ${stringResource(R.string.alert_confluence_condition_below)}"
+                ),
+                defaultSelectedItemIndex = conditions.indexOf(selectedCondition).coerceAtLeast(0),
+                equalWidth = true,
+                itemHeight = 48.dp,
+                itemSpacing = 4.dp,
+                chipHorizontalPadding = 10.dp,
+                chipVerticalPadding = 10.dp,
+                color = activePillColor,
+                unselectedColor = Color.Transparent,
+                selectedTextColorOverride = if (selectedCondition == ConfluenceAlertCondition.ABOVE) {
+                    buyColor
+                } else {
+                    sellColor
+                },
+                trackColor = MaterialTheme.colorScheme.tertiary,
+                trackPadding = 3.dp,
+                itemTestTags = listOf(
+                    "confluence_alert_condition_above_chip",
+                    "confluence_alert_condition_below_chip"
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                onItemSelection = { index ->
+                    conditions.getOrNull(index)?.let(onSelectCondition)
+                }
+            )
         }
 
         // Quick score presets

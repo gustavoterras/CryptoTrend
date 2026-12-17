@@ -505,33 +505,36 @@ fun PriceAlertQuickSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.surface
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        DirectionOptionChip(
-                            label = "▲ ${stringResource(R.string.alert_direction_above)}",
-                            selected = selectedDirection == PriceAlertDirection.ABOVE,
-                            accentColor = MaterialTheme.colorScheme.scrim,
-                            onClick = { selectedDirection = PriceAlertDirection.ABOVE },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("alert_direction_above_chip")
-                        )
-                        DirectionOptionChip(
-                            label = "▼ ${stringResource(R.string.alert_direction_below)}",
-                            selected = selectedDirection == PriceAlertDirection.BELOW,
-                            accentColor = MaterialTheme.colorScheme.error,
-                            onClick = { selectedDirection = PriceAlertDirection.BELOW },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("alert_direction_below_chip")
-                        )
-                    }
+                    val directions = listOf(PriceAlertDirection.ABOVE, PriceAlertDirection.BELOW)
+                    SegmentedControl(
+                        items = listOf(
+                            "▲ ${stringResource(R.string.alert_direction_above)}",
+                            "▼ ${stringResource(R.string.alert_direction_below)}"
+                        ),
+                        defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
+                        equalWidth = true,
+                        itemHeight = 48.dp,
+                        itemSpacing = 4.dp,
+                        chipHorizontalPadding = 10.dp,
+                        chipVerticalPadding = 10.dp,
+                        color = activeModeColor,
+                        unselectedColor = Color.Transparent,
+                        selectedTextColorOverride = if (selectedDirection == PriceAlertDirection.ABOVE) {
+                            MaterialTheme.colorScheme.scrim
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        trackColor = MaterialTheme.colorScheme.tertiary,
+                        trackPadding = 3.dp,
+                        itemTestTags = listOf(
+                            "alert_direction_above_chip",
+                            "alert_direction_below_chip"
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        onItemSelection = { index ->
+                            directions.getOrNull(index)?.let { selectedDirection = it }
+                        }
+                    )
                 }
 
                 // Quick percentage chips when currentPrice > 0
@@ -791,7 +794,6 @@ private fun QuickAlertBottomActions(
                 text = stringResource(R.string.alert_screen_open_all_cta),
                 size = RippleButtonSize.FILL,
                 variant = RippleButtonVariant.SECONDARY,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -804,7 +806,6 @@ private fun QuickAlertBottomActions(
             text = stringResource(R.string.alert_create_cta),
             size = RippleButtonSize.FILL,
             variant = RippleButtonVariant.PRIMARY,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -1013,42 +1014,6 @@ fun PriceAlertsManagerSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun DirectionOptionChip(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier.heightIn(min = 50.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                lineHeight = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

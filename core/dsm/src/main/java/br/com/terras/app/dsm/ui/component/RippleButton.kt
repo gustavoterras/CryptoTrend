@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,8 @@ import br.com.terras.app.dsm.ui.component.RippleButtonSize.MEDIUM
 import br.com.terras.app.dsm.ui.component.RippleButtonSize.SMALL
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 
+val RippleButtonMinHeight = 48.dp
+
 enum class RippleButtonSize {
     SMALL, MEDIUM, LARGE, FILL
 }
@@ -49,9 +52,8 @@ fun RippleButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    leadingIcon: (@Composable () -> Unit)? = null,
     shape: Shape = CircleShape,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     containerColor: Color? = null,
     contentColor: Color? = null,
     onClick: () -> Unit
@@ -67,6 +69,7 @@ fun RippleButton(
 
     val finalModifier = modifier
         .then(Modifier.getRippleButtonSize(size))
+        .defaultMinSize(minHeight = RippleButtonMinHeight)
 
     val effectiveEnabled = enabled && !isLoading
 
@@ -81,11 +84,6 @@ fun RippleButton(
                     strokeWidth = 2.dp,
                     color = resolvedContentColor
                 )
-                if (text.isNotEmpty()) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-            } else if (leadingIcon != null) {
-                leadingIcon()
                 if (text.isNotEmpty()) {
                     Spacer(modifier = Modifier.width(8.dp))
                 }
