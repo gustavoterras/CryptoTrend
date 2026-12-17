@@ -181,12 +181,6 @@ internal fun ConfluenceAlertFormFields(
             )
         }
 
-        val activePillColor = if (LocalIsDarkTheme.current) {
-            MaterialTheme.colorScheme.background
-        } else {
-            MaterialTheme.colorScheme.primary
-        }
-
         // Horizon: Short-Term vs Swing
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -204,14 +198,6 @@ internal fun ConfluenceAlertFormFields(
                 defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
                 equalWidth = true,
                 itemHeight = 48.dp,
-                itemSpacing = 4.dp,
-                chipHorizontalPadding = 12.dp,
-                chipVerticalPadding = 10.dp,
-                color = activePillColor,
-                unselectedColor = Color.Transparent,
-                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-                trackColor = MaterialTheme.colorScheme.tertiary,
-                trackPadding = 3.dp,
                 itemTestTags = listOf(
                     "confluence_alert_horizon_short_chip",
                     "confluence_alert_horizon_swing_chip"
@@ -240,18 +226,6 @@ internal fun ConfluenceAlertFormFields(
                 defaultSelectedItemIndex = conditions.indexOf(selectedCondition).coerceAtLeast(0),
                 equalWidth = true,
                 itemHeight = 48.dp,
-                itemSpacing = 4.dp,
-                chipHorizontalPadding = 10.dp,
-                chipVerticalPadding = 10.dp,
-                color = activePillColor,
-                unselectedColor = Color.Transparent,
-                selectedTextColorOverride = if (selectedCondition == ConfluenceAlertCondition.ABOVE) {
-                    buyColor
-                } else {
-                    sellColor
-                },
-                trackColor = MaterialTheme.colorScheme.tertiary,
-                trackPadding = 3.dp,
                 itemTestTags = listOf(
                     "confluence_alert_condition_above_chip",
                     "confluence_alert_condition_below_chip"

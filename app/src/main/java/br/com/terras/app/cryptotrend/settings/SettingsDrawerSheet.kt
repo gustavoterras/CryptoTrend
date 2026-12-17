@@ -314,12 +314,6 @@ private fun <T> DrawerSegmentedOptionsRow(
     selectedValue: T,
     onSelect: (T) -> Unit
 ) {
-    val isDarkTheme = LocalIsDarkTheme.current
-    val selectedPillColor = if (isDarkTheme) {
-        MaterialTheme.colorScheme.background
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
     val selectedIndex = options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
 
     SegmentedControl(
@@ -327,17 +321,9 @@ private fun <T> DrawerSegmentedOptionsRow(
         defaultSelectedItemIndex = selectedIndex,
         equalWidth = true,
         itemHeight = 48.dp,
-        itemSpacing = 4.dp,
         chipHorizontalPadding = 8.dp,
-        chipVerticalPadding = 10.dp,
-        color = selectedPillColor,
-        unselectedColor = Color.Transparent,
-        selectedTextColorOverride = MaterialTheme.colorScheme.surface,
-        trackColor = MaterialTheme.colorScheme.tertiary,
-        trackPadding = 4.dp,
         itemTestTags = options.map { it.testTag },
         itemBadges = options.map { it.badge },
-        showSelectionDot = true,
         modifier = Modifier.fillMaxWidth(),
         onItemSelection = { index ->
             options.getOrNull(index)?.let { onSelect(it.value) }

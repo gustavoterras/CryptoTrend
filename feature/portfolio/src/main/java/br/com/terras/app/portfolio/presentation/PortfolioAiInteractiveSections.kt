@@ -336,10 +336,6 @@ internal fun PortfolioAiModeTabs(
     onSelectTab: (PortfolioAiTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val singleColor = MaterialTheme.colorScheme.surface
-    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
-    val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
-
     val tabs = listOf(
         PortfolioAiTab.ANALYSIS to stringResource(R.string.ai_portfolio_tab_overview),
         PortfolioAiTab.SIMULATOR to if (simulatorCount > 0) {
@@ -354,14 +350,7 @@ internal fun PortfolioAiModeTabs(
         defaultSelectedItemIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0),
         equalWidth = true,
         itemHeight = 48.dp,
-        itemSpacing = 4.dp,
         chipHorizontalPadding = 8.dp,
-        chipVerticalPadding = 10.dp,
-        color = accentContainer,
-        unselectedColor = Color.Transparent,
-        selectedTextColorOverride = onAccentContainer,
-        trackColor = singleColor.copy(alpha = 0.08f),
-        trackPadding = 3.dp,
         itemTestTags = tabs.map { (tab, _) -> "portfolio_ai_tab_${tab.name.lowercase(Locale.US)}" },
         modifier = modifier
             .fillMaxWidth()
@@ -650,8 +639,6 @@ internal fun PortfolioAiSimulatorSection(
             text = stringResource(R.string.ai_portfolio_sim_apply_cta),
             size = RippleButtonSize.FILL,
             variant = RippleButtonVariant.PRIMARY,
-            containerColor = singleColor,
-            contentColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.testTag("portfolio_ai_sim_apply_button"),
             onClick = { onApplyTransaction(firstTargetCoin) }
         )

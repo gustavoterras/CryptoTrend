@@ -2710,7 +2710,6 @@ private fun SaveIndicatorProfileDialog(
                     placeholder = stringResource(R.string.chart_indicator_profile_dialog_name_placeholder),
                     isError = errorText != null,
                     errorMessage = errorText,
-                    shape = RoundedCornerShape(12.dp),
                     size = RippleTextFieldSize.FILL,
                     modifier = Modifier.testTag("save_indicator_profile_name_input")
                 )

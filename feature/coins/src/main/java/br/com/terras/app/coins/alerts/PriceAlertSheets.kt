@@ -459,11 +459,6 @@ fun PriceAlertQuickSheet(
             }
 
             // Mode selector: Price vs Confluence
-            val activeModeColor = if (LocalIsDarkTheme.current) {
-                MaterialTheme.colorScheme.background
-            } else {
-                MaterialTheme.colorScheme.primary
-            }
             val modes = listOf(QuickAlertMode.PRICE, QuickAlertMode.CONFLUENCE)
             SegmentedControl(
                 items = listOf(
@@ -473,14 +468,6 @@ fun PriceAlertQuickSheet(
                 defaultSelectedItemIndex = modes.indexOf(activeMode).coerceAtLeast(0),
                 equalWidth = true,
                 itemHeight = 48.dp,
-                itemSpacing = 4.dp,
-                chipHorizontalPadding = 12.dp,
-                chipVerticalPadding = 10.dp,
-                color = activeModeColor,
-                unselectedColor = Color.Transparent,
-                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-                trackColor = MaterialTheme.colorScheme.tertiary,
-                trackPadding = 3.dp,
                 itemTestTags = modes.map { "quick_alert_mode_${it.name.lowercase(Locale.US)}" },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -514,18 +501,6 @@ fun PriceAlertQuickSheet(
                         defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
                         equalWidth = true,
                         itemHeight = 48.dp,
-                        itemSpacing = 4.dp,
-                        chipHorizontalPadding = 10.dp,
-                        chipVerticalPadding = 10.dp,
-                        color = activeModeColor,
-                        unselectedColor = Color.Transparent,
-                        selectedTextColorOverride = if (selectedDirection == PriceAlertDirection.ABOVE) {
-                            MaterialTheme.colorScheme.scrim
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        trackColor = MaterialTheme.colorScheme.tertiary,
-                        trackPadding = 3.dp,
                         itemTestTags = listOf(
                             "alert_direction_above_chip",
                             "alert_direction_below_chip"

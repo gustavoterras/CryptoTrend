@@ -14,10 +14,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,24 +64,24 @@ fun SegmentedControl(
     equalWidth: Boolean = false,
     itemWidth: Dp = 60.dp,
     itemHeight: Dp = 30.dp,
-    cornerRadius: Dp? = null,
     itemSpacing: Dp = 6.dp,
     chipHorizontalPadding: Dp = 10.dp,
     chipVerticalPadding: Dp = 7.dp,
     textStyle: TextStyle = MaterialTheme.typography.labelMedium,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.scrim,
-    unselectedColor: Color = MaterialTheme.colorScheme.tertiary,
-    selectedTextColorOverride: Color? = null,
-    trackColor: Color? = null,
-    trackCornerRadius: Dp? = null,
-    trackPadding: Dp = 4.dp,
     itemTestTags: List<String> = emptyList(),
     itemBadges: List<String?> = emptyList(),
-    showSelectionDot: Boolean = false,
     enabled: Boolean = true,
     onItemSelection: (selectedItemIndex: Int) -> Unit
 ) {
+    val activeIndicatorColor = MaterialTheme.colorScheme.scrim
+    val unselectedPillColor = MaterialTheme.colorScheme.tertiary
+    val selectedTextColor = if (activeIndicatorColor.luminance() > 0.4f) {
+        Color(0xFF052E16)
+    } else {
+        Color.White
+    }
+
     val selectedIndex = remember(defaultSelectedItemIndex) { mutableIntStateOf(defaultSelectedItemIndex) }
     val itemBounds = remember { mutableStateMapOf<Int, Rect>() }
 
@@ -103,11 +101,6 @@ fun SegmentedControl(
         targetValue = if (hasValidSelection) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "segmentIndicatorAlpha"
-    )
-    val animatedIndicatorColor by animateColorAsState(
-        targetValue = color,
-        animationSpec = tween(durationMillis = 220),
-        label = "segmentIndicatorColor"
     )
 
     LaunchedEffect(activeIndex, targetRect) {
@@ -140,23 +133,19 @@ fun SegmentedControl(
         }
     }
 
-    val content: @Composable (Modifier) -> Unit = { rowModifier ->
-        Row(
-            modifier = rowModifier
-                .then(if (!enabled) Modifier.alpha(0.55f) else Modifier)
-                .drawBehind {
-                if (unselectedColor != Color.Transparent) {
-                    for (index in items.indices) {
-                        val rect = itemBounds[index] ?: continue
-                        val radiusPx = cornerRadius?.toPx()?.coerceAtMost(rect.height / 2f)
-                            ?: (rect.height / 2f)
-                        drawRoundRect(
-                            color = unselectedColor,
-                            topLeft = rect.topLeft,
-                            size = rect.size,
-                            cornerRadius = CornerRadius(radiusPx, radiusPx)
-                        )
-                    }
+    Row(
+        modifier = modifier
+            .then(if (!enabled) Modifier.alpha(0.55f) else Modifier)
+            .drawBehind {
+                for (index in items.indices) {
+                    val rect = itemBounds[index] ?: continue
+                    val radiusPx = rect.height / 2f
+                    drawRoundRect(
+                        color = unselectedPillColor,
+                        topLeft = rect.topLeft,
+                        size = rect.size,
+                        cornerRadius = CornerRadius(radiusPx, radiusPx)
+                    )
                 }
 
                 val useAnimatedBounds = hasInitializedIndicator && (hadValidSelection || !hasValidSelection)
@@ -174,130 +163,101 @@ fun SegmentedControl(
                     drawWidth > 0f &&
                     drawHeight > 0f
                 ) {
-                    val radiusPx = cornerRadius?.toPx()?.coerceAtMost(drawHeight / 2f)
-                        ?: (drawHeight / 2f)
+                    val radiusPx = drawHeight / 2f
                     drawRoundRect(
-                        color = animatedIndicatorColor.copy(alpha = animatedIndicatorColor.alpha * indicatorAlpha),
+                        color = activeIndicatorColor.copy(alpha = activeIndicatorColor.alpha * indicatorAlpha),
                         topLeft = Offset(drawLeft, drawTop),
                         size = Size(drawWidth, drawHeight),
                         cornerRadius = CornerRadius(radiusPx, radiusPx)
                     )
                 }
             },
-            horizontalArrangement = Arrangement.spacedBy(itemSpacing),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEachIndexed { index, item ->
-                val isSelected = selectedIndex.intValue == index
-                val itemModifier = when {
-                    useFixedWidth -> Modifier
-                        .width(itemWidth)
-                        .height(itemHeight)
-                    equalWidth -> Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = itemHeight)
-                    else -> Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = itemHeight)
-                }
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEachIndexed { index, item ->
+            val isSelected = selectedIndex.intValue == index
+            val itemModifier = when {
+                useFixedWidth -> Modifier
+                    .width(itemWidth)
+                    .height(itemHeight)
+                equalWidth -> Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = itemHeight)
+                else -> Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = itemHeight)
+            }
 
-                val computedSelectedTextColor = selectedTextColorOverride
-                    ?: if (color.luminance() > 0.4f) Color(0xFF052E16) else Color.White
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) computedSelectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(durationMillis = 240),
-                    label = "segmentTextColor"
-                )
+            val textColor by animateColorAsState(
+                targetValue = if (isSelected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(durationMillis = 240),
+                label = "segmentTextColor"
+            )
 
-                val chipShape = cornerRadius?.let { RoundedCornerShape(it) } ?: CircleShape
-                val tag = itemTestTags.getOrNull(index)
-                val badge = itemBadges.getOrNull(index)
+            val tag = itemTestTags.getOrNull(index)
+            val badge = itemBadges.getOrNull(index)
 
-                Row(
-                    modifier = itemModifier
-                        .onPlaced { coordinates ->
-                            val rect = Rect(
-                                offset = coordinates.positionInParent(),
-                                size = coordinates.size.toSize()
-                            )
-                            if (itemBounds[index] != rect) {
-                                itemBounds[index] = rect
-                            }
+            Row(
+                modifier = itemModifier
+                    .onPlaced { coordinates ->
+                        val rect = Rect(
+                            offset = coordinates.positionInParent(),
+                            size = coordinates.size.toSize()
+                        )
+                        if (itemBounds[index] != rect) {
+                            itemBounds[index] = rect
                         }
-                        .clip(chipShape)
-                        .clickable(enabled = enabled, role = Role.RadioButton) {
-                            selectedIndex.intValue = index
-                            onItemSelection(index)
-                        }
-                        .semantics { selected = isSelected }
-                        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-                        .padding(horizontal = chipHorizontalPadding, vertical = chipVerticalPadding),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (badge != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                    }
-                                )
-                                .padding(horizontal = 5.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.scrim
+                    }
+                    .clip(CircleShape)
+                    .clickable(enabled = enabled, role = Role.RadioButton) {
+                        selectedIndex.intValue = index
+                        onItemSelection(index)
+                    }
+                    .semantics { selected = isSelected }
+                    .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                    .padding(horizontal = chipHorizontalPadding, vertical = chipVerticalPadding),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (badge != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) {
+                                    selectedTextColor.copy(alpha = 0.20f)
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                                 }
                             )
-                        }
-                    } else if (showSelectionDot && isSelected) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.scrim)
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = if (isSelected) {
+                                selectedTextColor
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
-
-                    Text(
-                        text = item,
-                        style = textStyle,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        softWrap = false
-                    )
                 }
+
+                Text(
+                    text = item,
+                    style = textStyle,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false
+                )
             }
         }
-    }
-
-    if (trackColor != null) {
-        val resolvedTrackShape = trackCornerRadius?.let { RoundedCornerShape(it) } ?: CircleShape
-        Surface(
-            modifier = modifier,
-            shape = resolvedTrackShape,
-            color = trackColor
-        ) {
-            content(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(trackPadding)
-            )
-        }
-    } else {
-        content(modifier)
     }
 }
 

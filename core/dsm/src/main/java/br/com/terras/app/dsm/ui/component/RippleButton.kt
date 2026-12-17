@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,17 +51,14 @@ fun RippleButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    shape: Shape = CircleShape,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-    containerColor: Color? = null,
-    contentColor: Color? = null,
     onClick: () -> Unit
 ) {
-    val resolvedContainerColor = containerColor ?: when (variant) {
+    val resolvedContainerColor = when (variant) {
         RippleButtonVariant.PRIMARY -> MaterialTheme.colorScheme.secondary
         RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val resolvedContentColor = contentColor ?: when (variant) {
+    val resolvedContentColor = when (variant) {
         RippleButtonVariant.PRIMARY -> Color.White
         RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.onSecondaryContainer
     }
@@ -105,7 +101,7 @@ fun RippleButton(
     Button(
         onClick = onClick,
         enabled = effectiveEnabled,
-        shape = shape,
+        shape = CircleShape,
         contentPadding = contentPadding,
         colors = ButtonDefaults.buttonColors(
             containerColor = resolvedContainerColor,

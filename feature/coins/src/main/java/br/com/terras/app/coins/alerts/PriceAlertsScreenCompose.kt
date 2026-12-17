@@ -339,11 +339,6 @@ internal fun PriceAlertsScreenContent(
                         AlertFilterTab.PRICE,
                         AlertFilterTab.CONFLUENCE
                     )
-                    val activePillColor = if (LocalIsDarkTheme.current) {
-                        MaterialTheme.colorScheme.background
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
                     SegmentedControl(
                         items = listOf(
                             stringResource(R.string.alert_manager_tab_all, totalAlertsCount),
@@ -353,14 +348,7 @@ internal fun PriceAlertsScreenContent(
                         defaultSelectedItemIndex = filterTabs.indexOf(selectedFilter).coerceAtLeast(0),
                         equalWidth = true,
                         itemHeight = 48.dp,
-                        itemSpacing = 4.dp,
                         chipHorizontalPadding = 8.dp,
-                        chipVerticalPadding = 10.dp,
-                        color = activePillColor,
-                        unselectedColor = Color.Transparent,
-                        selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-                        trackColor = MaterialTheme.colorScheme.tertiary,
-                        trackPadding = 3.dp,
                         itemTestTags = filterTabs.map { "alerts_filter_${it.name.lowercase(Locale.US)}" },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1082,11 +1070,6 @@ private fun EditPriceAlertSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.surface
                 )
-                val activePillColor = if (LocalIsDarkTheme.current) {
-                    MaterialTheme.colorScheme.background
-                } else {
-                    MaterialTheme.colorScheme.primary
-                }
                 val directions = listOf(PriceAlertDirection.ABOVE, PriceAlertDirection.BELOW)
                 SegmentedControl(
                     items = listOf(
@@ -1096,18 +1079,6 @@ private fun EditPriceAlertSheet(
                     defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
                     equalWidth = true,
                     itemHeight = 48.dp,
-                    itemSpacing = 4.dp,
-                    chipHorizontalPadding = 10.dp,
-                    chipVerticalPadding = 10.dp,
-                    color = activePillColor,
-                    unselectedColor = Color.Transparent,
-                    selectedTextColorOverride = if (selectedDirection == PriceAlertDirection.ABOVE) {
-                        MaterialTheme.colorScheme.scrim
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                    trackColor = MaterialTheme.colorScheme.tertiary,
-                    trackPadding = 3.dp,
                     itemTestTags = listOf(
                         "edit_alert_direction_above_chip",
                         "edit_alert_direction_below_chip"

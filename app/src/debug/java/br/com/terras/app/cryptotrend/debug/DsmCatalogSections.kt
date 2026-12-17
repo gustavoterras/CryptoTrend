@@ -348,9 +348,6 @@ internal fun SegmentedControlCatalogSection() {
             items = periods,
             defaultSelectedItemIndex = selectedEqualIndex,
             equalWidth = true,
-            unselectedColor = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.tertiary,
-            trackPadding = 6.dp,
             modifier = Modifier.fillMaxWidth(),
             onItemSelection = { selectedEqualIndex = it }
         )

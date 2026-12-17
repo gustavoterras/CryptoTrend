@@ -193,11 +193,7 @@ fun WhaleAddWalletModal(
                             .coerceAtLeast(0),
                         equalWidth = false,
                         itemHeight = 48.dp,
-                        itemSpacing = 8.dp,
                         chipHorizontalPadding = 14.dp,
-                        chipVerticalPadding = 10.dp,
-                        color = MaterialTheme.colorScheme.scrim,
-                        unselectedColor = MaterialTheme.colorScheme.tertiary,
                         itemTestTags = evmNetworks.map { "whale_network_chip_${it.name.lowercase()}" },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -218,11 +214,6 @@ fun WhaleAddWalletModal(
                 modifier = Modifier.testTag("whale_wallet_label_input")
             )
 
-            val activePillColor = if (LocalIsDarkTheme.current) {
-                MaterialTheme.colorScheme.background
-            } else {
-                MaterialTheme.colorScheme.primary
-            }
             SegmentedControl(
                 items = listOf(
                     stringResource(R.string.whale_add_modal_scope_coin, state.coinSymbol),
@@ -231,14 +222,6 @@ fun WhaleAddWalletModal(
                 defaultSelectedItemIndex = if (state.addWalletCoinScoped) 0 else 1,
                 equalWidth = true,
                 itemHeight = 48.dp,
-                itemSpacing = 4.dp,
-                chipHorizontalPadding = 10.dp,
-                chipVerticalPadding = 10.dp,
-                color = activePillColor,
-                unselectedColor = Color.Transparent,
-                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-                trackColor = MaterialTheme.colorScheme.tertiary,
-                trackPadding = 3.dp,
                 itemTestTags = listOf("whale_scope_coin_chip", "whale_scope_all_chip"),
                 modifier = Modifier.fillMaxWidth(),
                 onItemSelection = { index ->

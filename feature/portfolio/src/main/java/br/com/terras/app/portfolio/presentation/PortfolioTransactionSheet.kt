@@ -119,7 +119,6 @@ import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
-import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -748,16 +747,6 @@ private fun TransactionFormContent(
             editorState.type == PortfolioTransactionType.SELL -> 1
             else -> 2
         }
-        val txTypeActiveColor = when (txTypeSelectedIndex) {
-            0 -> TrendColor.UP.color
-            1 -> TrendColor.DOWN.color
-            else -> MaterialTheme.colorScheme.scrim
-        }
-        val txTypeActiveTextColor = when (txTypeSelectedIndex) {
-            0 -> TrendColor.UP.onColor
-            1 -> TrendColor.DOWN.onColor
-            else -> Color.White
-        }
         SegmentedControl(
             items = listOf(
                 stringResource(R.string.tx_type_buy),
@@ -767,14 +756,7 @@ private fun TransactionFormContent(
             defaultSelectedItemIndex = txTypeSelectedIndex,
             equalWidth = true,
             itemHeight = 48.dp,
-            itemSpacing = 4.dp,
             chipHorizontalPadding = 6.dp,
-            chipVerticalPadding = 10.dp,
-            color = txTypeActiveColor,
-            unselectedColor = Color.Transparent,
-            selectedTextColorOverride = txTypeActiveTextColor,
-            trackColor = MaterialTheme.colorScheme.tertiary,
-            trackPadding = 3.dp,
             itemTestTags = listOf("tx_type_buy", "tx_type_sell", "tx_type_transfer"),
             modifier = Modifier.fillMaxWidth(),
             onItemSelection = { index ->
@@ -798,11 +780,6 @@ private fun TransactionFormContent(
             enter = fadeIn(tween(180)) + expandVertically(tween(200)),
             exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
         ) {
-            val activePillColor = if (LocalIsDarkTheme.current) {
-                MaterialTheme.colorScheme.background
-            } else {
-                MaterialTheme.colorScheme.primary
-            }
             val transferSubtypes = listOf(
                 PortfolioTransactionType.TRANSFER_IN,
                 PortfolioTransactionType.TRANSFER_OUT
@@ -815,14 +792,6 @@ private fun TransactionFormContent(
                 defaultSelectedItemIndex = transferSubtypes.indexOf(editorState.type).coerceAtLeast(0),
                 equalWidth = true,
                 itemHeight = 48.dp,
-                itemSpacing = 4.dp,
-                chipHorizontalPadding = 10.dp,
-                chipVerticalPadding = 10.dp,
-                color = activePillColor,
-                unselectedColor = Color.Transparent,
-                selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-                trackColor = MaterialTheme.colorScheme.tertiary,
-                trackPadding = 3.dp,
                 itemTestTags = listOf("tx_transfer_in", "tx_transfer_out"),
                 modifier = Modifier.fillMaxWidth(),
                 onItemSelection = { index ->

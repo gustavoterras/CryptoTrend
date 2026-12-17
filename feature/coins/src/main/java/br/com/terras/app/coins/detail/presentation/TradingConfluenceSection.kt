@@ -178,11 +178,6 @@ private fun TradingHorizonSelector(
     selectedHorizon: TradingHorizon,
     onSelectHorizon: (TradingHorizon) -> Unit
 ) {
-    val activePillColor = if (LocalIsDarkTheme.current) {
-        MaterialTheme.colorScheme.background
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
     val horizons = listOf(TradingHorizon.SHORT_TERM, TradingHorizon.SWING)
     SegmentedControl(
         items = listOf(
@@ -192,14 +187,6 @@ private fun TradingHorizonSelector(
         defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
         equalWidth = true,
         itemHeight = 48.dp,
-        itemSpacing = 4.dp,
-        chipHorizontalPadding = 12.dp,
-        chipVerticalPadding = 10.dp,
-        color = activePillColor,
-        unselectedColor = Color.Transparent,
-        selectedTextColorOverride = MaterialTheme.colorScheme.scrim,
-        trackColor = MaterialTheme.colorScheme.tertiary,
-        trackPadding = 3.dp,
         itemTestTags = listOf("confluence_horizon_short", "confluence_horizon_swing"),
         modifier = Modifier
             .fillMaxWidth()

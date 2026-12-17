@@ -1027,8 +1027,6 @@ fun AiRetryButton(
         text = stringResource(R.string.action_retry),
         size = RippleButtonSize.FILL,
         variant = RippleButtonVariant.PRIMARY,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.background,
         modifier = modifier.testTag(testTag),
         onClick = onClick
     )
@@ -1300,13 +1298,10 @@ fun AiRefreshButton(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val singleColor = MaterialTheme.colorScheme.surface
     RippleButton(
         text = label,
         size = RippleButtonSize.FILL,
         variant = RippleButtonVariant.SECONDARY,
-        containerColor = singleColor.copy(alpha = 0.08f),
-        contentColor = singleColor,
         modifier = modifier.testTag(testTag),
         onClick = onClick
     )
