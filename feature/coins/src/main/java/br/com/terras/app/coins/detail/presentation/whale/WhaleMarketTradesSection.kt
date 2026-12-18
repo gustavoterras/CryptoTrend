@@ -69,6 +69,8 @@ internal fun WhaleMarketTradesSection(
     onSelectRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     onTogglePaused: () -> Unit = {},
     onHelpClick: (AnalysisHelpTopic) -> Unit = {},
+    fxRate: Double = 1.0,
+    vsCurrency: String = "usd",
     modifier: Modifier = Modifier
 ) {
     if (tradeFlow.isUnavailable) {
@@ -81,13 +83,13 @@ internal fun WhaleMarketTradesSection(
 
     val thresholdFormatted = remember(
         tradeFlow.whaleThresholdUsd,
-        tradeFlow.usdToLocalRate,
-        tradeFlow.vsCurrency
+        fxRate,
+        vsCurrency
     ) {
         WhaleFlowCalculator.formatCompactCurrency(
             amount = tradeFlow.whaleThresholdUsd,
-            usdToLocalRate = tradeFlow.usdToLocalRate,
-            vsCurrency = tradeFlow.vsCurrency
+            usdToLocalRate = fxRate,
+            vsCurrency = vsCurrency
         )
     }
 
@@ -233,7 +235,11 @@ internal fun WhaleMarketTradesSection(
         }
 
         // Dynamic plain-language verdict exposing whale vs retail divergence or dominant aggression
-        val verdictText = rememberAggressionVerdict(tradeFlow)
+        val verdictText = rememberAggressionVerdict(
+            tradeFlow = tradeFlow,
+            fxRate = fxRate,
+            vsCurrency = vsCurrency
+        )
         Text(
             text = verdictText,
             style = MaterialTheme.typography.bodySmall,
@@ -243,13 +249,13 @@ internal fun WhaleMarketTradesSection(
         // CVD Trajectory Curve + Delta Impulse Histogram
         val cvdFormatted = remember(
             tradeFlow.cvdUsd,
-            tradeFlow.usdToLocalRate,
-            tradeFlow.vsCurrency
+            fxRate,
+            vsCurrency
         ) {
             formatSignedCurrency(
                 amountUsd = tradeFlow.cvdUsd,
-                usdToLocalRate = tradeFlow.usdToLocalRate,
-                vsCurrency = tradeFlow.vsCurrency
+                usdToLocalRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
         val cvdColor = deltaColor(tradeFlow.cvdUsd, buyColor, sellColor)
@@ -276,8 +282,8 @@ internal fun WhaleMarketTradesSection(
                     tradeFlow.activeSweep?.let { sweep ->
                         ActiveSweepBadge(
                             sweep = sweep,
-                            usdToLocalRate = tradeFlow.usdToLocalRate,
-                            vsCurrency = tradeFlow.vsCurrency,
+                            usdToLocalRate = fxRate,
+                            vsCurrency = vsCurrency,
                             buyColor = buyColor,
                             sellColor = sellColor
                         )
@@ -322,24 +328,24 @@ internal fun WhaleMarketTradesSection(
         // Institutional (Whale) vs Retail Net Delta + Live Pace strip (cardless)
         val whaleDeltaFormatted = remember(
             tradeFlow.whaleCvdUsd,
-            tradeFlow.usdToLocalRate,
-            tradeFlow.vsCurrency
+            fxRate,
+            vsCurrency
         ) {
             formatSignedCurrency(
                 amountUsd = tradeFlow.whaleCvdUsd,
-                usdToLocalRate = tradeFlow.usdToLocalRate,
-                vsCurrency = tradeFlow.vsCurrency
+                usdToLocalRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
         val retailDeltaFormatted = remember(
             tradeFlow.retailCvdUsd,
-            tradeFlow.usdToLocalRate,
-            tradeFlow.vsCurrency
+            fxRate,
+            vsCurrency
         ) {
             formatSignedCurrency(
                 amountUsd = tradeFlow.retailCvdUsd,
-                usdToLocalRate = tradeFlow.usdToLocalRate,
-                vsCurrency = tradeFlow.vsCurrency
+                usdToLocalRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
 
@@ -616,10 +622,12 @@ private fun CvdTrajectoryCanvas(
 }
 
 @Composable
-private fun rememberAggressionVerdict(tradeFlow: LiveTradeFlowSnapshot): String {
+private fun rememberAggressionVerdict(
+    tradeFlow: LiveTradeFlowSnapshot,
+    fxRate: Double,
+    vsCurrency: String
+): String {
     val threshold = tradeFlow.whaleThresholdUsd
-    val fxRate = tradeFlow.usdToLocalRate
-    val vsCurrency = tradeFlow.vsCurrency
 
     val whaleSigned = remember(tradeFlow.whaleCvdUsd, fxRate, vsCurrency) {
         formatSignedCurrency(tradeFlow.whaleCvdUsd, fxRate, vsCurrency)

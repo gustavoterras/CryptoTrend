@@ -27,6 +27,24 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        val admobAppId = (findProperty("ADMOB_APP_ID")?.toString()
+            ?: System.getenv("ADMOB_APP_ID"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "ca-app-pub-3940256099942544~3347511713"
+        val admobBannerAdUnitId = (findProperty("ADMOB_BANNER_AD_UNIT_ID")?.toString()
+            ?: System.getenv("ADMOB_BANNER_AD_UNIT_ID"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "ca-app-pub-3940256099942544/6300978111"
+        val admobRewardedAdUnitId = (findProperty("ADMOB_REWARDED_AD_UNIT_ID")?.toString()
+            ?: System.getenv("ADMOB_REWARDED_AD_UNIT_ID"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "ca-app-pub-3940256099942544/5224354917"
+        manifestPlaceholders["admobAppId"] = admobAppId
+        buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"${admobBannerAdUnitId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"${admobRewardedAdUnitId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
     signingConfigs {
@@ -120,6 +138,9 @@ android {
 dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
+    implementation(libs.firebase.analytics) {
+        version { strictly("22.2.0") }
+    }
     // implementation(libs.firebase.firestore)
     // implementation(libs.firebase.auth)
     implementation(libs.firebase.appcheck.recaptcha)
@@ -162,6 +183,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.play.services.code.scanner)
+    implementation(libs.play.services.ads)
     implementation(libs.dotlottie.android)
 
     testImplementation(libs.junit)

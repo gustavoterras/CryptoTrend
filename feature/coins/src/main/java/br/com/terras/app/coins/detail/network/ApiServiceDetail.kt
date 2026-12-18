@@ -3,7 +3,6 @@ package br.com.terras.app.coins.detail.network
 import br.com.terras.app.coins.detail.data.model.CoinDetailMarketChartResponse
 import br.com.terras.app.coins.detail.data.model.CoinDetailResponse
 import br.com.terras.app.coins.detail.data.model.CoinInsightResponse
-import br.com.terras.app.common.currentVsCurrency
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -18,6 +17,7 @@ class ApiServiceDetail(
     companion object {
         private const val COINS_MARKET_DATA_ROUTE = "v3/coins/"
         private const val COINS_MARKET_DATA_PARAMS_KEY = "vs_currency"
+        private const val CANONICAL_VS_CURRENCY = "usd"
         private const val COINS_MARKET_DATA_PARAMS_CHART_KEY = "/market_chart"
         private const val COINS_MARKET_DATA_PARAMS_DAYS_KEY = "days"
         private const val COINS_INSIGHTS_ROUTE = "v3/insights"
@@ -40,7 +40,7 @@ class ApiServiceDetail(
 
     suspend fun getChartDetailById(id: String, days: Int): CoinDetailMarketChartResponse = client.get {
         url("$baseUrl$COINS_MARKET_DATA_ROUTE$id$COINS_MARKET_DATA_PARAMS_CHART_KEY")
-        parameter(COINS_MARKET_DATA_PARAMS_KEY, currentVsCurrency())
+        parameter(COINS_MARKET_DATA_PARAMS_KEY, CANONICAL_VS_CURRENCY)
         parameter(COINS_MARKET_DATA_PARAMS_DAYS_KEY, br.com.terras.app.coins.detail.presentation.DaysOfChart.resolveApiDays(days))
     }.body()
 

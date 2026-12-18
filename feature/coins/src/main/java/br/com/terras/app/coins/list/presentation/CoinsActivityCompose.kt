@@ -293,7 +293,17 @@ fun CoinsActivityCompose(
                 tabs = marketTabs,
                 selectedTabIndex = selectedTabIndex,
                 onSelectTab = { index ->
-                    selectedTabIndex = index
+                    if (index != selectedTabIndex) {
+                        selectedTabIndex = index
+                        val tabName = when (index) {
+                            0 -> "favorites"
+                            1 -> "crypto"
+                            2 -> "trending"
+                            3 -> "rwa"
+                            else -> "unknown"
+                        }
+                        viewModel.trackMarketTabSelected(tabName)
+                    }
                     if (index == 0) {
                         keyboardController?.hide()
                     }

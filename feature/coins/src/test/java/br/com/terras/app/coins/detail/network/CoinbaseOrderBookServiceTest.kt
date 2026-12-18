@@ -281,7 +281,7 @@ class CoinbaseOrderBookServiceTest {
     }
 
     @Test
-    fun `OrderBookAggregator converts prices to BRL while preserving raw USD keys for l2update deltas`() {
+    fun `OrderBookAggregator stays in canonical USD and applies l2update deltas accurately`() {
         val aggregator = OrderBookAggregator(pairSymbol = "BTC-USD", maxLevels = 8)
         aggregator.applySnapshot(
             rawBids = buildJsonArray {
@@ -294,28 +294,21 @@ class CoinbaseOrderBookServiceTest {
             }
         )
 
-        val ptBr = Locale("pt", "BR")
-        val brlSnapshot = aggregator.buildSnapshot(
+        val usdSnapshot = aggregator.buildSnapshot(
             multiplier = OrderBookMultiplier.D100,
-            isLive = true,
-            fxRate = 5.0,
-            priceLocaleOverride = ptBr,
-            displayPairSymbol = "BTC-BRL",
-            vsCurrency = "brl"
+            isLive = true
         )!!
 
-        assertEquals("BTC-BRL", brlSnapshot.pairSymbol)
-        assertEquals("brl", brlSnapshot.vsCurrency)
-        assertEquals(OrderBookMultiplier.D100, brlSnapshot.selectedMultiplier)
-        assertTrue(brlSnapshot.selectedStepFormatted.contains("R$"))
-        assertTrue(brlSnapshot.selectedStepFormatted.contains("100"))
-        // 60000 * 5 = 300000.0; spread = (60010 - 60000) * 5 = 50.0
-        assertEquals(300_000.0, brlSnapshot.bids.first().price, 0.0001)
-        assertEquals(50.0, brlSnapshot.spreadAbsolute, 0.0001)
-        assertTrue(brlSnapshot.bids.first().priceFormatted.contains("R$"))
-        assertTrue(brlSnapshot.spreadAbsoluteFormatted.contains("R$"))
+        assertEquals("BTC-USD", usdSnapshot.pairSymbol)
+        assertEquals("usd", usdSnapshot.vsCurrency)
+        assertEquals(OrderBookMultiplier.D100, usdSnapshot.selectedMultiplier)
+        assertEquals(60_000.0, usdSnapshot.bids.first().price, 0.0001)
+        assertEquals(10.0, usdSnapshot.spreadAbsolute, 0.0001)
+        assertTrue(usdSnapshot.selectedStepFormatted.contains("$"))
+        assertTrue(usdSnapshot.bids.first().priceFormatted.contains("$"))
+        assertTrue(usdSnapshot.spreadAbsoluteFormatted.contains("$"))
 
-        // Subsequent Coinbase USD delta must still remove the raw 60000.00 USD level accurately
+        // Subsequent Coinbase USD delta removes the raw 60000.00 USD level accurately
         val changed = aggregator.applyChanges(
             buildJsonArray {
                 add(jsonStringTuple("buy", "60000.00", "0"))
@@ -323,16 +316,12 @@ class CoinbaseOrderBookServiceTest {
         )
         assertTrue(changed)
 
-        val updatedBrl = aggregator.buildSnapshot(
+        val updatedUsd = aggregator.buildSnapshot(
             multiplier = OrderBookMultiplier.D100,
-            isLive = true,
-            fxRate = 5.0,
-            priceLocaleOverride = ptBr,
-            displayPairSymbol = "BTC-BRL",
-            vsCurrency = "brl"
+            isLive = true
         )!!
-        // Best bid is now 59990 * 5 = 299950 -> floored to D100 bucket = 299900
-        assertEquals(299_900.0, updatedBrl.bids.first().price, 0.0001)
+        // Best bid is now 59990.0 -> floored to D100 bucket = 59900.0
+        assertEquals(59_900.0, updatedUsd.bids.first().price, 0.0001)
     }
 
     private fun jsonStringTuple(vararg values: String): JsonArray = buildJsonArray {

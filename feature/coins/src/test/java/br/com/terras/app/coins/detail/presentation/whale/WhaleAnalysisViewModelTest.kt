@@ -292,37 +292,6 @@ class WhaleAnalysisViewModelTest {
     }
 
     @Test
-    fun addWallet_blocksSeedPhraseAndPersistsValidPublicAddress() = runTest {
-        val watchlistRepo = FakeWhaleWatchlistRepository()
-        val vm = WhaleAnalysisViewModel(
-            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
-            watchlistRepository = watchlistRepo,
-            orderBookService = FakeOrderBookService(),
-            aiAnalyzer = FakeWhaleAiAnalyzer(),
-            aiHistoryRepository = FakeAiHistoryRepository()
-        )
-
-        vm.bindCoinContext("ethereum", "Ethereum", "ETH", 3_000.0, "$3,000", emptyList())
-        vm.openAddWalletModal()
-
-        vm.onAddWalletAddressChange("abandon ability able about above absent absorb abstract absurd abuse access accident")
-        val blocked = vm.uiState.value.addWalletValidation as WalletValidationResult.SecurityBlocked
-        assertEquals(WalletSecurityBlockReason.SEED_PHRASE, blocked.reason)
-        vm.saveCustomWallet()
-        advanceUntilIdle()
-        assertTrue(watchlistRepo.getCustomWallets("ethereum").isEmpty())
-
-        vm.onAddWalletAddressChange("0xd8da6bf26964af9d7eed9e03e53415d37aa96045")
-        vm.onAddWalletLabelChange("Vitalik")
-        vm.saveCustomWallet()
-        advanceUntilIdle()
-
-        assertFalse(vm.uiState.value.isAddWalletModalVisible)
-        assertEquals(1, watchlistRepo.getCustomWallets("ethereum").size)
-        assertEquals("Vitalik", vm.uiState.value.watchlistItems.first().label)
-    }
-
-    @Test
     fun aiAnalysis_savesHistoryAndReusesCachedEntryForSameDigest() = runTest {
         val sampleReport = AiWhaleAnalysisReport(
             headline = "Net outflows suggest accumulation",

@@ -57,9 +57,7 @@ import javax.inject.Inject
 
 enum class WhaleAnalysisTab {
     OVERVIEW,
-    ORDER_BOOK,
-    TRANSACTIONS,
-    WATCHLIST
+    ORDER_BOOK
 }
 
 enum class OrderBookRefreshInterval(
@@ -103,14 +101,6 @@ data class WhaleAnalysisUiState(
     val tradeTapeFilter: TradeTapeFilter = TradeTapeFilter.ALL,
     val isTradeTapePaused: Boolean = false,
     val tradeFlowRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_3,
-    val watchlistItems: List<WhaleWalletWatchItem> = emptyList(),
-    val isAddWalletModalVisible: Boolean = false,
-    val addWalletAddressInput: String = "",
-    val addWalletLabelInput: String = "",
-    val addWalletValidation: WalletValidationResult = WalletValidationResult.Empty,
-    val addWalletSelectedNetwork: BlockchainNetwork = BlockchainNetwork.ETHEREUM,
-    val addWalletCoinScoped: Boolean = true,
-    val isSavingWallet: Boolean = false,
     val isAiSheetVisible: Boolean = false,
     val aiState: AiAnalysisUiState<AiWhaleAnalysisReport> = AiAnalysisUiState.Idle,
     val aiHistory: List<AiWhaleHistoryEntry> = emptyList(),
@@ -145,7 +135,6 @@ class WhaleAnalysisViewModel @Inject constructor(
     private var latestTradeFlowSnapshot: LiveTradeFlowSnapshot? = null
     private var lastTradeFlowAppliedAtMillis: Long = 0L
     private var loadJob: Job? = null
-    private var customWatchlistJob: Job? = null
     private var aiHistoryJob: Job? = null
     private var internalOrderBookJob: Job? = null
     private var marketTradesJob: Job? = null
@@ -203,10 +192,8 @@ class WhaleAnalysisViewModel @Inject constructor(
                 coinSymbol = cleanSymbol,
                 spotPriceUsd = spotPriceUsd,
                 spotPriceFormatted = spotPriceFormatted,
-                supportedNetworks = supported,
-                addWalletSelectedNetwork = supported.firstOrNull() ?: BlockchainNetwork.ETHEREUM
+                supportedNetworks = supported
             )
-            observeCustomWatchlist(cleanCoinId)
             observeAiHistory(cleanCoinId)
         } else {
             val current = _uiState.value
@@ -414,135 +401,6 @@ class WhaleAnalysisViewModel @Inject constructor(
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
-    fun openAddWalletModal() {
-        val defaultNetwork = _uiState.value.supportedNetworks.firstOrNull() ?: BlockchainNetwork.ETHEREUM
-        _uiState.update {
-            it.copy(
-                isAddWalletModalVisible = true,
-                addWalletAddressInput = "",
-                addWalletLabelInput = "",
-                addWalletValidation = WalletValidationResult.Empty,
-                addWalletSelectedNetwork = defaultNetwork,
-                addWalletCoinScoped = true
-            )
-        }
-    }
-
-    fun dismissAddWalletModal() {
-        _uiState.update { it.copy(isAddWalletModalVisible = false) }
-    }
-
-    fun onAddWalletAddressChange(rawInput: String) {
-        val validation = WalletAddressValidator.validate(rawInput)
-        val suggestedNetwork = when (validation) {
-            is WalletValidationResult.Valid -> when (validation.networkFamily) {
-                WalletNetworkFamily.BITCOIN -> BlockchainNetwork.BITCOIN
-                WalletNetworkFamily.SOLANA -> BlockchainNetwork.SOLANA
-                WalletNetworkFamily.EVM -> {
-                    val current = _uiState.value.addWalletSelectedNetwork
-                    if (current.family == WalletNetworkFamily.EVM) {
-                        current
-                    } else {
-                        _uiState.value.supportedNetworks.firstOrNull { it.family == WalletNetworkFamily.EVM }
-                            ?: BlockchainNetwork.ETHEREUM
-                    }
-                }
-            }
-            else -> _uiState.value.addWalletSelectedNetwork
-        }
-        _uiState.update {
-            it.copy(
-                addWalletAddressInput = rawInput,
-                addWalletValidation = validation,
-                addWalletSelectedNetwork = suggestedNetwork
-            )
-        }
-    }
-
-    fun onAddWalletLabelChange(label: String) {
-        _uiState.update { it.copy(addWalletLabelInput = label.take(40)) }
-    }
-
-    fun onAddWalletNetworkSelected(network: BlockchainNetwork) {
-        _uiState.update { it.copy(addWalletSelectedNetwork = network) }
-    }
-
-    fun onAddWalletScopeChanged(coinScoped: Boolean) {
-        _uiState.update { it.copy(addWalletCoinScoped = coinScoped) }
-    }
-
-    fun saveCustomWallet() {
-        val state = _uiState.value
-        val valid = state.addWalletValidation as? WalletValidationResult.Valid ?: return
-        if (state.isSavingWallet) return
-
-        val resolvedNetwork = when (valid.networkFamily) {
-            WalletNetworkFamily.BITCOIN -> BlockchainNetwork.BITCOIN
-            WalletNetworkFamily.SOLANA -> BlockchainNetwork.SOLANA
-            WalletNetworkFamily.EVM -> {
-                if (state.addWalletSelectedNetwork.family == WalletNetworkFamily.EVM) {
-                    state.addWalletSelectedNetwork
-                } else {
-                    BlockchainNetwork.ETHEREUM
-                }
-            }
-        }
-        val cleanLabel = state.addWalletLabelInput.trim().ifEmpty { valid.maskedAddress }
-        val scopedCoinId = if (state.addWalletCoinScoped) state.coinId else null
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingWallet = true) }
-            try {
-                val saved = watchlistRepository.addCustomWallet(
-                    address = valid.normalizedAddress,
-                    maskedAddress = valid.maskedAddress,
-                    label = cleanLabel,
-                    network = resolvedNetwork,
-                    coinId = scopedCoinId
-                )
-                _uiState.update {
-                    it.copy(
-                        isSavingWallet = false,
-                        isAddWalletModalVisible = false,
-                        selectedTab = WhaleAnalysisTab.WATCHLIST
-                    )
-                }
-                // Immediately fetch live balance & latest activity for the newly added wallet
-                val enriched = whaleRepository.fetchWalletStatus(
-                    record = saved,
-                    coinId = state.coinId,
-                    coinSymbol = state.coinSymbol,
-                    spotPriceUsd = latestSpotPriceUsd.takeIf { it > 0.0 } ?: state.spotPriceUsd,
-                    platforms = currentPlatforms
-                )
-                _uiState.update { current ->
-                    val updatedList = listOf(enriched) + current.watchlistItems.filterNot {
-                        !it.isPredefined &&
-                            it.address.equals(enriched.address, ignoreCase = true) &&
-                            it.network == enriched.network
-                    }
-                    rawSnapshot = rawSnapshot?.copy(watchlistItems = updatedList)
-                    current.copy(watchlistItems = updatedList)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                _uiState.update { it.copy(isSavingWallet = false) }
-            }
-        }
-    }
-
-    fun deleteCustomWallet(id: Long) {
-        viewModelScope.launch {
-            runCatching { watchlistRepository.deleteCustomWallet(id) }
-            _uiState.update { current ->
-                val remaining = current.watchlistItems.filterNot { !it.isPredefined && it.id == id }
-                rawSnapshot = rawSnapshot?.copy(watchlistItems = remaining)
-                current.copy(watchlistItems = remaining)
-            }
-        }
-    }
-
     fun openAiAnalysisSheet(forceRefresh: Boolean = false) {
         _uiState.update { it.copy(isAiSheetVisible = true) }
         runWhaleAiAnalysis(forceRefresh = forceRefresh)
@@ -608,8 +466,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                             fromCache = snapshot.fromCache,
                             fetchedAtMillis = snapshot.fetchedAtMillis,
                             transactions = allTxs,
-                            exchangeFlow = flowSummary,
-                            watchlistItems = snapshot.watchlistItems
+                            exchangeFlow = flowSummary
                         )
                     }
                 },
@@ -748,36 +605,6 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
-    private fun observeCustomWatchlist(coinId: String) {
-        customWatchlistJob?.cancel()
-        customWatchlistJob = viewModelScope.launch {
-            watchlistRepository.observeCustomWallets(coinId).collectLatest { records ->
-                latestCustomRecords = records
-                _uiState.update { current ->
-                    val existingPredefined = current.watchlistItems.filter { it.isPredefined }
-                    val existingCustomById = current.watchlistItems
-                        .filter { !it.isPredefined && it.id != null }
-                        .associateBy { it.id!! }
-                    val mergedCustom = records.map { rec ->
-                        existingCustomById[rec.id]?.copy(label = rec.label)
-                            ?: WhaleWalletWatchItem(
-                                id = rec.id,
-                                address = rec.address,
-                                maskedAddress = rec.maskedAddress,
-                                label = rec.label,
-                                network = rec.network,
-                                coinId = rec.coinId,
-                                category = WhaleWalletCategory.CUSTOM,
-                                explorerUrl = WhaleFlowCalculator.explorerAddressUrl(rec.network, rec.address),
-                                isPredefined = false
-                            )
-                    }
-                    current.copy(watchlistItems = mergedCustom + existingPredefined)
-                }
-            }
-        }
-    }
-
     private fun observeAiHistory(coinId: String) {
         aiHistoryJob?.cancel()
         aiHistoryJob = viewModelScope.launch {
@@ -884,17 +711,19 @@ class WhaleAnalysisViewModel @Inject constructor(
         val orderBookWallsJson = buildJsonObject {
             put("available", walls != null)
             if (walls != null) {
+                val wallCurrency = walls.vsCurrency.ifBlank { "usd" }
                 put("pair", walls.pairSymbol)
+                put("currency", wallCurrency.uppercase(Locale.US))
                 put("bidDominancePercent", walls.bidDominancePercent)
                 put("askDominancePercent", walls.askDominancePercent)
-                put("totalBidDepthUsd", String.format(Locale.US, "%.0f", walls.totalBidDepthUsd))
-                put("totalAskDepthUsd", String.format(Locale.US, "%.0f", walls.totalAskDepthUsd))
+                put("totalBidDepth", WhaleFlowCalculator.formatCompactCurrency(walls.totalBidDepthUsd, vsCurrency = wallCurrency))
+                put("totalAskDepth", WhaleFlowCalculator.formatCompactCurrency(walls.totalAskDepthUsd, vsCurrency = wallCurrency))
                 putJsonArray("bidWalls") {
                     walls.bidWalls.take(3).forEach { w ->
                         add(
                             buildJsonObject {
                                 put("price", w.priceFormatted)
-                                put("notionalUsd", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = walls.vsCurrency))
+                                put("notional", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = wallCurrency))
                                 put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
                                 put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
                             }
@@ -906,7 +735,7 @@ class WhaleAnalysisViewModel @Inject constructor(
                         add(
                             buildJsonObject {
                                 put("price", w.priceFormatted)
-                                put("notionalUsd", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = walls.vsCurrency))
+                                put("notional", WhaleFlowCalculator.formatCompactCurrency(w.notionalUsd, vsCurrency = wallCurrency))
                                 put("distancePct", String.format(Locale.US, "%.2f%%", w.distancePercentFromSpot))
                                 put("medianMultiple", String.format(Locale.US, "%.1fx", w.medianMultiple))
                             }
@@ -931,19 +760,7 @@ class WhaleAnalysisViewModel @Inject constructor(
             }
         }.toString()
 
-        val watchlistJson = buildJsonArray {
-            state.watchlistItems.take(5).forEach { w ->
-                add(
-                    buildJsonObject {
-                        put("label", w.label)
-                        put("network", w.network.displayName)
-                        put("category", w.category.name)
-                        w.assetBalanceUsd?.let { put("balanceUsd", WhaleFlowCalculator.formatCompactUsd(it)) }
-                        w.lastActivityDirection?.let { put("lastDirection", it.name) }
-                    }
-                )
-            }
-        }.toString()
+        val watchlistJson = "[]"
 
         val languageTag = if (br.com.terras.app.common.defaultContentLocale().language.equals("pt", ignoreCase = true)) "pt" else "en"
         val digestSource = listOf(
@@ -973,7 +790,6 @@ class WhaleAnalysisViewModel @Inject constructor(
 
     override fun onCleared() {
         loadJob?.cancel()
-        customWatchlistJob?.cancel()
         aiHistoryJob?.cancel()
         internalOrderBookJob?.cancel()
         marketTradesJob?.cancel()

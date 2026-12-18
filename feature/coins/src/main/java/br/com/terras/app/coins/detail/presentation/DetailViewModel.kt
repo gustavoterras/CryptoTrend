@@ -35,6 +35,10 @@ import br.com.terras.app.coins.detail.network.LiveMarketStreamEvent
 import br.com.terras.app.coins.detail.network.LivePriceTick
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
+import br.com.terras.app.common.analytics.AnalyticsEvent
+import br.com.terras.app.common.analytics.AnalyticsSanitizer
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.database.cache.LocalCoinIconRepository
 import br.com.terras.app.database.cache.NoOpLocalCoinIconRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
@@ -50,11 +54,12 @@ import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
-import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.formatShortMoney
 import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.common.resolveConvertedAmount
 import br.com.terras.app.common.onchain.CoinPlatformContract
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.NoOpWhaleWatchlistRepository
@@ -144,7 +149,8 @@ class DetailViewModel @Inject constructor(
     private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository,
     private val chartIndicatorRepository: ChartIndicatorLocalRepository = NoOpChartIndicatorLocalRepository,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
-    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -314,12 +320,20 @@ class DetailViewModel @Inject constructor(
         if (coinId.isBlank()) {
             null
         } else {
-            val livePrice = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice
+            val livePriceUsd = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice
+            val convertedLivePrice = livePriceUsd?.takeIf { it.isFinite() && it > 0.0 }?.let { usd ->
+                resolveConvertedAmount(
+                    amount = usd,
+                    storedVsCurrency = "usd",
+                    targetVsCurrency = vsCurrency,
+                    usdToBrlRate = fxRate
+                ).first
+            }
             val moneyLocale = localeForVsCurrency(vsCurrency, defaultContentLocale())
             portfolioCalculator.calculate(
                 coinId = coinId,
                 transactions = transactions,
-                livePrice = livePrice,
+                livePrice = convertedLivePrice,
                 locale = moneyLocale,
                 targetVsCurrency = vsCurrency,
                 usdToBrlRate = fxRate
@@ -334,8 +348,7 @@ class DetailViewModel @Inject constructor(
     private data class OrderBookResolvedInput(
         val symbol: String,
         val isPairAvailable: Boolean,
-        val shouldObserve: Boolean,
-        val vsCurrency: String
+        val shouldObserve: Boolean
     )
 
     private sealed interface LiveOrderBookFeed {
@@ -356,16 +369,8 @@ class DetailViewModel @Inject constructor(
         _detail,
         _orderBookPairAvailability,
         _isOrderBookExpanded,
-        _isWallsIndicatorEnabled,
-        activeVsCurrency
-    ) { values ->
-        val coinId = values[0] as String
-        val detailState = values[1] as DetailState
-        @Suppress("UNCHECKED_CAST")
-        val availability = values[2] as Pair<String, Boolean>?
-        val isExpanded = values[3] as Boolean
-        val isWallsEnabled = values[4] as Boolean
-        val vsCurrency = values[5] as String
+        _isWallsIndicatorEnabled
+    ) { coinId, detailState, availability, isExpanded, isWallsEnabled ->
         val cleanSymbol = if (coinId.isBlank() || detailState !is DetailState.SuccessDetail) {
             ""
         } else {
@@ -377,8 +382,7 @@ class DetailViewModel @Inject constructor(
         OrderBookResolvedInput(
             symbol = cleanSymbol,
             isPairAvailable = available,
-            shouldObserve = isExpanded || isWallsEnabled,
-            vsCurrency = vsCurrency.uppercase(Locale.US)
+            shouldObserve = isExpanded || isWallsEnabled
         )
     }
         .distinctUntilChanged()
@@ -386,7 +390,7 @@ class DetailViewModel @Inject constructor(
             if (!input.isPairAvailable || input.symbol.isEmpty()) {
                 flowOf<LiveOrderBookFeed>(LiveOrderBookFeed.Hidden)
             } else {
-                val pairSymbol = "${input.symbol}-${input.vsCurrency}"
+                val pairSymbol = "${input.symbol}-USD"
                 if (!input.shouldObserve) {
                     flowOf<LiveOrderBookFeed>(LiveOrderBookFeed.Idle(pairSymbol))
                 } else {
@@ -549,7 +553,7 @@ class DetailViewModel @Inject constructor(
             LiveOrderBookFeed.Hidden -> null
             is LiveOrderBookFeed.Idle,
             is LiveOrderBookFeed.Loading -> ChartLiquidityWallsBuilder.loading(
-                vsCurrency = currentVsCurrency(),
+                vsCurrency = "usd",
                 zonePercents = config.wallZonePercents
             )
             is LiveOrderBookFeed.Active -> {
@@ -658,26 +662,24 @@ class DetailViewModel @Inject constructor(
                 }
         }
         viewModelScope.launch {
+            var lastLanguage: br.com.terras.app.common.settings.AppLanguage? = null
             settingsRepository.settings
                 .map { it.language to it.currency }
                 .distinctUntilChanged()
-                .drop(1)
-                .collect {
+                .collect { (language, _) ->
+                    val prevLang = lastLanguage
+                    lastLanguage = language
+                    if (prevLang == null) return@collect
                     _dayTradeSetupState.update { current -> recomputeDayTradeSetupState(current) }
-                    val coinId = currentCoinId.value.trim()
-                    if (coinId.isNotEmpty()) {
-                        val wasRealTimeActive = _isRealTimeActive.value
-                        val rtSymbol = currentCoinSymbol
-                        getDetailById(coinId)
-                        getChartById(coinId, lastLoadedChartDays)
-                        getInsightsByCoinId(coinId)
-                        val newsQuery = currentCoinName.ifBlank { currentCoinSymbol }
-                        if (newsQuery.isNotBlank()) {
-                            getNewsByQuery(newsQuery)
-                        }
-                        if (wasRealTimeActive) {
-                            stopRealTime()
-                            toggleRealTime(enabled = true, coinId = coinId, coinSymbol = rtSymbol)
+                    if (prevLang != language) {
+                        val coinId = currentCoinId.value.trim()
+                        if (coinId.isNotEmpty()) {
+                            getDetailById(coinId)
+                            getInsightsByCoinId(coinId)
+                            val newsQuery = currentCoinName.ifBlank { currentCoinSymbol }
+                            if (newsQuery.isNotBlank()) {
+                                getNewsByQuery(newsQuery)
+                            }
                         }
                     }
                 }
@@ -928,11 +930,36 @@ class DetailViewModel @Inject constructor(
         _refreshErrorMessage.value = null
     }
 
+    fun trackDetailTabSelected(tab: String) {
+        analyticsTracker.track(
+            AnalyticsEvent.TabSelected(
+                screen = "coin_detail",
+                tab = tab
+            )
+        )
+    }
+
+    fun trackArticleOpened(url: String) {
+        if (url.isBlank()) return
+        analyticsTracker.track(
+            AnalyticsEvent.ArticleOpened(
+                source = AnalyticsEvent.ArticleOpened.SOURCE_COIN_DETAIL,
+                domain = AnalyticsSanitizer.extractDomain(url)
+            )
+        )
+    }
+
     fun toggleFavorite(coinId: String) {
         if (coinId.isBlank()) return
         currentCoinId.value = coinId
         viewModelScope.launch {
-            favoriteLocalRepository.toggleFavorite(coinId)
+            val isFavoriteNow = favoriteLocalRepository.toggleFavorite(coinId)
+            analyticsTracker.track(
+                AnalyticsEvent.FavoriteToggled(
+                    coinId = coinId,
+                    isFavorite = isFavoriteNow
+                )
+            )
         }
     }
 
@@ -963,18 +990,33 @@ class DetailViewModel @Inject constructor(
                     repeatIntervalMinutes = frequency.intervalMinutes
                 )
             )
+            analyticsTracker.track(
+                AnalyticsEvent.AlertCreated(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_PRICE,
+                    coinId = cleanCoinId
+                )
+            )
         }
     }
 
     private fun togglePriceAlert(alertId: Long, enabled: Boolean) {
         viewModelScope.launch {
             priceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertToggled(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_PRICE,
+                    enabled = enabled
+                )
+            )
         }
     }
 
     private fun deletePriceAlert(alertId: Long) {
         viewModelScope.launch {
             priceAlertRepository.deleteAlert(alertId = alertId)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertDeleted(alertType = AnalyticsEvent.AlertCreated.TYPE_PRICE)
+            )
         }
     }
 
@@ -1012,18 +1054,33 @@ class DetailViewModel @Inject constructor(
                     repeatIntervalMinutes = repeatIntervalMinutes
                 )
             )
+            analyticsTracker.track(
+                AnalyticsEvent.AlertCreated(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_CONFLUENCE,
+                    coinId = cleanCoinId
+                )
+            )
         }
     }
 
     private fun toggleConfluenceAlert(alertId: Long, enabled: Boolean) {
         viewModelScope.launch {
             confluenceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertToggled(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_CONFLUENCE,
+                    enabled = enabled
+                )
+            )
         }
     }
 
     private fun deleteConfluenceAlert(alertId: Long) {
         viewModelScope.launch {
             confluenceAlertRepository.deleteAlert(alertId = alertId)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertDeleted(alertType = AnalyticsEvent.AlertCreated.TYPE_CONFLUENCE)
+            )
         }
     }
 
@@ -1142,9 +1199,6 @@ class DetailViewModel @Inject constructor(
         _isRealTimeActive.value = true
         _realTimeConnectionStatus.value = RealTimeConnectionStatus.CONNECTING
 
-        val vsCurrency = activeVsCurrency.value.ifBlank { currentVsCurrency() }
-        val locale = localeForVsCurrency(vsCurrency, defaultContentLocale())
-
         webSocketJob = viewModelScope.launch {
             val pairAvailable = resolveOrderBookPairAvailability(cleanSymbol)
             _orderBookPairAvailability.value = cleanSymbol to pairAvailable
@@ -1156,8 +1210,7 @@ class DetailViewModel @Inject constructor(
             try {
                 webSocketService.observeLiveMarketStream(
                     coinId = normalizedCoinId,
-                    coinSymbol = resolvedSymbol,
-                    vsCurrency = vsCurrency
+                    coinSymbol = resolvedSymbol
                 ).collect { event ->
                     when (event) {
                         is LiveMarketStreamEvent.Connected -> {
@@ -1179,8 +1232,7 @@ class DetailViewModel @Inject constructor(
                             applyLiveCandleBatch(
                                 candles = event.candles,
                                 coinId = normalizedCoinId,
-                                vsCurrency = vsCurrency,
-                                locale = locale
+                                locale = Locale.US
                             )
                         }
                         is LiveMarketStreamEvent.PriceTick -> {
@@ -1188,8 +1240,7 @@ class DetailViewModel @Inject constructor(
                             applyLivePriceTick(
                                 tick = event.tick,
                                 coinId = normalizedCoinId,
-                                vsCurrency = vsCurrency,
-                                locale = locale
+                                locale = Locale.US
                             )
                         }
                     }
@@ -1212,10 +1263,9 @@ class DetailViewModel @Inject constructor(
     private fun applyLiveCandleBatch(
         candles: List<LiveCandleTick>,
         coinId: String,
-        vsCurrency: String,
-        locale: Locale
+        locale: Locale = Locale.US
     ) {
-        val validCandles = filterValidCandles(candles, coinId, vsCurrency)
+        val validCandles = filterValidCandles(candles, coinId)
         if (validCandles.isEmpty()) return
         hasReceivedLiveCandlesForSession = true
         validCandles.forEach { candle ->
@@ -1245,11 +1295,10 @@ class DetailViewModel @Inject constructor(
 
     private fun filterValidCandles(
         candles: List<LiveCandleTick>,
-        coinId: String,
-        vsCurrency: String
+        coinId: String
     ): List<LiveCandleTick> = candles.filter { candle ->
         candle.coinId.equals(coinId, ignoreCase = true) &&
-            candle.vsCurrency.equals(vsCurrency, ignoreCase = true) &&
+            candle.vsCurrency.equals("usd", ignoreCase = true) &&
             candle.startTimestampMillis > 0L &&
             candle.close.isFinite() &&
             candle.close > 0.0
@@ -1308,13 +1357,12 @@ class DetailViewModel @Inject constructor(
     private fun applyLivePriceTick(
         tick: LivePriceTick,
         coinId: String,
-        vsCurrency: String,
-        locale: Locale
+        locale: Locale = Locale.US
     ) {
         val validated = validateAndFormatLiveTick(
             tick = tick,
             expectedCoinId = coinId,
-            expectedVsCurrency = vsCurrency,
+            expectedVsCurrency = "usd",
             locale = locale
         ) ?: return
 
@@ -1465,16 +1513,14 @@ class DetailViewModel @Inject constructor(
         if (!_isRealTimeActive.value || !activeRealTimeCoinId.equals(coinId, ignoreCase = true)) {
             return chartState
         }
-        val vsCurrency = activeVsCurrency.value.ifBlank { currentVsCurrency() }
-        val locale = localeForVsCurrency(vsCurrency, defaultContentLocale())
         var updated = chartState
-        val cachedCandles = filterValidCandles(latestLiveCandlesForSession, coinId, vsCurrency)
+        val cachedCandles = filterValidCandles(latestLiveCandlesForSession, coinId)
         if (cachedCandles.isNotEmpty()) {
-            updated = mergeCandlesIntoChartState(coinId, updated, cachedCandles, locale)
+            updated = mergeCandlesIntoChartState(coinId, updated, cachedCandles, Locale.US)
         }
         val cachedTick = latestLivePriceTickForSession
         if (cachedTick != null) {
-            val validated = validateAndFormatLiveTick(cachedTick, coinId, vsCurrency, locale)
+            val validated = validateAndFormatLiveTick(cachedTick, coinId, "usd", Locale.US)
             if (validated != null) {
                 updated = mergePriceTickIntoChartState(updated, validated)
             }
@@ -1594,7 +1640,11 @@ class DetailViewModel @Inject constructor(
         val coin = detailSuccess.coin
         val coinId = currentCoinId.value.ifBlank { coin.symbol.lowercase(Locale.US) }
         val contentLocale = defaultContentLocale()
-        val locale = defaultMoneyLocale()
+        val displayCurrency = activeVsCurrency.value.ifBlank { currentVsCurrency() }.lowercase(Locale.US)
+        val displayFxRate = effectiveDisplayFxRate(displayCurrency)
+        val locale = localeForVsCurrency(displayCurrency, contentLocale)
+        val formatUsdPrice: (Double) -> String = { usd -> (usd * displayFxRate).formatLivePrice(locale) }
+        val formatUsdShort: (Double) -> String = { usd -> (usd * displayFxRate).formatShortMoney(locale) }
         val baseTimeframe = DaysOfChart.entries.firstOrNull { it.value == chartSuccess.days }?.text
             ?: "${chartSuccess.days}D"
         val timeframeLabel = if (_isRealTimeActive.value) {
@@ -1612,7 +1662,8 @@ class DetailViewModel @Inject constructor(
             days = chartSuccess.days,
             isBarChart = isBarChart,
             fallbackLatestPrice = coin.rawPrice,
-            locale = locale
+            locale = locale,
+            fxRate = displayFxRate
         )
         val chartTypeLabel = if (activeIndicatorLabels.isEmpty()) {
             baseChartTypeLabel
@@ -1623,8 +1674,7 @@ class DetailViewModel @Inject constructor(
         val sampledPoints = sampleChartPoints(points, maxCount = MAX_AI_CHART_POINTS)
         val sampledSummary = sampledPoints.joinToString(separator = " | ") { pt ->
             val label = pt.date.ifBlank { pt.hourLabel }.ifBlank { "-" }
-            val priceText = pt.yLabel?.takeIf { it.isNotBlank() } ?: pt.y.formatLivePrice(locale)
-            "$label=$priceText"
+            "$label=${formatUsdPrice(pt.y)}"
         }
 
         val startPrice = points.first().y
@@ -1637,17 +1687,22 @@ class DetailViewModel @Inject constructor(
             0.0
         }
 
-        val volume24h = coin.marketDataList.firstOrNull { it.first == "Trading Volume 24h" }?.second ?: "-"
-        val high24h = coin.marketDataList.firstOrNull { it.first == "Highest Price 24h" }?.second ?: "-"
-        val low24h = coin.marketDataList.firstOrNull { it.first == "Lowest Price 24h" }?.second ?: "-"
+        val rawMd = coin.rawMarketData
+        val volume24h = rawMd?.volume24hUsd?.takeIf { it > 0.0 }?.let(formatUsdShort)
+            ?: coin.marketDataList.firstOrNull { it.first == "Trading Volume 24h" }?.second ?: "-"
+        val high24h = rawMd?.high24hUsd?.takeIf { it > 0.0 }?.let(formatUsdPrice)
+            ?: coin.marketDataList.firstOrNull { it.first == "Highest Price 24h" }?.second ?: "-"
+        val low24h = rawMd?.low24hUsd?.takeIf { it > 0.0 }?.let(formatUsdPrice)
+            ?: coin.marketDataList.firstOrNull { it.first == "Lowest Price 24h" }?.second ?: "-"
         val change24h = coin.priceChangePercentageList.firstOrNull()?.priceChangeValue ?: "-"
         val allPeriodChanges = (coin.priceChangePercentageList + coin.extraPriceChangePercentageList)
             .map { it.priceChangeTime.uppercase(Locale.US) to it.priceChangeValue }
 
         val orderBookSummary = (orderBookState.value as? OrderBookUiState.Visible)?.snapshot?.let { ob ->
-            val bestBid = ob.bids.firstOrNull()?.priceFormatted ?: "-"
-            val bestAsk = ob.asks.firstOrNull()?.priceFormatted ?: "-"
-            "pair=${ob.pairSymbol}, spread=${ob.spreadAbsoluteFormatted} (${ob.spreadPercentageFormatted}), bestBid=$bestBid, bestAsk=$bestAsk"
+            val bestBid = ob.bids.firstOrNull()?.price?.let(formatUsdPrice) ?: "-"
+            val bestAsk = ob.asks.firstOrNull()?.price?.let(formatUsdPrice) ?: "-"
+            val spreadAbs = formatUsdPrice(ob.spreadAbsolute)
+            "pair=${coin.symbol}-${displayCurrency.uppercase(Locale.US)}, spread=$spreadAbs (${ob.spreadPercentageFormatted}), bestBid=$bestBid, bestAsk=$bestAsk"
         }
 
         val positionSummary = portfolioInsight.value?.let { p ->
@@ -1660,12 +1715,13 @@ class DetailViewModel @Inject constructor(
             locale = locale
         )
 
+        val currentFormatted = if (coin.rawPrice > 0.0) formatUsdPrice(coin.rawPrice) else coin.price
         return AiChartAnalysisRequest(
             coinId = coinId,
             coinName = coin.name,
             coinSymbol = coin.symbol,
-            currentPriceFormatted = coin.price,
-            rawPrice = coin.rawPrice,
+            currentPriceFormatted = currentFormatted,
+            rawPrice = coin.rawPrice * displayFxRate,
             timeframeLabel = timeframeLabel,
             chartTypeLabel = chartTypeLabel,
             change24hFormatted = change24h,
@@ -1674,10 +1730,10 @@ class DetailViewModel @Inject constructor(
             volume24hFormatted = volume24h,
             periodChanges = allPeriodChanges,
             chartPointsCount = points.size,
-            periodStartPriceFormatted = startPrice.formatLivePrice(locale),
-            periodEndPriceFormatted = endPrice.formatLivePrice(locale),
-            periodMinPriceFormatted = minPrice.formatLivePrice(locale),
-            periodMaxPriceFormatted = maxPrice.formatLivePrice(locale),
+            periodStartPriceFormatted = formatUsdPrice(startPrice),
+            periodEndPriceFormatted = formatUsdPrice(endPrice),
+            periodMinPriceFormatted = formatUsdPrice(minPrice),
+            periodMaxPriceFormatted = formatUsdPrice(maxPrice),
             periodChangePercentFormatted = netChangePercent.formatPercentage(contentLocale),
             sampledPointsSummary = sampledSummary,
             activeIndicatorLabels = activeIndicatorLabels,
@@ -1703,14 +1759,8 @@ class DetailViewModel @Inject constructor(
         val syncedSnapshot = latestConfluenceSession
             ?.takeIf { it.first == normalizedSymbol }
             ?.second
-        val effectiveUsdToLocal = if (
-            currentVsCurrency().equals("brl", ignoreCase = true) &&
-            (_usdToBrlRate.value ?: 0.0) > 0.0
-        ) {
-            _usdToBrlRate.value!!
-        } else {
-            1.0
-        }
+        val displayCurrency = activeVsCurrency.value.ifBlank { currentVsCurrency() }.lowercase(Locale.US)
+        val effectiveUsdToLocal = effectiveDisplayFxRate(displayCurrency)
 
         if (whaleSnapshotOverride != null || orderBookWallsOverride != null) {
             val exchangeFlow = whaleSnapshotOverride
@@ -1733,8 +1783,7 @@ class DetailViewModel @Inject constructor(
                     chartHighs = points.map { it.high },
                     chartLows = points.map { it.low },
                     chartTimestamps = points.map { it.timestampMillis },
-                    spotPrice = coin.rawPrice,
-                    usdToLocalRate = effectiveUsdToLocal
+                    spotPrice = coin.rawPrice
                 )
             )
             val chosenResult = if (
@@ -1750,7 +1799,9 @@ class DetailViewModel @Inject constructor(
                 result = chosenResult,
                 timelineEvents = syncedSnapshot?.timelineEvents.orEmpty(),
                 isPortuguese = isPortuguese,
-                priceLocale = locale
+                priceLocale = locale,
+                usdToLocalRate = effectiveUsdToLocal,
+                vsCurrency = displayCurrency
             )
         }
 
@@ -1759,7 +1810,9 @@ class DetailViewModel @Inject constructor(
                 result = syncedSnapshot.currentResult,
                 timelineEvents = syncedSnapshot.timelineEvents,
                 isPortuguese = isPortuguese,
-                priceLocale = locale
+                priceLocale = locale,
+                usdToLocalRate = effectiveUsdToLocal,
+                vsCurrency = displayCurrency
             )
         }
 
@@ -1788,15 +1841,24 @@ class DetailViewModel @Inject constructor(
                 chartHighs = points.map { it.high },
                 chartLows = points.map { it.low },
                 chartTimestamps = points.map { it.timestampMillis },
-                spotPrice = coin.rawPrice,
-                usdToLocalRate = effectiveUsdToLocal
+                spotPrice = coin.rawPrice
             )
         )
         return ConfluenceAiContextBuilder.buildSummary(
             result = fallbackResult,
             isPortuguese = isPortuguese,
-            priceLocale = locale
+            priceLocale = locale,
+            usdToLocalRate = effectiveUsdToLocal,
+            vsCurrency = displayCurrency
         )
+    }
+
+    private fun effectiveDisplayFxRate(vsCurrency: String = activeVsCurrency.value.ifBlank { currentVsCurrency() }): Double {
+        return if (vsCurrency.equals("brl", ignoreCase = true) && (_usdToBrlRate.value ?: 0.0) > 0.0) {
+            _usdToBrlRate.value!!
+        } else {
+            1.0
+        }
     }
 
     private fun buildActiveIndicatorsContext(
@@ -1804,7 +1866,8 @@ class DetailViewModel @Inject constructor(
         days: Int,
         isBarChart: Boolean,
         fallbackLatestPrice: Double,
-        locale: Locale
+        locale: Locale,
+        fxRate: Double = 1.0
     ): Pair<List<String>, String?> {
         val activeOverlay = _activeChartIndicator.value
         val isVwapEnabled = _isVwapIndicatorEnabled.value
@@ -1896,7 +1959,7 @@ class DetailViewModel @Inject constructor(
                             lastVal < prevVal -> if (pt) ", inclinação descendente" else ", falling slope"
                             else -> ""
                         }
-                        "$prefix($period)=${lastVal.formatLivePrice(locale)} ($posText$slopeText)"
+                        "$prefix($period)=${(lastVal * fxRate).formatLivePrice(locale)} ($posText$slopeText)"
                     }
                     val sortedByPeriod = computedLines.sortedBy { it.first }
                     val alignmentDiagnosis = if (sortedByPeriod.size >= 2) {
@@ -1945,9 +2008,9 @@ class DetailViewModel @Inject constructor(
                             if (pt) "abaixo da banda central MB (viés vendedor)" else "below middle band MB (bearish bias)"
                     }
                     summaryLines += if (pt) {
-                        "- Bandas de Bollinger (${config.bollPeriod}, ${stdText}σ): UP=${up.formatLivePrice(locale)}, MB(${config.bollPeriod})=${mb.formatLivePrice(locale)}, DN=${dn.formatLivePrice(locale)} | Largura=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
+                        "- Bandas de Bollinger (${config.bollPeriod}, ${stdText}σ): UP=${(up * fxRate).formatLivePrice(locale)}, MB(${config.bollPeriod})=${(mb * fxRate).formatLivePrice(locale)}, DN=${(dn * fxRate).formatLivePrice(locale)} | Largura=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
                     } else {
-                        "- Bollinger Bands (${config.bollPeriod}, ${stdText}σ): UP=${up.formatLivePrice(locale)}, MB(${config.bollPeriod})=${mb.formatLivePrice(locale)}, DN=${dn.formatLivePrice(locale)} | Bandwidth=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
+                        "- Bollinger Bands (${config.bollPeriod}, ${stdText}σ): UP=${(up * fxRate).formatLivePrice(locale)}, MB(${config.bollPeriod})=${(mb * fxRate).formatLivePrice(locale)}, DN=${(dn * fxRate).formatLivePrice(locale)} | Bandwidth=${String.format(Locale.US, "%.2f", bandWidthPct)}% | %B=${String.format(Locale.US, "%.1f", percentB)}% ($positionDiagnosis)"
                     }
                 }
             }
@@ -2005,14 +2068,14 @@ class DetailViewModel @Inject constructor(
                     val upperBand = vwapResult.upper.lastOrNull { it != null && it.isFinite() }
                     val lowerBand = vwapResult.lower.lastOrNull { it != null && it.isFinite() }
                     if (upperBand != null && lowerBand != null) {
-                        " | ±${stdText}σ: [${lowerBand.formatLivePrice(locale)} .. ${upperBand.formatLivePrice(locale)}]"
+                        " | ±${stdText}σ: [${(lowerBand * fxRate).formatLivePrice(locale)} .. ${(upperBand * fxRate).formatLivePrice(locale)}]"
                     } else {
                         ""
                     }
                 } else {
                     ""
                 }
-                summaryLines += "- VWAP(${config.vwapDays}d)=${latestVwap.formatLivePrice(locale)} ($positionText$slopeText)$bandsText"
+                summaryLines += "- VWAP(${config.vwapDays}d)=${(latestVwap * fxRate).formatLivePrice(locale)} ($positionText$slopeText)$bandsText"
             }
         }
 
@@ -2151,6 +2214,12 @@ class DetailViewModel @Inject constructor(
 
             _selectedChartHistoryId.value = null
             _aiChartAnalysis.value = AiAnalysisUiState.Loading
+            analyticsTracker.track(
+                AnalyticsEvent.AiAnalysisStarted(
+                    source = AnalyticsEvent.AiAnalysisStarted.SOURCE_CHART,
+                    coinId = request.coinId
+                )
+            )
             try {
                 var finalReport: AiChartAnalysisReport? = null
                 aiAnalyzer.analyzeChartStream(request).collect { event ->
@@ -2227,6 +2296,12 @@ class DetailViewModel @Inject constructor(
             isStreaming = true
         )
         lastMacroTurnQuestion = macroQuestion
+        analyticsTracker.track(
+            AnalyticsEvent.AiAnalysisStarted(
+                source = AnalyticsEvent.AiAnalysisStarted.SOURCE_MACRO,
+                coinId = coinId
+            )
+        )
         _dayTradeSetupState.update { it.copy(isVisible = false) }
         _aiChartFollowUps.update { current ->
             val last = current.lastOrNull()
@@ -2329,7 +2404,7 @@ class DetailViewModel @Inject constructor(
                 val macroConfluenceSummary = buildConfluenceSignalsSummary(
                     coin = coin,
                     points = chartPoints,
-                    locale = defaultMoneyLocale(),
+                    locale = localeForVsCurrency(activeVsCurrency.value.ifBlank { currentVsCurrency() }, defaultContentLocale()),
                     whaleSnapshotOverride = whaleSnapshot,
                     orderBookWallsOverride = orderBookWalls
                 )
@@ -2480,6 +2555,9 @@ class DetailViewModel @Inject constructor(
             id = turnId,
             question = question,
             isStreaming = true
+        )
+        analyticsTracker.track(
+            AnalyticsEvent.AiFollowUpSent(source = AnalyticsEvent.AiFollowUpSent.SOURCE_CHART)
         )
         _aiChartFollowUps.update { current ->
             val last = current.lastOrNull()
@@ -2966,8 +3044,8 @@ class DetailViewModel @Inject constructor(
     internal fun validateAndFormatLiveTick(
         tick: LivePriceTick,
         expectedCoinId: String,
-        expectedVsCurrency: String,
-        locale: Locale = defaultMoneyLocale(),
+        expectedVsCurrency: String = "usd",
+        locale: Locale = Locale.US,
         contentLocale: Locale = defaultContentLocale()
     ): ValidatedLiveTick? {
         if (!tick.price.isFinite() || tick.price <= 0.0) return null

@@ -21,7 +21,32 @@ data class CoinDetailVO(
     val categories: List<String> = emptyList(),
     val platforms: List<CoinDetailPlatformVO> = emptyList(),
     val links: List<CoinDetailLinkVO> = emptyList(),
-    val tickers: List<CoinDetailTickerVO> = emptyList()
+    val tickers: List<CoinDetailTickerVO> = emptyList(),
+    val rawMarketData: CoinDetailRawMarketDataVO? = null
+)
+
+@Immutable
+data class CoinDetailRawMarketDataVO(
+    val marketCapUsd: Double? = null,
+    val fdvUsd: Double? = null,
+    val tvlUsd: Double? = null,
+    val volume24hUsd: Double? = null,
+    val high24hUsd: Double? = null,
+    val low24hUsd: Double? = null,
+    val athValueUsd: Double? = null,
+    val athDistancePercent: Double? = null,
+    val athDate: String? = null,
+    val atlValueUsd: Double? = null,
+    val atlDistancePercent: Double? = null,
+    val atlDate: String? = null,
+    val availableSupply: String? = null,
+    val totalSupply: String? = null,
+    val maxSupply: String? = null,
+    val genesisDate: String? = null,
+    val hashingAlgorithm: String? = null,
+    val blockTime: String? = null,
+    val watchlistUsers: String? = null,
+    val lastUpdated: String? = null
 )
 
 @Immutable
@@ -83,5 +108,7 @@ data class CoinDetailTickerVO(
     val volume24h: String,
     val spreadLabel: String? = null,
     val trustLevel: TickerTrustLevel = TickerTrustLevel.UNKNOWN,
-    val tradeUrl: String = ""
+    val tradeUrl: String = "",
+    val rawLastPriceUsd: Double? = null,
+    val rawVolume24hUsd: Double? = null
 )

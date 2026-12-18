@@ -61,6 +61,10 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import br.com.terras.app.common.ads.NoOpRewardedAdController
+import br.com.terras.app.common.ads.RewardedAdController
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.common.settings.AppLanguage
 import br.com.terras.app.common.settings.AppSettingsRuntime
 import br.com.terras.app.common.settings.AppSettingsState
@@ -97,6 +101,12 @@ class MainActivity : ComponentActivity() {
     private var startSplashEntrance by mutableStateOf(false)
     private var pendingAlertCoinId by mutableStateOf<String?>(null)
     private val settingsViewModel: AppSettingsViewModel by viewModels()
+
+    @javax.inject.Inject
+    lateinit var analyticsTracker: AnalyticsTracker
+
+    @javax.inject.Inject
+    lateinit var rewardedAdController: RewardedAdController
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppSettingsRuntime.wrapContextWithSavedLocale(newBase))
@@ -200,7 +210,9 @@ class MainActivity : ComponentActivity() {
                                     this@MainActivity.recreate()
                                 }
                             },
-                            onSelectCurrency = settingsViewModel::setCurrency
+                            onSelectCurrency = settingsViewModel::setCurrency,
+                            analyticsTracker = analyticsTracker,
+                            rewardedAdController = rewardedAdController
                         )
 
                         fullScreenOverlayHost.content?.invoke()
@@ -246,7 +258,9 @@ class MainActivity : ComponentActivity() {
         activeAlertsCount: Int = 0,
         onSelectThemeMode: (AppThemeMode) -> Unit = {},
         onSelectLanguage: (AppLanguage) -> Unit = {},
-        onSelectCurrency: (br.com.terras.app.common.settings.AppCurrency) -> Unit = {}
+        onSelectCurrency: (br.com.terras.app.common.settings.AppCurrency) -> Unit = {},
+        analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+        rewardedAdController: RewardedAdController = NoOpRewardedAdController
     ) {
         val navController = rememberNavController()
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -403,7 +417,11 @@ class MainActivity : ComponentActivity() {
                                 enabled = showBottomBar
                             )
                     ) {
-                        NavigationGraph(navController = navController)
+                        NavigationGraph(
+                            navController = navController,
+                            analyticsTracker = analyticsTracker,
+                            rewardedAdController = rewardedAdController
+                        )
                     }
 
                     AnimatedVisibility(

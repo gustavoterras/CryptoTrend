@@ -75,6 +75,7 @@ import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -107,7 +108,10 @@ fun LineChartCompose(
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
     selectedDays: Int? = null,
     coinSymbol: String? = null,
-    isLive: Boolean = false
+    isLive: Boolean = false,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd"
 ) {
     if (data.isEmpty()) {
         return
@@ -337,8 +341,8 @@ fun LineChartCompose(
             fontFeatureSettings = "tnum"
         )
     }
-    val latestPriceText = remember(latestPrice, showYLabels) {
-        if (showYLabels) latestPrice.formatAxisMoney() else ""
+    val latestPriceText = remember(latestPrice, showYLabels, fxRate, priceLocale) {
+        if (showYLabels) (latestPrice * fxRate).formatAxisMoney(priceLocale) else ""
     }
     val latestPriceBadgeLayout = remember(latestPriceText, latestPriceBadgeTextStyle, showYLabels) {
         if (showYLabels && latestPriceText.isNotEmpty()) {
@@ -349,11 +353,11 @@ fun LineChartCompose(
     }
 
     // Estimate right Y-axis width from full dataset range so viewport width stays rock-steady while panning
-    val rightReferenceLabels = remember(overallMin, overallRange, showYLabels) {
+    val rightReferenceLabels = remember(overallMin, overallRange, showYLabels, fxRate, priceLocale) {
         if (!showYLabels) emptyList()
         else (0 until gridLineCount).map { i ->
             val fraction = 1.0 - (i.toDouble() / (gridLineCount - 1))
-            (overallMin + (overallMax - overallMin) * fraction).formatAxisMoney()
+            ((overallMin + (overallMax - overallMin) * fraction) * fxRate).formatAxisMoney(priceLocale)
         }
     }
     val maxYLabelWidthPx = remember(rightReferenceLabels, yAxisTextStyle, latestPriceBadgeLayout) {
@@ -498,11 +502,11 @@ fun LineChartCompose(
     val actualDiff = zoomedYBounds.diff
     val safeRange = zoomedYBounds.safeRange
 
-    val yTickLabels = remember(displayMin, actualDiff, showYLabels) {
+    val yTickLabels = remember(displayMin, actualDiff, showYLabels, fxRate, priceLocale) {
         if (!showYLabels) emptyList()
         else (0 until gridLineCount).map { i ->
             val fraction = 1.0 - (i.toDouble() / (gridLineCount - 1))
-            (displayMin + actualDiff * fraction).formatAxisMoney()
+            ((displayMin + actualDiff * fraction) * fxRate).formatAxisMoney(priceLocale)
         }
     }
 
@@ -534,11 +538,11 @@ fun LineChartCompose(
         }
     }
 
-    val maxPriceText = remember(upperValue) {
-        upperValue.yLabel?.takeIf { it.isNotBlank() } ?: upperValue.y.formatMoney()
+    val maxPriceText = remember(upperValue, fxRate, priceLocale) {
+        (upperValue.y * fxRate).formatMoney(priceLocale)
     }
-    val minPriceText = remember(lowerValue) {
-        lowerValue.yLabel?.takeIf { it.isNotBlank() } ?: lowerValue.y.formatMoney()
+    val minPriceText = remember(lowerValue, fxRate, priceLocale) {
+        (lowerValue.y * fxRate).formatMoney(priceLocale)
     }
     val maxCalloutLayout = remember(maxPriceText, calloutTextStyle, showHighLowCallouts) {
         if (showHighLowCallouts) textMeasurer.measure(text = maxPriceText, style = calloutTextStyle)
@@ -798,7 +802,9 @@ fun LineChartCompose(
                         alpha = enterProgress.coerceIn(0f, 1f),
                         revealProgress = wallsProgress,
                         drawBands = true,
-                        drawLinesAndBadges = false
+                        drawLinesAndBadges = false,
+                        fxRate = fxRate,
+                        vsCurrency = vsCurrency
                     )
                 }
 
@@ -913,7 +919,9 @@ fun LineChartCompose(
                         alpha = enterProgress.coerceIn(0f, 1f),
                         revealProgress = wallsProgress,
                         drawBands = false,
-                        drawLinesAndBadges = true
+                        drawLinesAndBadges = true,
+                        fxRate = fxRate,
+                        vsCurrency = vsCurrency
                     )
                 }
             }

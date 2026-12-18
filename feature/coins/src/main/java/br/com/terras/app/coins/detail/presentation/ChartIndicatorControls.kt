@@ -108,6 +108,7 @@ import br.com.terras.app.coins.detail.domain.IndicatorLineSpec
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatShortNumber
+import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
@@ -976,7 +977,10 @@ fun ChartIndicatorReadoutStrip(
     vwapData: ChartIndicatorOverlayData? = null,
     volumeData: ChartVolumeOverlayData? = null,
     rsiData: ChartRsiOverlayData? = null,
-    wallsData: ChartLiquidityWallsOverlay? = null
+    wallsData: ChartLiquidityWallsOverlay? = null,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd"
 ) {
     val isDark = LocalIsDarkTheme.current
     val unavailableLabel = stringResource(R.string.chart_indicator_unavailable_value)
@@ -1032,7 +1036,9 @@ fun ChartIndicatorReadoutStrip(
                         overlay = currentOverlay,
                         inspectedIndex = inspectedIndex,
                         isDark = isDark,
-                        unavailableLabel = unavailableLabel
+                        unavailableLabel = unavailableLabel,
+                        fxRate = fxRate,
+                        priceLocale = priceLocale
                     )
                 }
             }
@@ -1049,7 +1055,9 @@ fun ChartIndicatorReadoutStrip(
                     overlay = activeVwap,
                     inspectedIndex = inspectedIndex,
                     isDark = isDark,
-                    unavailableLabel = unavailableLabel
+                    unavailableLabel = unavailableLabel,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale
                 )
             }
 
@@ -1216,7 +1224,10 @@ fun ChartIndicatorReadoutStrip(
                     WallsReadoutGroup(
                         walls = activeWalls,
                         bidColor = upVolColor,
-                        askColor = downVolColor
+                        askColor = downVolColor,
+                        fxRate = fxRate,
+                        priceLocale = priceLocale,
+                        vsCurrency = vsCurrency
                     )
                 }
             }
@@ -1228,7 +1239,10 @@ fun ChartIndicatorReadoutStrip(
 private fun WallsReadoutGroup(
     walls: ChartLiquidityWallsOverlay,
     bidColor: Color,
-    askColor: Color
+    askColor: Color,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String
 ) {
     val label = stringResource(R.string.chart_indicator_walls_readout_label)
     Row(
@@ -1269,6 +1283,12 @@ private fun WallsReadoutGroup(
         } else {
             walls.strongestBid?.let { bid ->
                 val distSuffix = bid.distanceFormatted.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                val priceFormatted = (bid.price * fxRate).formatLivePrice(priceLocale)
+                val notionalFormatted = WhaleFlowCalculator.formatCompactCurrency(
+                    amount = bid.notionalUsd,
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1283,7 +1303,7 @@ private fun WallsReadoutGroup(
                         softWrap = false
                     )
                     Text(
-                        text = "${bid.priceFormatted} (${bid.notionalFormatted}$distSuffix)",
+                        text = "$priceFormatted ($notionalFormatted$distSuffix)",
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -1295,6 +1315,12 @@ private fun WallsReadoutGroup(
             }
             walls.strongestAsk?.let { ask ->
                 val distSuffix = ask.distanceFormatted.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                val priceFormatted = (ask.price * fxRate).formatLivePrice(priceLocale)
+                val notionalFormatted = WhaleFlowCalculator.formatCompactCurrency(
+                    amount = ask.notionalUsd,
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1309,7 +1335,7 @@ private fun WallsReadoutGroup(
                         softWrap = false
                     )
                     Text(
-                        text = "${ask.priceFormatted} (${ask.notionalFormatted}$distSuffix)",
+                        text = "$priceFormatted ($notionalFormatted$distSuffix)",
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -1328,7 +1354,9 @@ private fun OverlaySeriesReadoutGroup(
     overlay: ChartIndicatorOverlayData?,
     inspectedIndex: Int?,
     isDark: Boolean,
-    unavailableLabel: String
+    unavailableLabel: String,
+    fxRate: Double,
+    priceLocale: Locale
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1337,8 +1365,9 @@ private fun OverlaySeriesReadoutGroup(
         overlay?.lines?.forEach { series ->
             val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
             val value = series.valueAtOrLatest(inspectedIndex)
-            val formattedValue = remember(value, unavailableLabel) {
-                value?.takeIf { it.isFinite() }?.formatLivePrice() ?: unavailableLabel
+            val formattedValue = remember(value, unavailableLabel, fxRate, priceLocale) {
+                value?.takeIf { it.isFinite() }?.let { (it * fxRate).formatLivePrice(priceLocale) }
+                    ?: unavailableLabel
             }
 
             Row(

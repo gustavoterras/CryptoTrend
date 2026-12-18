@@ -123,7 +123,6 @@ data class TradingConfluenceInput(
     val chartTimestamps: List<Long> = emptyList(),
     val tradeFlow: LiveTradeFlowSnapshot = LiveTradeFlowSnapshot.EMPTY,
     val spotPrice: Double = 0.0,
-    val usdToLocalRate: Double = 1.0,
     val previousScore: Double? = null,
     val elapsedMillis: Long? = null,
     val previousVerdict: TradingVerdict? = null,
@@ -176,8 +175,7 @@ object TradingConfluenceCalculator {
     fun calculate(input: TradingConfluenceInput): TradingConfluenceResult {
         val fallbackSpot = input.spotPrice.takeIf { it.isFinite() && it > 0.0 }
             ?: input.coinDetail?.rawPrice?.takeIf { it.isFinite() && it > 0.0 }
-            ?: (input.orderBookWalls?.spotPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { it * (input.usdToLocalRate.takeIf { r -> r.isFinite() && r > 0.0 } ?: 1.0) })
+            ?: input.orderBookWalls?.spotPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
             ?: 0.0
 
         val techContext = TradingConfluenceSetupBuilder.analyzeTechnicalContext(
@@ -263,7 +261,7 @@ object TradingConfluenceCalculator {
             .roundToInt()
             .coerceIn(-100, 100)
 
-        val smartAlerts = TradingConfluenceSetupBuilder.detectSmartAlerts(
+        val flowAndTrapAlerts = TradingConfluenceSetupBuilder.detectSmartAlerts(
             tech = techContext,
             orderBookWalls = input.orderBookWalls,
             orderBookScore = orderBookDraft.score,
@@ -271,24 +269,30 @@ object TradingConfluenceCalculator {
             executedFlowScore = executedFlowDraft.score,
             executedFlowAvailable = executedFlowDraft.isAvailable,
             tradeFlow = input.tradeFlow,
-            preliminaryScore = preliminaryScore
+            preliminaryScore = preliminaryScore,
+            includeOverextended = false
         )
 
         var adjustedScoreDouble = activePillars.sumOf { pillar ->
             val obMultiplier = when {
                 pillar.type == ConfluencePillarType.ORDER_BOOK &&
-                    (ConfluenceSmartAlert.SPOOFING_RISK in smartAlerts ||
-                        ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts) -> 0.55
+                    (ConfluenceSmartAlert.SPOOFING_RISK in flowAndTrapAlerts ||
+                        ConfluenceSmartAlert.SHORT_TRAP_RISK in flowAndTrapAlerts) -> 0.55
                 else -> 1.0
             }
             (pillar.score * obMultiplier * pillar.effectiveWeightPercent) / 100.0
         }
 
-        if (ConfluenceSmartAlert.BUY_ABSORPTION in smartAlerts) adjustedScoreDouble += 8.0
-        if (ConfluenceSmartAlert.SELL_ABSORPTION in smartAlerts) adjustedScoreDouble -= 8.0
+        if (ConfluenceSmartAlert.BUY_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble += 8.0
+        if (ConfluenceSmartAlert.SELL_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble -= 8.0
 
         val rawNetScoreDouble = adjustedScoreDouble.coerceIn(-100.0, 100.0)
         val rawNetScore = rawNetScoreDouble.roundToInt().coerceIn(-100, 100)
+        val smartAlerts = (flowAndTrapAlerts + TradingConfluenceSetupBuilder.detectOverextendedAlerts(
+            tech = techContext,
+            orderBookWalls = input.orderBookWalls,
+            score = rawNetScore
+        )).distinct()
         val prev = input.previousScore?.takeIf { it.isFinite() }
         val smoothedScoreDouble = if (prev != null) {
             val alpha = computeSmoothingAlpha(
@@ -344,7 +348,6 @@ object TradingConfluenceCalculator {
         val entryPlan = TradingConfluenceSetupBuilder.buildEntryPlan(
             tech = techContext,
             orderBookWalls = input.orderBookWalls,
-            usdToLocalRate = input.usdToLocalRate,
             verdict = verdict,
             score = netScore,
             activePillarCount = activeCount,
@@ -717,7 +720,7 @@ object TradingConfluenceCalculator {
 
     private fun evaluateExecutedFlow(tradeFlow: LiveTradeFlowSnapshot): PillarDraft {
         val totalVolume = tradeFlow.buyVolumeUsd + tradeFlow.sellVolumeUsd
-        if (tradeFlow.isUnavailable || tradeFlow.totalTradesInWindow < 3 || totalVolume <= 0.0) {
+        if (tradeFlow.isUnavailable || !tradeFlow.isConnected || tradeFlow.totalTradesInWindow < 3 || totalVolume <= 0.0) {
             return PillarDraft(
                 type = ConfluencePillarType.EXECUTED_FLOW,
                 isAvailable = false,
@@ -732,7 +735,12 @@ object TradingConfluenceCalculator {
 
         val ratioScore = ((tradeFlow.buyPressureRatio - 0.5f) * 140.0).coerceIn(-70.0, 70.0)
         val whaleTotal = tradeFlow.whaleBuyVolumeUsd + tradeFlow.whaleSellVolumeUsd
-        val whaleScore = if (whaleTotal >= 2_500.0) {
+        val minWhaleTotal = if (tradeFlow.whaleThresholdUsd.isFinite() && tradeFlow.whaleThresholdUsd > 0.0) {
+            (tradeFlow.whaleThresholdUsd * 0.5).coerceIn(500.0, 25_000.0)
+        } else {
+            2_500.0
+        }
+        val whaleScore = if (whaleTotal >= minWhaleTotal) {
             val whaleRatio = ((tradeFlow.whaleCvdUsd) / whaleTotal).coerceIn(-1.0, 1.0)
             whaleRatio * 28.0
         } else {
@@ -931,6 +939,7 @@ object TradingConfluenceCalculator {
             .filter { it.score.sign == -netSign && abs(it.score) >= 18 }
             .sumOf { it.effectiveWeightPercent }
 
-        return (alignedWeight - (opposingWeight * 0.45)).roundToInt().coerceIn(25, 96)
+        val rawAgreement = (alignedWeight - (opposingWeight * 0.45)).roundToInt().coerceIn(25, 96)
+        return if (hasConflict) rawAgreement.coerceAtMost(45) else rawAgreement
     }
 }

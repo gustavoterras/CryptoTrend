@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.coins.detail.presentation.AnalysisHelpTopic
 import br.com.terras.app.coins.detail.presentation.AnalysisSectionHeader
+import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.onchain.OrderBookDepthPoint
 import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.OrderBookWhaleWall
@@ -74,136 +75,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
-
-/**
- * Single cumulative price zone above (Resistance) or below (Support) the current Spot price.
- */
-data class OrderBookPriceZone(
-    val id: String,
-    val side: OrderBookWallSide,
-    val targetPrice: Double,
-    val targetPriceFormatted: String,
-    val distancePercentFromSpot: Double,
-    val cumulativeUsd: Double,
-    val levelCount: Int,
-    val hasWhaleWall: Boolean,
-    val highlightedWallPriceFormatted: String?,
-    val highlightedWallUsd: Double?
-)
-
-data class OrderBookPriceZoneMap(
-    val resistanceZones: List<OrderBookPriceZone>,
-    val supportZones: List<OrderBookPriceZone>,
-    val maxCumulativeUsd: Double
-) {
-    val isEmpty: Boolean
-        get() = resistanceZones.isEmpty() && supportZones.isEmpty()
-}
-
-/**
- * Pure JVM builder creating a natural vertical price axis:
- * - Resistance Zones (Asks above Spot): ordered highest price -> closest above Spot
- * - Support Zones (Bids below Spot): ordered closest below Spot -> lowest price
- * Every bar shares [maxCumulativeUsd] so buyers vs sellers compare directly on one dollar scale.
- */
-object OrderBookPriceZoneBuilder {
-
-    fun buildZones(
-        bidPoints: List<OrderBookDepthPoint>,
-        askPoints: List<OrderBookDepthPoint>,
-        maxZonesPerSide: Int = 3
-    ): OrderBookPriceZoneMap {
-        val zoneCount = maxZonesPerSide.coerceIn(1, 5)
-        // Sort near-to-far from Spot price so cumulative slices naturally expand outward
-        val bidsNearToFar = bidPoints.sortedBy { abs(it.distancePercentFromSpot) }
-        val asksNearToFar = askPoints.sortedBy { abs(it.distancePercentFromSpot) }
-
-        val supportZones = buildSideZones(
-            side = OrderBookWallSide.BID,
-            nearToFar = bidsNearToFar,
-            zoneCount = zoneCount
-        )
-        // Resistance goes ABOVE Spot, so reverse order puts highest price at the top
-        val resistanceZones = buildSideZones(
-            side = OrderBookWallSide.ASK,
-            nearToFar = asksNearToFar,
-            zoneCount = zoneCount
-        ).asReversed()
-
-        val maxUsd = max(
-            resistanceZones.maxOfOrNull { it.cumulativeUsd } ?: 0.0,
-            supportZones.maxOfOrNull { it.cumulativeUsd } ?: 0.0
-        ).coerceAtLeast(1.0)
-
-        return OrderBookPriceZoneMap(
-            resistanceZones = resistanceZones,
-            supportZones = supportZones,
-            maxCumulativeUsd = maxUsd
-        )
-    }
-
-    private fun buildSideZones(
-        side: OrderBookWallSide,
-        nearToFar: List<OrderBookDepthPoint>,
-        zoneCount: Int
-    ): List<OrderBookPriceZone> {
-        if (nearToFar.isEmpty()) return emptyList()
-
-        val lastIdx = nearToFar.lastIndex
-        val rawEndIndices = LinkedHashSet<Int>()
-        for (step in 1..zoneCount) {
-            val idx = if (step == zoneCount) {
-                lastIdx
-            } else {
-                ((nearToFar.size * step) / zoneCount.toFloat()).roundToInt()
-                    .minus(1)
-                    .coerceIn(0, lastIdx)
-            }
-            rawEndIndices.add(idx)
-        }
-
-        val zones = mutableListOf<OrderBookPriceZone>()
-        var prevEndIdx = -1
-        var prevCumulativeUsd = -1.0
-
-        val sortedEndIndices = rawEndIndices.sorted()
-        sortedEndIndices.forEachIndexed { idxPos, endIdx ->
-            val cumulativeSlice = nearToFar.subList(0, endIdx + 1)
-            val cumulativeUsd = cumulativeSlice.maxOfOrNull { it.cumulativeUsd } ?: 0.0
-            val isLast = idxPos == sortedEndIndices.lastIndex
-
-            // Skip redundant slice if no extra USD depth was added unless it's the final zone
-            if (cumulativeUsd <= prevCumulativeUsd + 1e-3 && !isLast) {
-                return@forEachIndexed
-            }
-
-            val edgePoint = nearToFar[endIdx]
-            val ringSlice = nearToFar.subList(prevEndIdx + 1, endIdx + 1)
-            val strongestRingWall = ringSlice
-                .filter { it.isWhaleWall }
-                .maxByOrNull { it.levelNotionalUsd }
-
-            zones.add(
-                OrderBookPriceZone(
-                    id = "${side.name}_$endIdx",
-                    side = side,
-                    targetPrice = edgePoint.price,
-                    targetPriceFormatted = edgePoint.priceFormatted,
-                    distancePercentFromSpot = edgePoint.distancePercentFromSpot,
-                    cumulativeUsd = cumulativeUsd,
-                    levelCount = endIdx + 1,
-                    hasWhaleWall = strongestRingWall != null,
-                    highlightedWallPriceFormatted = strongestRingWall?.priceFormatted,
-                    highlightedWallUsd = strongestRingWall?.levelNotionalUsd
-                )
-            )
-            prevEndIdx = endIdx
-            prevCumulativeUsd = cumulativeUsd
-        }
-
-        return zones
-    }
-}
 
 /**
  * Flat, cardless Vertical Price Zone Liquidity Map:
@@ -222,10 +93,15 @@ internal fun WhaleOrderBookDepthSection(
     onSelectRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     onTogglePaused: () -> Unit,
     onHelpClick: (AnalysisHelpTopic) -> Unit = {},
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd",
     modifier: Modifier = Modifier
 ) {
     val bidColor = TrendColor.UP.textColor
     val askColor = TrendColor.DOWN.textColor
+    val safeFxRate = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
+    val useCanonicalUsd = vsCurrency.equals("usd", ignoreCase = true) && safeFxRate == 1.0
 
     val bidsNearToFar = remember(walls?.bidDepthPoints) {
         walls?.bidDepthPoints.orEmpty().sortedBy { abs(it.distancePercentFromSpot) }
@@ -417,7 +293,7 @@ internal fun WhaleOrderBookDepthSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${WhaleFlowCalculator.formatCompactCurrency(walls.totalBidDepthUsd, vsCurrency = walls.vsCurrency)} (${walls.bidDominancePercent}%)",
+                            text = "${WhaleFlowCalculator.formatCompactCurrency(walls.totalBidDepthUsd, usdToLocalRate = safeFxRate, vsCurrency = vsCurrency)} (${walls.bidDominancePercent}%)",
                             style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = bidColor
@@ -433,7 +309,7 @@ internal fun WhaleOrderBookDepthSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "(${walls.askDominancePercent}%) ${WhaleFlowCalculator.formatCompactCurrency(walls.totalAskDepthUsd, vsCurrency = walls.vsCurrency)}",
+                            text = "(${walls.askDominancePercent}%) ${WhaleFlowCalculator.formatCompactCurrency(walls.totalAskDepthUsd, usdToLocalRate = safeFxRate, vsCurrency = vsCurrency)}",
                             style = MaterialTheme.typography.titleSmall.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = askColor
@@ -481,11 +357,21 @@ internal fun WhaleOrderBookDepthSection(
                 )
 
                 // Side-by-side Depth Chart: Green Support (Left) <- Spot -> Red Resistance (Right)
+                val spotPriceDisplay = remember(walls.spotPriceUsd, walls.spotPriceFormatted, safeFxRate, priceLocale, useCanonicalUsd) {
+                    when {
+                        useCanonicalUsd && walls.spotPriceFormatted.isNotBlank() -> walls.spotPriceFormatted
+                        walls.spotPriceUsd.isFinite() && walls.spotPriceUsd > 0.0 -> (walls.spotPriceUsd * safeFxRate).formatLivePrice(priceLocale)
+                        else -> walls.spotPriceFormatted
+                    }
+                }
                 SideBySideLiquidityDepthChart(
                     bidsNearToFar = bidsNearToFar,
                     asksNearToFar = asksNearToFar,
-                    spotPriceFormatted = walls.spotPriceFormatted,
-                    vsCurrency = walls.vsCurrency,
+                    spotPriceFormatted = spotPriceDisplay,
+                    fxRate = safeFxRate,
+                    priceLocale = priceLocale,
+                    vsCurrency = vsCurrency,
+                    useCanonicalUsd = useCanonicalUsd,
                     inspectedPoint = inspectedPoint,
                     onInspectPoint = { point -> inspectedPoint = point },
                     bidColor = bidColor,
@@ -504,7 +390,10 @@ internal fun WhaleOrderBookDepthSection(
                             WhaleKeyWallLine(
                                 title = stringResource(R.string.analysis_depth_wall_bid_title),
                                 wall = strongestBid,
-                                vsCurrency = walls.vsCurrency,
+                                fxRate = safeFxRate,
+                                priceLocale = priceLocale,
+                                vsCurrency = vsCurrency,
+                                useCanonicalUsd = useCanonicalUsd,
                                 accentColor = bidColor,
                                 prefix = "▲",
                                 onClick = {
@@ -523,7 +412,10 @@ internal fun WhaleOrderBookDepthSection(
                             WhaleKeyWallLine(
                                 title = stringResource(R.string.analysis_depth_wall_ask_title),
                                 wall = strongestAsk,
-                                vsCurrency = walls.vsCurrency,
+                                fxRate = safeFxRate,
+                                priceLocale = priceLocale,
+                                vsCurrency = vsCurrency,
+                                useCanonicalUsd = useCanonicalUsd,
                                 accentColor = askColor,
                                 prefix = "▼",
                                 onClick = {
@@ -552,7 +444,10 @@ private fun SideBySideLiquidityDepthChart(
     bidsNearToFar: List<OrderBookDepthPoint>,
     asksNearToFar: List<OrderBookDepthPoint>,
     spotPriceFormatted: String,
+    fxRate: Double,
+    priceLocale: Locale,
     vsCurrency: String,
+    useCanonicalUsd: Boolean,
     inspectedPoint: OrderBookDepthPoint?,
     onInspectPoint: (OrderBookDepthPoint?) -> Unit,
     bidColor: Color,
@@ -874,8 +769,12 @@ private fun SideBySideLiquidityDepthChart(
             }
 
             // Shared vertical dollar scale top watermark
-            val maxScaleLabel = remember(maxSharedUsd, vsCurrency) {
-                WhaleFlowCalculator.formatCompactCurrency(maxSharedUsd, vsCurrency = vsCurrency)
+            val maxScaleLabel = remember(maxSharedUsd, fxRate, vsCurrency) {
+                WhaleFlowCalculator.formatCompactCurrency(
+                    amount = maxSharedUsd,
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
             }
             Text(
                 text = maxScaleLabel,
@@ -898,7 +797,8 @@ private fun SideBySideLiquidityDepthChart(
         ) {
             Text(
                 text = furthestBid?.let {
-                    "${it.priceFormatted} (${String.format(Locale.US, "%.1f%%", it.distancePercentFromSpot)})"
+                    val priceText = if (useCanonicalUsd && it.priceFormatted.isNotBlank()) it.priceFormatted else (it.price * fxRate).formatLivePrice(priceLocale)
+                    "$priceText (${String.format(Locale.US, "%.1f%%", it.distancePercentFromSpot)})"
                 }.orEmpty(),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 fontSize = 10.sp,
@@ -916,7 +816,8 @@ private fun SideBySideLiquidityDepthChart(
             )
             Text(
                 text = furthestAsk?.let {
-                    "${it.priceFormatted} (+${String.format(Locale.US, "%.1f%%", abs(it.distancePercentFromSpot))})"
+                    val priceText = if (useCanonicalUsd && it.priceFormatted.isNotBlank()) it.priceFormatted else (it.price * fxRate).formatLivePrice(priceLocale)
+                    "$priceText (+${String.format(Locale.US, "%.1f%%", abs(it.distancePercentFromSpot))})"
                 }.orEmpty(),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 fontSize = 10.sp,
@@ -938,11 +839,16 @@ private fun SideBySideLiquidityDepthChart(
                 )
                 val distSign = if (sel.distancePercentFromSpot >= 0.0) "+" else ""
                 val distText = String.format(Locale.US, "%s%.2f%%", distSign, sel.distancePercentFromSpot)
-                val cumText = WhaleFlowCalculator.formatCompactCurrency(sel.cumulativeUsd, vsCurrency = vsCurrency)
+                val priceText = if (useCanonicalUsd && sel.priceFormatted.isNotBlank()) sel.priceFormatted else (sel.price * fxRate).formatLivePrice(priceLocale)
+                val cumText = WhaleFlowCalculator.formatCompactCurrency(
+                    amount = sel.cumulativeUsd,
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
                 val summary = stringResource(
                     R.string.analysis_depth_inspected_point,
                     sideLabel,
-                    sel.priceFormatted,
+                    priceText,
                     distText,
                     cumText
                 )
@@ -985,12 +891,20 @@ private fun SideBySideLiquidityDepthChart(
 private fun WhaleKeyWallLine(
     title: String,
     wall: OrderBookWhaleWall,
+    fxRate: Double,
+    priceLocale: Locale,
     vsCurrency: String,
+    useCanonicalUsd: Boolean,
     accentColor: Color,
     prefix: String,
     onClick: () -> Unit
 ) {
     val distSign = if (wall.distancePercentFromSpot >= 0.0) "+" else ""
+    val wallPriceText = if (useCanonicalUsd && wall.priceFormatted.isNotBlank()) {
+        wall.priceFormatted
+    } else {
+        (wall.price * fxRate).formatLivePrice(priceLocale)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1019,7 +933,7 @@ private fun WhaleKeyWallLine(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = wall.priceFormatted,
+                    text = wallPriceText,
                     style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface,
@@ -1037,7 +951,7 @@ private fun WhaleKeyWallLine(
         }
 
         Text(
-            text = "${WhaleFlowCalculator.formatCompactCurrency(wall.notionalUsd, vsCurrency = vsCurrency)} · ${String.format(Locale.US, "%.1fx", wall.medianMultiple)}",
+            text = "${WhaleFlowCalculator.formatCompactCurrency(wall.notionalUsd, usdToLocalRate = fxRate, vsCurrency = vsCurrency)} · ${String.format(Locale.US, "%.1fx", wall.medianMultiple)}",
             style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.surface,

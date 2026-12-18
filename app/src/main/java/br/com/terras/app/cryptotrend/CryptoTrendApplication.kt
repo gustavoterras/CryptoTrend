@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import br.com.terras.app.common.settings.AppSettingsBootCache
 import br.com.terras.app.common.settings.AppSettingsRuntime
+import br.com.terras.app.cryptotrend.ads.AdMobInitializer
+import br.com.terras.app.cryptotrend.ads.AdMobRewardedAdController
 import br.com.terras.app.cryptotrend.alerts.PriceAlertNotificationHelper
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertScheduler
@@ -26,6 +28,9 @@ class CryptoTrendApplication : Application() {
     @Inject
     lateinit var alertScheduler: PriceAlertScheduler
 
+    @Inject
+    lateinit var rewardedAdController: AdMobRewardedAdController
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun attachBaseContext(base: Context) {
@@ -40,7 +45,11 @@ class CryptoTrendApplication : Application() {
         AppSettingsRuntime.syncFromState(state)
         AppSettingsRuntime.applyLanguageToProcess(state.language)
         notificationHelper.ensureChannel()
+        rewardedAdController.registerLifecycleCallbacks()
         applicationScope.launch {
+            AdMobInitializer.initialize(this@CryptoTrendApplication) {
+                rewardedAdController.preload()
+            }
             runCatching {
                 alertScheduler.syncSchedule(alertRepository.hasActiveAlerts())
             }

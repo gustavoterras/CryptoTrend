@@ -12,6 +12,9 @@ import br.com.terras.app.common.ai.AiPortfolioComparisonHistoryEntry
 import br.com.terras.app.common.ai.AiPortfolioComparisonReport
 import br.com.terras.app.common.ai.AiPortfolioComparisonRequest
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
+import br.com.terras.app.common.analytics.AnalyticsEvent
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ChainAllocation
 import br.com.terras.app.common.onchain.ChainLayer
@@ -85,7 +88,8 @@ class OnChainWalletViewModel @Inject constructor(
     private val onChainRepository: OnChainPortfolioRepository,
     private val portfolioUseCase: PortfolioUseCase,
     private val aiAnalyzer: CryptoAiAnalyzer,
-    private val aiHistoryRepository: AiAnalysisHistoryRepository
+    private val aiHistoryRepository: AiAnalysisHistoryRepository,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
 ) : ViewModel() {
 
     private val _watchOnlyState = MutableStateFlow(WatchOnlyUiState())
@@ -332,6 +336,10 @@ class OnChainWalletViewModel @Inject constructor(
         if (current.isFetching) return
 
         val validTarget = current.targetValidation as? WalletValidationResult.Valid ?: return
+
+        analyticsTracker.track(
+            AnalyticsEvent.PortfolioComparisonStarted(walletCount = 2)
+        )
 
         comparisonAiJob?.cancel()
         viewModelScope.launch {

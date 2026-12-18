@@ -48,7 +48,6 @@ import br.com.terras.app.common.ai.AiTrendBias
 import br.com.terras.app.common.ai.CryptoAiAnalyzer
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.formatLivePrice
-import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.feeds.domain.model.ArticleVO
@@ -124,31 +123,26 @@ private class FakeCoinWebSocketService : CoinWebSocketService {
     val marketStreamEventsFlow = MutableSharedFlow<LiveMarketStreamEvent>(extraBufferCapacity = 16)
     var lastRequestedCoinId: String? = null
     var lastRequestedSymbol: String? = null
-    var lastRequestedVsCurrency: String? = null
 
     override fun observeLivePrice(
         coinId: String,
-        coinSymbol: String,
-        vsCurrency: String
+        coinSymbol: String
     ): Flow<LivePriceTick> {
         lastRequestedCoinId = coinId
         lastRequestedSymbol = coinSymbol
-        lastRequestedVsCurrency = vsCurrency
         return ticksFlow
     }
 
     override fun observeLiveCandleBatches(
         coinId: String,
-        coinSymbol: String,
-        vsCurrency: String
+        coinSymbol: String
     ): Flow<List<LiveCandleTick>> = candleBatchesFlow
 
     override fun observeLiveMarketStream(
         coinId: String,
-        coinSymbol: String,
-        vsCurrency: String
+        coinSymbol: String
     ): Flow<LiveMarketStreamEvent> = merge(
-        super.observeLiveMarketStream(coinId, coinSymbol, vsCurrency),
+        super.observeLiveMarketStream(coinId, coinSymbol),
         marketStreamEventsFlow
     )
 }
@@ -645,16 +639,14 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
         Assert.assertTrue(viewModel.isRealTimeActive.value)
-        val expectedVs = currentVsCurrency()
         Assert.assertEquals("bitcoin", webSocketService.lastRequestedCoinId)
         Assert.assertEquals("BTC", webSocketService.lastRequestedSymbol)
-        Assert.assertEquals(expectedVs, webSocketService.lastRequestedVsCurrency)
 
         val liveTimestamp = 1_700_000_060_000L
         webSocketService.ticksFlow.tryEmit(
             LivePriceTick(
                 coinId = "bitcoin",
-                vsCurrency = expectedVs,
+                vsCurrency = "usd",
                 price = 525.75,
                 change24h = -2.5,
                 timestampMillis = liveTimestamp,
@@ -664,7 +656,7 @@ class DetailViewModelTest {
 
         val updatedDetail = (viewModel.detail.value as SuccessDetail).coin
         Assert.assertEquals(525.75, updatedDetail.rawPrice, 0.0001)
-        Assert.assertEquals(525.75.formatLivePrice(localeForVsCurrency(expectedVs)), updatedDetail.price)
+        Assert.assertEquals(525.75.formatLivePrice(Locale.US), updatedDetail.price)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.trendColor)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.priceChangePercentageList.first().trendColor)
         Assert.assertEquals(liveTimestamp, viewModel.lastUpdatedAtMillis.value)
@@ -688,12 +680,11 @@ class DetailViewModelTest {
         Assert.assertEquals(Error, viewModel.chart.value)
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
-        val expectedVs = currentVsCurrency()
         val bucketStart = 1_764_150_000_000L
         webSocketService.candleBatchesFlow.tryEmit(
             listOf(
-                LiveCandleTick("bitcoin", expectedVs, bucketStart, 500.0, 510.0, 495.0, 508.0, 12.0),
-                LiveCandleTick("bitcoin", expectedVs, bucketStart + 300_000L, 508.0, 520.0, 505.0, 518.0, 15.0)
+                LiveCandleTick("bitcoin", "usd", bucketStart, 500.0, 510.0, 495.0, 508.0, 12.0),
+                LiveCandleTick("bitcoin", "usd", bucketStart + 300_000L, 508.0, 520.0, 505.0, 518.0, 15.0)
             )
         )
 
@@ -713,12 +704,10 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin"))
 
-        val expectedVs = currentVsCurrency()
-
         // Invalid NaN, <= 0, wrong coin, wrong currency
-        webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", expectedVs, Double.NaN))
-        webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", expectedVs, -10.0))
-        webSocketService.ticksFlow.tryEmit(LivePriceTick("ethereum", expectedVs, 3000.0))
+        webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", "usd", Double.NaN))
+        webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", "usd", -10.0))
+        webSocketService.ticksFlow.tryEmit(LivePriceTick("ethereum", "usd", 3000.0))
         webSocketService.ticksFlow.tryEmit(LivePriceTick("bitcoin", "eur", 90000.0))
 
         val detailAfter = (viewModel.detail.value as SuccessDetail).coin
@@ -1531,9 +1520,8 @@ class DetailViewModelTest {
             viewModel.realTimeConnectionStatus.value
         )
 
-        val expectedVs = currentVsCurrency()
         webSocketService.marketStreamEventsFlow.tryEmit(
-            LiveMarketStreamEvent.Connected("bitcoin", expectedVs)
+            LiveMarketStreamEvent.Connected("bitcoin", "usd")
         )
         Assert.assertEquals(
             DetailViewModel.RealTimeConnectionStatus.CONNECTED,
@@ -1551,7 +1539,7 @@ class DetailViewModelTest {
         webSocketService.ticksFlow.tryEmit(
             LivePriceTick(
                 coinId = "bitcoin",
-                vsCurrency = expectedVs,
+                vsCurrency = "usd",
                 price = 620.0,
                 timestampMillis = 1_764_150_100_000L
             )
@@ -1593,12 +1581,11 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.HOUR_4.value))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
-        val expectedVs = currentVsCurrency()
         // Candles within the last 4h bar update it in place without dumping 5m bars across the 4h axis
         val batchInBar = (0 until 12).map { idx ->
             LiveCandleTick(
                 coinId = "bitcoin",
-                vsCurrency = expectedVs,
+                vsCurrency = "usd",
                 startTimestampMillis = t2 + idx * 300_000L,
                 open = 500.0 + idx,
                 high = 505.0 + idx,
@@ -1642,11 +1629,10 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.DAY.value))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
-        val expectedVs = currentVsCurrency()
         webSocketService.ticksFlow.tryEmit(
             LivePriceTick(
                 coinId = "bitcoin",
-                vsCurrency = expectedVs,
+                vsCurrency = "usd",
                 price = 530.0,
                 timestampMillis = t1 + 600_000L // within the latest 1h bar
             )
@@ -1684,18 +1670,17 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
-        val expectedVs = currentVsCurrency()
         val liveTimestamp = 1_764_150_600_000L
         webSocketService.candleBatchesFlow.tryEmit(
             listOf(
-                LiveCandleTick("bitcoin", expectedVs, 1_764_150_000_000L, 600.0, 610.0, 595.0, 605.0, 10.0),
-                LiveCandleTick("bitcoin", expectedVs, 1_764_150_300_000L, 605.0, 620.0, 602.0, 618.0, 12.0)
+                LiveCandleTick("bitcoin", "usd", 1_764_150_000_000L, 600.0, 610.0, 595.0, 605.0, 10.0),
+                LiveCandleTick("bitcoin", "usd", 1_764_150_300_000L, 605.0, 620.0, 602.0, 618.0, 12.0)
             )
         )
         webSocketService.ticksFlow.tryEmit(
             LivePriceTick(
                 coinId = "bitcoin",
-                vsCurrency = expectedVs,
+                vsCurrency = "usd",
                 price = 622.5,
                 change24h = 3.5,
                 timestampMillis = liveTimestamp
@@ -1734,11 +1719,10 @@ class DetailViewModelTest {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.DAY.value))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
-        val expectedVs = currentVsCurrency()
         webSocketService.candleBatchesFlow.tryEmit(
             listOf(
-                LiveCandleTick("bitcoin", expectedVs, t1, 60_050.0, 60_200.0, 60_000.0, 60_150.0, 10.0),
-                LiveCandleTick("bitcoin", expectedVs, t1 + 300_000L, 60_150.0, 60_500.0, 60_120.0, 60_420.0, 22.0)
+                LiveCandleTick("bitcoin", "usd", t1, 60_050.0, 60_200.0, 60_000.0, 60_150.0, 10.0),
+                LiveCandleTick("bitcoin", "usd", t1 + 300_000L, 60_150.0, 60_500.0, 60_120.0, 60_420.0, 22.0)
             )
         )
 

@@ -12,6 +12,7 @@ import br.com.terras.app.coins.detail.domain.model.CoinDetailLinkType
 import br.com.terras.app.coins.detail.domain.model.CoinDetailLinkVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPlatformVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
+import br.com.terras.app.coins.detail.domain.model.CoinDetailRawMarketDataVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailTickerVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
@@ -19,16 +20,13 @@ import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.coins.detail.domain.model.MarketChartDataPoint
 import br.com.terras.app.coins.detail.domain.model.TickerTrustLevel
-import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
-import br.com.terras.app.common.defaultMoneyLocale
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatDominancePercentage
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.formatShortMoney
 import br.com.terras.app.common.formatShortNumber
-import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.toChartAxisTime
 import br.com.terras.app.common.toChartDay
 import br.com.terras.app.common.toChartHour
@@ -63,89 +61,71 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
     override fun toCoin(response: CoinDetailResponse): CoinDetailVO {
         val marketData = response.marketData
         val contentLocale = defaultContentLocale()
-        val activeCurrency = currentVsCurrency()
-        val moneyLocale = localeForVsCurrency(activeCurrency)
-        val fdvFormatted = marketData.fullyDilutedValuation.formatCurrencyAmount(activeCurrency, moneyLocale)
-        val tvlFormatted = marketData.totalValueLocked.formatCurrencyAmount(activeCurrency, moneyLocale)
-        val athDistanceRaw = marketData.athChangePercentage.resolveValueByCurrency(activeCurrency)
-        val atlDistanceRaw = marketData.atlChangePercentage.resolveValueByCurrency(activeCurrency)
+        val usdLocale = Locale.US
+        val fdvUsd = marketData.fullyDilutedValuation.resolveUsdAmount()
+        val tvlUsd = marketData.totalValueLocked.resolveUsdAmount()
+        val athDistanceRaw = marketData.athChangePercentage.resolveUsdRawValue()
+        val atlDistanceRaw = marketData.atlChangePercentage.resolveUsdRawValue()
+        val marketCapUsd = marketData.marketCap?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val volume24hUsd = marketData.totalVolume?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val high24hUsd = marketData.high24h?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val low24hUsd = marketData.low24h?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val athValueUsd = marketData.athValue?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val atlValueUsd = marketData.atlValue?.usd?.takeIf { it.isFinite() && it > 0.0 }
+        val athDateLabel = marketData.athDate?.getUsdDate()?.takeIf { it.isNotBlank() }
+        val atlDateLabel = marketData.atlDate?.getUsdDate()?.takeIf { it.isNotBlank() }
+        val availableSupplyLabel = marketData.circulatingSupply?.takeIf { it > 0.0 }?.formatShortNumber(contentLocale)
+        val totalSupplyLabel = marketData.totalSupply?.takeIf { it > 0.0 }?.formatShortNumber(contentLocale)
+        val maxSupplyLabel = marketData.maxSupply?.takeIf { it > 0.0 }?.formatShortNumber(contentLocale)
+        val genesisDateLabel = response.genesisDate?.formatGenesisDate(contentLocale)
+        val hashingAlgo = response.hashingAlgorithm?.trim()?.takeIf { it.isNotEmpty() }
+        val blockTimeLabel = response.blockTimeInMinutes?.formatBlockTime(contentLocale)
+        val watchlistUsersLabel = response.watchlistPortfolioUsers?.takeIf { it > 0 }?.toDouble()?.formatShortNumber(contentLocale)
+        val lastUpdatedLabel = marketData.lastUpdated?.takeIf { it.isNotBlank() }?.let { rawDate ->
+            runCatching { rawDate.toFormatDate() }.getOrNull()
+        }
+
+        val rawMarketData = CoinDetailRawMarketDataVO(
+            marketCapUsd = marketCapUsd,
+            fdvUsd = fdvUsd,
+            tvlUsd = tvlUsd,
+            volume24hUsd = volume24hUsd,
+            high24hUsd = high24hUsd,
+            low24hUsd = low24hUsd,
+            athValueUsd = athValueUsd,
+            athDistancePercent = athDistanceRaw,
+            athDate = athDateLabel,
+            atlValueUsd = atlValueUsd,
+            atlDistancePercent = atlDistanceRaw,
+            atlDate = atlDateLabel,
+            availableSupply = availableSupplyLabel,
+            totalSupply = totalSupplyLabel,
+            maxSupply = maxSupplyLabel,
+            genesisDate = genesisDateLabel,
+            hashingAlgorithm = hashingAlgo,
+            blockTime = blockTimeLabel,
+            watchlistUsers = watchlistUsersLabel,
+            lastUpdated = lastUpdatedLabel
+        )
 
         val marketDataTrends = buildMap {
             athDistanceRaw?.let { put("Distance from ATH", getTrendColor(it)) }
             atlDistanceRaw?.let { put("Distance from ATL", getTrendColor(it)) }
         }
 
-        val marketDataList = buildList {
-            marketData.marketCap?.getShortMoneyByLocale()?.let {
-                add("Market Cap" to it)
-            }
-            fdvFormatted?.let {
-                add("FDV" to it)
-            }
-            tvlFormatted?.let {
-                add("TVL" to it)
-            }
-            marketData.totalVolume?.getShortMoneyByLocale()?.let {
-                add("Trading Volume 24h" to it)
-            }
-            marketData.high24h?.getCurrentPriceByLocale()?.let {
-                add("Highest Price 24h" to it)
-            }
-            marketData.low24h?.getCurrentPriceByLocale()?.let {
-                add("Lowest Price 24h" to it)
-            }
-            marketData.circulatingSupply?.takeIf { it > 0.0 }?.let {
-                add("Available Supply" to it.formatShortNumber(contentLocale))
-            }
-            marketData.totalSupply?.takeIf { it > 0.0 }?.let {
-                add("Total Supply" to it.formatShortNumber(contentLocale))
-            }
-            marketData.maxSupply?.takeIf { it > 0.0 }?.let {
-                add("Max Supply" to it.formatShortNumber(contentLocale))
-            }
-            marketData.athValue?.getCurrentPriceByLocale()?.let {
-                add("All-Time High Price" to it)
-            }
-            athDistanceRaw?.let {
-                add("Distance from ATH" to it.formatPercentage(contentLocale))
-            }
-            marketData.athDate?.getCurrentDateByLocale()?.takeIf { it.isNotBlank() }?.let {
-                add("All-Time High Date" to it)
-            }
-            marketData.atlValue?.getCurrentPriceByLocale()?.let {
-                add("All-Time Low Price" to it)
-            }
-            atlDistanceRaw?.let {
-                add("Distance from ATL" to it.formatPercentage(contentLocale))
-            }
-            marketData.atlDate?.getCurrentDateByLocale()?.takeIf { it.isNotBlank() }?.let {
-                add("All-Time Low Date" to it)
-            }
-            response.genesisDate?.formatGenesisDate(contentLocale)?.let {
-                add("Genesis Date" to it)
-            }
-            response.hashingAlgorithm?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                add("Hashing Algorithm" to it)
-            }
-            response.blockTimeInMinutes?.formatBlockTime(contentLocale)?.let {
-                add("Block Time" to it)
-            }
-            response.watchlistPortfolioUsers?.takeIf { it > 0 }?.let {
-                add("Watchlist Users" to it.toDouble().formatShortNumber(contentLocale))
-            }
-            marketData.lastUpdated?.takeIf { it.isNotBlank() }?.let { rawDate ->
-                runCatching { rawDate.toFormatDate() }.getOrNull()?.let {
-                    add("Last updated" to it)
-                }
-            }
-        }
+        val marketDataList = buildMarketDataList(
+            raw = rawMarketData,
+            fxRate = 1.0,
+            moneyLocale = usdLocale,
+            contentLocale = contentLocale
+        )
 
         return CoinDetailVO(
             symbol = response.symbol.uppercase(),
             name = response.name,
             image = response.image.small,
             marketCapRank = response.marketCapRank?.toString().orEmpty(),
-            price = marketData.currentPrice.getCurrentPriceByLocale(),
+            price = marketData.currentPrice.usd.formatLivePrice(usdLocale),
             priceChangePercentageList = listOf(
                 getPriceChangePercentage("1D", marketData.priceChangePercentage24h),
                 getPriceChangePercentage("7D", marketData.priceChangePercentage7d),
@@ -160,7 +140,7 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
             marketDataList = marketDataList,
             marketDataTrends = marketDataTrends,
             trendColor = getTrendColor(marketData.priceChangePercentage24h),
-            rawPrice = marketData.currentPrice.getRawPriceByLocale(),
+            rawPrice = marketData.currentPrice.usd,
             sentiment = mapSentiment(response, contentLocale),
             description = mapDescription(response.description, contentLocale),
             categories = response.categories
@@ -169,7 +149,8 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 .orEmpty(),
             platforms = mapPlatforms(response.platforms),
             links = mapLinks(response.links),
-            tickers = mapTickers(response.tickers, contentLocale, activeCurrency, moneyLocale)
+            tickers = mapTickers(response.tickers, contentLocale),
+            rawMarketData = rawMarketData
         )
     }
 
@@ -179,7 +160,7 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 date = marketChartDataPoint.date,
                 y = marketChartDataPoint.price,
                 xLabel = marketChartDataPoint.axisTime,
-                yLabel = marketChartDataPoint.price.formatLivePrice(),
+                yLabel = marketChartDataPoint.price.formatLivePrice(Locale.US),
                 hourLabel = marketChartDataPoint.hourLabel,
                 dayLabel = marketChartDataPoint.dayLabel,
                 timestampMillis = marketChartDataPoint.timestampMillis,
@@ -339,9 +320,7 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
 
     private fun mapTickers(
         tickers: List<CoinDetailTickerResponse>?,
-        contentLocale: Locale,
-        preferredCurrency: String,
-        moneyLocale: Locale
+        contentLocale: Locale
     ): List<CoinDetailTickerVO> {
         if (tickers.isNullOrEmpty()) return emptyList()
 
@@ -355,21 +334,13 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                 val marketName = ticker.market?.name.orEmpty().trim()
                 val pairLabel = "${ticker.base.orEmpty().uppercase()}/${ticker.target.orEmpty().uppercase()}"
 
-                val (priceValue, priceLocale) = resolveConvertedAmount(
-                    map = ticker.convertedLast,
-                    preferredKey = preferredCurrency,
-                    preferredLocale = moneyLocale,
-                    fallbackAmount = ticker.last
-                )
-                val lastPriceFormatted = priceValue?.formatAxisMoney(priceLocale) ?: "-"
+                val priceValue = ticker.convertedLast?.get("usd")?.takeIf { it > 0.0 }
+                    ?: ticker.last?.takeIf { it > 0.0 }
+                val lastPriceFormatted = priceValue?.formatAxisMoney(Locale.US) ?: "-"
 
-                val (volValue, volLocale) = resolveConvertedAmount(
-                    map = ticker.convertedVolume,
-                    preferredKey = preferredCurrency,
-                    preferredLocale = moneyLocale,
-                    fallbackAmount = ticker.volume
-                )
-                val volumeFormatted = volValue?.takeIf { it > 0.0 }?.formatShortMoney(volLocale) ?: "-"
+                val volValue = ticker.convertedVolume?.get("usd")?.takeIf { it > 0.0 }
+                    ?: ticker.volume?.takeIf { it > 0.0 }
+                val volumeFormatted = volValue?.takeIf { it > 0.0 }?.formatShortMoney(Locale.US) ?: "-"
 
                 val spreadLabel = ticker.bidAskSpreadPercentage
                     ?.takeIf { it >= 0.0 }
@@ -392,25 +363,12 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
                     volume24h = volumeFormatted,
                     spreadLabel = spreadLabel,
                     trustLevel = trustLevel,
-                    tradeUrl = sanitizeHttpUrl(ticker.tradeUrl).orEmpty()
+                    tradeUrl = sanitizeHttpUrl(ticker.tradeUrl).orEmpty(),
+                    rawLastPriceUsd = priceValue,
+                    rawVolume24hUsd = volValue
                 )
             }
             .toList()
-    }
-
-    private fun resolveConvertedAmount(
-        map: Map<String, Double?>?,
-        preferredKey: String,
-        preferredLocale: Locale,
-        fallbackAmount: Double?
-    ): Pair<Double?, Locale> {
-        val preferred = map?.get(preferredKey)?.takeIf { it > 0.0 }
-        if (preferred != null) return preferred to preferredLocale
-
-        val usd = map?.get("usd")?.takeIf { it > 0.0 }
-        if (usd != null) return usd to Locale.US
-
-        return fallbackAmount?.takeIf { it > 0.0 } to Locale.US
     }
 
     private fun mapMarketChartDataPointList(marketChartDto: CoinDetailMarketChartResponse): List<MarketChartDataPoint> {
@@ -462,33 +420,14 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
         )
     }
 
-    private fun Map<String, Double?>?.resolveEntryByCurrency(
-        preferredCurrency: String,
-        preferredLocale: Locale
-    ): Pair<Double, Locale>? {
+    private fun Map<String, Double?>?.resolveUsdAmount(): Double? {
         if (this.isNullOrEmpty()) return null
-        val preferredAmount = this[preferredCurrency]
-        if (preferredAmount != null && preferredAmount > 0.0) {
-            return preferredAmount to preferredLocale
-        }
-        val usd = this["usd"]
-        if (usd != null && usd > 0.0) {
-            return usd to Locale.US
-        }
-        return null
+        return this["usd"]?.takeIf { it.isFinite() && it > 0.0 }
     }
 
-    private fun Map<String, Double?>?.resolveValueByCurrency(preferredCurrency: String): Double? {
+    private fun Map<String, Double?>?.resolveUsdRawValue(): Double? {
         if (this.isNullOrEmpty()) return null
-        return this[preferredCurrency] ?: this["usd"]
-    }
-
-    private fun Map<String, Double?>?.formatCurrencyAmount(
-        preferredCurrency: String,
-        preferredLocale: Locale
-    ): String? {
-        val (amount, targetLocale) = resolveEntryByCurrency(preferredCurrency, preferredLocale) ?: return null
-        return amount.formatShortMoney(targetLocale)
+        return this["usd"]?.takeIf { it.isFinite() }
     }
 
     private fun String.formatGenesisDate(locale: Locale): String? {
@@ -515,19 +454,8 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
         }
     }
 
-    private fun CoinValue.getRawPriceByLocale(): Double =
-        if (currentVsCurrency() == "brl") brl else usd
-
-    private fun CoinValue.getCurrentPriceByLocale(): String {
-        return getRawPriceByLocale().formatLivePrice(defaultMoneyLocale())
-    }
-
-    private fun CoinValue.getShortMoneyByLocale(): String {
-        return getRawPriceByLocale().formatShortMoney(defaultMoneyLocale())
-    }
-
-    private fun CoinDate.getCurrentDateByLocale(): String {
-        val date = if (currentVsCurrency() == "brl") brl else usd
+    private fun CoinDate.getUsdDate(): String {
+        val date = usd
         return if (date.isBlank()) "" else runCatching { date.toFormatDate() }.getOrDefault("")
     }
 
@@ -541,5 +469,76 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
             trendColor = getTrendColor(percentage),
             rawPercentage = percentage
         )
+    }
+
+    companion object {
+        fun buildMarketDataList(
+            raw: CoinDetailRawMarketDataVO,
+            fxRate: Double,
+            moneyLocale: Locale,
+            contentLocale: Locale
+        ): List<Pair<String, String>> = buildList {
+            val safeRate = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
+            raw.marketCapUsd?.takeIf { it > 0.0 }?.let {
+                add("Market Cap" to (it * safeRate).formatShortMoney(moneyLocale))
+            }
+            raw.fdvUsd?.takeIf { it > 0.0 }?.let {
+                add("FDV" to (it * safeRate).formatShortMoney(moneyLocale))
+            }
+            raw.tvlUsd?.takeIf { it > 0.0 }?.let {
+                add("TVL" to (it * safeRate).formatShortMoney(moneyLocale))
+            }
+            raw.volume24hUsd?.takeIf { it > 0.0 }?.let {
+                add("Trading Volume 24h" to (it * safeRate).formatShortMoney(moneyLocale))
+            }
+            raw.high24hUsd?.takeIf { it > 0.0 }?.let {
+                add("Highest Price 24h" to (it * safeRate).formatLivePrice(moneyLocale))
+            }
+            raw.low24hUsd?.takeIf { it > 0.0 }?.let {
+                add("Lowest Price 24h" to (it * safeRate).formatLivePrice(moneyLocale))
+            }
+            raw.availableSupply?.takeIf { it.isNotBlank() }?.let {
+                add("Available Supply" to it)
+            }
+            raw.totalSupply?.takeIf { it.isNotBlank() }?.let {
+                add("Total Supply" to it)
+            }
+            raw.maxSupply?.takeIf { it.isNotBlank() }?.let {
+                add("Max Supply" to it)
+            }
+            raw.athValueUsd?.takeIf { it > 0.0 }?.let {
+                add("All-Time High Price" to (it * safeRate).formatLivePrice(moneyLocale))
+            }
+            raw.athDistancePercent?.let {
+                add("Distance from ATH" to it.formatPercentage(contentLocale))
+            }
+            raw.athDate?.takeIf { it.isNotBlank() }?.let {
+                add("All-Time High Date" to it)
+            }
+            raw.atlValueUsd?.takeIf { it > 0.0 }?.let {
+                add("All-Time Low Price" to (it * safeRate).formatLivePrice(moneyLocale))
+            }
+            raw.atlDistancePercent?.let {
+                add("Distance from ATL" to it.formatPercentage(contentLocale))
+            }
+            raw.atlDate?.takeIf { it.isNotBlank() }?.let {
+                add("All-Time Low Date" to it)
+            }
+            raw.genesisDate?.takeIf { it.isNotBlank() }?.let {
+                add("Genesis Date" to it)
+            }
+            raw.hashingAlgorithm?.takeIf { it.isNotBlank() }?.let {
+                add("Hashing Algorithm" to it)
+            }
+            raw.blockTime?.takeIf { it.isNotBlank() }?.let {
+                add("Block Time" to it)
+            }
+            raw.watchlistUsers?.takeIf { it.isNotBlank() }?.let {
+                add("Watchlist Users" to it)
+            }
+            raw.lastUpdated?.takeIf { it.isNotBlank() }?.let {
+                add("Last updated" to it)
+            }
+        }
     }
 }

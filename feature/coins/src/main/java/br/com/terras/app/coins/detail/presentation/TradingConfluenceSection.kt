@@ -65,8 +65,11 @@ internal fun TradingConfluenceSection(
     onHelpClick: (AnalysisHelpTopic) -> Unit,
     modifier: Modifier = Modifier,
     priceFormatter: (Double) -> String = { price -> String.format(java.util.Locale.US, "$%.2f", price) },
+    fxRate: Double = 1.0,
+    vsCurrency: String = "usd",
     timelineEvents: List<ConfluenceTimelineEvent> = emptyList(),
-    scoreHistory: List<ConfluenceScorePoint> = emptyList()
+    scoreHistory: List<ConfluenceScorePoint> = emptyList(),
+    timeframeLabel: String? = null
 ) {
     val buyColor = TrendColor.UP.textColor
     val sellColor = TrendColor.DOWN.textColor
@@ -89,6 +92,16 @@ internal fun TradingConfluenceSection(
             .testTag("analysis_confluence_section"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val pillarsText = stringResource(
+            R.string.analysis_confluence_active_pillars,
+            result.activePillarCount,
+            result.pillars.size
+        )
+        val trailingLabel = if (!timeframeLabel.isNullOrBlank()) {
+            "$timeframeLabel · $pillarsText"
+        } else {
+            pillarsText
+        }
         AnalysisSectionHeader(
             title = stringResource(R.string.analysis_confluence_title),
             helpTopic = AnalysisHelpTopic.CONFLUENCE_SIGNAL,
@@ -96,11 +109,7 @@ internal fun TradingConfluenceSection(
             iconRes = R.drawable.ic_show_chart_24dp,
             trailing = {
                 Text(
-                    text = stringResource(
-                        R.string.analysis_confluence_active_pillars,
-                        result.activePillarCount,
-                        result.pillars.size
-                    ),
+                    text = trailingLabel,
                     style = MaterialTheme.typography.labelSmall.merge(
                         TextStyle(fontFeatureSettings = "tnum")
                     ),
@@ -130,7 +139,9 @@ internal fun TradingConfluenceSection(
                 events = timelineEvents,
                 buyColor = buyColor,
                 sellColor = sellColor,
-                priceFormatter = priceFormatter
+                priceFormatter = priceFormatter,
+                fxRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
     }
@@ -334,15 +345,32 @@ private fun ConfluenceScoreHistoryChart(
                 }
 
                 val count = seriesScores.size
-                val stepX = if (count > 1) usableWidth / (count - 1).toFloat() else usableWidth
+                val firstTs = scoreHistory.firstOrNull()?.timestampMillis
+                val lastTs = scoreHistory.lastOrNull()?.timestampMillis
+                val hasTimeSpan = scoreHistory.size >= 2 &&
+                    firstTs != null &&
+                    lastTs != null &&
+                    lastTs > firstTs
+                val timeSpan = if (hasTimeSpan) (lastTs!! - firstTs!!).toFloat() else 1f
+                fun xForIndex(index: Int): Float {
+                    return if (hasTimeSpan && index in scoreHistory.indices) {
+                        val fraction = ((scoreHistory[index].timestampMillis - firstTs!!) / timeSpan)
+                            .coerceIn(0f, 1f)
+                        leftPad + fraction * usableWidth
+                    } else if (count > 1) {
+                        leftPad + index * (usableWidth / (count - 1).toFloat())
+                    } else {
+                        leftPad + usableWidth
+                    }
+                }
                 val strokeWidthPx = 2.dp.toPx()
 
                 // Draw bipolar segments split cleanly at zero crossings
                 for (i in 0 until count - 1) {
                     val s1 = seriesScores[i]
                     val s2 = seriesScores[i + 1]
-                    val x1 = leftPad + i * stepX
-                    val x2 = leftPad + (i + 1) * stepX
+                    val x1 = xForIndex(i)
+                    val x2 = xForIndex(i + 1)
                     val y1 = yForScore(s1)
                     val y2 = yForScore(s2)
 
@@ -398,7 +426,7 @@ private fun ConfluenceScoreHistoryChart(
                 if (scoreHistory.size >= 2) {
                     scoreHistory.forEachIndexed { idx, point ->
                         if (idx < count - 1 && point.isKeyEvent) {
-                            val px = leftPad + idx * stepX
+                            val px = xForIndex(idx)
                             val py = yForScore(point.score.coerceIn(-100, 100).toFloat())
                             val ptColor = when (point.verdict) {
                                 TradingVerdict.STRONG_BUY, TradingVerdict.BUY -> buyColor

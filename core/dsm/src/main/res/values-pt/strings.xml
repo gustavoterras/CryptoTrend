@@ -1079,4 +1079,5 @@
     <string name="whale_tape_unavailable">Fluxo executado indisponível para este ativo.</string>
     <string name="whale_tape_show_more">Mostrar mais (%1$d)</string>
     <string name="whale_tape_show_less">Mostrar menos</string>
+    <string name="admob_rewarded_incomplete_toast">Assista ao vídeo completo para liberar a análise com IA.</string>
 </resources>

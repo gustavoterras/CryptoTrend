@@ -19,6 +19,7 @@ import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsBuilder
 import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.WallBadgeInput
 import br.com.terras.app.common.onchain.OrderBookWallSide
+import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import kotlin.math.abs
 
@@ -43,7 +44,9 @@ fun DrawScope.drawChartLiquidityWallsOverlay(
     alpha: Float = 1f,
     revealProgress: Float = 1f,
     drawBands: Boolean = true,
-    drawLinesAndBadges: Boolean = true
+    drawLinesAndBadges: Boolean = true,
+    fxRate: Double = 1.0,
+    vsCurrency: String = "usd"
 ) {
     val effectiveAlpha = (alpha * revealProgress).coerceIn(0f, 1f)
     if (effectiveAlpha <= 0.01f || !wallsOverlay.hasWalls) return
@@ -149,10 +152,15 @@ fun DrawScope.drawChartLiquidityWallsOverlay(
         )
 
         val sidePrefix = if (isBid) "▲" else "▼"
+        val formattedNotional = WhaleFlowCalculator.formatCompactCurrency(
+            amount = wall.notionalUsd,
+            usdToLocalRate = fxRate,
+            vsCurrency = vsCurrency
+        )
         val badgeText = if (wall.distanceFormatted.isNotBlank()) {
-            "$sidePrefix ${wall.notionalFormatted} · ${wall.distanceFormatted}"
+            "$sidePrefix $formattedNotional · ${wall.distanceFormatted}"
         } else {
-            "$sidePrefix ${wall.notionalFormatted}"
+            "$sidePrefix $formattedNotional"
         }
         val measuredBadge = if (placement.showBadge) {
             textMeasurer.measure(

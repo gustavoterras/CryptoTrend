@@ -11,6 +11,10 @@ import br.com.terras.app.coins.list.domain.model.RwaVO
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.feeds.domain.FeedsUseCase
 import br.com.terras.app.database.favorites.FavoriteCoinsLocalRepository
+import br.com.terras.app.common.analytics.AnalyticsEvent
+import br.com.terras.app.common.analytics.AnalyticsSanitizer
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.common.refresh.DataRefreshCoordinator
 import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
@@ -39,7 +43,8 @@ class CoinsViewModel @Inject constructor(
     private val feedsUseCase: FeedsUseCase,
     private val refreshCoordinator: DataRefreshCoordinator,
     favoriteLocalRepository: FavoriteCoinsLocalRepository,
-    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
 ) : ViewModel() {
 
     sealed interface CoinsIntent {
@@ -617,8 +622,26 @@ class CoinsViewModel @Inject constructor(
         searchLocalOrApi(query.trim(), debounceApi = true)
     }
 
+    fun trackMarketTabSelected(tab: String) {
+        analyticsTracker.track(
+            AnalyticsEvent.TabSelected(
+                screen = "coins_list",
+                tab = tab
+            )
+        )
+    }
+
     private fun onExecuteSearch(query: String) {
         _searchQuery.value = query
+        val term = AnalyticsSanitizer.sanitizeSearchTerm(query)
+        if (term.isNotEmpty()) {
+            analyticsTracker.track(
+                AnalyticsEvent.Search(
+                    searchTerm = term,
+                    scope = AnalyticsEvent.Search.SCOPE_CRYPTO
+                )
+            )
+        }
         searchLocalOrApi(query.trim(), debounceApi = false)
     }
 
@@ -645,6 +668,15 @@ class CoinsViewModel @Inject constructor(
 
     private fun onExecuteTrendingSearch(query: String) {
         _trendingSearchQuery.value = query
+        val term = AnalyticsSanitizer.sanitizeSearchTerm(query)
+        if (term.isNotEmpty()) {
+            analyticsTracker.track(
+                AnalyticsEvent.Search(
+                    searchTerm = term,
+                    scope = AnalyticsEvent.Search.SCOPE_TRENDING
+                )
+            )
+        }
         searchTrendingLocalOrApi(query.trim(), debounceApi = false)
     }
 
@@ -925,6 +957,15 @@ class CoinsViewModel @Inject constructor(
 
     private fun onExecuteRwaSearch(query: String) {
         _rwaSearchQuery.value = query
+        val term = AnalyticsSanitizer.sanitizeSearchTerm(query)
+        if (term.isNotEmpty()) {
+            analyticsTracker.track(
+                AnalyticsEvent.Search(
+                    searchTerm = term,
+                    scope = AnalyticsEvent.Search.SCOPE_RWA
+                )
+            )
+        }
         if (allRwas.isNotEmpty()) {
             emitRwaState()
         }

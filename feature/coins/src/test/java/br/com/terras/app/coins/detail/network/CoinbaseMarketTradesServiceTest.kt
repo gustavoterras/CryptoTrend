@@ -96,18 +96,16 @@ class CoinbaseMarketTradesServiceTest {
             rawText = frame,
             productId = "BTC-USD",
             aggregator = aggregator,
-            fxRate = 5.0,
             mutex = mutex
         )
         assertTrue(outcome is MarketTradesFrameOutcome.TradesIngested)
         assertEquals(2, (outcome as MarketTradesFrameOutcome.TradesIngested).count)
 
-        val snap = aggregator.buildSnapshot(isConnected = true, fxRate = 5.0, vsCurrency = "brl")
+        val snap = aggregator.buildSnapshot(isConnected = true)
         // Buy = 60000 * 0.5 = $30,000 (whale >= $25k), Sell = 60000 * 0.1 = $6,000 (not whale)
         assertEquals(30_000.0, snap.buyVolumeUsd, 0.01)
         assertEquals(6_000.0, snap.sellVolumeUsd, 0.01)
         assertEquals(24_000.0, snap.cvdUsd, 0.01)
-        assertEquals(120_000.0, snap.cvdLocal, 0.01)
         assertEquals(30_000f / 36_000f, snap.buyPressureRatio, 0.001f)
         assertEquals(1, snap.whaleBuyCount)
         assertEquals(0, snap.whaleSellCount)
@@ -117,21 +115,20 @@ class CoinbaseMarketTradesServiceTest {
         assertFalse(snap.recentTrades[0].isWhalePrint)
         assertEquals("t-1", snap.recentTrades[1].tradeId)
         assertTrue(snap.recentTrades[1].isWhalePrint)
-        assertEquals(150_000.0, snap.recentTrades[1].notionalLocal, 0.01)
+        assertEquals(30_000.0, snap.recentTrades[1].notionalUsd, 0.01)
 
         // Duplicate trade_id is ignored
         val dupOutcome = service.processRawFrame(
             rawText = frame,
             productId = "BTC-USD",
             aggregator = aggregator,
-            fxRate = 5.0,
             mutex = mutex
         )
         assertEquals(0, (dupOutcome as MarketTradesFrameOutcome.TradesIngested).count)
 
         // Advancing clock past 10-minute window prunes CVD metrics cleanly
         fakeNow += MarketTradeFlowAggregator.DEFAULT_CVD_WINDOW_MS + 5_000L
-        val prunedSnap = aggregator.buildSnapshot(isConnected = true, fxRate = 5.0, vsCurrency = "brl")
+        val prunedSnap = aggregator.buildSnapshot(isConnected = true)
         assertEquals(0.0, prunedSnap.buyVolumeUsd, 0.01)
         assertEquals(0.0, prunedSnap.sellVolumeUsd, 0.01)
         assertEquals(0.0, prunedSnap.cvdUsd, 0.01)
@@ -159,10 +156,10 @@ class CoinbaseMarketTradesServiceTest {
             )
         }
 
-        val ingested = aggregator.ingestTrades(trades, fxRate = 1.0)
+        val ingested = aggregator.ingestTrades(trades)
         assertEquals(200, ingested)
 
-        val snap = aggregator.buildSnapshot(isConnected = true, fxRate = 1.0, vsCurrency = "usd")
+        val snap = aggregator.buildSnapshot(isConnected = true)
         assertEquals(150, snap.recentTrades.size)
         assertEquals("sol-200", snap.recentTrades.first().tradeId)
         assertTrue(snap.recentTrades.first().isWhalePrint)
@@ -182,8 +179,7 @@ class CoinbaseMarketTradesServiceTest {
         aggregator.ingestTrades(
             listOf(
                 ParsedRawTrade("old-retail", "BTC-USD", 60_000.0, 0.1, isBuy = false, timestampMillis = fakeNow)
-            ),
-            fxRate = 1.0
+            )
         )
 
         // T-10s..T-0s: 3 consecutive whale buys within 1s each ($30k * 3 = $90k) -> active BUY sweep
@@ -193,11 +189,10 @@ class CoinbaseMarketTradesServiceTest {
                 ParsedRawTrade("w-1", "BTC-USD", 60_000.0, 0.5, isBuy = true, timestampMillis = fakeNow - 2_000L),
                 ParsedRawTrade("w-2", "BTC-USD", 60_000.0, 0.5, isBuy = true, timestampMillis = fakeNow - 1_000L),
                 ParsedRawTrade("w-3", "BTC-USD", 60_000.0, 0.5, isBuy = true, timestampMillis = fakeNow)
-            ),
-            fxRate = 1.0
+            )
         )
 
-        val snap = aggregator.buildSnapshot(isConnected = true, fxRate = 1.0, vsCurrency = "usd")
+        val snap = aggregator.buildSnapshot(isConnected = true)
         assertEquals(90_000.0, snap.whaleCvdUsd, 0.01)
         assertEquals(-6_000.0, snap.retailCvdUsd, 0.01)
         assertEquals(84_000.0, snap.cvdUsd, 0.01)
@@ -212,10 +207,9 @@ class CoinbaseMarketTradesServiceTest {
         // A single opposing SELL breaks the sweep streak
         fakeNow += 500L
         aggregator.ingestTrades(
-            listOf(ParsedRawTrade("r-sell", "BTC-USD", 60_000.0, 0.05, isBuy = false, timestampMillis = fakeNow)),
-            fxRate = 1.0
+            listOf(ParsedRawTrade("r-sell", "BTC-USD", 60_000.0, 0.05, isBuy = false, timestampMillis = fakeNow))
         )
-        val afterBreak = aggregator.buildSnapshot(isConnected = true, fxRate = 1.0, vsCurrency = "usd")
+        val afterBreak = aggregator.buildSnapshot(isConnected = true)
         assertEquals(null, afterBreak.activeSweep)
         assertEquals(90_000.0, afterBreak.whaleCvdUsd, 0.01)
         assertEquals(-9_000.0, afterBreak.retailCvdUsd, 0.01)

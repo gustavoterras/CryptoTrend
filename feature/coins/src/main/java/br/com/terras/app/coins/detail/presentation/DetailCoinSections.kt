@@ -60,7 +60,10 @@ import br.com.terras.app.coins.detail.domain.model.TickerTrustLevel
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
+import br.com.terras.app.common.formatAxisMoney
+import br.com.terras.app.common.formatShortMoney
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.util.Locale
 
 @Composable
 internal fun PriceChangePeriodStrip(
@@ -502,8 +505,11 @@ internal fun OfficialLinksSection(
 internal fun WhereToTradeSection(
     tickers: List<CoinDetailTickerVO>,
     onTickerClick: (String) -> Unit,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
     modifier: Modifier = Modifier
 ) {
+    val safeFxRate = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
     var showAll by remember(tickers) { mutableStateOf(false) }
     val visibleTickers = if (showAll || tickers.size <= 5) tickers else tickers.take(5)
 
@@ -598,11 +604,16 @@ internal fun WhereToTradeSection(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val volumeText = stringResource(R.string.detail_tickers_volume, ticker.volume24h)
-                            val volumeAnnotated = remember(volumeText, ticker.volume24h) {
+                            val displayVolume = remember(ticker.rawVolume24hUsd, ticker.volume24h, safeFxRate, priceLocale) {
+                                ticker.rawVolume24hUsd?.takeIf { it.isFinite() && it > 0.0 }
+                                    ?.let { (it * safeFxRate).formatShortMoney(priceLocale) }
+                                    ?: ticker.volume24h
+                            }
+                            val volumeText = stringResource(R.string.detail_tickers_volume, displayVolume)
+                            val volumeAnnotated = remember(volumeText, displayVolume) {
                                 buildAnnotatedString {
                                     append(volumeText)
-                                    val idx = volumeText.indexOf(ticker.volume24h)
+                                    val idx = volumeText.indexOf(displayVolume)
                                     if (idx >= 0) {
                                         addStyle(
                                             SpanStyle(
@@ -610,7 +621,7 @@ internal fun WhereToTradeSection(
                                                 fontFeatureSettings = "tnum"
                                             ),
                                             idx,
-                                            idx + ticker.volume24h.length
+                                            idx + displayVolume.length
                                         )
                                     }
                                 }
@@ -634,8 +645,13 @@ internal fun WhereToTradeSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val displayLastPrice = remember(ticker.rawLastPriceUsd, ticker.lastPrice, safeFxRate, priceLocale) {
+                            ticker.rawLastPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
+                                ?.let { (it * safeFxRate).formatAxisMoney(priceLocale) }
+                                ?: ticker.lastPrice
+                        }
                         Text(
-                            text = ticker.lastPrice,
+                            text = displayLastPrice,
                             style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.surface,

@@ -119,6 +119,7 @@ import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.ConfluenceSessionSnapshot
 import br.com.terras.app.coins.detail.domain.ConfluenceTimelineTracker
+import br.com.terras.app.coins.detail.domain.DetailMapperImpl
 import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
 import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
@@ -149,6 +150,7 @@ import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.currentVsCurrency
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -183,7 +185,8 @@ fun DetailActivityCompose(
     navHostController: NavHostController,
     viewModel: DetailViewModel = hiltViewModel(),
     whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
-    onNavigateToPortfolio: () -> Unit = {}
+    onNavigateToPortfolio: () -> Unit = {},
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() }
 ) {
     val coinDetailState by viewModel.detail.collectAsStateWithLifecycle()
     val chartDetailState by viewModel.chart.collectAsStateWithLifecycle()
@@ -297,7 +300,6 @@ fun DetailActivityCompose(
                 onSetWhaleExpanded = whaleViewModel::setExpanded,
                 onRefreshWhaleSection = { whaleViewModel.refresh(force = true) },
                 onSelectWhaleTab = whaleViewModel::selectTab,
-                onOpenWhaleAiAnalysis = { whaleViewModel.openAiAnalysisSheet(forceRefresh = false) },
                 onToggleWhaleOrderBookPaused = whaleViewModel::toggleOrderBookPaused,
                 onSelectWhaleOrderBookRefreshInterval = whaleViewModel::selectOrderBookRefreshInterval,
                 onToggleWhaleTradeTapePaused = whaleViewModel::toggleTradeTapePaused,
@@ -316,8 +318,12 @@ fun DetailActivityCompose(
                 },
                 onArticleClick = { url ->
                     if (url.isNotBlank()) {
+                        viewModel.trackArticleOpened(url)
                         navHostController.navigate(Screen.WebView(url = url))
                     }
+                },
+                onDetailTabSelected = { tab ->
+                    viewModel.trackDetailTabSelected(tab.name.lowercase(Locale.US))
                 },
                 isFavorite = isFavorite,
                 isRealTimeActive = isRealTimeActive,
@@ -402,6 +408,7 @@ fun DetailActivityCompose(
                         )
                     )
                 },
+                onRequestAiAccess = onRequestAiAccess,
                 aiChartSheetContent = { isBarChart, activeTimeframe, onDismiss ->
                     val aiChartAnalysis by viewModel.aiChartAnalysis.collectAsStateWithLifecycle()
                     val aiChartHistory by viewModel.aiChartHistoryToday.collectAsStateWithLifecycle()
@@ -611,6 +618,18 @@ fun DetailActivityCompose(
             )
             else -> {}
         }
+        if (whaleUiState.isAiSheetVisible && loadedCoin != null) {
+            br.com.terras.app.coins.detail.presentation.whale.WhaleAiAnalysisSheet(
+                coinName = loadedCoin.name,
+                coinSymbol = loadedCoin.symbol,
+                state = whaleUiState.aiState,
+                historyEntries = whaleUiState.aiHistory,
+                selectedHistoryId = whaleUiState.selectedAiHistoryId,
+                onSelectHistory = whaleViewModel::selectAiHistory,
+                onRetry = { whaleViewModel.openAiAnalysisSheet(forceRefresh = true) },
+                onDismiss = whaleViewModel::dismissAiAnalysisSheet
+            )
+        }
     }
 }
 
@@ -632,7 +651,6 @@ fun OnCoinDetailSuccess(
     onSetWhaleExpanded: (Boolean) -> Unit = {},
     onRefreshWhaleSection: () -> Unit = {},
     onSelectWhaleTab: (WhaleAnalysisTab) -> Unit = {},
-    onOpenWhaleAiAnalysis: () -> Unit = {},
     onToggleWhaleOrderBookPaused: () -> Unit = {},
     onSelectWhaleOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     onToggleWhaleTradeTapePaused: () -> Unit = {},
@@ -645,6 +663,7 @@ fun OnCoinDetailSuccess(
     onRefresh: () -> Unit = {},
     onBackPress: () -> Unit,
     onArticleClick: (String) -> Unit,
+    onDetailTabSelected: (DetailContentTab) -> Unit = {},
     isFavorite: Boolean = false,
     isRealTimeActive: Boolean = false,
     realTimeConnectionStatus: DetailViewModel.RealTimeConnectionStatus = DetailViewModel.RealTimeConnectionStatus.IDLE,
@@ -678,6 +697,7 @@ fun OnCoinDetailSuccess(
     onDeleteIndicatorProfile: (Long) -> Unit = {},
     aiChartAnalysisState: AiAnalysisUiState<AiChartAnalysisReport> = AiAnalysisUiState.Idle,
     onAnalyzeChartWithAi: (Boolean) -> Unit = {},
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
     aiChartSheetContent: (@Composable (isBarChart: Boolean, activeTimeframe: String, onDismiss: () -> Unit) -> Unit)? = null,
     coinAlerts: List<PriceAlertRecord> = emptyList(),
     coinConfluenceAlerts: List<ConfluenceAlertRecord> = emptyList(),
@@ -717,6 +737,48 @@ fun OnCoinDetailSuccess(
         mutableStateOf(DetailContentTab.NEWS)
     }
     val quoteCurrency = LocalActiveQuoteCurrency.current
+    val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
+    val effectiveFxRate = remember(activeCurrency, usdToBrlRate) {
+        if (activeCurrency == "brl" && usdToBrlRate != null && usdToBrlRate.isFinite() && usdToBrlRate > 0.0) {
+            usdToBrlRate
+        } else {
+            1.0
+        }
+    }
+    val contentLocale = defaultContentLocale()
+    val moneyLocale = remember(activeCurrency, contentLocale) {
+        localeForVsCurrency(activeCurrency, contentLocale)
+    }
+    val displayPrice: (Double) -> String = remember(effectiveFxRate, moneyLocale) {
+        { usdPrice -> (usdPrice * effectiveFxRate).formatLivePrice(moneyLocale) }
+    }
+    val displayedHeroPrice = remember(state.coin.rawPrice, state.coin.price, effectiveFxRate, moneyLocale) {
+        if (state.coin.rawPrice.isFinite() && state.coin.rawPrice > 0.0) {
+            (state.coin.rawPrice * effectiveFxRate).formatLivePrice(moneyLocale)
+        } else {
+            state.coin.price
+        }
+    }
+    val displayedMarketDataList = remember(
+        state.coin.rawMarketData,
+        state.coin.marketDataList,
+        effectiveFxRate,
+        moneyLocale,
+        contentLocale
+    ) {
+        val raw = state.coin.rawMarketData
+        if (raw != null) {
+            DetailMapperImpl.buildMarketDataList(
+                raw = raw,
+                fxRate = effectiveFxRate,
+                moneyLocale = moneyLocale,
+                contentLocale = contentLocale
+            )
+        } else {
+            state.coin.marketDataList
+        }
+    }
+
     val confluenceTracker = remember(state.coin.symbol) { ConfluenceTimelineTracker() }
     val confluenceInput = remember(
         selectedTradingHorizon,
@@ -734,19 +796,12 @@ fun OnCoinDetailSuccess(
         state.coin.rawPrice,
         state.coin.priceChangePercentageList,
         state.coin.extraPriceChangePercentageList,
-        state.coin.sentiment,
-        quoteCurrency,
-        usdToBrlRate
+        state.coin.sentiment
     ) {
         val chartPoints = (chartDetailState as? SuccessChart)?.chart?.chartData.orEmpty()
         val isObUnavailable = whaleUiState.isOrderBookUnavailable || !isOrderBookAvailable
         val isObLoading = !isObUnavailable &&
             (whaleUiState.orderBookWalls == null || whaleUiState.isOrderBookWallsLoading || isOrderBookLoading)
-        val effectiveUsdToLocal = if (quoteCurrency.equals("BRL", ignoreCase = true) && (usdToBrlRate ?: 0.0) > 0.0) {
-            usdToBrlRate!!
-        } else {
-            1.0
-        }
         TradingConfluenceInput(
             horizon = selectedTradingHorizon,
             chartPrices = chartPoints.map { it.y },
@@ -764,8 +819,7 @@ fun OnCoinDetailSuccess(
             chartLows = chartPoints.map { it.low },
             chartTimestamps = chartPoints.map { it.timestampMillis },
             tradeFlow = whaleUiState.tradeFlow,
-            spotPrice = state.coin.rawPrice,
-            usdToLocalRate = effectiveUsdToLocal
+            spotPrice = state.coin.rawPrice
         )
     }
     val confluenceSession = remember(confluenceTracker, confluenceInput) {
@@ -803,22 +857,22 @@ fun OnCoinDetailSuccess(
     var selectedCandleIndex by remember(isBarChart, currentSelectedDays, state.coin.symbol) {
         mutableStateOf<Int?>(null)
     }
-    val volume24h = remember(state.coin.marketDataList) {
-        state.coin.marketDataList
+    val volume24h = remember(displayedMarketDataList) {
+        displayedMarketDataList
             .firstOrNull { it.first == "Trading Volume 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
             ?: "-"
     }
-    val highPrice24h = remember(state.coin.marketDataList) {
-        state.coin.marketDataList
+    val highPrice24h = remember(displayedMarketDataList) {
+        displayedMarketDataList
             .firstOrNull { it.first == "Highest Price 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
             ?: "-"
     }
-    val lowPrice24h = remember(state.coin.marketDataList) {
-        state.coin.marketDataList
+    val lowPrice24h = remember(displayedMarketDataList) {
+        displayedMarketDataList
             .firstOrNull { it.first == "Lowest Price 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
@@ -827,14 +881,14 @@ fun OnCoinDetailSuccess(
     val change24h = remember(state.coin.priceChangePercentageList) {
         state.coin.priceChangePercentageList.firstOrNull()?.priceChangeValue.orEmpty()
     }
-    val referencePrice = remember(chartDetailState, state.coin.price) {
-        (chartDetailState as? SuccessChart)
-            ?.chart
-            ?.chartData
-            ?.firstOrNull()
-            ?.yLabel
-            ?.takeIf { it.isNotBlank() }
-            ?: state.coin.price
+    val referencePrice = remember(chartDetailState, displayedHeroPrice, effectiveFxRate, moneyLocale) {
+        val firstPoint = (chartDetailState as? SuccessChart)?.chart?.chartData?.firstOrNull()
+        when {
+            firstPoint != null && firstPoint.y.isFinite() && firstPoint.y > 0.0 ->
+                (firstPoint.y * effectiveFxRate).formatLivePrice(moneyLocale)
+            firstPoint != null && !firstPoint.yLabel.isNullOrBlank() -> firstPoint.yLabel.orEmpty()
+            else -> displayedHeroPrice
+        }
     }
 
     BackHandler(onBack = onBackPress)
@@ -907,8 +961,10 @@ fun OnCoinDetailSuccess(
                 ) {
                     AnimatedAiButton(
                         onClick = {
-                            showAiChartSheet = true
-                            onAnalyzeChartWithAi(isBarChart)
+                            onRequestAiAccess {
+                                showAiChartSheet = true
+                                onAnalyzeChartWithAi(isBarChart)
+                            }
                         },
                         testTag = "detail_ai_chart_button"
                     )
@@ -1012,9 +1068,9 @@ fun OnCoinDetailSuccess(
                             label = "detailPriceFlashColor"
                         )
                         val detailPriceFontSize = when {
-                            state.coin.price.length >= 18 -> 28.sp
-                            state.coin.price.length >= 15 -> 31.sp
-                            state.coin.price.length >= 12 -> 34.sp
+                            displayedHeroPrice.length >= 18 -> 28.sp
+                            displayedHeroPrice.length >= 15 -> 31.sp
+                            displayedHeroPrice.length >= 12 -> 34.sp
                             else -> 36.sp
                         }
 
@@ -1025,8 +1081,8 @@ fun OnCoinDetailSuccess(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             OdometerText(
-                                text = state.coin.price,
-                                rawValue = state.coin.rawPrice,
+                                text = displayedHeroPrice,
+                                rawValue = state.coin.rawPrice * effectiveFxRate,
                                 animateChanges = true,
                                 style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
                                 fontSize = detailPriceFontSize,
@@ -1470,6 +1526,9 @@ fun OnCoinDetailSuccess(
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
                                         wallsData = wallsOverlay,
+                                        fxRate = effectiveFxRate,
+                                        priceLocale = moneyLocale,
+                                        vsCurrency = activeCurrency,
                                         modifier = Modifier.padding(
                                             bottom = if (
                                                 indicatorOverlay != null ||
@@ -1515,7 +1574,10 @@ fun OnCoinDetailSuccess(
                                             rsiOverlay = rsiOverlay,
                                             wallsOverlay = wallsOverlay,
                                             onSelectedCandleIndexChange = { selectedCandleIndex = it },
-                                            isLive = liveModeActive
+                                            isLive = liveModeActive,
+                                            fxRate = effectiveFxRate,
+                                            priceLocale = moneyLocale,
+                                            vsCurrency = activeCurrency
                                         )
                                     } else {
                                         LineChartCompose(
@@ -1538,7 +1600,10 @@ fun OnCoinDetailSuccess(
                                             wallsOverlay = wallsOverlay,
                                             selectedDays = currentChartState.days,
                                             coinSymbol = state.coin.symbol,
-                                            isLive = liveModeActive
+                                            isLive = liveModeActive,
+                                            fxRate = effectiveFxRate,
+                                            priceLocale = moneyLocale,
+                                            vsCurrency = activeCurrency
                                         )
                                     }
                                 }
@@ -1587,13 +1652,18 @@ fun OnCoinDetailSuccess(
 
             DetailContentTabBar(
                 selectedTab = selectedDetailTab,
-                onSelectTab = { selectedDetailTab = it }
+                onSelectTab = { tab ->
+                    if (tab != selectedDetailTab) {
+                        selectedDetailTab = tab
+                        onDetailTabSelected(tab)
+                    }
+                }
             )
 
             val hasPeriodChanges = state.coin.priceChangePercentageList.isNotEmpty() ||
                 state.coin.extraPriceChangePercentageList.isNotEmpty()
-            val aboutMarketData = remember(state.coin.marketDataList) {
-                state.coin.marketDataList.filterNot { (key, _) ->
+            val aboutMarketData = remember(displayedMarketDataList) {
+                displayedMarketDataList.filterNot { (key, _) ->
                     key == "Trading Volume 24h" ||
                         key == "Highest Price 24h" ||
                         key == "Lowest Price 24h"
@@ -1663,7 +1733,9 @@ fun OnCoinDetailSuccess(
 
                                 WhereToTradeSection(
                                     tickers = state.coin.tickers,
-                                    onTickerClick = onArticleClick
+                                    onTickerClick = onArticleClick,
+                                    fxRate = effectiveFxRate,
+                                    priceLocale = moneyLocale
                                 )
                             }
                         }
@@ -1690,16 +1762,19 @@ fun OnCoinDetailSuccess(
                                 )
                             }
 
-                            val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
-                            val activeLocale = remember(activeCurrency) {
-                                localeForVsCurrency(activeCurrency, br.com.terras.app.common.defaultContentLocale())
+                            val activeTimeframeLabel = remember(currentSelectedDays) {
+                                DaysOfChart.entries.firstOrNull { it.value == currentSelectedDays }?.text
+                                    ?: "${currentSelectedDays}D"
                             }
                             TradingConfluenceSection(
                                 result = confluenceResult,
                                 onHelpClick = { activeHelpTopic = it },
-                                priceFormatter = { price -> price.formatLivePrice(activeLocale) },
+                                priceFormatter = displayPrice,
+                                fxRate = effectiveFxRate,
+                                vsCurrency = activeCurrency,
                                 timelineEvents = timelineEvents,
-                                scoreHistory = confluenceSession.scoreHistory
+                                scoreHistory = confluenceSession.scoreHistory,
+                                timeframeLabel = activeTimeframeLabel
                             )
 
                             HorizontalDivider(
@@ -1726,7 +1801,6 @@ fun OnCoinDetailSuccess(
                                 onToggleExpand = onToggleWhaleSection,
                                 onRefresh = onRefreshWhaleSection,
                                 onSelectTab = onSelectWhaleTab,
-                                onOpenAiAnalysis = onOpenWhaleAiAnalysis,
                                 onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
                                 onSelectOrderBookRefreshInterval = onSelectWhaleOrderBookRefreshInterval,
                                 onToggleTradeTapePaused = onToggleWhaleTradeTapePaused,
@@ -1736,7 +1810,10 @@ fun OnCoinDetailSuccess(
                                 orderBookStateFlow = orderBookStateFlow,
                                 onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
                                 onHelpClick = { activeHelpTopic = it },
-                                embeddedInTab = true
+                                embeddedInTab = true,
+                                fxRate = effectiveFxRate,
+                                priceLocale = moneyLocale,
+                                vsCurrency = activeCurrency
                             )
                         }
                     }
@@ -2095,10 +2172,6 @@ fun OnCoinDetailSuccess(
         }
 
         if (showPriceAlertSheet) {
-            val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
-            val activeLocale = remember(activeCurrency) {
-                localeForVsCurrency(activeCurrency, br.com.terras.app.common.defaultContentLocale())
-            }
             val aboveWord = stringResource(R.string.alert_direction_above)
             val belowWord = stringResource(R.string.alert_direction_below)
             val strongBuyWord = stringResource(R.string.analysis_confluence_verdict_strong_buy)
@@ -2109,15 +2182,15 @@ fun OnCoinDetailSuccess(
                 coinName = state.coin.name,
                 coinSymbol = state.coin.symbol,
                 coinImageUrl = state.coin.image,
-                currentPrice = state.coin.rawPrice,
-                currentPriceFormatted = state.coin.price,
+                currentPrice = state.coin.rawPrice * effectiveFxRate,
+                currentPriceFormatted = displayedHeroPrice,
                 quoteCurrencyCode = quoteCurrency,
                 coinAlerts = coinAlerts,
                 onCreateAlert = { direction, targetPrice, frequency ->
                     onCreatePriceAlert(direction, targetPrice, frequency)
                     showPriceAlertSheet = false
                     val directionLabel = if (direction == PriceAlertDirection.ABOVE) aboveWord else belowWord
-                    val formattedTarget = targetPrice.formatLivePrice(activeLocale)
+                    val formattedTarget = targetPrice.formatLivePrice(moneyLocale)
                     val snackbarMessage = context.getString(
                         R.string.alert_created_snackbar,
                         state.coin.symbol.uppercase(Locale.US),

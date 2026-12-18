@@ -78,9 +78,17 @@ import java.util.Locale
 @Composable
 fun PortfolioComparisonScreenCompose(
     viewModel: OnChainWalletViewModel = hiltViewModel(),
-    onBackPress: () -> Unit
+    onBackPress: () -> Unit,
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() }
 ) {
     val state by viewModel.comparisonState.collectAsStateWithLifecycle()
+    val onRequestComparisonAi = remember(viewModel, onRequestAiAccess) {
+        {
+            onRequestAiAccess {
+                viewModel.openComparisonAiSheet()
+            }
+        }
+    }
 
     BackHandler(onBack = onBackPress)
 
@@ -211,14 +219,14 @@ fun PortfolioComparisonScreenCompose(
                         ComparisonResultSection(
                             comparison = state.comparison!!,
                             aiState = state.aiComparisonState,
-                            onRequestAi = viewModel::openComparisonAiSheet
+                            onRequestAi = onRequestComparisonAi
                         )
                     }
 
                     ComparisonResultBottomBar(
                         aiState = state.aiComparisonState,
                         onReset = viewModel::resetComparison,
-                        onRequestAi = viewModel::openComparisonAiSheet
+                        onRequestAi = onRequestComparisonAi
                     )
                 }
             }

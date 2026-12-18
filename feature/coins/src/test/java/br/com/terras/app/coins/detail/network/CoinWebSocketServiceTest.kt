@@ -2,14 +2,9 @@ package br.com.terras.app.coins.detail.network
 
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
-import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
-import br.com.terras.app.coingecko.price.SimpleCoinPrice
-import br.com.terras.app.database.cache.CachedListSnapshot
-import br.com.terras.app.database.cache.ListCacheStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -20,29 +15,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert
 import org.junit.Test
 
-private class InMemoryFxCacheStore(
-    var nowMillis: Long = 1_000_000L
-) : ListCacheStore {
-    override val json: Json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
-    val snapshots = linkedMapOf<String, CachedListSnapshot>()
-    override fun currentTimeMillis(): Long = nowMillis
-    override suspend fun getSnapshot(cacheKey: String): CachedListSnapshot? = snapshots[cacheKey]
-    override suspend fun putSnapshot(
-        cacheKey: String,
-        category: String,
-        currency: String,
-        payloadJson: String,
-        fetchedAtMillis: Long,
-        priceUpdatedAtMillis: Long
-    ) {
-        snapshots[cacheKey] = CachedListSnapshot(cacheKey, category, currency, payloadJson, fetchedAtMillis, priceUpdatedAtMillis)
-    }
-    override suspend fun updatePricesOnly(cacheKey: String, updatedPayloadJson: String, priceUpdatedAtMillis: Long) = Unit
-    override suspend fun invalidateByPrefix(keyPrefix: String) = Unit
-    override suspend fun invalidateOtherPages(category: String, currency: String, keepKey: String) = Unit
-    override suspend fun <T> singleFlight(key: String, block: suspend () -> T): T = block()
-}
-
 class CoinWebSocketServiceTest {
 
     private val json = Json {
@@ -50,16 +22,12 @@ class CoinWebSocketServiceTest {
         isLenient = true
     }
 
-    private val simplePriceService: CoinGeckoSimplePriceService = mockk(relaxed = true)
     private val productsService: CoinbaseProductsService = mockk(relaxed = true)
-    private val cacheStore = InMemoryFxCacheStore()
 
     private val service = CoinWebSocketServiceImpl(
         wsClient = HttpClient(OkHttp),
-        simplePriceService = simplePriceService,
         json = json,
-        productsService = productsService,
-        cacheStore = cacheStore
+        productsService = productsService
     )
 
     @Test
@@ -86,7 +54,7 @@ class CoinWebSocketServiceTest {
     }
 
     @Test
-    fun `parseCoinbaseFrame parses Advanced Trade ticker updates applies FX conversion and rejects errors`() {
+    fun `parseCoinbaseFrame parses Advanced Trade ticker updates in canonical USD and rejects errors`() {
         val tickerJson = """
             {
               "channel": "ticker",
@@ -110,21 +78,21 @@ class CoinWebSocketServiceTest {
               ]
             }
         """.trimIndent()
-        val outcome = service.parseCoinbaseFrame(tickerJson, "bitcoin", "brl", fxRate = 5.5)
+        val outcome = service.parseCoinbaseFrame(tickerJson, "bitcoin")
         Assert.assertTrue(outcome is WebSocketFrameOutcome.PriceUpdate)
         val tick = (outcome as WebSocketFrameOutcome.PriceUpdate).tick
         Assert.assertEquals("bitcoin", tick.coinId)
-        Assert.assertEquals("brl", tick.vsCurrency)
-        Assert.assertEquals(495000.0, tick.price, 0.01)
+        Assert.assertEquals("usd", tick.vsCurrency)
+        Assert.assertEquals(90000.0, tick.price, 0.01)
         Assert.assertEquals(5.882, tick.change24h!!, 0.001)
-        Assert.assertEquals(500500.0, tick.high24h!!, 0.01)
-        Assert.assertEquals(464750.0, tick.low24h!!, 0.01)
+        Assert.assertEquals(91000.0, tick.high24h!!, 0.01)
+        Assert.assertEquals(84500.0, tick.low24h!!, 0.01)
         Assert.assertEquals(12345.67, tick.volume24h!!, 0.01)
         Assert.assertEquals(LivePriceSource.WEBSOCKET, tick.source)
 
         val errorJson = """{"type":"error","message":"XYZ-USD is not a valid product"}"""
         Assert.assertTrue(
-            service.parseCoinbaseFrame(errorJson, "xyz", "usd", fxRate = 1.0) is WebSocketFrameOutcome.Rejected
+            service.parseCoinbaseFrame(errorJson, "xyz") is WebSocketFrameOutcome.Rejected
         )
     }
 
@@ -140,7 +108,7 @@ class CoinWebSocketServiceTest {
         """.trimIndent()
         Assert.assertEquals(
             WebSocketFrameOutcome.Ignored,
-            service.parseCoinbaseFrame(subscriptionAck, "bitcoin", "usd", fxRate = 1.0)
+            service.parseCoinbaseFrame(subscriptionAck, "bitcoin")
         )
 
         val zeroPriceCoinbase = """
@@ -151,12 +119,12 @@ class CoinWebSocketServiceTest {
         """.trimIndent()
         Assert.assertEquals(
             WebSocketFrameOutcome.Ignored,
-            service.parseCoinbaseFrame(zeroPriceCoinbase, "bitcoin", "usd", fxRate = 1.0)
+            service.parseCoinbaseFrame(zeroPriceCoinbase, "bitcoin")
         )
     }
 
     @Test
-    fun `parseCandlesFrame parses Advanced Trade 5m candles applies FX and sorts chronologically`() {
+    fun `parseCandlesFrame parses Advanced Trade 5m candles in canonical USD and sorts chronologically`() {
         val candlesJson = """
             {
               "channel": "candles",
@@ -202,8 +170,6 @@ class CoinWebSocketServiceTest {
         val outcome = service.parseCandlesFrame(
             rawText = candlesJson,
             coinId = "bitcoin",
-            vsCurrency = "brl",
-            fxRate = 5.0,
             expectedProductId = "BTC-USD"
         )
         Assert.assertTrue(outcome is CandleFrameOutcome.CandleUpdates)
@@ -212,10 +178,10 @@ class CoinWebSocketServiceTest {
         // Sorted chronologically (older start first)
         Assert.assertEquals(1764151200_000L, candles[0].startTimestampMillis)
         Assert.assertEquals(1764151500_000L, candles[1].startTimestampMillis)
-        Assert.assertEquals(450000.0, candles[1].open, 0.01)
-        Assert.assertEquals(452500.0, candles[1].high, 0.01)
-        Assert.assertEquals(449000.0, candles[1].low, 0.01)
-        Assert.assertEquals(452000.0, candles[1].close, 0.01)
+        Assert.assertEquals(90000.0, candles[1].open, 0.01)
+        Assert.assertEquals(90500.0, candles[1].high, 0.01)
+        Assert.assertEquals(89800.0, candles[1].low, 0.01)
+        Assert.assertEquals(90400.0, candles[1].close, 0.01)
         Assert.assertEquals(42.5, candles[1].volume, 0.01)
     }
 
@@ -223,32 +189,9 @@ class CoinWebSocketServiceTest {
     fun `observeLivePrice completes without REST polling when Coinbase USD pair is unavailable`() = runBlocking {
         coEvery { productsService.isUsdPairAvailable("OBSCURE") } returns false
 
-        val ticks = service.observeLivePrice("obscure-coin", "OBSCURE", "brl").toList()
+        val ticks = service.observeLivePrice("obscure-coin", "OBSCURE").toList()
 
         Assert.assertTrue(ticks.isEmpty())
-        coVerify(exactly = 0) { simplePriceService.getSimplePrices(any(), any()) }
-    }
-
-    @Test
-    fun `resolveUsdToQuoteRate caches FX rate in Room for 30 minutes and falls back to stale on error`() = runBlocking {
-        coEvery {
-            simplePriceService.getSimplePrices(listOf("tether"), "brl")
-        } returns mapOf("tether" to SimpleCoinPrice(price = 5.45, change24h = 0.0, lastUpdatedAtSeconds = 1000L))
-
-        val first = service.resolveUsdToQuoteRate("brl")
-        Assert.assertEquals(5.45, first!!, 0.0001)
-
-        // Within 30 min TTL -> cache hit, no network call
-        cacheStore.nowMillis += 10 * 60_000L
-        val second = service.resolveUsdToQuoteRate("brl")
-        Assert.assertEquals(5.45, second!!, 0.0001)
-        coVerify(exactly = 1) { simplePriceService.getSimplePrices(listOf("tether"), "brl") }
-
-        // After 30 min TTL, if CoinGecko fails -> falls back to stale cached rate
-        cacheStore.nowMillis += CoinWebSocketServiceImpl.FX_CACHE_TTL_MS + 1_000L
-        coEvery { simplePriceService.getSimplePrices(listOf("tether"), "brl") } throws RuntimeException("429")
-        val fallback = service.resolveUsdToQuoteRate("brl")
-        Assert.assertEquals(5.45, fallback!!, 0.0001)
     }
 
     @Test
@@ -263,7 +206,7 @@ class CoinWebSocketServiceTest {
         """.trimIndent()
         Assert.assertEquals(
             MarketStreamFrameOutcome.Subscribed,
-            service.parseMarketStreamFrame(ackJson, "bitcoin", "usd", fxRate = 1.0, expectedProductId = "BTC-USD")
+            service.parseMarketStreamFrame(ackJson, "bitcoin", expectedProductId = "BTC-USD")
         )
 
         val tickerJson = """
@@ -277,12 +220,10 @@ class CoinWebSocketServiceTest {
         val priceOutcome = service.parseMarketStreamFrame(
             rawText = tickerJson,
             coinId = "bitcoin",
-            vsCurrency = "brl",
-            fxRate = 5.0,
             expectedProductId = "BTC-USD"
         )
         Assert.assertTrue(priceOutcome is MarketStreamFrameOutcome.PriceUpdate)
-        Assert.assertEquals(455000.0, (priceOutcome as MarketStreamFrameOutcome.PriceUpdate).tick.price, 0.01)
+        Assert.assertEquals(91000.0, (priceOutcome as MarketStreamFrameOutcome.PriceUpdate).tick.price, 0.01)
 
         val candlesJson = """
             {
@@ -295,8 +236,6 @@ class CoinWebSocketServiceTest {
         val candleOutcome = service.parseMarketStreamFrame(
             rawText = candlesJson,
             coinId = "bitcoin",
-            vsCurrency = "brl",
-            fxRate = 5.0,
             expectedProductId = "BTC-USD"
         )
         Assert.assertTrue(candleOutcome is MarketStreamFrameOutcome.CandleUpdates)
@@ -307,12 +246,12 @@ class CoinWebSocketServiceTest {
         """.trimIndent()
         Assert.assertEquals(
             MarketStreamFrameOutcome.Ignored,
-            service.parseMarketStreamFrame(heartbeatJson, "bitcoin", "brl", fxRate = 5.0, expectedProductId = "BTC-USD")
+            service.parseMarketStreamFrame(heartbeatJson, "bitcoin", expectedProductId = "BTC-USD")
         )
 
         val errorJson = """{"type": "error", "message": "subscription failed"}"""
         Assert.assertTrue(
-            service.parseMarketStreamFrame(errorJson, "bitcoin", "brl", fxRate = 5.0, expectedProductId = "BTC-USD") is MarketStreamFrameOutcome.Rejected
+            service.parseMarketStreamFrame(errorJson, "bitcoin", expectedProductId = "BTC-USD") is MarketStreamFrameOutcome.Rejected
         )
     }
 }

@@ -11,11 +11,8 @@ import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
-import br.com.terras.app.coingecko.fx.UsdFxRateService
-import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.network.di.WebSocketHttpClient
-import br.com.terras.app.network.resilience.NetworkCircuitBreaker
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -39,22 +36,16 @@ object ApiModule {
     @Singleton
     fun provideCoinWebSocketService(
         @WebSocketHttpClient wsClient: HttpClient,
-        simplePriceService: CoinGeckoSimplePriceService,
         json: Json,
         productsService: CoinbaseProductsService,
         cacheStore: ListCacheStore,
-        circuitBreaker: NetworkCircuitBreaker,
-        @CoinbaseWsUrl coinbaseWsUrl: String,
-        fxRateService: UsdFxRateService
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): CoinWebSocketService = CoinWebSocketServiceImpl(
         wsClient = wsClient,
-        simplePriceService = simplePriceService,
         json = json,
         productsService = productsService,
         cacheStore = cacheStore,
-        circuitBreaker = circuitBreaker,
-        coinbaseWsUrl = coinbaseWsUrl,
-        fxRateService = fxRateService
+        coinbaseWsUrl = coinbaseWsUrl
     )
 
     @Provides
@@ -63,14 +54,12 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         json: Json,
         productsService: CoinbaseProductsService,
-        @CoinbaseWsUrl coinbaseWsUrl: String,
-        fxRateService: UsdFxRateService
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): CoinbaseOrderBookService = CoinbaseOrderBookServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,
-        coinbaseWsUrl = coinbaseWsUrl,
-        fxRateService = fxRateService
+        coinbaseWsUrl = coinbaseWsUrl
     )
 
     @Provides
@@ -79,13 +68,11 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         json: Json,
         productsService: CoinbaseProductsService,
-        @CoinbaseWsUrl coinbaseWsUrl: String,
-        fxRateService: UsdFxRateService
+        @CoinbaseWsUrl coinbaseWsUrl: String
     ): CoinbaseMarketTradesService = CoinbaseMarketTradesServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,
-        coinbaseWsUrl = coinbaseWsUrl,
-        fxRateService = fxRateService
+        coinbaseWsUrl = coinbaseWsUrl
     )
 }

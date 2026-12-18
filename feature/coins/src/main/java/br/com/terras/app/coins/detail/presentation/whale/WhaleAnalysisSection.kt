@@ -55,6 +55,7 @@ import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 
 @Composable
 fun WhaleAnalysisSection(
@@ -62,7 +63,6 @@ fun WhaleAnalysisSection(
     onToggleExpand: () -> Unit,
     onRefresh: () -> Unit,
     onSelectTab: (WhaleAnalysisTab) -> Unit,
-    onOpenAiAnalysis: () -> Unit,
     onToggleOrderBookPaused: () -> Unit = {},
     onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
     onToggleTradeTapePaused: () -> Unit = {},
@@ -73,6 +73,9 @@ fun WhaleAnalysisSection(
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
     onHelpClick: (AnalysisHelpTopic) -> Unit = {},
     embeddedInTab: Boolean = false,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd",
     modifier: Modifier = Modifier
 ) {
     if (embeddedInTab) {
@@ -93,7 +96,10 @@ fun WhaleAnalysisSection(
                 onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
                 onToggleTradeTapePaused = onToggleTradeTapePaused,
                 onSelectTradeFlowRefreshInterval = onSelectTradeFlowRefreshInterval,
-                onHelpClick = onHelpClick
+                onHelpClick = onHelpClick,
+                fxRate = fxRate,
+                priceLocale = priceLocale,
+                vsCurrency = vsCurrency
             )
         }
         return
@@ -207,14 +213,16 @@ fun WhaleAnalysisSection(
                     onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
                     onRefresh = onRefresh,
                     onSelectTab = onSelectTab,
-                    onOpenAiAnalysis = onOpenAiAnalysis,
                     onToggleOrderBookPaused = onToggleOrderBookPaused,
                     onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
                     onToggleTradeTapePaused = onToggleTradeTapePaused,
                     onSelectTradeFlowRefreshInterval = onSelectTradeFlowRefreshInterval,
                     onSelectTradeTapeFilter = onSelectTradeTapeFilter,
                     onHelpClick = onHelpClick,
-                    showNetworkStrip = true
+                    showNetworkStrip = true,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale,
+                    vsCurrency = vsCurrency
                 )
             }
         }
@@ -232,7 +240,10 @@ private fun WhaleAnalysisFlatContent(
     onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     onToggleTradeTapePaused: () -> Unit,
     onSelectTradeFlowRefreshInterval: (OrderBookRefreshInterval) -> Unit,
-    onHelpClick: (AnalysisHelpTopic) -> Unit
+    onHelpClick: (AnalysisHelpTopic) -> Unit,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String
 ) {
     val isInitialOnChainLoading = state.isLoading && !state.hasLoadedOnce
 
@@ -248,7 +259,8 @@ private fun WhaleAnalysisFlatContent(
                     text = stringResource(
                         R.string.whale_partial_failure_banner,
                         state.failedNetworks.joinToString(", ") { it.displayName }
-                    )
+                    ),
+                    onRetry = onRefresh
                 )
             } else if (!state.errorMessage.isNullOrBlank()) {
                 WhaleInlineNotice(
@@ -260,8 +272,8 @@ private fun WhaleAnalysisFlatContent(
             WhaleExchangeFlowSection(
                 flow = state.exchangeFlow,
                 transactions = state.transactions,
-                usdToLocalRate = state.usdToLocalRate,
-                vsCurrency = state.vsCurrency,
+                usdToLocalRate = fxRate,
+                vsCurrency = vsCurrency,
                 onHelpClick = onHelpClick
             )
         }
@@ -275,7 +287,10 @@ private fun WhaleAnalysisFlatContent(
             fallbackState = orderBookState,
             orderBookStateFlow = orderBookStateFlow,
             onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
-            onHelpClick = onHelpClick
+            onHelpClick = onHelpClick,
+            fxRate = fxRate,
+            priceLocale = priceLocale,
+            vsCurrency = vsCurrency
         )
 
         WhaleOrderBookDepthSection(
@@ -286,7 +301,10 @@ private fun WhaleAnalysisFlatContent(
             selectedRefreshInterval = state.orderBookRefreshInterval,
             onSelectRefreshInterval = onSelectOrderBookRefreshInterval,
             onTogglePaused = onToggleOrderBookPaused,
-            onHelpClick = onHelpClick
+            onHelpClick = onHelpClick,
+            fxRate = fxRate,
+            priceLocale = priceLocale,
+            vsCurrency = vsCurrency
         )
 
         if (!state.tradeFlow.isUnavailable) {
@@ -301,7 +319,9 @@ private fun WhaleAnalysisFlatContent(
                 selectedRefreshInterval = state.tradeFlowRefreshInterval,
                 onSelectRefreshInterval = onSelectTradeFlowRefreshInterval,
                 onTogglePaused = onToggleTradeTapePaused,
-                onHelpClick = onHelpClick
+                onHelpClick = onHelpClick,
+                fxRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
     }
@@ -312,7 +332,10 @@ private fun OrderBookLiveSlot(
     fallbackState: OrderBookUiState,
     orderBookStateFlow: StateFlow<OrderBookUiState>?,
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit,
-    onHelpClick: (AnalysisHelpTopic) -> Unit
+    onHelpClick: (AnalysisHelpTopic) -> Unit,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String
 ) {
     val liveOrderBookState = if (orderBookStateFlow != null) {
         orderBookStateFlow.collectAsStateWithLifecycle().value
@@ -347,7 +370,10 @@ private fun OrderBookLiveSlot(
                     onSelectMultiplier = onSelectOrderBookMultiplier,
                     embeddedInTab = true,
                     showPressureBar = false,
-                    onHelpClick = onHelpClick
+                    onHelpClick = onHelpClick,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale,
+                    vsCurrency = vsCurrency
                 )
             }
 
@@ -368,22 +394,22 @@ private fun WhaleAnalysisBodyContent(
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit,
     onRefresh: () -> Unit,
     onSelectTab: (WhaleAnalysisTab) -> Unit,
-    onOpenAiAnalysis: () -> Unit,
     onToggleOrderBookPaused: () -> Unit,
     onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     onToggleTradeTapePaused: () -> Unit,
     onSelectTradeFlowRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     onSelectTradeTapeFilter: (TradeTapeFilter) -> Unit,
     onHelpClick: (AnalysisHelpTopic) -> Unit,
-    showNetworkStrip: Boolean
+    showNetworkStrip: Boolean,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String
 ) {
     if (availableTabs.size > 1) {
         val tabLabels = availableTabs.map { tab ->
             when (tab) {
                 WhaleAnalysisTab.OVERVIEW -> stringResource(R.string.whale_tab_flow)
                 WhaleAnalysisTab.ORDER_BOOK -> stringResource(R.string.whale_tab_order_book)
-                WhaleAnalysisTab.TRANSACTIONS,
-                WhaleAnalysisTab.WATCHLIST -> stringResource(R.string.whale_tab_flow)
             }
         }
         val selectedIndex = availableTabs.indexOf(effectiveTab).coerceAtLeast(0)
@@ -409,7 +435,10 @@ private fun WhaleAnalysisBodyContent(
             state = orderBookState,
             onToggleExpand = {},
             onSelectMultiplier = onSelectOrderBookMultiplier,
-            embeddedInTab = true
+            embeddedInTab = true,
+            fxRate = fxRate,
+            priceLocale = priceLocale,
+            vsCurrency = vsCurrency
         )
         return
     }
@@ -442,13 +471,15 @@ private fun WhaleAnalysisBodyContent(
 
     WhaleOverviewTab(
         state = state,
-        onOpenAiAnalysis = onOpenAiAnalysis,
         onToggleOrderBookPaused = onToggleOrderBookPaused,
         onSelectOrderBookRefreshInterval = onSelectOrderBookRefreshInterval,
         onToggleTradeTapePaused = onToggleTradeTapePaused,
         onSelectTradeFlowRefreshInterval = onSelectTradeFlowRefreshInterval,
         onSelectTradeTapeFilter = onSelectTradeTapeFilter,
-        onHelpClick = onHelpClick
+        onHelpClick = onHelpClick,
+        fxRate = fxRate,
+        priceLocale = priceLocale,
+        vsCurrency = vsCurrency
     )
 }
 
@@ -516,13 +547,15 @@ private fun WhaleInlineNotice(
 @Composable
 private fun WhaleOverviewTab(
     state: WhaleAnalysisUiState,
-    onOpenAiAnalysis: () -> Unit,
     onToggleOrderBookPaused: () -> Unit,
     onSelectOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     onToggleTradeTapePaused: () -> Unit,
     onSelectTradeFlowRefreshInterval: (OrderBookRefreshInterval) -> Unit,
     onSelectTradeTapeFilter: (TradeTapeFilter) -> Unit,
-    onHelpClick: (AnalysisHelpTopic) -> Unit
+    onHelpClick: (AnalysisHelpTopic) -> Unit,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -531,8 +564,8 @@ private fun WhaleOverviewTab(
         WhaleExchangeFlowSection(
             flow = state.exchangeFlow,
             transactions = state.transactions,
-            usdToLocalRate = state.usdToLocalRate,
-            vsCurrency = state.vsCurrency,
+            usdToLocalRate = fxRate,
+            vsCurrency = vsCurrency,
             onHelpClick = onHelpClick
         )
 
@@ -549,7 +582,10 @@ private fun WhaleOverviewTab(
             selectedRefreshInterval = state.orderBookRefreshInterval,
             onSelectRefreshInterval = onSelectOrderBookRefreshInterval,
             onTogglePaused = onToggleOrderBookPaused,
-            onHelpClick = onHelpClick
+            onHelpClick = onHelpClick,
+            fxRate = fxRate,
+            priceLocale = priceLocale,
+            vsCurrency = vsCurrency
         )
 
         if (!state.tradeFlow.isUnavailable) {
@@ -564,7 +600,9 @@ private fun WhaleOverviewTab(
                 selectedRefreshInterval = state.tradeFlowRefreshInterval,
                 onSelectRefreshInterval = onSelectTradeFlowRefreshInterval,
                 onTogglePaused = onToggleTradeTapePaused,
-                onHelpClick = onHelpClick
+                onHelpClick = onHelpClick,
+                fxRate = fxRate,
+                vsCurrency = vsCurrency
             )
         }
     }

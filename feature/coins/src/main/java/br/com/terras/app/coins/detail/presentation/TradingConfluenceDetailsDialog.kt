@@ -56,6 +56,8 @@ internal fun TradingConfluenceDetailsBottomSheet(
     buyColor: Color,
     sellColor: Color,
     priceFormatter: (Double) -> String,
+    fxRate: Double = 1.0,
+    vsCurrency: String = "usd",
     eventTimestampMillis: Long? = null,
     onDismiss: () -> Unit
 ) {
@@ -181,7 +183,9 @@ internal fun TradingConfluenceDetailsBottomSheet(
                     ConfluencePillarRow(
                         pillar = pillar,
                         buyColor = buyColor,
-                        sellColor = sellColor
+                        sellColor = sellColor,
+                        fxRate = fxRate,
+                        vsCurrency = vsCurrency
                     )
                     if (index != result.pillars.lastIndex) {
                         HorizontalDivider(
@@ -329,7 +333,9 @@ private fun EventContextExplanationSection(
 private fun ConfluencePillarRow(
     pillar: ConfluencePillarResult,
     buyColor: Color,
-    sellColor: Color
+    sellColor: Color,
+    fxRate: Double,
+    vsCurrency: String
 ) {
     val pillarTitle = when (pillar.type) {
         ConfluencePillarType.TECHNICAL -> stringResource(R.string.analysis_confluence_pillar_technical)
@@ -355,7 +361,11 @@ private fun ConfluencePillarRow(
     } else {
         stringResource(R.string.analysis_confluence_unavailable_tag)
     }
-    val reasonText = formatConfluenceReason(pillar.reason)
+    val reasonText = formatConfluenceReason(
+        reason = pillar.reason,
+        fxRate = fxRate,
+        vsCurrency = vsCurrency
+    )
 
     Column(
         modifier = Modifier
@@ -416,7 +426,11 @@ private fun ConfluencePillarRow(
 }
 
 @Composable
-private fun formatConfluenceReason(reason: ConfluencePillarReason): String {
+private fun formatConfluenceReason(
+    reason: ConfluencePillarReason,
+    fxRate: Double,
+    vsCurrency: String
+): String {
     return when (reason) {
         ConfluencePillarReason.ChartLoading ->
             stringResource(R.string.analysis_confluence_reason_chart_loading)
@@ -465,8 +479,20 @@ private fun formatConfluenceReason(reason: ConfluencePillarReason): String {
         is ConfluencePillarReason.ExecutedFlowSummary -> {
             val netSign = if (reason.cvdDeltaUsd >= 0.0) "+" else "-"
             val whaleSign = if (reason.whaleCvdUsd >= 0.0) "+" else "-"
-            val netText = "$netSign${WhaleFlowCalculator.formatCompactCurrency(abs(reason.cvdDeltaUsd))}"
-            val whaleText = "$whaleSign${WhaleFlowCalculator.formatCompactCurrency(abs(reason.whaleCvdUsd))}"
+            val netText = "$netSign${
+                WhaleFlowCalculator.formatCompactCurrency(
+                    amount = abs(reason.cvdDeltaUsd),
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
+            }"
+            val whaleText = "$whaleSign${
+                WhaleFlowCalculator.formatCompactCurrency(
+                    amount = abs(reason.whaleCvdUsd),
+                    usdToLocalRate = fxRate,
+                    vsCurrency = vsCurrency
+                )
+            }"
             val base = stringResource(
                 R.string.analysis_confluence_reason_cvd_summary,
                 netText,

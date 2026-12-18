@@ -38,7 +38,7 @@ object WhaleOrderBookAnalyzer {
         val totalAskUsd = askNotionals.sumOf { it.second }
         val totalDepth = totalBidUsd + totalAskUsd
         val bidDominance = if (totalDepth > 0.0) {
-            ((totalBidUsd / totalDepth) * 100.0).roundToInt().coerceIn(1, 99)
+            ((totalBidUsd / totalDepth) * 100.0).roundToInt().coerceIn(0, 100)
         } else {
             50
         }

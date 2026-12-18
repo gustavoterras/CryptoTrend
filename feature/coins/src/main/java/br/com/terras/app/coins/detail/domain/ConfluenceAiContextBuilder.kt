@@ -17,9 +17,13 @@ internal object ConfluenceAiContextBuilder {
         result: TradingConfluenceResult,
         timelineEvents: List<ConfluenceTimelineEvent> = emptyList(),
         isPortuguese: Boolean = true,
-        priceLocale: Locale = if (isPortuguese) Locale("pt", "BR") else Locale.US
+        priceLocale: Locale = if (isPortuguese) Locale("pt", "BR") else Locale.US,
+        usdToLocalRate: Double = 1.0,
+        vsCurrency: String = "usd"
     ): String? {
         if (result.isLoadingInitial || result.activePillarCount <= 0) return null
+        val safeRate = if (usdToLocalRate.isFinite() && usdToLocalRate > 0.0) usdToLocalRate else 1.0
+        val formatPrice: (Double) -> String = { usd -> (usd * safeRate).formatLivePrice(priceLocale) }
 
         return buildString {
             val verdictLabel = formatVerdictLabel(result.verdict, isPortuguese)
@@ -60,7 +64,12 @@ internal object ConfluenceAiContextBuilder {
                 availablePillars.forEach { pillar ->
                     appendLine(
                         "- ${pillar.type.name} (score=${formatSigned(pillar.score)}, weight=${pillar.effectiveWeightPercent}%): " +
-                            formatPillarReason(pillar.reason, isPortuguese)
+                            formatPillarReason(
+                                reason = pillar.reason,
+                                isPortuguese = isPortuguese,
+                                usdToLocalRate = safeRate,
+                                vsCurrency = vsCurrency
+                            )
                     )
                 }
             }
@@ -78,7 +87,7 @@ internal object ConfluenceAiContextBuilder {
                     add("ATR=${String.format(Locale.US, "%.2f", plan.atrPercent)}%")
                 }
                 plan.vwapPrice?.takeIf { it > 0.0 }?.let { vwap ->
-                    add("VWAP=${vwap.formatLivePrice(priceLocale)}")
+                    add("VWAP=${formatPrice(vwap)}")
                 }
             }
             if (regimeParts.isNotEmpty()) {
@@ -94,13 +103,13 @@ internal object ConfluenceAiContextBuilder {
                 appendLine(if (isPortuguese) "Setups estruturais de confluência:" else "Confluence structural setups:")
                 plan.setups.take(MAX_SETUPS).forEach { setup ->
                     val entryText = if (setup.isZoneRange) {
-                        "${setup.entryLow.formatLivePrice(priceLocale)}–${setup.entryHigh.formatLivePrice(priceLocale)}"
+                        "${formatPrice(setup.entryLow)}–${formatPrice(setup.entryHigh)}"
                     } else {
-                        setup.entryTriggerPrice.formatLivePrice(priceLocale)
+                        formatPrice(setup.entryTriggerPrice)
                     }
-                    val stopText = "${setup.stopLossPrice.formatLivePrice(priceLocale)} (${String.format(Locale.US, "%.2f", setup.stopDistancePct)}%)"
-                    val t1Text = "${setup.target1Price.formatLivePrice(priceLocale)} (${String.format(Locale.US, "%.2f", setup.target1DistancePct)}%)"
-                    val t2Text = "${setup.target2Price.formatLivePrice(priceLocale)} (${String.format(Locale.US, "%.2f", setup.target2DistancePct)}%)"
+                    val stopText = "${formatPrice(setup.stopLossPrice)} (${String.format(Locale.US, "%.2f", setup.stopDistancePct)}%)"
+                    val t1Text = "${formatPrice(setup.target1Price)} (${String.format(Locale.US, "%.2f", setup.target1DistancePct)}%)"
+                    val t2Text = "${formatPrice(setup.target2Price)} (${String.format(Locale.US, "%.2f", setup.target2DistancePct)}%)"
                     val flags = buildList {
                         if (setup.isRecommended) add("recommended")
                         if (setup.requiresCvdConfirmation) add("needsCvdConfirmation")
@@ -113,7 +122,7 @@ internal object ConfluenceAiContextBuilder {
                 }
             } else if (plan.waitReason != null) {
                 val triggerSuffix = plan.waitPriceTrigger?.takeIf { it > 0.0 }?.let {
-                    ", trigger=${it.formatLivePrice(priceLocale)}"
+                    ", trigger=${formatPrice(it)}"
                 }.orEmpty()
                 appendLine("SetupStatus=WAIT (reason=${plan.waitReason.name}$triggerSuffix)")
             }
@@ -139,7 +148,12 @@ internal object ConfluenceAiContextBuilder {
             TradingVerdict.STRONG_SELL -> if (isPortuguese) "Venda Forte" else "Strong Sell"
         }
 
-    private fun formatPillarReason(reason: ConfluencePillarReason, isPortuguese: Boolean): String =
+    private fun formatPillarReason(
+        reason: ConfluencePillarReason,
+        isPortuguese: Boolean,
+        usdToLocalRate: Double,
+        vsCurrency: String
+    ): String =
         when (reason) {
             is ConfluencePillarReason.TechnicalSignal -> buildString {
                 append(if (reason.emaBullish) "EMA=bullish" else "EMA=bearish")
@@ -156,9 +170,33 @@ internal object ConfluenceAiContextBuilder {
             }
 
             is ConfluencePillarReason.ExecutedFlowSummary -> buildString {
-                append("CVD=${WhaleFlowCalculator.formatCompactCurrency(reason.cvdDeltaUsd)}")
-                append(", whaleCVD=${WhaleFlowCalculator.formatCompactCurrency(reason.whaleCvdUsd)}")
-                append(", retailCVD=${WhaleFlowCalculator.formatCompactCurrency(reason.retailCvdUsd)}")
+                append(
+                    "CVD=${
+                        WhaleFlowCalculator.formatCompactCurrency(
+                            amount = reason.cvdDeltaUsd,
+                            usdToLocalRate = usdToLocalRate,
+                            vsCurrency = vsCurrency
+                        )
+                    }"
+                )
+                append(
+                    ", whaleCVD=${
+                        WhaleFlowCalculator.formatCompactCurrency(
+                            amount = reason.whaleCvdUsd,
+                            usdToLocalRate = usdToLocalRate,
+                            vsCurrency = vsCurrency
+                        )
+                    }"
+                )
+                append(
+                    ", retailCVD=${
+                        WhaleFlowCalculator.formatCompactCurrency(
+                            amount = reason.retailCvdUsd,
+                            usdToLocalRate = usdToLocalRate,
+                            vsCurrency = vsCurrency
+                        )
+                    }"
+                )
                 append(", tradesPerMin=${reason.tradesPerMinute}")
                 if (reason.hasSweep) {
                     append(if (reason.sweepIsBuy) ", sweep=BUY" else ", sweep=SELL")

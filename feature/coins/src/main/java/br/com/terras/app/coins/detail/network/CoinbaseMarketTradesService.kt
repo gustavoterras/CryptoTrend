@@ -5,9 +5,6 @@ import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsEnvelope
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
-import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
-import br.com.terras.app.coingecko.fx.UsdFxRateService
-import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
@@ -43,10 +40,8 @@ data class MarketTradeItem(
     val tradeId: String,
     val productId: String,
     val priceUsd: Double,
-    val priceLocal: Double,
     val size: Double,
     val notionalUsd: Double,
-    val notionalLocal: Double,
     val isBuy: Boolean,
     val timestampMillis: Long,
     val isWhalePrint: Boolean
@@ -73,13 +68,9 @@ data class LiveTradeFlowSnapshot(
     val isLoading: Boolean = false,
     val isUnavailable: Boolean = false,
     val whaleThresholdUsd: Double = MarketTradeFlowAggregator.MAJOR_WHALE_THRESHOLD_USD,
-    val whaleThresholdLocal: Double = MarketTradeFlowAggregator.MAJOR_WHALE_THRESHOLD_USD,
-    val usdToLocalRate: Double = 1.0,
-    val vsCurrency: String = "usd",
     val buyVolumeUsd: Double = 0.0,
     val sellVolumeUsd: Double = 0.0,
     val cvdUsd: Double = 0.0,
-    val cvdLocal: Double = 0.0,
     val buyPressureRatio: Float = 0.5f,
     val whaleBuyCount: Int = 0,
     val whaleSellCount: Int = 0,
@@ -153,11 +144,9 @@ internal class MarketTradeFlowAggregator(
     private var whaleSellCount: Int = 0
 
     fun ingestTrades(
-        rawTrades: List<ParsedRawTrade>,
-        fxRate: Double
+        rawTrades: List<ParsedRawTrade>
     ): Int {
         if (rawTrades.isEmpty()) return 0
-        val effectiveFx = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
         val now = nowProvider()
         pruneExpiredWindow(now)
 
@@ -186,10 +175,8 @@ internal class MarketTradeFlowAggregator(
                 tradeId = raw.tradeId,
                 productId = raw.productId,
                 priceUsd = raw.priceUsd,
-                priceLocal = raw.priceUsd * effectiveFx,
                 size = raw.size,
                 notionalUsd = notionalUsd,
-                notionalLocal = notionalUsd * effectiveFx,
                 isBuy = raw.isBuy,
                 timestampMillis = raw.timestampMillis,
                 isWhalePrint = isWhale
@@ -217,11 +204,8 @@ internal class MarketTradeFlowAggregator(
     }
 
     fun buildSnapshot(
-        isConnected: Boolean,
-        fxRate: Double,
-        vsCurrency: String
+        isConnected: Boolean
     ): LiveTradeFlowSnapshot {
-        val effectiveFx = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
         val now = nowProvider()
         pruneExpiredWindow(now)
 
@@ -251,13 +235,9 @@ internal class MarketTradeFlowAggregator(
             isLoading = false,
             isUnavailable = false,
             whaleThresholdUsd = whaleThresholdUsd,
-            whaleThresholdLocal = whaleThresholdUsd * effectiveFx,
-            usdToLocalRate = effectiveFx,
-            vsCurrency = vsCurrency,
             buyVolumeUsd = buyVolumeUsd,
             sellVolumeUsd = sellVolumeUsd,
             cvdUsd = cvdUsd,
-            cvdLocal = cvdUsd * effectiveFx,
             buyPressureRatio = buyPressureRatio,
             whaleBuyCount = whaleBuyCount,
             whaleSellCount = whaleSellCount,
@@ -475,8 +455,7 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val json: Json,
     private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
-    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
-    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
 ) : CoinbaseMarketTradesService {
 
     override suspend fun isPairAvailable(coinSymbol: String): Boolean {
@@ -493,17 +472,6 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
         }
 
         val productId = "$cleanSymbol-USD"
-        val vsCurrency = currentVsCurrency()
-        val fxRate = runCatching { fxRateService.resolveUsdToQuoteRate(vsCurrency) }
-            .getOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 }
-            ?: 1.0
-        val effectiveCurrency = if (fxRate == 1.0 && !vsCurrency.equals("usd", ignoreCase = true)) {
-            "usd"
-        } else {
-            vsCurrency
-        }
-
         val stateMutex = Mutex()
         val aggregator = MarketTradeFlowAggregator(coinSymbol = cleanSymbol)
         var dirty = false
@@ -515,11 +483,7 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                 val snapshot = stateMutex.withLock {
                     if (!dirty) return@withLock null
                     dirty = false
-                    aggregator.buildSnapshot(
-                        isConnected = connected,
-                        fxRate = fxRate,
-                        vsCurrency = effectiveCurrency
-                    )
+                    aggregator.buildSnapshot(isConnected = connected)
                 }
                 if (snapshot != null) {
                     send(MarketTradesStreamEvent.Snapshot(snapshot))
@@ -546,16 +510,13 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                                 rawText = rawText,
                                 productId = productId,
                                 aggregator = aggregator,
-                                fxRate = fxRate,
                                 mutex = stateMutex
                             )) {
                                 is MarketTradesFrameOutcome.TradesIngested -> {
                                     if (outcome.count > 0) {
                                         val isInitialEmit = stateMutex.withLock {
                                             val firstEmit = !dirty && aggregator.buildSnapshot(
-                                                isConnected = true,
-                                                fxRate = fxRate,
-                                                vsCurrency = effectiveCurrency
+                                                isConnected = true
                                             ).totalTradesInWindow <= outcome.count
                                             dirty = true
                                             firstEmit
@@ -563,11 +524,7 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                                         if (isInitialEmit) {
                                             val immediate = stateMutex.withLock {
                                                 dirty = false
-                                                aggregator.buildSnapshot(
-                                                    isConnected = true,
-                                                    fxRate = fxRate,
-                                                    vsCurrency = effectiveCurrency
-                                                )
+                                                aggregator.buildSnapshot(isConnected = true)
                                             }
                                             send(MarketTradesStreamEvent.Snapshot(immediate))
                                         }
@@ -608,7 +565,6 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
         rawText: String,
         productId: String,
         aggregator: MarketTradeFlowAggregator,
-        fxRate: Double,
         mutex: Mutex
     ): MarketTradesFrameOutcome {
         val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
@@ -629,7 +585,7 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                     return MarketTradesFrameOutcome.Ignored
                 }
                 val count = mutex.withLock {
-                    aggregator.ingestTrades(parsed, fxRate = fxRate)
+                    aggregator.ingestTrades(parsed)
                 }
                 MarketTradesFrameOutcome.TradesIngested(count)
             }

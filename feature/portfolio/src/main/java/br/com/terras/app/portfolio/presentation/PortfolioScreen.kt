@@ -141,7 +141,8 @@ fun PortfolioActivityCompose(
     viewModel: PortfolioViewModel = hiltViewModel(),
     onChainViewModel: OnChainWalletViewModel = hiltViewModel(),
     onOpenComparison: () -> Unit = {},
-    onCoinClick: (String) -> Unit
+    onCoinClick: (String) -> Unit,
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
@@ -151,10 +152,12 @@ fun PortfolioActivityCompose(
     var showAiSheet by remember { mutableStateOf(false) }
 
     val onIntent = remember(viewModel) { viewModel::handleIntent }
-    val onOpenAiAnalysis = remember(viewModel) {
+    val onOpenAiAnalysis = remember(viewModel, onRequestAiAccess) {
         {
-            showAiSheet = true
-            viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
+            onRequestAiAccess {
+                showAiSheet = true
+                viewModel.handleIntent(PortfolioIntent.AnalyzePortfolioWithAi(forceRefresh = false))
+            }
         }
     }
 
@@ -164,8 +167,12 @@ fun PortfolioActivityCompose(
     val onEmptyImportAddressChange = remember(onChainViewModel) { onChainViewModel::onWatchOnlyAddressChanged }
     val onEmptyImportQrError = remember(onChainViewModel) { onChainViewModel::onWatchOnlyQrError }
     val onEmptyImportFetch = remember(onChainViewModel) { onChainViewModel::fetchWatchOnlyWallet }
-    val onEmptyImportRequestAi = remember(onChainViewModel) {
-        { onChainViewModel.requestOnChainAiDiagnostic() }
+    val onEmptyImportRequestAi = remember(onChainViewModel, onRequestAiAccess) {
+        {
+            onRequestAiAccess {
+                onChainViewModel.requestOnChainAiDiagnostic()
+            }
+        }
     }
     val onEmptyImportConfirm = remember(onChainViewModel) {
         { onChainViewModel.confirmImportFromScratch() }

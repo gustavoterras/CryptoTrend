@@ -26,7 +26,8 @@ enum class OrderBookMultiplier(val factor: Int, val customStep: Double? = null) 
 @Immutable
 data class OrderBookMultiplierOptionVO(
     val multiplier: OrderBookMultiplier,
-    val stepFormatted: String
+    val stepFormatted: String,
+    val step: Double = 0.0
 )
 
 @Immutable

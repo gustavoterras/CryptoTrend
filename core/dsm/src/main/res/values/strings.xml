@@ -1079,4 +1079,5 @@
     <string name="whale_tape_unavailable">Live executed flow is unavailable for this asset.</string>
     <string name="whale_tape_show_more">Show more (%1$d)</string>
     <string name="whale_tape_show_less">Show less</string>
+    <string name="admob_rewarded_incomplete_toast">Watch the full video to unlock the AI analysis.</string>
 </resources>

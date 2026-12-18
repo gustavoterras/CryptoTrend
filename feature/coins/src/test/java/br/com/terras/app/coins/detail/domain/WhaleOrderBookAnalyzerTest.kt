@@ -122,4 +122,21 @@ class WhaleOrderBookAnalyzerTest {
         // Invalid FX rate falls back safely to USD
         assertEquals("$100.0K", WhaleFlowCalculator.formatCompactCurrency(100_000.0, usdToLocalRate = 0.0, vsCurrency = "brl"))
     }
+
+    @Test
+    fun oneSidedBook_reportsExact100To0Dominance() {
+        val snapshot = OrderBookSnapshotVO(
+            pairSymbol = "BTC-USD",
+            bids = listOf(OrderBookEntryVO(100.0, "$100", 5.0, "5", 5.0, 1f)),
+            asks = emptyList(),
+            spreadAbsolute = 0.0,
+            spreadAbsoluteFormatted = "$0",
+            spreadPercentageFormatted = "0%",
+            isLive = true
+        )
+
+        val walls = WhaleOrderBookAnalyzer.analyze(snapshot = snapshot, spotPriceUsd = 100.0)
+        assertEquals(100, walls.bidDominancePercent)
+        assertEquals(0, walls.askDominancePercent)
+    }
 }

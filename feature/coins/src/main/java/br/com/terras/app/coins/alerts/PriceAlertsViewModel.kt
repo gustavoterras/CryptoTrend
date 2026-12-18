@@ -6,6 +6,9 @@ import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import br.com.terras.app.coingecko.price.NoOpCoinGeckoSimplePriceService
+import br.com.terras.app.common.analytics.AnalyticsEvent
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
@@ -37,7 +40,8 @@ class PriceAlertsViewModel @Inject constructor(
     private val simplePriceService: CoinGeckoSimplePriceService = NoOpCoinGeckoSimplePriceService,
     private val confluenceAlertRepository: ConfluenceAlertLocalRepository = NoOpConfluenceAlertLocalRepository,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
-    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
 ) : ViewModel() {
 
     val alerts: StateFlow<List<PriceAlertRecord>> = alertRepository.observeAllAlerts()
@@ -158,24 +162,42 @@ class PriceAlertsViewModel @Inject constructor(
     fun toggleAlert(alertId: Long, enabled: Boolean) {
         viewModelScope.launch {
             alertRepository.setEnabled(alertId = alertId, enabled = enabled)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertToggled(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_PRICE,
+                    enabled = enabled
+                )
+            )
         }
     }
 
     fun deleteAlert(alertId: Long) {
         viewModelScope.launch {
             alertRepository.deleteAlert(alertId = alertId)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertDeleted(alertType = AnalyticsEvent.AlertCreated.TYPE_PRICE)
+            )
         }
     }
 
     fun toggleConfluenceAlert(alertId: Long, enabled: Boolean) {
         viewModelScope.launch {
             confluenceAlertRepository.setEnabled(alertId = alertId, enabled = enabled)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertToggled(
+                    alertType = AnalyticsEvent.AlertCreated.TYPE_CONFLUENCE,
+                    enabled = enabled
+                )
+            )
         }
     }
 
     fun deleteConfluenceAlert(alertId: Long) {
         viewModelScope.launch {
             confluenceAlertRepository.deleteAlert(alertId = alertId)
+            analyticsTracker.track(
+                AnalyticsEvent.AlertDeleted(alertType = AnalyticsEvent.AlertCreated.TYPE_CONFLUENCE)
+            )
         }
     }
 

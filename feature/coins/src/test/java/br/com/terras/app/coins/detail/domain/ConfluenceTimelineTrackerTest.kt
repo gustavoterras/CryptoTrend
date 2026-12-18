@@ -396,4 +396,22 @@ class ConfluenceTimelineTrackerTest {
         assertEquals(1, s2.scoreHistory.size)
         assertTrue(s2.scoreHistory.first().isKeyEvent)
     }
+
+    @Test
+    fun displayOnlySpotPriceUpdate_refreshesEntryPlanSpotWithoutMutatingHistory() {
+        val tracker = ConfluenceTimelineTracker()
+        val s1 = tracker.process(
+            bullishInput(bidDominance = 78).copy(spotPrice = 125.0),
+            nowMillis = 1_000L
+        )
+        val s2 = tracker.process(
+            bullishInput(bidDominance = 78).copy(spotPrice = 128.0),
+            nowMillis = 2_000L
+        )
+
+        assertEquals(125.0, s1.currentResult.entryPlan.spotPrice, 0.001)
+        assertEquals(128.0, s2.currentResult.entryPlan.spotPrice, 0.001)
+        assertEquals(s1.currentResult.score, s2.currentResult.score)
+        assertEquals(1, s2.scoreHistory.size)
+    }
 }

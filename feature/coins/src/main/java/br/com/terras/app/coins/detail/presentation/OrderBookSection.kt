@@ -73,9 +73,12 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.text.DecimalFormat
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -87,6 +90,9 @@ fun OrderBookSection(
     embeddedInTab: Boolean = false,
     showPressureBar: Boolean = true,
     onHelpClick: ((AnalysisHelpTopic) -> Unit)? = null,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd",
     modifier: Modifier = Modifier
 ) {
     val pairSymbol = when (state) {
@@ -112,6 +118,9 @@ fun OrderBookSection(
                     bidColor = bidColor,
                     askColor = askColor,
                     showPressureBar = showPressureBar,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale,
+                    vsCurrency = vsCurrency,
                     onSelectMultiplier = onSelectMultiplier
                 )
                 is OrderBookUiState.Hidden -> Unit
@@ -191,6 +200,9 @@ fun OrderBookSection(
                     bidColor = bidColor,
                     askColor = askColor,
                     showPressureBar = showPressureBar,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale,
+                    vsCurrency = vsCurrency,
                     onSelectMultiplier = onSelectMultiplier
                 )
                 is OrderBookUiState.Collapsed,
@@ -208,10 +220,46 @@ private fun OrderBookContent(
     bidColor: Color,
     askColor: Color,
     showPressureBar: Boolean,
+    fxRate: Double,
+    priceLocale: Locale,
+    vsCurrency: String,
     onSelectMultiplier: (OrderBookMultiplier) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showAllLevels by remember(snapshot.pairSymbol) { mutableStateOf(false) }
+    val safeFxRate = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1.0
+    val useCanonicalUsd = vsCurrency.equals("usd", ignoreCase = true) && safeFxRate == 1.0
+    val selectedOptionStep = remember(snapshot.availableMultipliers, snapshot.selectedMultiplier) {
+        snapshot.availableMultipliers.firstOrNull { it.multiplier == snapshot.selectedMultiplier }?.step ?: 0.0
+    }
+    val spreadDisplayFormatted = remember(
+        snapshot.spreadAbsolute,
+        snapshot.spreadAbsoluteFormatted,
+        safeFxRate,
+        priceLocale,
+        useCanonicalUsd
+    ) {
+        if (useCanonicalUsd && snapshot.spreadAbsoluteFormatted.isNotBlank()) {
+            snapshot.spreadAbsoluteFormatted
+        } else {
+            (snapshot.spreadAbsolute * safeFxRate).formatLivePrice(priceLocale)
+        }
+    }
+    val selectedStepDisplay = remember(
+        selectedOptionStep,
+        snapshot.selectedStepFormatted,
+        safeFxRate,
+        priceLocale,
+        useCanonicalUsd
+    ) {
+        if (useCanonicalUsd && snapshot.selectedStepFormatted.isNotBlank()) {
+            snapshot.selectedStepFormatted
+        } else if (selectedOptionStep > 0.0) {
+            formatDisplayOrderBookStep(selectedOptionStep * safeFxRate, priceLocale)
+        } else {
+            snapshot.selectedStepFormatted
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -226,13 +274,13 @@ private fun OrderBookContent(
         ) {
             val spreadText = stringResource(
                 R.string.detail_order_book_spread,
-                snapshot.spreadAbsoluteFormatted,
+                spreadDisplayFormatted,
                 snapshot.spreadPercentageFormatted
             )
-            val spreadAnnotated = remember(spreadText, snapshot.spreadAbsoluteFormatted) {
+            val spreadAnnotated = remember(spreadText, spreadDisplayFormatted) {
                 buildAnnotatedString {
                     append(spreadText)
-                    val idx = spreadText.indexOf(snapshot.spreadAbsoluteFormatted)
+                    val idx = spreadText.indexOf(spreadDisplayFormatted)
                     if (idx >= 0) {
                         addStyle(
                             SpanStyle(
@@ -240,7 +288,7 @@ private fun OrderBookContent(
                                 fontFeatureSettings = "tnum"
                             ),
                             idx,
-                            idx + snapshot.spreadAbsoluteFormatted.length
+                            idx + spreadDisplayFormatted.length
                         )
                     }
                 }
@@ -261,20 +309,20 @@ private fun OrderBookContent(
 
             if (snapshot.availableMultipliers.isNotEmpty()) {
                 Box {
-                    val selectedLabel = remember(snapshot.selectedMultiplier, snapshot.selectedStepFormatted) {
+                    val selectedLabel = remember(snapshot.selectedMultiplier, selectedStepDisplay) {
                         buildAnnotatedString {
-                            if (snapshot.selectedMultiplier.customStep != null && snapshot.selectedStepFormatted.isNotBlank()) {
+                            if (snapshot.selectedMultiplier.customStep != null && selectedStepDisplay.isNotBlank()) {
                                 pushStyle(
                                     SpanStyle(
                                         fontFamily = MoneyFontFamily,
                                         fontFeatureSettings = "tnum"
                                     )
                                 )
-                                append(snapshot.selectedStepFormatted)
+                                append(selectedStepDisplay)
                                 pop()
                             } else {
                                 append(snapshot.selectedMultiplier.label)
-                                if (snapshot.selectedStepFormatted.isNotBlank()) {
+                                if (selectedStepDisplay.isNotBlank()) {
                                     append(" (")
                                     pushStyle(
                                         SpanStyle(
@@ -282,7 +330,7 @@ private fun OrderBookContent(
                                             fontFeatureSettings = "tnum"
                                         )
                                     )
-                                    append(snapshot.selectedStepFormatted)
+                                    append(selectedStepDisplay)
                                     pop()
                                     append(")")
                                 }
@@ -328,16 +376,25 @@ private fun OrderBookContent(
                     ) {
                         snapshot.availableMultipliers.forEach { option ->
                             val isSelected = option.multiplier == snapshot.selectedMultiplier
-                            val optionLabel = remember(option) {
+                            val optionStepDisplay = remember(option, safeFxRate, priceLocale, useCanonicalUsd) {
+                                if (useCanonicalUsd && option.stepFormatted.isNotBlank()) {
+                                    option.stepFormatted
+                                } else if (option.step > 0.0) {
+                                    formatDisplayOrderBookStep(option.step * safeFxRate, priceLocale)
+                                } else {
+                                    option.stepFormatted
+                                }
+                            }
+                            val optionLabel = remember(option, optionStepDisplay) {
                                 buildAnnotatedString {
-                                    if (option.multiplier.customStep != null && option.stepFormatted.isNotBlank()) {
+                                    if (option.multiplier.customStep != null && optionStepDisplay.isNotBlank()) {
                                         pushStyle(
                                             SpanStyle(
                                                 fontFamily = MoneyFontFamily,
                                                 fontFeatureSettings = "tnum"
                                             )
                                         )
-                                        append(option.stepFormatted)
+                                        append(optionStepDisplay)
                                         pop()
                                     } else {
                                         append("${option.multiplier.label} · ")
@@ -347,7 +404,7 @@ private fun OrderBookContent(
                                                 fontFeatureSettings = "tnum"
                                             )
                                         )
-                                        append(option.stepFormatted)
+                                        append(optionStepDisplay)
                                         pop()
                                     }
                                 }
@@ -499,6 +556,13 @@ private fun OrderBookContent(
                         if (bid != null) {
                             OrderBookBidRow(
                                 entry = bid,
+                                displayPrice = formatDisplayBookRowPrice(
+                                    entry = bid,
+                                    stepUsd = selectedOptionStep,
+                                    fxRate = safeFxRate,
+                                    priceLocale = priceLocale,
+                                    useCanonicalUsd = useCanonicalUsd
+                                ),
                                 priceColor = bidColor,
                                 sizeTextColor = sizeTextColor,
                                 sizeTextStyle = sizeTextStyle,
@@ -515,6 +579,13 @@ private fun OrderBookContent(
                         if (ask != null) {
                             OrderBookAskRow(
                                 entry = ask,
+                                displayPrice = formatDisplayBookRowPrice(
+                                    entry = ask,
+                                    stepUsd = selectedOptionStep,
+                                    fxRate = safeFxRate,
+                                    priceLocale = priceLocale,
+                                    useCanonicalUsd = useCanonicalUsd
+                                ),
                                 priceColor = askColor,
                                 sizeTextColor = sizeTextColor,
                                 sizeTextStyle = sizeTextStyle,
@@ -811,6 +882,7 @@ private fun OrderBookSkeleton(
 @Composable
 private fun OrderBookBidRow(
     entry: OrderBookEntryVO,
+    displayPrice: String,
     priceColor: Color,
     sizeTextColor: Color,
     sizeTextStyle: TextStyle,
@@ -866,7 +938,7 @@ private fun OrderBookBidRow(
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = entry.priceFormatted,
+                text = displayPrice,
                 style = priceTextStyle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -882,6 +954,7 @@ private fun OrderBookBidRow(
 @Composable
 private fun OrderBookAskRow(
     entry: OrderBookEntryVO,
+    displayPrice: String,
     priceColor: Color,
     sizeTextColor: Color,
     sizeTextStyle: TextStyle,
@@ -926,7 +999,7 @@ private fun OrderBookAskRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = entry.priceFormatted,
+                text = displayPrice,
                 style = priceTextStyle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -946,6 +1019,42 @@ private fun OrderBookAskRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+private fun orderBookStepDecimals(step: Double): Int = when {
+    step >= 1.0 -> 0
+    step >= 0.01 -> 2
+    step >= 0.001 -> 3
+    step >= 0.0001 -> 4
+    step >= 0.00001 -> 5
+    step >= 0.000001 -> 6
+    else -> 8
+}
+
+private fun formatDisplayOrderBookStep(step: Double, locale: Locale): String {
+    val safe = if (step.isFinite() && step > 0.0) step else 0.0
+    val decimals = orderBookStepDecimals(safe)
+    val formatter = DecimalFormat.getCurrencyInstance(locale).apply {
+        maximumFractionDigits = decimals
+        minimumFractionDigits = decimals
+    }
+    return formatter.format(safe)
+}
+
+private fun formatDisplayBookRowPrice(
+    entry: OrderBookEntryVO,
+    stepUsd: Double,
+    fxRate: Double,
+    priceLocale: Locale,
+    useCanonicalUsd: Boolean
+): String {
+    if (useCanonicalUsd && entry.priceFormatted.isNotBlank()) return entry.priceFormatted
+    val converted = entry.price * fxRate
+    return if (stepUsd > 0.0) {
+        formatDisplayOrderBookStep(converted, priceLocale)
+    } else {
+        converted.formatLivePrice(priceLocale)
     }
 }
 

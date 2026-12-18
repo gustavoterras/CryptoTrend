@@ -97,6 +97,7 @@ import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -369,7 +370,10 @@ fun BarChartCompose(
     rsiOverlay: ChartRsiOverlayData? = null,
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
     onSelectedCandleIndexChange: ((Int?) -> Unit)? = null,
-    isLive: Boolean = false
+    isLive: Boolean = false,
+    fxRate: Double = 1.0,
+    priceLocale: Locale = Locale.US,
+    vsCurrency: String = "usd"
 ) {
     if (data.isEmpty()) return
 
@@ -600,15 +604,17 @@ fun BarChartCompose(
             fontFeatureSettings = "tnum"
         )
     }
-    val latestPriceText = remember(lastCandle.close) { lastCandle.close.formatAxisMoney() }
+    val latestPriceText = remember(lastCandle.close, fxRate, priceLocale) {
+        (lastCandle.close * fxRate).formatAxisMoney(priceLocale)
+    }
     val latestPriceBadgeLayout = remember(latestPriceText, latestPriceBadgeTextStyle) {
         textMeasurer.measure(text = latestPriceText, style = latestPriceBadgeTextStyle)
     }
 
-    val rightReferenceLabels = remember(allCandlesMin, allCandlesMax) {
+    val rightReferenceLabels = remember(allCandlesMin, allCandlesMax, fxRate, priceLocale) {
         (0 until gridLineCount).map { i ->
             val fraction = 1.0 - (i.toDouble() / (gridLineCount - 1))
-            (allCandlesMin + (allCandlesMax - allCandlesMin) * fraction).formatAxisMoney()
+            ((allCandlesMin + (allCandlesMax - allCandlesMin) * fraction) * fxRate).formatAxisMoney(priceLocale)
         }
     }
     val maxYLabelWidthPx = remember(rightReferenceLabels, yAxisTextStyle, latestPriceBadgeLayout) {
@@ -745,10 +751,10 @@ fun BarChartCompose(
     val actualDiff = zoomedYBounds.diff
     val priceRange = zoomedYBounds.safeRange
 
-    val yTickLabels = remember(displayMin, actualDiff) {
+    val yTickLabels = remember(displayMin, actualDiff, fxRate, priceLocale) {
         (0 until gridLineCount).map { i ->
             val fraction = 1.0 - (i.toDouble() / (gridLineCount - 1))
-            (displayMin + actualDiff * fraction).formatAxisMoney()
+            ((displayMin + actualDiff * fraction) * fxRate).formatAxisMoney(priceLocale)
         }
     }
 
@@ -775,12 +781,12 @@ fun BarChartCompose(
             else index to textMeasurer.measure(text = label, style = axisTextStyle)
         }
     }
-    val maxCalloutLayout = remember(overallMax, calloutTextStyle, showHighLowCallouts) {
-        if (showHighLowCallouts) textMeasurer.measure(text = overallMax.formatMoney(), style = calloutTextStyle)
+    val maxCalloutLayout = remember(overallMax, calloutTextStyle, showHighLowCallouts, fxRate, priceLocale) {
+        if (showHighLowCallouts) textMeasurer.measure(text = (overallMax * fxRate).formatMoney(priceLocale), style = calloutTextStyle)
         else null
     }
-    val minCalloutLayout = remember(overallMin, calloutTextStyle, showHighLowCallouts) {
-        if (showHighLowCallouts) textMeasurer.measure(text = overallMin.formatMoney(), style = calloutTextStyle)
+    val minCalloutLayout = remember(overallMin, calloutTextStyle, showHighLowCallouts, fxRate, priceLocale) {
+        if (showHighLowCallouts) textMeasurer.measure(text = (overallMin * fxRate).formatMoney(priceLocale), style = calloutTextStyle)
         else null
     }
 
@@ -1022,7 +1028,9 @@ fun BarChartCompose(
                         isDark = isDark,
                         revealProgress = wallsProgress,
                         drawBands = true,
-                        drawLinesAndBadges = false
+                        drawLinesAndBadges = false,
+                        fxRate = fxRate,
+                        vsCurrency = vsCurrency
                     )
                 }
 
@@ -1139,7 +1147,9 @@ fun BarChartCompose(
                         isDark = isDark,
                         revealProgress = wallsProgress,
                         drawBands = false,
-                        drawLinesAndBadges = true
+                        drawLinesAndBadges = true,
+                        fxRate = fxRate,
+                        vsCurrency = vsCurrency
                     )
                 }
 
@@ -1521,10 +1531,10 @@ fun BarChartCompose(
                             color = cardBorderColor,
                             modifier = Modifier.padding(vertical = 1.dp)
                         )
-                        CandleInfoRow(label = stringResource(R.string.chart_label_open), value = currentCandle.open.formatMoney(), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
-                        CandleInfoRow(label = stringResource(R.string.chart_label_high), value = currentCandle.high.formatMoney(), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
-                        CandleInfoRow(label = stringResource(R.string.chart_label_low), value = currentCandle.low.formatMoney(), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
-                        CandleInfoRow(label = stringResource(R.string.chart_label_close), value = currentCandle.close.formatMoney(), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
+                        CandleInfoRow(label = stringResource(R.string.chart_label_open), value = (currentCandle.open * fxRate).formatMoney(priceLocale), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
+                        CandleInfoRow(label = stringResource(R.string.chart_label_high), value = (currentCandle.high * fxRate).formatMoney(priceLocale), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
+                        CandleInfoRow(label = stringResource(R.string.chart_label_low), value = (currentCandle.low * fxRate).formatMoney(priceLocale), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
+                        CandleInfoRow(label = stringResource(R.string.chart_label_close), value = (currentCandle.close * fxRate).formatMoney(priceLocale), labelColor = labelColor, valueColor = valueColor, isMonetary = true)
                         CandleInfoRow(
                             label = stringResource(R.string.chart_label_change),
                             value = variation.formatPercentage(),

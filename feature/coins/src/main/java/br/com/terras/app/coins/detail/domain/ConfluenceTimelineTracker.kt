@@ -40,6 +40,7 @@ class ConfluenceTimelineTracker(
         val chartVolumes: List<Double>,
         val chartHighs: List<Double?>,
         val chartLows: List<Double?>,
+        val chartTimestamps: List<Long>,
         val isChartLoading: Boolean,
         val orderBookWalls: OrderBookWhaleWalls?,
         val isOrderBookLoading: Boolean,
@@ -54,7 +55,12 @@ class ConfluenceTimelineTracker(
         val sentiment: CoinDetailSentimentVO?
     )
 
+    private data class DisplayInputsKey(
+        val spotPrice: Double
+    )
+
     private var lastInputsKey: PillarInputsKey? = null
+    private var lastDisplayKey: DisplayInputsKey? = null
     private var lastSnapshot: ConfluenceSessionSnapshot? = null
     private var momentumScore: Double? = null
     private var lastMomentumTimestampMillis: Long? = null
@@ -77,6 +83,7 @@ class ConfluenceTimelineTracker(
             chartVolumes = input.chartVolumes,
             chartHighs = input.chartHighs,
             chartLows = input.chartLows,
+            chartTimestamps = input.chartTimestamps,
             isChartLoading = input.isChartLoading,
             orderBookWalls = input.orderBookWalls,
             isOrderBookLoading = input.isOrderBookLoading,
@@ -90,10 +97,32 @@ class ConfluenceTimelineTracker(
             extraChanges = input.coinDetail?.extraPriceChangePercentageList.orEmpty(),
             sentiment = input.coinDetail?.sentiment
         )
+        val displayKey = DisplayInputsKey(
+            spotPrice = input.spotPrice
+        )
 
         val cached = lastSnapshot
         if (cached != null && inputsKey == lastInputsKey) {
-            return cached
+            if (displayKey == lastDisplayKey) {
+                return cached
+            }
+            val refreshedResult = TradingConfluenceCalculator.calculate(
+                input.copy(
+                    previousScore = cached.currentResult.smoothedScoreExact,
+                    elapsedMillis = 0L,
+                    previousVerdict = cached.currentResult.verdict,
+                    forcedVerdict = cached.currentResult.verdict
+                )
+            ).copy(
+                score = cached.currentResult.score,
+                smoothedScoreExact = cached.currentResult.smoothedScoreExact,
+                agreementPercent = cached.currentResult.agreementPercent,
+                hasConflict = cached.currentResult.hasConflict
+            )
+            val refreshedSnapshot = cached.copy(currentResult = refreshedResult)
+            lastDisplayKey = displayKey
+            lastSnapshot = refreshedSnapshot
+            return refreshedSnapshot
         }
 
         // Reset stabilization state if horizon switched so scores/verdicts from different horizons don't mix.
@@ -101,9 +130,18 @@ class ConfluenceTimelineTracker(
             resetStabilizationState()
         }
 
+        // Count newly available pillars by doing a lightweight stateless pass when already hydrated
+        // so arriving pillars (e.g., live trade flow or whale data) are not artificially lagged by EMA.
+        val isNewPillarArriving = if (lastActivePillarCount >= 2) {
+            val probe = TradingConfluenceCalculator.calculate(input)
+            probe.activePillarCount > lastActivePillarCount
+        } else {
+            false
+        }
+
         // Only carry momentum & hysteresis from a hydrated state (>= 2 active pillars) so initial
         // loading/zero or single-pillar reads never drag down the first valid signal.
-        val previousScoreForCalc = if (lastActivePillarCount >= 2) momentumScore else null
+        val previousScoreForCalc = if (lastActivePillarCount >= 2 && !isNewPillarArriving) momentumScore else null
         val elapsedForCalc = if (previousScoreForCalc != null && lastMomentumTimestampMillis != null) {
             (nowMillis - lastMomentumTimestampMillis!!).coerceAtLeast(0L)
         } else {
@@ -242,6 +280,7 @@ class ConfluenceTimelineTracker(
             scoreHistory = recordedScores
         )
         lastInputsKey = inputsKey
+        lastDisplayKey = displayKey
         lastHorizon = input.horizon
         lastSnapshot = snapshot
         return snapshot
@@ -251,6 +290,7 @@ class ConfluenceTimelineTracker(
         momentumScore = null
         lastMomentumTimestampMillis = null
         lastActivePillarCount = 0
+        lastDisplayKey = null
         confirmedVerdict = null
         clearPendingVerdict()
         conflictStartMillis = null

@@ -589,8 +589,85 @@ class TradingConfluenceCalculatorTest {
 
         assertEquals(MarketRegime.SQUEEZE_BREAKOUT, squeezeResult.entryPlan.marketRegime)
         assertTrue(squeezeResult.hasConflict)
+        assertTrue(squeezeResult.agreementPercent <= 45)
         assertTrue(squeezeResult.entryPlan.setups.isEmpty())
         assertEquals(ConfluenceWaitReason.CONFLICT_DETECTED, squeezeResult.entryPlan.waitReason)
         assertNotNull(squeezeResult.entryPlan.waitPriceTrigger)
+    }
+
+    @Test
+    fun executedFlow_whenDisconnected_isMarkedUnavailableEvenWithTrades() {
+        val disconnectedFlow = LiveTradeFlowSnapshot(
+            isConnected = false,
+            buyVolumeUsd = 180_000.0,
+            sellVolumeUsd = 40_000.0,
+            cvdUsd = 140_000.0,
+            buyPressureRatio = 0.82f,
+            tradesPerMinute = 15,
+            totalTradesInWindow = 40
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = risingPrices(),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = null,
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = true,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(2.0, 4.0, 6.0, 65.0, 35.0),
+                tradeFlow = disconnectedFlow
+            )
+        )
+
+        val pillar = result.pillars.first { it.type == ConfluencePillarType.EXECUTED_FLOW }
+        assertFalse(pillar.isAvailable)
+    }
+
+    @Test
+    fun executedFlow_preservesCanonicalUsdValuesInReason() {
+        val tradeFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 180_000.0,
+            sellVolumeUsd = 60_000.0,
+            cvdUsd = 120_000.0,
+            buyPressureRatio = 0.75f,
+            whaleBuyVolumeUsd = 100_000.0,
+            whaleSellVolumeUsd = 10_000.0,
+            whaleCvdUsd = 90_000.0,
+            retailCvdUsd = 30_000.0,
+            tradesPerMinute = 12,
+            totalTradesInWindow = 25
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = risingPrices(),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = null,
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = true,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(2.0, 4.0, 6.0, 65.0, 35.0),
+                tradeFlow = tradeFlow
+            )
+        )
+
+        val reason = result.pillars
+            .first { it.type == ConfluencePillarType.EXECUTED_FLOW }
+            .reason as ConfluencePillarReason.ExecutedFlowSummary
+        assertEquals(120_000.0, reason.cvdDeltaUsd, 0.001)
+        assertEquals(90_000.0, reason.whaleCvdUsd, 0.001)
+        assertEquals(30_000.0, reason.retailCvdUsd, 0.001)
     }
 }

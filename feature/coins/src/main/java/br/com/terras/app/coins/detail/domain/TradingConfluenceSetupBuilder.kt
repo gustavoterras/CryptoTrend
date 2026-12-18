@@ -234,7 +234,8 @@ internal object TradingConfluenceSetupBuilder {
         executedFlowScore: Int,
         executedFlowAvailable: Boolean,
         tradeFlow: LiveTradeFlowSnapshot,
-        preliminaryScore: Int
+        preliminaryScore: Int,
+        includeOverextended: Boolean = true
     ): List<ConfluenceSmartAlert> {
         val alerts = mutableListOf<ConfluenceSmartAlert>()
 
@@ -252,12 +253,25 @@ internal object TradingConfluenceSetupBuilder {
         // 2. Institutional Absorption (Whales trading against Retail at key support/resistance)
         if (executedFlowAvailable) {
             val nearSupport = (tech.bollPctB != null && tech.bollPctB <= 0.25) ||
-                (orderBookWalls?.strongestBidWall?.let { abs(it.distancePercentFromSpot) <= NEARBY_WALL_TOLERANCE_PCT } == true)
+                (orderBookWalls?.strongestBidWall?.let {
+                    it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE &&
+                        abs(it.distancePercentFromSpot) <= NEARBY_WALL_TOLERANCE_PCT
+                } == true)
             val nearResistance = (tech.bollPctB != null && tech.bollPctB >= 0.75) ||
-                (orderBookWalls?.strongestAskWall?.let { abs(it.distancePercentFromSpot) <= NEARBY_WALL_TOLERANCE_PCT } == true)
+                (orderBookWalls?.strongestAskWall?.let {
+                    it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE &&
+                        abs(it.distancePercentFromSpot) <= NEARBY_WALL_TOLERANCE_PCT
+                } == true)
 
-            val whaleBuyRetailSell = tradeFlow.whaleCvdUsd > 1_000.0 && tradeFlow.retailCvdUsd < -300.0
-            val whaleSellRetailBuy = tradeFlow.whaleCvdUsd < -1_000.0 && tradeFlow.retailCvdUsd > 300.0
+            val whaleCvdThreshold = if (tradeFlow.whaleThresholdUsd.isFinite() && tradeFlow.whaleThresholdUsd > 0.0) {
+                (tradeFlow.whaleThresholdUsd * 0.4).coerceIn(250.0, 5_000.0)
+            } else {
+                1_000.0
+            }
+            val retailCvdThreshold = (whaleCvdThreshold * 0.3).coerceIn(100.0, 1_500.0)
+
+            val whaleBuyRetailSell = tradeFlow.whaleCvdUsd > whaleCvdThreshold && tradeFlow.retailCvdUsd < -retailCvdThreshold
+            val whaleSellRetailBuy = tradeFlow.whaleCvdUsd < -whaleCvdThreshold && tradeFlow.retailCvdUsd > retailCvdThreshold
 
             if (nearSupport && whaleBuyRetailSell) {
                 alerts.add(ConfluenceSmartAlert.BUY_ABSORPTION)
@@ -266,14 +280,34 @@ internal object TradingConfluenceSetupBuilder {
             }
         }
 
+        if (includeOverextended) {
+            alerts.addAll(
+                detectOverextendedAlerts(
+                    tech = tech,
+                    orderBookWalls = orderBookWalls,
+                    score = preliminaryScore
+                )
+            )
+        }
+
+        return alerts.distinct()
+    }
+
+    fun detectOverextendedAlerts(
+        tech: TechnicalContextSnapshot,
+        orderBookWalls: OrderBookWhaleWalls?,
+        score: Int
+    ): List<ConfluenceSmartAlert> {
+        val alerts = mutableListOf<ConfluenceSmartAlert>()
+
         // 3. Anti-FOMO / Overextended Filter
         val stretchedUp = tech.rsiValue >= 71.0 &&
             ((tech.bollPctB != null && tech.bollPctB >= 0.88) ||
                 (tech.vwapDistancePct != null && tech.vwapDistancePct >= 2.2))
         val pinnedUnderWall = orderBookWalls?.strongestAskWall?.let { wall ->
-            abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= 1.8
+            abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE
         } == true
-        if (preliminaryScore >= 18 && (stretchedUp || (pinnedUnderWall && tech.rsiValue >= 64.0))) {
+        if (score >= 18 && (stretchedUp || (pinnedUnderWall && tech.rsiValue >= 64.0))) {
             alerts.add(ConfluenceSmartAlert.OVEREXTENDED_BUY)
         }
 
@@ -281,19 +315,20 @@ internal object TradingConfluenceSetupBuilder {
             ((tech.bollPctB != null && tech.bollPctB <= 0.12) ||
                 (tech.vwapDistancePct != null && tech.vwapDistancePct <= -2.2))
         val pinnedAboveWall = orderBookWalls?.strongestBidWall?.let { wall ->
-            abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= 1.8
+            abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE
         } == true
-        if (preliminaryScore <= -18 && (stretchedDown || (pinnedAboveWall && tech.rsiValue <= 36.0))) {
+        if (score <= -18 && (stretchedDown || (pinnedAboveWall && tech.rsiValue <= 36.0))) {
             alerts.add(ConfluenceSmartAlert.OVEREXTENDED_SELL)
         }
 
-        return alerts.distinct()
+        return alerts
     }
+
+    private const val ANOMALOUS_WALL_MIN_MULTIPLE = 1.8
 
     fun buildEntryPlan(
         tech: TechnicalContextSnapshot,
         orderBookWalls: OrderBookWhaleWalls?,
-        usdToLocalRate: Double,
         verdict: TradingVerdict,
         score: Int,
         activePillarCount: Int,
@@ -315,11 +350,12 @@ internal object TradingConfluenceSetupBuilder {
             )
         }
 
-        val obScale = resolveOrderBookScale(spot = spot, walls = orderBookWalls, usdToLocalRate = usdToLocalRate)
-        val supportAnchor = resolveSupportLevel(spot = spot, tech = tech, walls = orderBookWalls, obScale = obScale)
-        val resistanceAnchor = resolveResistanceLevel(spot = spot, tech = tech, walls = orderBookWalls, obScale = obScale)
+        val supportAnchor = resolveSupportLevel(spot = spot, tech = tech, walls = orderBookWalls)
+        val resistanceAnchor = resolveResistanceLevel(spot = spot, tech = tech, walls = orderBookWalls)
 
-        if (hasConflict || abs(score) < 10) {
+        val verdictContradictsScore = ((verdict == TradingVerdict.BUY || verdict == TradingVerdict.STRONG_BUY) && score < 10) ||
+            ((verdict == TradingVerdict.SELL || verdict == TradingVerdict.STRONG_SELL) && score > -10)
+        if (hasConflict || abs(score) < 10 || verdictContradictsScore) {
             val trigger = if (score >= 0) {
                 supportAnchor.price
             } else {
@@ -333,7 +369,11 @@ internal object TradingConfluenceSetupBuilder {
                 smartAlerts = smartAlerts,
                 setups = emptyList(),
                 waitPriceTrigger = trigger,
-                waitReason = if (hasConflict) ConfluenceWaitReason.CONFLICT_DETECTED else ConfluenceWaitReason.LOW_RISK_REWARD
+                waitReason = if (hasConflict || verdictContradictsScore) {
+                    ConfluenceWaitReason.CONFLICT_DETECTED
+                } else {
+                    ConfluenceWaitReason.LOW_RISK_REWARD
+                }
             )
         }
 
@@ -389,36 +429,24 @@ internal object TradingConfluenceSetupBuilder {
         val anchor: EntrySetupAnchor
     )
 
-    private fun resolveOrderBookScale(
-        spot: Double,
-        walls: OrderBookWhaleWalls?,
-        usdToLocalRate: Double
-    ): Double {
-        val obSpot = walls?.spotPriceUsd ?: 0.0
-        if (spot > 0.0 && obSpot > 0.0) {
-            return spot / obSpot
-        }
-        return if (usdToLocalRate.isFinite() && usdToLocalRate > 0.0) usdToLocalRate else 1.0
-    }
-
     private fun resolveSupportLevel(
         spot: Double,
         tech: TechnicalContextSnapshot,
-        walls: OrderBookWhaleWalls?,
-        obScale: Double
+        walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
         val candidates = mutableListOf<AnchoredLevel>()
 
-        walls?.strongestBidWall?.let { w ->
-            val scaled = w.price * obScale
-            if (scaled > 0.0 && scaled < spot * 0.998 && scaled >= spot * 0.88) {
-                candidates.add(AnchoredLevel(scaled, EntrySetupAnchor.ORDER_BOOK_WALL))
+        walls?.strongestBidWall
+            ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
+            ?.let { w ->
+                if (w.price > 0.0 && w.price < spot * 0.998 && w.price >= spot * 0.88) {
+                    candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
+                }
             }
-        }
         walls?.bidDepthPoints
             ?.asSequence()
             ?.filter { it.isWhaleWall }
-            ?.map { it.price * obScale }
+            ?.map { it.price }
             ?.firstOrNull { it > 0.0 && it < spot * 0.998 && it >= spot * 0.88 }
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
@@ -452,21 +480,21 @@ internal object TradingConfluenceSetupBuilder {
     private fun resolveResistanceLevel(
         spot: Double,
         tech: TechnicalContextSnapshot,
-        walls: OrderBookWhaleWalls?,
-        obScale: Double
+        walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
         val candidates = mutableListOf<AnchoredLevel>()
 
-        walls?.strongestAskWall?.let { w ->
-            val scaled = w.price * obScale
-            if (scaled > spot * 1.002 && scaled <= spot * 1.15) {
-                candidates.add(AnchoredLevel(scaled, EntrySetupAnchor.ORDER_BOOK_WALL))
+        walls?.strongestAskWall
+            ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
+            ?.let { w ->
+                if (w.price > spot * 1.002 && w.price <= spot * 1.15) {
+                    candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
+                }
             }
-        }
         walls?.askDepthPoints
             ?.asSequence()
             ?.filter { it.isWhaleWall }
-            ?.map { it.price * obScale }
+            ?.map { it.price }
             ?.firstOrNull { it > spot * 1.002 && it <= spot * 1.15 }
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 

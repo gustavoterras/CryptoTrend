@@ -22,6 +22,9 @@ import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.localeForVsCurrency
+import br.com.terras.app.common.analytics.AnalyticsEvent
+import br.com.terras.app.common.analytics.AnalyticsTracker
+import br.com.terras.app.common.analytics.NoOpAnalyticsTracker
 import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -67,7 +70,8 @@ class PortfolioViewModel @Inject constructor(
     private val preferences: PortfolioPreferences,
     private val localCoinIconRepository: LocalCoinIconRepository = NoOpLocalCoinIconRepository,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
-    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
 ) : ViewModel() {
 
     enum class PortfolioSubTab(
@@ -547,7 +551,15 @@ class PortfolioViewModel @Inject constructor(
                 }
             }
             is PortfolioIntent.SelectSubTab -> {
-                _activeTab.value = intent.tab
+                if (intent.tab != _activeTab.value) {
+                    _activeTab.value = intent.tab
+                    analyticsTracker.track(
+                        AnalyticsEvent.TabSelected(
+                            screen = "portfolio",
+                            tab = intent.tab.name.lowercase(Locale.ROOT)
+                        )
+                    )
+                }
                 if (intent.tab == PortfolioSubTab.EVOLUTION &&
                     (evolutionDirty || _evolutionState.value !is PortfolioEvolutionState.Ready)
                 ) {
@@ -792,6 +804,9 @@ class PortfolioViewModel @Inject constructor(
 
             _selectedPortfolioHistoryId.value = null
             _aiPortfolioAnalysis.value = AiAnalysisUiState.Loading
+            analyticsTracker.track(
+                AnalyticsEvent.AiAnalysisStarted(source = AnalyticsEvent.AiAnalysisStarted.SOURCE_PORTFOLIO)
+            )
             try {
                 var finalReport: AiPortfolioAnalysisReport? = null
                 aiAnalyzer.analyzePortfolioStream(request).collect { event ->
@@ -870,6 +885,9 @@ class PortfolioViewModel @Inject constructor(
             id = turnId,
             question = question,
             isStreaming = true
+        )
+        analyticsTracker.track(
+            AnalyticsEvent.AiFollowUpSent(source = AnalyticsEvent.AiFollowUpSent.SOURCE_PORTFOLIO)
         )
         _aiPortfolioFollowUps.update { current ->
             val last = current.lastOrNull()
@@ -1765,11 +1783,23 @@ class PortfolioViewModel @Inject constructor(
         viewModelScope.launch {
             _editorState.update { it.copy(isSaving = true, validationError = null) }
             try {
-                if (state.editingTransactionId == null) {
+                val isCreate = state.editingTransactionId == null
+                if (isCreate) {
                     useCase.insertTransaction(candidate)
                 } else {
                     useCase.updateTransaction(candidate)
                 }
+                analyticsTracker.track(
+                    AnalyticsEvent.PortfolioTransactionSaved(
+                        txType = state.type.name.lowercase(Locale.ROOT),
+                        mode = if (isCreate) {
+                            AnalyticsEvent.PortfolioTransactionSaved.MODE_CREATE
+                        } else {
+                            AnalyticsEvent.PortfolioTransactionSaved.MODE_EDIT
+                        },
+                        coinId = coin.id
+                    )
+                )
                 _editorState.update {
                     it.copy(
                         isSaving = false,
@@ -1828,6 +1858,9 @@ class PortfolioViewModel @Inject constructor(
 
         viewModelScope.launch {
             useCase.deleteTransaction(pending.id)
+            analyticsTracker.track(
+                AnalyticsEvent.PortfolioTransactionDeleted(coinId = pending.coinId)
+            )
             _pendingDeleteTransaction.value = null
         }
     }

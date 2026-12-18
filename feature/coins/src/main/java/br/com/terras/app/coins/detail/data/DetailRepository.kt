@@ -4,7 +4,6 @@ import br.com.terras.app.coins.detail.data.model.CoinDetailMarketChartResponse
 import br.com.terras.app.coins.detail.data.model.CoinDetailResponse
 import br.com.terras.app.coins.detail.data.model.CoinInsightResponse
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
-import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.database.cache.ListCacheStore
 import br.com.terras.app.database.cache.NoOpListCacheStore
@@ -41,9 +40,8 @@ class DetailRepositoryImpl @Inject constructor(
 
     override suspend fun getDetailById(id: String): Result<CoinDetailResponse> {
         val cleanId = id.trim().lowercase(Locale.US)
-        val currency = currentVsCurrency()
         val lang = defaultContentLocale().language.lowercase(Locale.US).ifEmpty { "en" }
-        val key = "coin_detail:$cleanId:$lang:$currency"
+        val key = "coin_detail:$cleanId:$lang:$CANONICAL_CURRENCY"
 
         val snapshot = cacheStore.getSnapshot(key)
         val cached = snapshot?.let { cacheStore.decodeOrNull<CoinDetailResponse>(it.payloadJson) }
@@ -63,7 +61,7 @@ class DetailRepositoryImpl @Inject constructor(
                 cacheStore.putSnapshot(
                     cacheKey = key,
                     category = CATEGORY_COIN_DETAIL,
-                    currency = currency,
+                    currency = CANONICAL_CURRENCY,
                     payloadJson = cacheStore.encodePayload(response)
                 )
                 _staleSnapshotTimestampMillis.value = null
@@ -83,8 +81,7 @@ class DetailRepositoryImpl @Inject constructor(
 
     override suspend fun getChartDetailById(id: String, days: Int): Result<CoinDetailMarketChartResponse> {
         val cleanId = id.trim().lowercase(Locale.US)
-        val currency = currentVsCurrency()
-        val key = "coin_chart:$cleanId:$days:$currency"
+        val key = "coin_chart:$cleanId:$days:$CANONICAL_CURRENCY"
         val ttlMillis = chartTtlMillis(days)
 
         val snapshot = cacheStore.getSnapshot(key)
@@ -104,7 +101,7 @@ class DetailRepositoryImpl @Inject constructor(
                 cacheStore.putSnapshot(
                     cacheKey = key,
                     category = CATEGORY_COIN_CHART,
-                    currency = currency,
+                    currency = CANONICAL_CURRENCY,
                     payloadJson = cacheStore.encodePayload(response)
                 )
                 _staleSnapshotTimestampMillis.value = null
@@ -166,6 +163,7 @@ class DetailRepositoryImpl @Inject constructor(
     }
 
     internal companion object {
+        internal const val CANONICAL_CURRENCY = "usd"
         internal const val CATEGORY_COIN_DETAIL = "coin_detail"
         internal const val CATEGORY_COIN_CHART = "coin_chart"
         internal const val CATEGORY_COIN_INSIGHTS = "coin_insights"

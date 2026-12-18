@@ -64,6 +64,8 @@ internal fun ConfluenceTimelineCard(
     buyColor: Color,
     sellColor: Color,
     priceFormatter: (Double) -> String,
+    fxRate: Double = 1.0,
+    vsCurrency: String = "usd",
     modifier: Modifier = Modifier
 ) {
     val visibleEvents = remember(events) {
@@ -315,6 +317,8 @@ internal fun ConfluenceTimelineCard(
             buyColor = buyColor,
             sellColor = sellColor,
             priceFormatter = priceFormatter,
+            fxRate = fxRate,
+            vsCurrency = vsCurrency,
             eventTimestampMillis = event.timestampMillis,
             onDismiss = { selectedEventId = null }
         )
