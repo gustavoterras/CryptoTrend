@@ -1,8 +1,6 @@
 package br.com.terras.app.coins.detail.presentation
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,11 +8,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,9 +20,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -38,37 +34,55 @@ import androidx.compose.ui.unit.sp
 import br.com.terras.app.coins.detail.domain.ConfluencePillarReason
 import br.com.terras.app.coins.detail.domain.ConfluencePillarResult
 import br.com.terras.app.coins.detail.domain.ConfluencePillarType
+import br.com.terras.app.coins.detail.domain.ConfluenceSmartAlert
+import br.com.terras.app.coins.detail.domain.MarketRegime
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingHorizon
+import br.com.terras.app.coins.detail.domain.TradingEntryPlan
+import br.com.terras.app.common.defaultContentLocale
+import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TradingConfluenceDetailsBottomSheet(
     result: TradingConfluenceResult,
-    selectedHorizon: TradingHorizon,
     verdictColor: Color,
     buyColor: Color,
     sellColor: Color,
+    priceFormatter: (Double) -> String,
+    eventTimestampMillis: Long? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val horizonLabel = stringResource(
-        when (selectedHorizon) {
-            TradingHorizon.SHORT_TERM -> R.string.analysis_confluence_horizon_short
-            TradingHorizon.SWING -> R.string.analysis_confluence_horizon_swing
-        }
-    )
+    val locale = defaultContentLocale()
     val activePillarsLabel = stringResource(
         R.string.analysis_confluence_active_pillars,
         result.activePillarCount,
         result.pillars.size
     )
+    val recordedAtLabel = eventTimestampMillis?.let { millis ->
+        val formattedTime = remember(millis, locale) {
+            Instant.ofEpochMilli(millis)
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("HH:mm:ss", locale))
+        }
+        stringResource(R.string.confluence_event_recorded_at, formattedTime)
+    }
+    val headerSubtitle = if (recordedAtLabel != null) {
+        "$recordedAtLabel • $activePillarsLabel"
+    } else {
+        activePillarsLabel
+    }
+
     val noticeMessage = when {
         result.activePillarCount < 2 -> stringResource(R.string.analysis_confluence_insufficient_notice)
+        result.hasConflict -> stringResource(R.string.analysis_confluence_conflict_notice)
         result.isPartialData -> stringResource(
             R.string.analysis_confluence_partial_notice,
             result.activePillarCount
@@ -111,11 +125,12 @@ internal fun TradingConfluenceDetailsBottomSheet(
                     color = MaterialTheme.colorScheme.surface
                 )
                 Text(
-                    text = "$horizonLabel · $activePillarsLabel",
+                    text = headerSubtitle,
                     style = MaterialTheme.typography.bodySmall.merge(
                         TextStyle(fontFeatureSettings = "tnum")
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("confluence_details_subtitle")
                 )
             }
 
@@ -125,31 +140,32 @@ internal fun TradingConfluenceDetailsBottomSheet(
             )
 
             if (noticeMessage != null) {
-                val dotTint = if (result.hasConflict) {
-                    MaterialTheme.colorScheme.inversePrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Row(
+                Text(
+                    text = noticeMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (result.hasConflict) {
+                        MaterialTheme.colorScheme.inversePrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    lineHeight = 16.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("confluence_status_notice"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(dotTint)
-                    )
-                    Text(
-                        text = noticeMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
-                }
+                        .testTag("confluence_status_notice")
+                )
+            }
+
+            if (result.activePillarCount >= 1) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                EventContextExplanationSection(
+                    entryPlan = result.entryPlan,
+                    buyColor = buyColor,
+                    sellColor = sellColor
+                )
             }
 
             HorizontalDivider(
@@ -181,6 +197,18 @@ internal fun TradingConfluenceDetailsBottomSheet(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
+            ConfluenceIntelligenceAndSetupsBlock(
+                entryPlan = result.entryPlan,
+                buyColor = buyColor,
+                sellColor = sellColor,
+                priceFormatter = priceFormatter
+            )
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
             Text(
                 text = stringResource(R.string.analysis_confluence_disclaimer),
                 style = MaterialTheme.typography.labelSmall,
@@ -188,6 +216,111 @@ internal fun TradingConfluenceDetailsBottomSheet(
                 lineHeight = 15.sp,
                 modifier = Modifier.testTag("confluence_disclaimer_text")
             )
+        }
+    }
+}
+
+@Composable
+private fun EventContextExplanationSection(
+    entryPlan: TradingEntryPlan,
+    buyColor: Color,
+    sellColor: Color
+) {
+    val regimeTint = when (entryPlan.marketRegime) {
+        MarketRegime.TRENDING_UP -> buyColor
+        MarketRegime.TRENDING_DOWN -> sellColor
+        MarketRegime.SQUEEZE_BREAKOUT -> MaterialTheme.colorScheme.scrim
+        MarketRegime.RANGING -> MaterialTheme.colorScheme.surface
+    }
+    val regimeTitle = when (entryPlan.marketRegime) {
+        MarketRegime.TRENDING_UP -> stringResource(R.string.analysis_confluence_regime_trending_up)
+        MarketRegime.TRENDING_DOWN -> stringResource(R.string.analysis_confluence_regime_trending_down)
+        MarketRegime.SQUEEZE_BREAKOUT -> stringResource(R.string.analysis_confluence_regime_squeeze)
+        MarketRegime.RANGING -> stringResource(R.string.analysis_confluence_regime_ranging)
+    }
+    val regimeDescription = when (entryPlan.marketRegime) {
+        MarketRegime.TRENDING_UP -> stringResource(R.string.confluence_regime_desc_trending_up)
+        MarketRegime.TRENDING_DOWN -> stringResource(R.string.confluence_regime_desc_trending_down)
+        MarketRegime.SQUEEZE_BREAKOUT -> stringResource(R.string.confluence_regime_desc_squeeze)
+        MarketRegime.RANGING -> stringResource(R.string.confluence_regime_desc_ranging)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("confluence_event_context_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.confluence_event_context_title),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.surface
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = regimeTitle,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = regimeTint
+            )
+            Text(
+                text = regimeDescription,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 16.sp
+            )
+        }
+
+        entryPlan.smartAlerts.forEach { alert ->
+            val (labelRes, descRes, alertColor) = when (alert) {
+                ConfluenceSmartAlert.SPOOFING_RISK -> Triple(
+                    R.string.analysis_confluence_alert_spoofing,
+                    R.string.confluence_alert_desc_spoofing,
+                    sellColor
+                )
+                ConfluenceSmartAlert.SHORT_TRAP_RISK -> Triple(
+                    R.string.analysis_confluence_alert_short_trap,
+                    R.string.confluence_alert_desc_short_trap,
+                    MaterialTheme.colorScheme.inversePrimary
+                )
+                ConfluenceSmartAlert.BUY_ABSORPTION -> Triple(
+                    R.string.analysis_confluence_alert_buy_absorption,
+                    R.string.confluence_alert_desc_buy_absorption,
+                    buyColor
+                )
+                ConfluenceSmartAlert.SELL_ABSORPTION -> Triple(
+                    R.string.analysis_confluence_alert_sell_absorption,
+                    R.string.confluence_alert_desc_sell_absorption,
+                    sellColor
+                )
+                ConfluenceSmartAlert.OVEREXTENDED_BUY -> Triple(
+                    R.string.analysis_confluence_alert_overextended_buy,
+                    R.string.confluence_alert_desc_overextended_buy,
+                    MaterialTheme.colorScheme.inversePrimary
+                )
+                ConfluenceSmartAlert.OVEREXTENDED_SELL -> Triple(
+                    R.string.analysis_confluence_alert_overextended_sell,
+                    R.string.confluence_alert_desc_overextended_sell,
+                    MaterialTheme.colorScheme.inversePrimary
+                )
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                TimelineChip(text = stringResource(labelRes), accentColor = alertColor)
+                Text(
+                    text = stringResource(descRes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+            }
         }
     }
 }
@@ -201,6 +334,7 @@ private fun ConfluencePillarRow(
     val pillarTitle = when (pillar.type) {
         ConfluencePillarType.TECHNICAL -> stringResource(R.string.analysis_confluence_pillar_technical)
         ConfluencePillarType.ORDER_BOOK -> stringResource(R.string.analysis_confluence_pillar_order_book)
+        ConfluencePillarType.EXECUTED_FLOW -> stringResource(R.string.analysis_confluence_pillar_executed_flow)
         ConfluencePillarType.WHALE_FLOW -> stringResource(R.string.analysis_confluence_pillar_whale_flow)
         ConfluencePillarType.SENTIMENT_MOMENTUM -> stringResource(R.string.analysis_confluence_pillar_sentiment)
     }
@@ -235,30 +369,21 @@ private fun ConfluencePillarRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
-                )
-                Text(
-                    text = pillarTitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (pillar.isAvailable) {
-                        MaterialTheme.colorScheme.surface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = pillarTitle,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (pillar.isAvailable) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -285,8 +410,7 @@ private fun ConfluencePillarRow(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 14.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -334,6 +458,31 @@ private fun formatConfluenceReason(reason: ConfluencePillarReason): String {
                 add(stringResource(R.string.analysis_confluence_reason_ob_wall_resistance))
             }
         }.joinToString(" · ")
+        ConfluencePillarReason.ExecutedFlowLoading ->
+            stringResource(R.string.analysis_confluence_reason_cvd_loading)
+        ConfluencePillarReason.ExecutedFlowUnavailable ->
+            stringResource(R.string.analysis_confluence_reason_cvd_unavailable)
+        is ConfluencePillarReason.ExecutedFlowSummary -> {
+            val netSign = if (reason.cvdDeltaUsd >= 0.0) "+" else "-"
+            val whaleSign = if (reason.whaleCvdUsd >= 0.0) "+" else "-"
+            val netText = "$netSign${WhaleFlowCalculator.formatCompactCurrency(abs(reason.cvdDeltaUsd))}"
+            val whaleText = "$whaleSign${WhaleFlowCalculator.formatCompactCurrency(abs(reason.whaleCvdUsd))}"
+            val base = stringResource(
+                R.string.analysis_confluence_reason_cvd_summary,
+                netText,
+                whaleText,
+                reason.tradesPerMinute
+            )
+            if (reason.hasSweep) {
+                val sweepLabel = stringResource(
+                    if (reason.sweepIsBuy) R.string.analysis_confluence_reason_cvd_sweep_buy
+                    else R.string.analysis_confluence_reason_cvd_sweep_sell
+                )
+                "$base · $sweepLabel"
+            } else {
+                base
+            }
+        }
         ConfluencePillarReason.WhaleFlowLoading ->
             stringResource(R.string.analysis_confluence_reason_whale_loading)
         ConfluencePillarReason.WhaleFlowUnavailable ->
@@ -349,7 +498,7 @@ private fun formatConfluenceReason(reason: ConfluencePillarReason): String {
             stringResource(R.string.analysis_confluence_reason_sentiment_unavailable)
         is ConfluencePillarReason.SentimentMomentumSummary -> {
             val formattedChange = String.format(
-                br.com.terras.app.common.defaultContentLocale(),
+                defaultContentLocale(),
                 "%s%.1f%%",
                 if (reason.dominantChangePercent >= 0.0) "+" else "-",
                 abs(reason.dominantChangePercent)

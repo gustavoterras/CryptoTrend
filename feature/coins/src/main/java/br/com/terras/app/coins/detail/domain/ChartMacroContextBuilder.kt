@@ -139,8 +139,8 @@ internal object ChartMacroContextBuilder {
             }
         } else {
             appendLine(
-                if (isPortuguese) "Livro de ordens Coinbase indisponível para este par."
-                else "Coinbase order book unavailable for this pair."
+                if (isPortuguese) "Livro de ordens indisponível para este par."
+                else "Order book unavailable for this pair."
             )
         }
 

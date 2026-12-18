@@ -13,12 +13,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
+import br.com.terras.app.coins.detail.domain.TradingVerdict
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.MainActivity
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.alerts.ConfluenceAlertCondition
-import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
@@ -118,9 +118,12 @@ class PriceAlertNotificationHelper @Inject constructor(
             ConfluenceAlertCondition.ABOVE -> "≥ $signedTarget"
             ConfluenceAlertCondition.BELOW -> "≤ $signedTarget"
         }
-        val horizonText = when (alert.horizon) {
-            ConfluenceAlertHorizon.SHORT_TERM -> context.getString(R.string.analysis_confluence_horizon_short)
-            ConfluenceAlertHorizon.SWING -> context.getString(R.string.analysis_confluence_horizon_swing)
+        val verdictText = when (result.verdict) {
+            TradingVerdict.STRONG_BUY -> context.getString(R.string.analysis_confluence_verdict_strong_buy)
+            TradingVerdict.BUY -> context.getString(R.string.analysis_confluence_verdict_buy)
+            TradingVerdict.NEUTRAL -> context.getString(R.string.analysis_confluence_verdict_neutral)
+            TradingVerdict.SELL -> context.getString(R.string.analysis_confluence_verdict_sell)
+            TradingVerdict.STRONG_SELL -> context.getString(R.string.analysis_confluence_verdict_strong_sell)
         }
         val title = context.getString(
             R.string.alert_confluence_notification_title,
@@ -130,8 +133,8 @@ class PriceAlertNotificationHelper @Inject constructor(
         )
         val body = context.getString(
             R.string.alert_confluence_notification_body,
+            verdictText,
             signedScore,
-            horizonText,
             result.agreementPercent,
             conditionText
         )

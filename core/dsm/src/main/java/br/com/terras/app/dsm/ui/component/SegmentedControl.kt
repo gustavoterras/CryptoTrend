@@ -5,20 +5,25 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +49,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,18 +60,48 @@ import br.com.terras.app.dsm.ui.theme.DSMTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
+/**
+ * Canonical size tiers for [SegmentedControl]:
+ * - [SMALL]: Compact pills for chart timeframes and nested sub-options opened directly beneath a primary control.
+ * - [MEDIUM]: Secondary selectors for sub-forms, conditional options, and compact section tabs.
+ * - [LARGE]: Primary top-level selectors in sheets, drawers, filters, and main mode switches.
+ */
+enum class SegmentedControlSize(
+    val height: Dp,
+    val horizontalPadding: Dp,
+    val verticalPadding: Dp,
+    val itemSpacing: Dp
+) {
+    SMALL(
+        height = 32.dp,
+        horizontalPadding = 8.dp,
+        verticalPadding = 4.dp,
+        itemSpacing = 6.dp
+    ),
+    MEDIUM(
+        height = 40.dp,
+        horizontalPadding = 10.dp,
+        verticalPadding = 6.dp,
+        itemSpacing = 6.dp
+    ),
+    LARGE(
+        height = 48.dp,
+        horizontalPadding = 12.dp,
+        verticalPadding = 8.dp,
+        itemSpacing = 6.dp
+    )
+}
+
 @Composable
 fun SegmentedControl(
     items: List<String>,
     defaultSelectedItemIndex: Int = 0,
+    size: SegmentedControlSize = SegmentedControlSize.LARGE,
     useFixedWidth: Boolean = false,
     equalWidth: Boolean = false,
     itemWidth: Dp = 60.dp,
-    itemHeight: Dp = 30.dp,
-    itemSpacing: Dp = 6.dp,
-    chipHorizontalPadding: Dp = 10.dp,
-    chipVerticalPadding: Dp = 7.dp,
-    textStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    itemSpacing: Dp = size.itemSpacing,
+    chipHorizontalPadding: Dp = size.horizontalPadding,
     modifier: Modifier = Modifier,
     itemTestTags: List<String> = emptyList(),
     itemBadges: List<String?> = emptyList(),
@@ -82,8 +116,24 @@ fun SegmentedControl(
         Color.White
     }
 
+    val resolvedTextStyle = when (size) {
+        SegmentedControlSize.SMALL -> MaterialTheme.typography.labelSmall
+        SegmentedControlSize.MEDIUM,
+        SegmentedControlSize.LARGE -> MaterialTheme.typography.labelMedium
+    }
+    val resolvedBadgeFontSize = when (size) {
+        SegmentedControlSize.SMALL -> 9.sp
+        SegmentedControlSize.MEDIUM,
+        SegmentedControlSize.LARGE -> 10.sp
+    }
+
     val selectedIndex = remember(defaultSelectedItemIndex) { mutableIntStateOf(defaultSelectedItemIndex) }
     val itemBounds = remember { mutableStateMapOf<Int, Rect>() }
+
+    LaunchedEffect(items.size) {
+        val staleKeys = itemBounds.keys.filter { it >= items.size }
+        staleKeys.forEach { itemBounds.remove(it) }
+    }
 
     val indicatorLeft = remember { Animatable(0f) }
     val indicatorTop = remember { Animatable(0f) }
@@ -177,15 +227,28 @@ fun SegmentedControl(
     ) {
         items.forEachIndexed { index, item ->
             val isSelected = selectedIndex.intValue == index
-            val itemModifier = when {
+            val interactionSource = remember { MutableInteractionSource() }
+            var boxOffset by remember { mutableStateOf(Offset.Zero) }
+            var innerOffset by remember { mutableStateOf(Offset.Zero) }
+            var innerSize by remember { mutableStateOf(Size.Zero) }
+
+            val touchContainerModifier = when {
                 useFixedWidth -> Modifier
                     .width(itemWidth)
-                    .height(itemHeight)
+                    .heightIn(min = 48.dp)
                 equalWidth -> Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = itemHeight)
+                    .heightIn(min = 48.dp)
                 else -> Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = itemHeight)
+                    .minimumInteractiveComponentSize()
+            }
+
+            val visualPillModifier = when {
+                useFixedWidth || equalWidth -> Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = size.height)
+                else -> Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = size.height)
             }
 
             val textColor by animateColorAsState(
@@ -197,65 +260,84 @@ fun SegmentedControl(
             val tag = itemTestTags.getOrNull(index)
             val badge = itemBadges.getOrNull(index)
 
-            Row(
-                modifier = itemModifier
+            Box(
+                modifier = touchContainerModifier
                     .onPlaced { coordinates ->
-                        val rect = Rect(
-                            offset = coordinates.positionInParent(),
-                            size = coordinates.size.toSize()
-                        )
-                        if (itemBounds[index] != rect) {
-                            itemBounds[index] = rect
+                        boxOffset = coordinates.positionInParent()
+                        if (innerSize != Size.Zero) {
+                            val rect = Rect(offset = boxOffset + innerOffset, size = innerSize)
+                            if (itemBounds[index] != rect) {
+                                itemBounds[index] = rect
+                            }
                         }
                     }
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled, role = Role.RadioButton) {
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.RadioButton
+                    ) {
                         selectedIndex.intValue = index
                         onItemSelection(index)
                     }
                     .semantics { selected = isSelected }
-                    .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-                    .padding(horizontal = chipHorizontalPadding, vertical = chipVerticalPadding),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                    .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+                contentAlignment = Alignment.Center
             ) {
-                if (badge != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) {
-                                    selectedTextColor.copy(alpha = 0.20f)
+                Row(
+                    modifier = visualPillModifier
+                        .onPlaced { coordinates ->
+                            innerOffset = coordinates.positionInParent()
+                            innerSize = coordinates.size.toSize()
+                            val rect = Rect(offset = boxOffset + innerOffset, size = innerSize)
+                            if (itemBounds[index] != rect) {
+                                itemBounds[index] = rect
+                            }
+                        }
+                        .clip(CircleShape)
+                        .indication(interactionSource, LocalIndication.current)
+                        .padding(horizontal = chipHorizontalPadding, vertical = size.verticalPadding),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (badge != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) {
+                                        selectedTextColor.copy(alpha = 0.20f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                    }
+                                )
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = resolvedBadgeFontSize,
+                                color = if (isSelected) {
+                                    selectedTextColor
                                 } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                             )
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = if (isSelected) {
-                                selectedTextColor
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+                        }
                     }
-                }
 
-                Text(
-                    text = item,
-                    style = textStyle,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = textColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false
-                )
+                    Text(
+                        text = item,
+                        style = resolvedTextStyle,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -267,14 +349,34 @@ private fun SegmentedControlPreview() {
     val periods = listOf("1D", "7D", "30D", "90D", "1Y")
     DSMTheme {
         Surface(color = MaterialTheme.colorScheme.primary) {
-            SegmentedControl(
-                items = periods,
-                defaultSelectedItemIndex = 0,
-                equalWidth = true,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
-            ) {}
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SegmentedControl(
+                    items = listOf("Buy", "Sell", "Transfer"),
+                    defaultSelectedItemIndex = 2,
+                    size = SegmentedControlSize.LARGE,
+                    equalWidth = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {}
+                SegmentedControl(
+                    items = listOf("Transfer In", "Transfer Out"),
+                    defaultSelectedItemIndex = 0,
+                    size = SegmentedControlSize.MEDIUM,
+                    equalWidth = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {}
+                SegmentedControl(
+                    items = periods,
+                    defaultSelectedItemIndex = 0,
+                    size = SegmentedControlSize.SMALL,
+                    equalWidth = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {}
+            }
         }
     }
 }

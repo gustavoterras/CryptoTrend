@@ -105,6 +105,7 @@ import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.IndicatorLineRole
 import br.com.terras.app.coins.detail.domain.IndicatorLineSeries
 import br.com.terras.app.coins.detail.domain.IndicatorLineSpec
+import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatShortNumber
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -388,19 +389,18 @@ fun DrawScope.drawChartVolumeSubPane(
     val (minVol, maxVol) = volumeData.minMaxVolumeInRange(safeStart, safeEnd)
     val meanVol = volumeData.averageVolumeInRange(safeStart, safeEnd)
     val volSpan = (maxVol - minVol).coerceAtLeast(0.0)
+    val minMaxRatio = if (maxVol > 0.0) (minVol / maxVol).coerceIn(0.0, 1.0) else 0.0
+    val contrastBlend = ((minMaxRatio - 0.10) / 0.35).toFloat().coerceIn(0f, 1f)
 
     fun volumeRatio(v: Double): Float {
-        return if (volSpan > maxVol * 1e-6 && minVol / maxVol > 0.15) {
-            // Normalize rolling 24h volume within [minVol .. maxVol] and apply a 1.25x contrast curve
-            // so quiet bars stay low (10-35%), average bars sit around ~45%, and true spikes reach 90%
-            val t = ((v - minVol) / volSpan).toFloat().coerceIn(0f, 1f)
-            val curved = kotlin.math.exp(1.25f * kotlin.math.ln(t.coerceAtLeast(1e-4f))).coerceIn(0f, 1f)
-            0.10f + (0.80f * curved)
-        } else if (volSpan <= maxVol * 1e-6) {
-            0.35f
-        } else {
-            ((v / maxVol.coerceAtLeast(1e-9)).toFloat().coerceIn(0.08f, 1f)) * 0.90f
-        }
+        if (!v.isFinite() || v <= 0.0 || maxVol <= 0.0) return 0f
+        if (volSpan <= maxVol * 1e-6) return 0.35f
+        val proportional = ((v / maxVol).toFloat().coerceIn(0.04f, 1f)) * 0.90f
+        if (contrastBlend <= 0f) return proportional
+        val t = ((v - minVol) / volSpan).toFloat().coerceIn(0f, 1f)
+        val curved = kotlin.math.exp(1.25f * kotlin.math.ln(t.coerceAtLeast(1e-4f))).coerceIn(0f, 1f)
+        val contrasted = 0.10f + (0.80f * curved)
+        return proportional + ((contrasted - proportional) * contrastBlend)
     }
 
     fun volumeToY(v: Double): Float {
@@ -428,32 +428,43 @@ fun DrawScope.drawChartVolumeSubPane(
     val cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx())
     val minBarHeight = 2.5.dp.toPx()
 
-    var idx = safeStart
+    val alignedStart = (safeStart / bucketStride) * bucketStride
+    var idx = alignedStart
     while (idx <= safeEnd) {
-        val bucketEnd = minOf(idx + bucketStride - 1, safeEnd)
-        val midIdx = (idx + bucketEnd) / 2
+        val bucketEnd = minOf(idx + bucketStride - 1, volumeData.volumes.lastIndex)
+        val bucketStart = idx.coerceAtLeast(0)
+        val midIdx = (bucketStart + bucketEnd) / 2
         val centerX = indexToX(midIdx)
         if (centerX + effectiveBarWidth >= chartLeftPx && centerX - effectiveBarWidth <= chartRightPx) {
             var bucketMaxVol = 0.0
+            var bucketVolSum = 0.0
+            var bucketVolCount = 0
+            var upVolSum = 0.0
+            var downVolSum = 0.0
             var upVotes = 0
             var downVotes = 0
             var isBucketSelected = false
-            for (b in idx..bucketEnd) {
+            for (b in bucketStart..bucketEnd) {
                 val v = volumeData.volumes[b]
-                if (v.isFinite() && v > bucketMaxVol) {
-                    bucketMaxVol = v
+                val isBarUp = volumeData.isUpFlags.getOrElse(b) { true }
+                if (v.isFinite() && v > 0.0) {
+                    if (v > bucketMaxVol) bucketMaxVol = v
+                    bucketVolSum += v
+                    bucketVolCount++
+                    if (isBarUp) upVolSum += v else downVolSum += v
                 }
-                if (volumeData.isUpFlags.getOrElse(b) { true }) upVotes++ else downVotes++
+                if (isBarUp) upVotes++ else downVotes++
                 if (selectedIndex == b) isBucketSelected = true
             }
 
             if (bucketMaxVol > 0.0) {
-                val isUp = if (bucketStride == 1) {
-                    volumeData.isUpFlags.getOrElse(idx) { true }
-                } else {
-                    upVotes >= downVotes
+                val isUp = when {
+                    bucketStride == 1 -> volumeData.isUpFlags.getOrElse(bucketStart) { true }
+                    upVolSum != downVolSum -> upVolSum > downVolSum
+                    else -> upVotes >= downVotes
                 }
-                val isSpike = bucketMaxVol >= meanVol
+                val bucketAvgVol = if (bucketVolCount > 0) bucketVolSum / bucketVolCount else bucketMaxVol
+                val isSpike = bucketAvgVol >= meanVol
                 val baseColor = if (isUp) upColor else downColor
                 val barAlpha = when {
                     isBucketSelected -> 0.95f
@@ -1059,7 +1070,8 @@ fun ChartIndicatorReadoutStrip(
                         val isUp = activeVolume.isUpAtOrLatest(inspectedIndex)
                         val volColor = if (isUp) upVolColor else downVolColor
                         val formattedVol = remember(volValue, unavailableLabel) {
-                            volValue?.takeIf { it.isFinite() && it > 0.0 }?.formatShortNumber() ?: unavailableLabel
+                            volValue?.takeIf { it.isFinite() && it > 0.0 }?.formatReadoutVolume()
+                                ?: unavailableLabel
                         }
 
                         Row(
@@ -1097,7 +1109,8 @@ fun ChartIndicatorReadoutStrip(
                             val dotColor = ChartIndicatorPalette.seriesColor(series, isDark)
                             val maVal = series.valueAtOrLatest(inspectedIndex)
                             val formattedMa = remember(maVal, unavailableLabel) {
-                                maVal?.takeIf { it.isFinite() && it > 0.0 }?.formatShortNumber() ?: unavailableLabel
+                                maVal?.takeIf { it.isFinite() && it > 0.0 }?.formatReadoutVolume()
+                                    ?: unavailableLabel
                             }
 
                             Row(
@@ -1360,6 +1373,11 @@ private fun OverlaySeriesReadoutGroup(
             }
         }
     }
+}
+
+private fun Double.formatReadoutVolume(): String {
+    if (!isFinite() || this <= 0.0) return "0"
+    return if (this < 1.0) formatCryptoQuantity() else formatShortNumber()
 }
 
 private data class EditableIndicatorLine(

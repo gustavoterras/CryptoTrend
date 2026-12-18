@@ -3,6 +3,8 @@ package br.com.terras.app.coins.detail.network
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
+import br.com.terras.app.coinbase.ws.AdvancedTradeWsEnvelope
+import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
 import br.com.terras.app.coingecko.fx.CoinGeckoUsdFxRateService
 import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
@@ -74,10 +76,12 @@ internal sealed interface OrderBookFrameOutcome {
     data object SnapshotApplied : OrderBookFrameOutcome
     data object DeltaApplied : OrderBookFrameOutcome
     data class Rejected(val reason: String) : OrderBookFrameOutcome
+    data object SequenceGap : OrderBookFrameOutcome
     data object Ignored : OrderBookFrameOutcome
 }
 
 private class OrderBookRejectedException(message: String) : RuntimeException(message)
+private class OrderBookSequenceGapException : RuntimeException("Coinbase l2_data sequence gap detected")
 
 internal class OrderBookAggregator(
     private val pairSymbol: String,
@@ -113,6 +117,41 @@ internal class OrderBookAggregator(
             val book = when (side) {
                 "buy", "bid" -> bids
                 "sell", "ask" -> asks
+                else -> continue
+            }
+
+            if (size <= 0.0) {
+                if (book.remove(price) != null) {
+                    changed = true
+                }
+            } else {
+                val previous = book.put(price, size)
+                if (previous != size) {
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    fun applyAdvancedTradeSnapshot(updates: JsonArray?): Boolean {
+        bids.clear()
+        asks.clear()
+        return applyAdvancedTradeUpdates(updates)
+    }
+
+    fun applyAdvancedTradeUpdates(updates: JsonArray?): Boolean {
+        if (updates == null || updates.isEmpty()) return false
+        var changed = false
+        for (item in updates) {
+            val obj = item as? kotlinx.serialization.json.JsonObject ?: continue
+            val side = AdvancedTradeWsProtocol.parseString(obj, "side")?.lowercase(Locale.US) ?: continue
+            val price = AdvancedTradeWsProtocol.parsePositiveDouble(obj, "price_level") ?: continue
+            val size = AdvancedTradeWsProtocol.parseNonNegativeDouble(obj, "new_quantity") ?: continue
+
+            val book = when (side) {
+                "bid", "buy" -> bids
+                "offer", "ask", "sell" -> asks
                 else -> continue
             }
 
@@ -639,13 +678,28 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                 try {
                     wsClient.webSocket(urlString = coinbaseWsUrl) {
                         send(Frame.Text(buildSubscribeFrame(productId)))
+                        send(Frame.Text(AdvancedTradeWsProtocol.buildHeartbeatsSubscribeFrame()))
                         reconnectDelayMs = RECONNECT_DELAY_MS
+                        var lastSequenceNum: Long? = null
 
                         for (frame in incoming) {
                             if (frame !is Frame.Text) continue
                             refreshFxRateIfNeeded(force = false)
+                            val rawText = frame.readText()
+                            val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
+                            if (envelope is AdvancedTradeWsEnvelope.ChannelMessage) {
+                                val seq = envelope.sequenceNum
+                                val prev = lastSequenceNum
+                                if (seq != null && prev != null && seq > prev + 1L) {
+                                    throw OrderBookSequenceGapException()
+                                }
+                                if (seq != null) {
+                                    lastSequenceNum = seq
+                                }
+                            }
+
                             val outcome = processRawFrame(
-                                rawText = frame.readText(),
+                                rawText = rawText,
                                 productId = productId,
                                 aggregator = aggregator,
                                 mutex = stateMutex
@@ -667,6 +721,9 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                                         hasDirtyUpdate = true
                                     }
                                 }
+                                is OrderBookFrameOutcome.SequenceGap -> {
+                                    throw OrderBookSequenceGapException()
+                                }
                                 is OrderBookFrameOutcome.Rejected -> {
                                     throw OrderBookRejectedException(outcome.reason)
                                 }
@@ -686,6 +743,9 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                     reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (_: OrderBookSequenceGapException) {
+                    // Resync cleanly by reopening the session for a fresh l2_data snapshot
+                    delay(500L)
                 } catch (_: OrderBookRejectedException) {
                     send(OrderBookStreamEvent.Unavailable)
                     return@channelFlow
@@ -713,41 +773,51 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         aggregator: OrderBookAggregator,
         mutex: Mutex
     ): OrderBookFrameOutcome {
-        val root = runCatching { json.parseToJsonElement(rawText).jsonObject }.getOrNull()
-            ?: return OrderBookFrameOutcome.Ignored
-        val type = root["type"]?.jsonPrimitive?.contentOrNull?.lowercase(Locale.US)
+        val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
             ?: return OrderBookFrameOutcome.Ignored
 
-        return when (type) {
-            "error" -> {
-                val reason = root["reason"]?.jsonPrimitive?.contentOrNull
-                    ?: root["message"]?.jsonPrimitive?.contentOrNull
-                    ?: "Coinbase order book error"
-                OrderBookFrameOutcome.Rejected(reason)
+        if (envelope is AdvancedTradeWsEnvelope.Error) {
+            return OrderBookFrameOutcome.Rejected(envelope.message)
+        }
+
+        val msg = envelope as AdvancedTradeWsEnvelope.ChannelMessage
+        if (msg.channel != AdvancedTradeWsProtocol.CHANNEL_L2_DATA) {
+            return OrderBookFrameOutcome.Ignored
+        }
+
+        var appliedSnapshot = false
+        var appliedDelta = false
+
+        for (eventElem in msg.events) {
+            val eventObj = eventElem as? kotlinx.serialization.json.JsonObject ?: continue
+            val frameProduct = AdvancedTradeWsProtocol.parseString(eventObj, "product_id")
+            if (!frameProduct.isNullOrBlank() && !frameProduct.equals(productId, ignoreCase = true)) {
+                continue
             }
-            "snapshot" -> {
-                val frameProduct = root["product_id"]?.jsonPrimitive?.contentOrNull
-                if (!frameProduct.isNullOrBlank() && !frameProduct.equals(productId, ignoreCase = true)) {
-                    return OrderBookFrameOutcome.Ignored
+            val eventType = AdvancedTradeWsProtocol.parseString(eventObj, "type")?.lowercase(Locale.US)
+            val updates = eventObj["updates"] as? JsonArray ?: continue
+
+            when (eventType) {
+                "snapshot" -> {
+                    mutex.withLock {
+                        aggregator.applyAdvancedTradeSnapshot(updates)
+                    }
+                    appliedSnapshot = true
                 }
-                val rawBids = root["bids"] as? JsonArray
-                val rawAsks = root["asks"] as? JsonArray
-                mutex.withLock {
-                    aggregator.applySnapshot(rawBids, rawAsks)
+                "update" -> {
+                    val changed = mutex.withLock {
+                        aggregator.applyAdvancedTradeUpdates(updates)
+                    }
+                    if (changed) {
+                        appliedDelta = true
+                    }
                 }
-                OrderBookFrameOutcome.SnapshotApplied
             }
-            "l2update" -> {
-                val frameProduct = root["product_id"]?.jsonPrimitive?.contentOrNull
-                if (!frameProduct.isNullOrBlank() && !frameProduct.equals(productId, ignoreCase = true)) {
-                    return OrderBookFrameOutcome.Ignored
-                }
-                val rawChanges = root["changes"] as? JsonArray
-                val changed = mutex.withLock {
-                    aggregator.applyChanges(rawChanges)
-                }
-                if (changed) OrderBookFrameOutcome.DeltaApplied else OrderBookFrameOutcome.Ignored
-            }
+        }
+
+        return when {
+            appliedSnapshot -> OrderBookFrameOutcome.SnapshotApplied
+            appliedDelta -> OrderBookFrameOutcome.DeltaApplied
             else -> OrderBookFrameOutcome.Ignored
         }
     }
@@ -761,13 +831,11 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         private const val MAX_INITIAL_CONNECT_FAILURES = 2
         private const val FX_CACHE_TTL_MS = CoinGeckoUsdFxRateService.FX_CACHE_TTL_MS
 
-        internal fun buildSubscribeFrame(productId: String): String {
-            return buildJsonObject {
-                put("type", "subscribe")
-                put("product_ids", buildJsonArray { add(JsonPrimitive(productId)) })
-                put("channels", buildJsonArray { add(JsonPrimitive("level2_batch")) })
-            }.toString()
-        }
+        internal fun buildSubscribeFrame(productId: String): String =
+            AdvancedTradeWsProtocol.buildSubscribeFrame(
+                channel = AdvancedTradeWsProtocol.CHANNEL_LEVEL2,
+                productIds = listOf(productId)
+            )
     }
 }
 

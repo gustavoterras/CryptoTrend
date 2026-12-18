@@ -115,6 +115,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.TypewriterSearchPlaceholder
@@ -754,8 +755,8 @@ private fun TransactionFormContent(
                 stringResource(R.string.tx_type_transfer)
             ),
             defaultSelectedItemIndex = txTypeSelectedIndex,
+            size = SegmentedControlSize.LARGE,
             equalWidth = true,
-            itemHeight = 48.dp,
             chipHorizontalPadding = 6.dp,
             itemTestTags = listOf("tx_type_buy", "tx_type_sell", "tx_type_transfer"),
             modifier = Modifier.fillMaxWidth(),
@@ -790,8 +791,8 @@ private fun TransactionFormContent(
                     stringResource(R.string.tx_transfer_out)
                 ),
                 defaultSelectedItemIndex = transferSubtypes.indexOf(editorState.type).coerceAtLeast(0),
+                size = SegmentedControlSize.SMALL,
                 equalWidth = true,
-                itemHeight = 48.dp,
                 itemTestTags = listOf("tx_transfer_in", "tx_transfer_out"),
                 modifier = Modifier.fillMaxWidth(),
                 onItemSelection = { index ->

@@ -3,6 +3,8 @@ package br.com.terras.app.coins.detail.domain
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
+import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
+import br.com.terras.app.coins.detail.network.TradeSweepBurst
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.WhaleSentiment
@@ -12,6 +14,7 @@ import br.com.terras.app.common.onchain.OrderBookWhaleWalls
 import br.com.terras.app.dsm.ui.component.TrendColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -124,7 +127,21 @@ class TradingConfluenceCalculatorTest {
                     change30d = 18.0,
                     upVotes = 74.0,
                     downVotes = 26.0
-                )
+                ),
+                tradeFlow = LiveTradeFlowSnapshot(
+                    isConnected = true,
+                    buyVolumeUsd = 320_000.0,
+                    sellVolumeUsd = 90_000.0,
+                    cvdUsd = 230_000.0,
+                    buyPressureRatio = 0.78f,
+                    whaleBuyVolumeUsd = 210_000.0,
+                    whaleSellVolumeUsd = 25_000.0,
+                    whaleCvdUsd = 185_000.0,
+                    retailCvdUsd = 45_000.0,
+                    tradesPerMinute = 26,
+                    totalTradesInWindow = 90
+                ),
+                spotPrice = 146.5
             )
         )
 
@@ -132,7 +149,7 @@ class TradingConfluenceCalculatorTest {
         assertTrue(result.score >= 30)
         assertFalse(result.hasConflict)
         assertFalse(result.isPartialData)
-        assertEquals(4, result.activePillarCount)
+        assertEquals(5, result.activePillarCount)
         assertEquals(100, result.pillars.sumOf { it.effectiveWeightPercent })
         assertTrue(result.agreementPercent >= 75)
     }
@@ -340,5 +357,240 @@ class TradingConfluenceCalculatorTest {
 
         assertEquals(1, result.activePillarCount)
         assertEquals(TradingVerdict.NEUTRAL, result.verdict)
+        assertTrue(result.entryPlan.setups.isEmpty())
+        assertEquals(ConfluenceWaitReason.INSUFFICIENT_DATA, result.entryPlan.waitReason)
+    }
+
+    @Test
+    fun executedFlowFifthPillar_activatesAndGeneratesValidLongEntrySetups() {
+        val bullTradeFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 420_000.0,
+            sellVolumeUsd = 110_000.0,
+            cvdUsd = 310_000.0,
+            buyPressureRatio = 0.79f,
+            whaleBuyVolumeUsd = 260_000.0,
+            whaleSellVolumeUsd = 35_000.0,
+            whaleCvdUsd = 225_000.0,
+            retailCvdUsd = 85_000.0,
+            tradesPerMinute = 34,
+            activeSweep = TradeSweepBurst(isBuy = true, tradeCount = 5, totalNotionalUsd = 180_000.0),
+            totalTradesInWindow = 140
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = risingPrices(step = 0.6),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 72, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary(
+                    inflowUsd = 1_000_000.0,
+                    outflowUsd = 4_000_000.0,
+                    netFlowUsd = 3_000_000.0,
+                    whaleToWhaleUsd = 0.0,
+                    inflowCount = 1,
+                    outflowCount = 3,
+                    whaleToWhaleCount = 0,
+                    sentiment = WhaleSentiment.ACCUMULATION
+                ),
+                hasLoadedWhaleData = true,
+                isWhaleLoading = false,
+                supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+                coinDetail = sampleCoinDetail(4.0, 9.0, 15.0, 72.0, 28.0),
+                tradeFlow = bullTradeFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        assertEquals(5, result.activePillarCount)
+        assertEquals(100, result.pillars.sumOf { it.effectiveWeightPercent })
+        val cvdPillar = result.pillars.first { it.type == ConfluencePillarType.EXECUTED_FLOW }
+        assertTrue(cvdPillar.isAvailable)
+        assertTrue(cvdPillar.score > 40)
+
+        val setups = result.entryPlan.setups
+        assertEquals(2, setups.size)
+        setups.forEach { setup ->
+            assertEquals(EntrySetupDirection.LONG, setup.direction)
+            assertTrue("Expected Stop < EntryLow", setup.stopLossPrice < setup.entryLow)
+            assertTrue("Expected EntryHigh < TP1", setup.entryHigh < setup.target1Price)
+            assertTrue("Expected TP1 < TP2", setup.target1Price < setup.target2Price)
+            assertTrue("Expected positive R:R >= 1.3", setup.riskRewardRatio >= 1.3)
+        }
+    }
+
+    @Test
+    fun spoofingTrap_heavyBidBookVsWhaleSelling_flagsSpoofingAndDampensOrderBook() {
+        val heavySellFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 80_000.0,
+            sellVolumeUsd = 390_000.0,
+            cvdUsd = -310_000.0,
+            buyPressureRatio = 0.17f,
+            whaleBuyVolumeUsd = 10_000.0,
+            whaleSellVolumeUsd = 280_000.0,
+            whaleCvdUsd = -270_000.0,
+            retailCvdUsd = -40_000.0,
+            tradesPerMinute = 22,
+            totalTradesInWindow = 90
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = List(32) { 146.5 },
+                chartVolumes = sampleVolumes(spikeLast = false),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 82, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(0.2, 0.5, 1.0, 52.0, 48.0),
+                tradeFlow = heavySellFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        assertTrue(ConfluenceSmartAlert.SPOOFING_RISK in result.entryPlan.smartAlerts)
+    }
+
+    @Test
+    fun buyAbsorption_nearSupportWithWhaleBuyVsRetailSell_flagsAbsorption() {
+        val absorptionFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 240_000.0,
+            sellVolumeUsd = 180_000.0,
+            cvdUsd = 60_000.0,
+            buyPressureRatio = 0.57f,
+            whaleBuyVolumeUsd = 210_000.0,
+            whaleSellVolumeUsd = 30_000.0,
+            whaleCvdUsd = 180_000.0,
+            retailCvdUsd = -120_000.0,
+            tradesPerMinute = 18,
+            totalTradesInWindow = 75
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = fallingPrices(start = 160.0, step = 0.45),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 66, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(-1.5, 2.0, 5.0, 55.0, 45.0),
+                tradeFlow = absorptionFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        assertTrue(ConfluenceSmartAlert.BUY_ABSORPTION in result.entryPlan.smartAlerts)
+    }
+
+    @Test
+    fun bearishConfluence_buildsValidShortSetupsWithInvariants() {
+        val bearFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 60_000.0,
+            sellVolumeUsd = 310_000.0,
+            cvdUsd = -250_000.0,
+            buyPressureRatio = 0.16f,
+            whaleBuyVolumeUsd = 15_000.0,
+            whaleSellVolumeUsd = 210_000.0,
+            whaleCvdUsd = -195_000.0,
+            retailCvdUsd = -55_000.0,
+            tradesPerMinute = 25,
+            totalTradesInWindow = 95
+        )
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = fallingPrices(start = 180.0, step = 1.05),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 22, hasResistanceWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary(
+                    inflowUsd = 6_000_000.0,
+                    outflowUsd = 1_000_000.0,
+                    netFlowUsd = -5_000_000.0,
+                    whaleToWhaleUsd = 0.0,
+                    inflowCount = 4,
+                    outflowCount = 1,
+                    whaleToWhaleCount = 0,
+                    sentiment = WhaleSentiment.DISTRIBUTION
+                ),
+                hasLoadedWhaleData = true,
+                isWhaleLoading = false,
+                supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+                coinDetail = sampleCoinDetail(-5.5, -12.0, -18.0, 28.0, 72.0),
+                tradeFlow = bearFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        assertTrue(result.verdict == TradingVerdict.SELL || result.verdict == TradingVerdict.STRONG_SELL)
+        val setups = result.entryPlan.setups
+        assertEquals(2, setups.size)
+        setups.forEach { setup ->
+            assertEquals(EntrySetupDirection.SHORT, setup.direction)
+            assertTrue("Expected Target2 < Target1", setup.target2Price < setup.target1Price)
+            assertTrue("Expected Target1 < EntryLow", setup.target1Price < setup.entryLow)
+            assertTrue("Expected EntryHigh < StopLoss", setup.entryHigh < setup.stopLossPrice)
+            assertTrue("Expected positive R:R >= 1.3", setup.riskRewardRatio >= 1.3)
+        }
+    }
+
+    @Test
+    fun bollingerSqueeze_detectsCompressionRegimeAndProvidesWaitTriggerOnConflict() {
+        // Gentle oscillation within narrow 0.8% band -> Bollinger Squeeze
+        val tightPrices = List(32) { idx -> 100.0 + if (idx % 2 == 0) 0.2 else -0.2 }
+
+        val squeezeResult = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = tightPrices,
+                chartVolumes = sampleVolumes(spikeLast = false),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 85, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary(
+                    inflowUsd = 8_000_000.0,
+                    outflowUsd = 500_000.0,
+                    netFlowUsd = -7_500_000.0,
+                    whaleToWhaleUsd = 0.0,
+                    inflowCount = 4,
+                    outflowCount = 1,
+                    whaleToWhaleCount = 0,
+                    sentiment = WhaleSentiment.DISTRIBUTION
+                ),
+                hasLoadedWhaleData = true,
+                isWhaleLoading = false,
+                supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+                coinDetail = sampleCoinDetail(0.1, 0.3, 0.4, 50.0, 50.0),
+                spotPrice = 100.2
+            )
+        )
+
+        assertEquals(MarketRegime.SQUEEZE_BREAKOUT, squeezeResult.entryPlan.marketRegime)
+        assertTrue(squeezeResult.hasConflict)
+        assertTrue(squeezeResult.entryPlan.setups.isEmpty())
+        assertEquals(ConfluenceWaitReason.CONFLICT_DETECTED, squeezeResult.entryPlan.waitReason)
+        assertNotNull(squeezeResult.entryPlan.waitPriceTrigger)
     }
 }

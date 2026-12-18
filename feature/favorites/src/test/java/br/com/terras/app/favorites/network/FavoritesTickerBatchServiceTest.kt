@@ -2,7 +2,7 @@ package br.com.terras.app.favorites.network
 
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -20,35 +20,37 @@ class FavoritesTickerBatchServiceTest {
 
     private val simplePriceService: CoinGeckoSimplePriceService = mockk(relaxed = true)
     private val service = FavoritesTickerBatchServiceImpl(
-        wsClient = HttpClient(CIO),
+        wsClient = HttpClient(OkHttp),
         simplePriceService = simplePriceService,
         json = json
     )
 
     @Test
-    fun `buildTickerBatchSubscribeFrame formats Coinbase ticker_batch subscription`() {
+    fun `buildTickerBatchSubscribeFrame formats Advanced Trade ticker_batch subscription`() {
         val frame = FavoritesTickerBatchServiceImpl.buildTickerBatchSubscribeFrame(
             listOf("BTC-USD", "ETH-USD")
         )
         val obj = json.parseToJsonElement(frame).jsonObject
         Assert.assertEquals("subscribe", obj["type"]?.jsonPrimitive?.content)
+        Assert.assertEquals("ticker_batch", obj["channel"]?.jsonPrimitive?.content)
 
         val topProducts = obj["product_ids"]?.jsonArray?.map { it.jsonPrimitive.content }
         Assert.assertEquals(listOf("BTC-USD", "ETH-USD"), topProducts)
-
-        val channelObj = obj["channels"]?.jsonArray?.first()?.jsonObject
-        Assert.assertEquals("ticker_batch", channelObj?.get("name")?.jsonPrimitive?.content)
-        val channelProducts = channelObj?.get("product_ids")?.jsonArray?.map { it.jsonPrimitive.content }
-        Assert.assertEquals(listOf("BTC-USD", "ETH-USD"), channelProducts)
     }
 
     @Test
-    fun `parseTickerBatchFrame handles subscriptions ack, ticker updates with FX, and errors`() {
+    fun `parseTickerBatchFrame handles Advanced Trade subscriptions ack, ticker_batch updates with FX, and errors`() {
         val ackJson = """
             {
-              "type": "subscriptions",
-              "channels": [
-                { "name": "ticker_batch", "product_ids": ["BTC-USD", "ETH-USD"] }
+              "channel": "subscriptions",
+              "timestamp": "2026-11-28T10:00:00Z",
+              "sequence_num": 0,
+              "events": [
+                {
+                  "subscriptions": {
+                    "ticker_batch": ["BTC-USD", "ETH-USD"]
+                  }
+                }
               ]
             }
         """.trimIndent()
@@ -61,11 +63,22 @@ class FavoritesTickerBatchServiceTest {
 
         val tickerJson = """
             {
-              "type": "ticker",
-              "product_id": "ETH-USD",
-              "price": "3000.00",
-              "open_24h": "2500.00",
-              "time": "2026-11-28T10:00:00Z"
+              "channel": "ticker_batch",
+              "timestamp": "2026-11-28T10:00:05Z",
+              "sequence_num": 1,
+              "events": [
+                {
+                  "type": "update",
+                  "tickers": [
+                    {
+                      "type": "ticker",
+                      "product_id": "ETH-USD",
+                      "price": "3000.00",
+                      "price_percent_chg_24_h": "20.0"
+                    }
+                  ]
+                }
+              ]
             }
         """.trimIndent()
         val tickOutcome = service.parseTickerBatchFrame(
@@ -79,7 +92,7 @@ class FavoritesTickerBatchServiceTest {
         Assert.assertEquals(16500.0, tick.price, 0.01)
         Assert.assertEquals(20.0, tick.change24h!!, 0.001)
 
-        val errorJson = """{"type":"error","message":"Failed to subscribe","reason":"XYZ-USD is not a valid product"}"""
+        val errorJson = """{"type":"error","message":"XYZ-USD is not a valid product"}"""
         val errorOutcome = service.parseTickerBatchFrame(
             rawText = errorJson,
             productToCoinIds = mapOf("BTC-USD" to listOf("bitcoin")),

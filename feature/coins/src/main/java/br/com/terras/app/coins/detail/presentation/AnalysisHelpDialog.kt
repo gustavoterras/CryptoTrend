@@ -47,6 +47,7 @@ enum class AnalysisHelpTopic {
     EXCHANGE_FLOW,
     ORDER_BOOK,
     LIQUIDITY_DEPTH,
+    AGGRESSION_FLOW,
     WHALE_TRANSACTIONS,
     WHALE_WALLETS
 }
@@ -134,6 +135,17 @@ private fun AnalysisHelpTopic.toSpec(): AnalysisHelpSpec = when (this) {
             AnalysisHelpBullet(R.string.analysis_help_liquidity_bullet_3, BulletTone.ACCENT)
         ),
         tipRes = R.string.analysis_help_liquidity_tip
+    )
+    AnalysisHelpTopic.AGGRESSION_FLOW -> AnalysisHelpSpec(
+        iconRes = R.drawable.ic_whale_radar_24dp,
+        titleRes = R.string.analysis_help_aggression_title,
+        summaryRes = R.string.analysis_help_aggression_summary,
+        bullets = listOf(
+            AnalysisHelpBullet(R.string.analysis_help_aggression_bullet_1, BulletTone.POSITIVE),
+            AnalysisHelpBullet(R.string.analysis_help_aggression_bullet_2, BulletTone.ACCENT),
+            AnalysisHelpBullet(R.string.analysis_help_aggression_bullet_3, BulletTone.NEGATIVE)
+        ),
+        tipRes = R.string.analysis_help_aggression_tip
     )
     AnalysisHelpTopic.WHALE_TRANSACTIONS -> AnalysisHelpSpec(
         iconRes = R.drawable.ic_swap_vert_24dp,

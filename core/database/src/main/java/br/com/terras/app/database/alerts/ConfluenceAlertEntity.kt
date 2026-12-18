@@ -78,8 +78,12 @@ data class ConfluenceAlertRecord(
             repeatIntervalMinutes = repeatIntervalMinutes
         )
 
-    fun isSatisfiedBy(score: Int, activePillarCount: Int): Boolean {
-        if (activePillarCount < 2) return false
+    fun isSatisfiedBy(
+        score: Int,
+        activePillarCount: Int,
+        hasConflict: Boolean = false
+    ): Boolean {
+        if (activePillarCount < 2 || hasConflict) return false
         val clampedTarget = targetScore.coerceIn(MIN_SCORE, MAX_SCORE)
         val clampedScore = score.coerceIn(MIN_SCORE, MAX_SCORE)
         return when (condition) {

@@ -50,6 +50,7 @@ import br.com.terras.app.common.settings.AppThemeMode
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -319,8 +320,8 @@ private fun <T> DrawerSegmentedOptionsRow(
     SegmentedControl(
         items = options.map { it.label },
         defaultSelectedItemIndex = selectedIndex,
+        size = SegmentedControlSize.LARGE,
         equalWidth = true,
-        itemHeight = 48.dp,
         chipHorizontalPadding = 8.dp,
         itemTestTags = options.map { it.testTag },
         itemBadges = options.map { it.badge },

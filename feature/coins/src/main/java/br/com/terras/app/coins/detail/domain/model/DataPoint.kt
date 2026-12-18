@@ -11,5 +11,8 @@ data class DataPoint(
     val hourLabel: String = "",
     val dayLabel: String = "",
     val timestampMillis: Long = 0L,
-    val volume: Double = 0.0
+    val volume: Double = 0.0,
+    val open: Double? = null,
+    val high: Double? = null,
+    val low: Double? = null
 )

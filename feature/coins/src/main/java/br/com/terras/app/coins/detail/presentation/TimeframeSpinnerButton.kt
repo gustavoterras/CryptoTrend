@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -84,7 +85,8 @@ internal fun TimeframeSpinnerButton(
     onSelectTimeframe: (DaysOfChart) -> Unit,
     buttonWidth: Dp,
     activeChipTextColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRealTimeActive: Boolean = false
 ) {
     if (secondaryTimeframes.isEmpty()) return
 
@@ -147,13 +149,8 @@ internal fun TimeframeSpinnerButton(
     ) {
         Box(
             modifier = Modifier
-                .size(width = buttonWidth, height = 32.dp)
-                .graphicsLayer {
-                    scaleX = buttonScale
-                    scaleY = buttonScale
-                }
-                .clip(CircleShape)
-                .background(buttonBgColor)
+                .width(buttonWidth)
+                .heightIn(min = 48.dp)
                 .semantics {
                     contentDescription = moreButtonCd
                     role = Role.DropdownList
@@ -272,26 +269,38 @@ internal fun TimeframeSpinnerButton(
                 .testTag("chart_timeframe_more_button"),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = buttonLabel,
-                style = if (isHighlightedPill) {
-                    MaterialTheme.typography.labelSmall
-                } else {
-                    MaterialTheme.typography.labelLarge
-                },
-                fontWeight = if (isHighlightedPill || isExpanded) {
-                    FontWeight.Bold
-                } else {
-                    FontWeight.Medium
-                },
-                color = buttonTextColor,
-                maxLines = 1,
-                softWrap = false
-            )
+            Box(
+                modifier = Modifier
+                    .size(width = buttonWidth, height = 32.dp)
+                    .graphicsLayer {
+                        scaleX = buttonScale
+                        scaleY = buttonScale
+                    }
+                    .clip(CircleShape)
+                    .background(buttonBgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = buttonLabel,
+                    style = if (isHighlightedPill) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    },
+                    fontWeight = if (isHighlightedPill || isExpanded) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Medium
+                    },
+                    color = buttonTextColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
 
         if (isExpanded) {
-            val popupOffsetY = with(density) { (32.dp + 8.dp).roundToPx() }
+            val popupOffsetY = with(density) { (44.dp).roundToPx() }
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, popupOffsetY),

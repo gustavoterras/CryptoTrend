@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -116,7 +117,8 @@ import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
-import br.com.terras.app.coins.detail.domain.TradingConfluenceCalculator
+import br.com.terras.app.coins.detail.domain.ConfluenceSessionSnapshot
+import br.com.terras.app.coins.detail.domain.ConfluenceTimelineTracker
 import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
 import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
@@ -141,6 +143,7 @@ import br.com.terras.app.coins.detail.presentation.whale.WhaleAddWalletModal
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisSection
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisUiState
+import br.com.terras.app.coins.detail.network.TradeTapeFilter
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisViewModel
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
@@ -164,6 +167,7 @@ import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.StaleCacheBanner
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
@@ -192,6 +196,7 @@ fun DetailActivityCompose(
     val lastUpdatedAtMillis by viewModel.lastUpdatedAtMillis.collectAsStateWithLifecycle()
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
     val isRealTimeActive by viewModel.isRealTimeActive.collectAsStateWithLifecycle()
+    val realTimeConnectionStatus by viewModel.realTimeConnectionStatus.collectAsStateWithLifecycle()
     val isRealTimeAvailable by viewModel.isRealTimeAvailable.collectAsStateWithLifecycle()
     val staleSnapshotTimestampMillis by viewModel.staleSnapshotTimestampMillis.collectAsStateWithLifecycle()
     val isOrderBookAvailable by remember(viewModel) {
@@ -298,6 +303,9 @@ fun DetailActivityCompose(
                 onOpenWhaleAiAnalysis = { whaleViewModel.openAiAnalysisSheet(forceRefresh = false) },
                 onToggleWhaleOrderBookPaused = whaleViewModel::toggleOrderBookPaused,
                 onSelectWhaleOrderBookRefreshInterval = whaleViewModel::selectOrderBookRefreshInterval,
+                onToggleWhaleTradeTapePaused = whaleViewModel::toggleTradeTapePaused,
+                onSelectWhaleTradeFlowRefreshInterval = whaleViewModel::selectTradeFlowRefreshInterval,
+                onSelectWhaleTradeTapeFilter = whaleViewModel::selectTradeTapeFilter,
                 isRefreshing = isRefreshing,
                 lastUpdatedAtMillis = lastUpdatedAtMillis,
                 refreshErrorMessage = refreshErrorMessage,
@@ -316,6 +324,7 @@ fun DetailActivityCompose(
                 },
                 isFavorite = isFavorite,
                 isRealTimeActive = isRealTimeActive,
+                realTimeConnectionStatus = realTimeConnectionStatus,
                 isRealTimeAvailable = isRealTimeAvailable,
                 staleSnapshotTimestampMillis = staleSnapshotTimestampMillis,
                 onToggleRealTime = { enabled ->
@@ -583,7 +592,15 @@ fun DetailActivityCompose(
                 onNavigateToAlerts = {
                     navHostController.navigate(Screen.PriceAlerts)
                 },
-                onNavigateToPortfolio = onNavigateToPortfolio
+                onNavigateToPortfolio = onNavigateToPortfolio,
+                onSyncConfluenceSession = { snapshot ->
+                    viewModel.handleIntent(
+                        DetailViewModel.DetailIntent.SyncConfluenceSession(
+                            coinSymbol = state.coin.symbol,
+                            snapshot = snapshot
+                        )
+                    )
+                }
             ) { days ->
                 viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart(id, days))
             }
@@ -635,6 +652,9 @@ fun OnCoinDetailSuccess(
     onOpenWhaleAiAnalysis: () -> Unit = {},
     onToggleWhaleOrderBookPaused: () -> Unit = {},
     onSelectWhaleOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
+    onToggleWhaleTradeTapePaused: () -> Unit = {},
+    onSelectWhaleTradeFlowRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
+    onSelectWhaleTradeTapeFilter: (TradeTapeFilter) -> Unit = {},
     isRefreshing: Boolean = false,
     lastUpdatedAtMillis: Long? = null,
     refreshErrorMessage: String? = null,
@@ -644,6 +664,7 @@ fun OnCoinDetailSuccess(
     onArticleClick: (String) -> Unit,
     isFavorite: Boolean = false,
     isRealTimeActive: Boolean = false,
+    realTimeConnectionStatus: DetailViewModel.RealTimeConnectionStatus = DetailViewModel.RealTimeConnectionStatus.IDLE,
     isRealTimeAvailable: Boolean = true,
     staleSnapshotTimestampMillis: Long? = null,
     onToggleRealTime: (Boolean) -> Unit = {},
@@ -686,6 +707,7 @@ fun OnCoinDetailSuccess(
     onDeleteConfluenceAlert: (Long) -> Unit = {},
     onNavigateToAlerts: () -> Unit = {},
     onNavigateToPortfolio: () -> Unit = {},
+    onSyncConfluenceSession: (ConfluenceSessionSnapshot) -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -704,12 +726,16 @@ fun OnCoinDetailSuccess(
     var showAiChartSheet by remember { mutableStateOf(false) }
     var showPriceAlertSheet by remember { mutableStateOf(false) }
     var quickAlertInitialMode by remember { mutableStateOf(QuickAlertMode.PRICE) }
+    var quickAlertPrefillPrice by remember { mutableStateOf<Double?>(null) }
+    var quickAlertPrefillDirection by remember { mutableStateOf<PriceAlertDirection?>(null) }
     var activeHelpTopic by remember { mutableStateOf<AnalysisHelpTopic?>(null) }
     var currentSelectedDays by rememberSaveable { mutableIntStateOf(DaysOfChart.DAY.value) }
     var selectedDetailTab by rememberSaveable(state.coin.symbol) {
         mutableStateOf(DetailContentTab.NEWS)
     }
-    val confluenceResult = remember(
+    val quoteCurrency = LocalActiveQuoteCurrency.current
+    val confluenceTracker = remember(state.coin.symbol) { ConfluenceTimelineTracker() }
+    val confluenceInput = remember(
         selectedTradingHorizon,
         chartDetailState,
         whaleUiState.orderBookWalls,
@@ -717,34 +743,56 @@ fun OnCoinDetailSuccess(
         whaleUiState.isOrderBookUnavailable,
         isOrderBookAvailable,
         isOrderBookLoading,
+        whaleUiState.tradeFlow,
         whaleUiState.exchangeFlow,
         whaleUiState.hasLoadedOnce,
         whaleUiState.isLoading,
         whaleUiState.supportedNetworks,
+        state.coin.rawPrice,
         state.coin.priceChangePercentageList,
         state.coin.extraPriceChangePercentageList,
-        state.coin.sentiment
+        state.coin.sentiment,
+        quoteCurrency,
+        usdToBrlRate
     ) {
         val chartPoints = (chartDetailState as? SuccessChart)?.chart?.chartData.orEmpty()
         val isObUnavailable = whaleUiState.isOrderBookUnavailable || !isOrderBookAvailable
         val isObLoading = !isObUnavailable &&
             (whaleUiState.orderBookWalls == null || whaleUiState.isOrderBookWallsLoading || isOrderBookLoading)
-        TradingConfluenceCalculator.calculate(
-            TradingConfluenceInput(
-                horizon = selectedTradingHorizon,
-                chartPrices = chartPoints.map { it.y },
-                chartVolumes = chartPoints.map { it.volume },
-                isChartLoading = chartDetailState is Loading,
-                orderBookWalls = whaleUiState.orderBookWalls,
-                isOrderBookLoading = isObLoading,
-                isOrderBookUnavailable = isObUnavailable,
-                exchangeFlow = whaleUiState.exchangeFlow,
-                hasLoadedWhaleData = whaleUiState.hasLoadedOnce,
-                isWhaleLoading = whaleUiState.isLoading,
-                supportedNetworks = whaleUiState.supportedNetworks,
-                coinDetail = state.coin
-            )
+        val effectiveUsdToLocal = if (quoteCurrency.equals("BRL", ignoreCase = true) && (usdToBrlRate ?: 0.0) > 0.0) {
+            usdToBrlRate!!
+        } else {
+            1.0
+        }
+        TradingConfluenceInput(
+            horizon = selectedTradingHorizon,
+            chartPrices = chartPoints.map { it.y },
+            chartVolumes = chartPoints.map { it.volume },
+            isChartLoading = chartDetailState is Loading,
+            orderBookWalls = whaleUiState.orderBookWalls,
+            isOrderBookLoading = isObLoading,
+            isOrderBookUnavailable = isObUnavailable,
+            exchangeFlow = whaleUiState.exchangeFlow,
+            hasLoadedWhaleData = whaleUiState.hasLoadedOnce,
+            isWhaleLoading = whaleUiState.isLoading,
+            supportedNetworks = whaleUiState.supportedNetworks,
+            coinDetail = state.coin,
+            chartHighs = chartPoints.map { it.high },
+            chartLows = chartPoints.map { it.low },
+            chartTimestamps = chartPoints.map { it.timestampMillis },
+            tradeFlow = whaleUiState.tradeFlow,
+            spotPrice = state.coin.rawPrice,
+            usdToLocalRate = effectiveUsdToLocal
         )
+    }
+    val confluenceSession = remember(confluenceTracker, confluenceInput) {
+        confluenceTracker.process(confluenceInput)
+    }
+    val confluenceResult = confluenceSession.currentResult
+    val timelineEvents = confluenceSession.timelineEvents
+
+    LaunchedEffect(state.coin.symbol, confluenceSession) {
+        onSyncConfluenceSession(confluenceSession)
     }
 
     LaunchedEffect(selectedDetailTab, isOrderBookAvailable) {
@@ -772,7 +820,6 @@ fun OnCoinDetailSuccess(
     var selectedCandleIndex by remember(isBarChart, currentSelectedDays, state.coin.symbol) {
         mutableStateOf<Int?>(null)
     }
-    val quoteCurrency = LocalActiveQuoteCurrency.current
     val volume24h = remember(state.coin.marketDataList) {
         state.coin.marketDataList
             .firstOrNull { it.first == "Trading Volume 24h" }
@@ -901,6 +948,8 @@ fun OnCoinDetailSuccess(
                     DetailAlertBellButton(
                         hasActiveAlerts = coinAlerts.any { it.isEnabled } || coinConfluenceAlerts.any { it.isEnabled },
                         onClick = {
+                            quickAlertPrefillPrice = null
+                            quickAlertPrefillDirection = null
                             quickAlertInitialMode = QuickAlertMode.PRICE
                             showPriceAlertSheet = true
                         }
@@ -1042,6 +1091,11 @@ fun OnCoinDetailSuccess(
                                     }
                                 }
                                 val statusSlotHeight = with(LocalDensity.current) { 22.sp.toDp() }.coerceAtLeast(24.dp)
+                                val statusDisplayState = if (isRealTimeAvailable && isRealTimeActive) {
+                                    realTimeConnectionStatus
+                                } else {
+                                    null
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1049,7 +1103,7 @@ fun OnCoinDetailSuccess(
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     AnimatedContent(
-                                        targetState = isRealTimeAvailable && isRealTimeActive,
+                                        targetState = statusDisplayState,
                                         contentAlignment = Alignment.CenterStart,
                                         transitionSpec = {
                                             fadeIn(
@@ -1061,9 +1115,10 @@ fun OnCoinDetailSuccess(
                                             ).using(null)
                                         },
                                         label = "detailStatusBadgeTransition"
-                                    ) { liveActive ->
-                                        if (liveActive) {
+                                    ) { activeStatus ->
+                                        if (activeStatus != null) {
                                             LivePulseBadge(
+                                                connectionStatus = activeStatus,
                                                 updatedTimeLabel = updatedTimeLabel,
                                                 modifier = Modifier.testTag("detail_live_badge")
                                             )
@@ -1158,13 +1213,11 @@ fun OnCoinDetailSuccess(
                                     defaultSelectedItemIndex = primaryTimeframes.indexOfFirst {
                                         it.value == currentSelectedDays
                                     },
+                                    size = SegmentedControlSize.SMALL,
                                     useFixedWidth = true,
                                     itemWidth = buttonWidth,
-                                    itemHeight = 32.dp,
                                     itemSpacing = spacingBetweenButtons,
-                                    chipHorizontalPadding = 0.dp,
-                                    chipVerticalPadding = 0.dp,
-                                    textStyle = MaterialTheme.typography.labelSmall
+                                    chipHorizontalPadding = 0.dp
                                 ) { index ->
                                     val selected = primaryTimeframes[index].value
                                     isMoreTimeframesExpanded = false
@@ -1183,7 +1236,8 @@ fun OnCoinDetailSuccess(
                                         selectedDaysOfChart(timeframe.value)
                                     },
                                     buttonWidth = buttonWidth,
-                                    activeChipTextColor = activeChipTextColor
+                                    activeChipTextColor = activeChipTextColor,
+                                    isRealTimeActive = effectiveRealTimeActive
                                 )
                             }
 
@@ -1196,40 +1250,54 @@ fun OnCoinDetailSuccess(
 
                                 Box(
                                     modifier = Modifier
-                                        .size(width = buttonWidth, height = 32.dp)
-                                        .clip(toggleShape)
-                                        .background(
-                                            if (isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
-                                        )
+                                        .width(buttonWidth)
+                                        .heightIn(min = 48.dp)
                                         .testTag("chart_type_bar_button")
                                         .clickable { isBarChart = true },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_candlestick_chart_24dp),
-                                        contentDescription = stringResource(R.string.detail_bar_chart_cd),
-                                        tint = if (isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = buttonWidth, height = 32.dp)
+                                            .clip(toggleShape)
+                                            .background(
+                                                if (isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_candlestick_chart_24dp),
+                                            contentDescription = stringResource(R.string.detail_bar_chart_cd),
+                                            tint = if (isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(width = buttonWidth, height = 32.dp)
-                                        .clip(toggleShape)
-                                        .background(
-                                            if (!isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
-                                        )
+                                        .width(buttonWidth)
+                                        .heightIn(min = 48.dp)
                                         .testTag("chart_type_line_button")
                                         .clickable { isBarChart = false },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_show_chart_24dp),
-                                        contentDescription = stringResource(R.string.detail_line_chart_cd),
-                                        tint = if (!isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = buttonWidth, height = 32.dp)
+                                            .clip(toggleShape)
+                                            .background(
+                                                if (!isBarChart) MaterialTheme.colorScheme.scrim else inactiveToggleBg
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_show_chart_24dp),
+                                            contentDescription = stringResource(R.string.detail_line_chart_cd),
+                                            tint = if (!isBarChart) activeChipTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
 
                                 IndicatorSpinnerButton(
@@ -1332,14 +1400,10 @@ fun OnCoinDetailSuccess(
                                             }
                                         )
                                     } else {
-                                        val volumes = chartData.mapIndexed { idx, dp ->
-                                            if (dp.volume > 0.0 && dp.volume.isFinite()) {
-                                                dp.volume
-                                            } else {
-                                                val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
-                                                (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
-                                            }
-                                        }
+                                        val volumes = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
+                                            volumes = chartData.map { it.volume },
+                                            prices = chartData.map { it.y }
+                                        )
                                         ChartTechnicalIndicatorCalculator.calculateVwap(
                                             prices = chartData.map { it.y },
                                             volumes = volumes,
@@ -1365,14 +1429,10 @@ fun OnCoinDetailSuccess(
                                             config = chartIndicatorConfig
                                         )
                                     } else {
-                                        val volumes = chartData.mapIndexed { idx, dp ->
-                                            if (dp.volume > 0.0 && dp.volume.isFinite()) {
-                                                dp.volume
-                                            } else {
-                                                val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
-                                                (kotlin.math.abs(dp.y - prevY).coerceAtLeast(dp.y * 0.002)) * 120.0
-                                            }
-                                        }
+                                        val volumes = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
+                                            volumes = chartData.map { it.volume },
+                                            prices = chartData.map { it.y }
+                                        )
                                         val isUpFlags = chartData.mapIndexed { idx, dp ->
                                             val prevY = chartData.getOrNull(idx - 1)?.y ?: dp.y
                                             dp.y >= prevY
@@ -1623,24 +1683,6 @@ fun OnCoinDetailSuccess(
                                 .testTag("detail_tab_content_analysis"),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            TradingConfluenceSection(
-                                result = confluenceResult,
-                                selectedHorizon = selectedTradingHorizon,
-                                onSelectHorizon = onSelectTradingHorizon,
-                                onHelpClick = { activeHelpTopic = it },
-                                hasActiveConfluenceAlerts = coinConfluenceAlerts.any { it.isEnabled },
-                                onCreateAlertClick = {
-                                    quickAlertInitialMode = QuickAlertMode.CONFLUENCE
-                                    showPriceAlertSheet = true
-                                }
-                            )
-
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 18.dp),
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-
                             if (hasPeriodChanges) {
                                 PriceChangePeriodStrip(
                                     primaryPeriods = state.coin.priceChangePercentageList,
@@ -1654,6 +1696,24 @@ fun OnCoinDetailSuccess(
                                     color = MaterialTheme.colorScheme.outlineVariant
                                 )
                             }
+
+                            val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
+                            val activeLocale = remember(activeCurrency) {
+                                localeForVsCurrency(activeCurrency, br.com.terras.app.common.defaultContentLocale())
+                            }
+                            TradingConfluenceSection(
+                                result = confluenceResult,
+                                onHelpClick = { activeHelpTopic = it },
+                                priceFormatter = { price -> price.formatLivePrice(activeLocale) },
+                                timelineEvents = timelineEvents,
+                                scoreHistory = confluenceSession.scoreHistory
+                            )
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
 
                             state.coin.sentiment?.let { sentiment ->
                                 CommunitySentimentSection(
@@ -1679,6 +1739,9 @@ fun OnCoinDetailSuccess(
                                 onOpenAiAnalysis = onOpenWhaleAiAnalysis,
                                 onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
                                 onSelectOrderBookRefreshInterval = onSelectWhaleOrderBookRefreshInterval,
+                                onToggleTradeTapePaused = onToggleWhaleTradeTapePaused,
+                                onSelectTradeFlowRefreshInterval = onSelectWhaleTradeFlowRefreshInterval,
+                                onSelectTradeTapeFilter = onSelectWhaleTradeTapeFilter,
                                 orderBookState = orderBookState,
                                 orderBookStateFlow = orderBookStateFlow,
                                 onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
@@ -1996,11 +2059,12 @@ fun OnCoinDetailSuccess(
         }
 
         if (showAiChartSheet) {
+            val days = (chartDetailState as? SuccessChart)?.days ?: currentSelectedDays
+            val baseTimeframe = DaysOfChart.entries.firstOrNull { it.value == days }?.text ?: "${days}D"
             val activeTimeframe = if (isRealTimeActive) {
-                stringResource(R.string.detail_chart_period_rt)
+                "$baseTimeframe • ${stringResource(R.string.detail_chart_period_rt)}"
             } else {
-                val days = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
-                DaysOfChart.entries.firstOrNull { it.value == days }?.text ?: "${days}D"
+                baseTimeframe
             }
             if (aiChartSheetContent != null) {
                 aiChartSheetContent(isBarChart, activeTimeframe) { showAiChartSheet = false }
@@ -2047,8 +2111,10 @@ fun OnCoinDetailSuccess(
             }
             val aboveWord = stringResource(R.string.alert_direction_above)
             val belowWord = stringResource(R.string.alert_direction_below)
-            val shortHorizonWord = stringResource(R.string.analysis_confluence_horizon_short)
-            val swingHorizonWord = stringResource(R.string.analysis_confluence_horizon_swing)
+            val strongBuyWord = stringResource(R.string.analysis_confluence_verdict_strong_buy)
+            val buyWord = stringResource(R.string.analysis_confluence_verdict_buy)
+            val sellWord = stringResource(R.string.analysis_confluence_verdict_sell)
+            val strongSellWord = stringResource(R.string.analysis_confluence_verdict_strong_sell)
             PriceAlertQuickSheet(
                 coinName = state.coin.name,
                 coinSymbol = state.coin.symbol,
@@ -2083,16 +2149,22 @@ fun OnCoinDetailSuccess(
                 onCreateConfluenceAlert = { submission ->
                     onCreateConfluenceAlert(submission)
                     showPriceAlertSheet = false
-                    val horizonLabel = if (submission.horizon == ConfluenceAlertHorizon.SHORT_TERM) {
-                        shortHorizonWord
-                    } else {
-                        swingHorizonWord
+                    val signalLabel = when (
+                        br.com.terras.app.coins.alerts.ConfluenceAlertSignalPreset.fromAlert(
+                            submission.condition,
+                            submission.targetScore
+                        )
+                    ) {
+                        br.com.terras.app.coins.alerts.ConfluenceAlertSignalPreset.STRONG_BUY -> strongBuyWord
+                        br.com.terras.app.coins.alerts.ConfluenceAlertSignalPreset.BUY -> buyWord
+                        br.com.terras.app.coins.alerts.ConfluenceAlertSignalPreset.SELL -> sellWord
+                        br.com.terras.app.coins.alerts.ConfluenceAlertSignalPreset.STRONG_SELL -> strongSellWord
                     }
                     val conditionSymbol = if (submission.condition == ConfluenceAlertCondition.ABOVE) "≥" else "≤"
                     val snackbarMessage = context.getString(
                         R.string.alert_confluence_created_snackbar,
                         state.coin.symbol.uppercase(Locale.US),
-                        horizonLabel,
+                        signalLabel,
                         conditionSymbol,
                         formatConfluenceSignedScore(submission.targetScore)
                     )
@@ -2105,7 +2177,13 @@ fun OnCoinDetailSuccess(
                 onDeleteConfluenceAlert = onDeleteConfluenceAlert,
                 activeVsCurrency = activeCurrency,
                 usdToBrlRate = usdToBrlRate,
-                onDismiss = { showPriceAlertSheet = false }
+                initialSuggestedTargetPrice = quickAlertPrefillPrice,
+                initialSuggestedDirection = quickAlertPrefillDirection,
+                onDismiss = {
+                    quickAlertPrefillPrice = null
+                    quickAlertPrefillDirection = null
+                    showPriceAlertSheet = false
+                }
             )
         }
     }
@@ -2320,21 +2398,24 @@ private fun OnCoinDetailError(
 
 @Composable
 private fun LivePulseBadge(
+    connectionStatus: DetailViewModel.RealTimeConnectionStatus,
     updatedTimeLabel: String?,
     modifier: Modifier = Modifier
 ) {
+    val isConnected = connectionStatus == DetailViewModel.RealTimeConnectionStatus.CONNECTED
+    val isReconnecting = connectionStatus == DetailViewModel.RealTimeConnectionStatus.RECONNECTING
     val transition = rememberInfiniteTransition(label = "detailLiveBadgePulse")
     val coreAlphaState = transition.animateFloat(
-        initialValue = 0.45f,
+        initialValue = if (isConnected) 0.45f else 0.55f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = if (isConnected) 750 else 1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "detailLiveCoreAlpha"
     )
     val haloAlphaState = transition.animateFloat(
-        initialValue = 0.55f,
+        initialValue = if (isConnected) 0.55f else 0f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1300, easing = FastOutSlowInEasing),
@@ -2342,12 +2423,26 @@ private fun LivePulseBadge(
         ),
         label = "detailLiveHaloAlpha"
     )
-    val liveColor = TrendColor.UP.textColor
+    val badgeColor = when {
+        isConnected -> TrendColor.UP.textColor
+        isReconnecting -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val badgeText = when {
+        isConnected && updatedTimeLabel != null ->
+            "${stringResource(R.string.detail_live_badge)} • $updatedTimeLabel"
+        isConnected ->
+            stringResource(R.string.detail_live_badge)
+        isReconnecting ->
+            stringResource(R.string.detail_live_reconnecting)
+        else ->
+            stringResource(R.string.detail_live_connecting)
+    }
 
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = liveColor.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, liveColor.copy(alpha = 0.35f)),
+        color = badgeColor.copy(alpha = if (isConnected) 0.14f else 0.10f),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
         modifier = modifier
     ) {
         Row(
@@ -2359,32 +2454,30 @@ private fun LivePulseBadge(
                 modifier = Modifier.size(10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .graphicsLayer { alpha = haloAlphaState.value }
-                        .clip(CircleShape)
-                        .background(liveColor)
-                )
+                if (isConnected) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .graphicsLayer { alpha = haloAlphaState.value }
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .graphicsLayer { alpha = coreAlphaState.value }
                         .clip(CircleShape)
-                        .background(liveColor)
+                        .background(badgeColor)
                 )
             }
             Text(
-                text = if (updatedTimeLabel != null) {
-                    "${stringResource(R.string.detail_live_badge)} • $updatedTimeLabel"
-                } else {
-                    stringResource(R.string.detail_live_badge)
-                },
+                text = badgeText,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = liveColor,
+                color = badgeColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -2407,54 +2500,61 @@ private fun RealTimePeriodChip(
     val chipShape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
-            .height(height)
+            .heightIn(min = 48.dp)
             .widthIn(min = width)
-            .clip(chipShape)
-            .background(
-                if (isActive) accentColor else MaterialTheme.colorScheme.tertiary
-            )
-            .clickable(onClickLabel = stringResource(R.string.detail_rt_toggle_cd), onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .clickable(onClickLabel = stringResource(R.string.detail_rt_toggle_cd), onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        Box(
+            modifier = Modifier
+                .height(height)
+                .widthIn(min = width)
+                .clip(chipShape)
+                .background(
+                    if (isActive) accentColor else MaterialTheme.colorScheme.tertiary
+                )
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            if (isActive) {
-                val transition = rememberInfiniteTransition(label = "rtChipBlink")
-                val blinkAlphaState = transition.animateFloat(
-                    initialValue = 0.3f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "rtChipDotAlpha"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .graphicsLayer { alpha = blinkAlphaState.value }
-                        .clip(CircleShape)
-                        .background(selectedTextColor)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(TrendColor.UP.textColor)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (isActive) {
+                    val transition = rememberInfiniteTransition(label = "rtChipBlink")
+                    val blinkAlphaState = transition.animateFloat(
+                        initialValue = 0.3f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "rtChipDotAlpha"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .graphicsLayer { alpha = blinkAlphaState.value }
+                            .clip(CircleShape)
+                            .background(selectedTextColor)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(TrendColor.UP.textColor)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.detail_chart_period_rt),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActive) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-            Text(
-                text = stringResource(R.string.detail_chart_period_rt),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (isActive) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

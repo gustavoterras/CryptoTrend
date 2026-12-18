@@ -1,7 +1,7 @@
 package br.com.terras.app.coinbase.products
 
 import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
-import br.com.terras.app.network.di.WebSocketHttpClient
+import br.com.terras.app.network.di.DefaultHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.request.get
@@ -31,7 +31,7 @@ object NoOpCoinbaseProductsService : CoinbaseProductsService {
 @Singleton
 class CoinbaseProductsServiceImpl @Inject constructor(
     @CoinbaseProductsUrl private val productsUrl: String,
-    @WebSocketHttpClient private val client: HttpClient,
+    @DefaultHttpClient private val client: HttpClient,
     private val json: Json
 ) : CoinbaseProductsService {
 

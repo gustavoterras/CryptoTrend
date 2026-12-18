@@ -66,6 +66,7 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
@@ -144,12 +145,9 @@ fun PortfolioEvolutionSection(
         SegmentedControl(
             items = periodLabels,
             defaultSelectedItemIndex = periods.indexOf(selectedPeriod).coerceAtLeast(0),
+            size = SegmentedControlSize.SMALL,
             equalWidth = true,
-            itemHeight = 32.dp,
-            itemSpacing = 6.dp,
             chipHorizontalPadding = 4.dp,
-            chipVerticalPadding = 4.dp,
-            textStyle = MaterialTheme.typography.labelSmall,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("portfolio_evolution_periods")

@@ -1,74 +1,76 @@
 package br.com.terras.app.coins.detail.presentation
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.terras.app.coins.detail.domain.ConfluenceScorePoint
+import br.com.terras.app.coins.detail.domain.ConfluenceTimelineEvent
 import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingHorizon
 import br.com.terras.app.coins.detail.domain.TradingVerdict
+import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.cryptotrend.core.dsm.R
-import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.TrendColor
-import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun TradingConfluenceSection(
     result: TradingConfluenceResult,
-    selectedHorizon: TradingHorizon,
-    onSelectHorizon: (TradingHorizon) -> Unit,
     onHelpClick: (AnalysisHelpTopic) -> Unit,
     modifier: Modifier = Modifier,
-    hasActiveConfluenceAlerts: Boolean = false,
-    onCreateAlertClick: (() -> Unit)? = null
+    priceFormatter: (Double) -> String = { price -> String.format(java.util.Locale.US, "$%.2f", price) },
+    timelineEvents: List<ConfluenceTimelineEvent> = emptyList(),
+    scoreHistory: List<ConfluenceScorePoint> = emptyList()
 ) {
     val buyColor = TrendColor.UP.textColor
     val sellColor = TrendColor.DOWN.textColor
     val neutralColor = MaterialTheme.colorScheme.onSurfaceVariant
-    var showDetailsDialog by rememberSaveable { mutableStateOf(false) }
 
     val verdictAccentColor by animateColorAsState(
         targetValue = when (result.verdict) {
@@ -93,54 +95,19 @@ internal fun TradingConfluenceSection(
             onHelpClick = onHelpClick,
             iconRes = R.drawable.ic_show_chart_24dp,
             trailing = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.analysis_confluence_active_pillars,
-                            result.activePillarCount,
-                            result.pillars.size
-                        ),
-                        style = MaterialTheme.typography.labelSmall.merge(
-                            TextStyle(fontFeatureSettings = "tnum")
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("confluence_active_pillars_label")
-                    )
-                    if (onCreateAlertClick != null) {
-                        IconButton(
-                            onClick = onCreateAlertClick,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("confluence_create_alert_button")
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    id = if (hasActiveConfluenceAlerts) {
-                                        R.drawable.ic_notifications_active_24dp
-                                    } else {
-                                        R.drawable.ic_notifications_24dp
-                                    }
-                                ),
-                                contentDescription = stringResource(R.string.alert_confluence_create_from_signal_cd),
-                                tint = if (hasActiveConfluenceAlerts) {
-                                    MaterialTheme.colorScheme.scrim
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = stringResource(
+                        R.string.analysis_confluence_active_pillars,
+                        result.activePillarCount,
+                        result.pillars.size
+                    ),
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("confluence_active_pillars_label")
+                )
             }
-        )
-
-        TradingHorizonSelector(
-            selectedHorizon = selectedHorizon,
-            onSelectHorizon = onSelectHorizon
         )
 
         if (result.isLoadingInitial) {
@@ -151,50 +118,22 @@ internal fun TradingConfluenceSection(
                 verdictColor = verdictAccentColor
             )
 
-            ConfluenceBipolarGauge(
-                score = result.score,
+            ConfluenceScoreHistoryChart(
+                currentScore = result.score,
+                scoreHistory = scoreHistory,
                 buyColor = buyColor,
                 sellColor = sellColor,
-                markerColor = verdictAccentColor,
-                onClick = { showDetailsDialog = true }
+                markerColor = verdictAccentColor
+            )
+
+            ConfluenceTimelineCard(
+                events = timelineEvents,
+                buyColor = buyColor,
+                sellColor = sellColor,
+                priceFormatter = priceFormatter
             )
         }
     }
-
-    if (showDetailsDialog && !result.isLoadingInitial) {
-        TradingConfluenceDetailsBottomSheet(
-            result = result,
-            selectedHorizon = selectedHorizon,
-            verdictColor = verdictAccentColor,
-            buyColor = buyColor,
-            sellColor = sellColor,
-            onDismiss = { showDetailsDialog = false }
-        )
-    }
-}
-
-@Composable
-private fun TradingHorizonSelector(
-    selectedHorizon: TradingHorizon,
-    onSelectHorizon: (TradingHorizon) -> Unit
-) {
-    val horizons = listOf(TradingHorizon.SHORT_TERM, TradingHorizon.SWING)
-    SegmentedControl(
-        items = listOf(
-            stringResource(R.string.analysis_confluence_horizon_short),
-            stringResource(R.string.analysis_confluence_horizon_swing)
-        ),
-        defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
-        equalWidth = true,
-        itemHeight = 48.dp,
-        itemTestTags = listOf("confluence_horizon_short", "confluence_horizon_swing"),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("confluence_horizon_selector"),
-        onItemSelection = { index ->
-            horizons.getOrNull(index)?.let(onSelectHorizon)
-        }
-    )
 }
 
 @Composable
@@ -267,109 +206,346 @@ internal fun VerdictSummaryRow(
 }
 
 @Composable
-private fun ConfluenceBipolarGauge(
-    score: Int,
+private fun ConfluenceScoreHistoryChart(
+    currentScore: Int,
+    scoreHistory: List<ConfluenceScorePoint>,
     buyColor: Color,
     sellColor: Color,
-    markerColor: Color,
-    onClick: () -> Unit
+    markerColor: Color
 ) {
-    val targetFraction = ((score.coerceIn(-100, 100) + 100f) / 200f).coerceIn(0.02f, 0.98f)
-    val animatedFractionState = animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = tween(durationMillis = 260),
-        label = "confluenceGaugePosition"
+    val animatedLatestScore by animateFloatAsState(
+        targetValue = currentScore.coerceIn(-100, 100).toFloat(),
+        animationSpec = tween(durationMillis = 240),
+        label = "confluenceLatestScoreY"
     )
-    val trackBackground = MaterialTheme.colorScheme.tertiary
-    val centerTickColor = MaterialTheme.colorScheme.outline
+    val pulseTransition = rememberInfiniteTransition(label = "confluenceLatestPointPulse")
+    val pulseProgress by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "confluencePulseRipple"
+    )
+    val pulseCoreAlpha by pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "confluencePulseCore"
+    )
+    val zeroLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    val surfaceBackgroundColor = MaterialTheme.colorScheme.background
+    val locale = defaultContentLocale()
+    val timeFormatter = remember(locale) {
+        DateTimeFormatter.ofPattern("HH:mm:ss", locale)
+    }
+    val startLabel = remember(scoreHistory.firstOrNull()?.timestampMillis, scoreHistory.size, timeFormatter) {
+        val firstTs = scoreHistory.firstOrNull()?.timestampMillis
+        if (firstTs != null && scoreHistory.size >= 2) {
+            Instant.ofEpochMilli(firstTs)
+                .atZone(ZoneId.systemDefault())
+                .format(timeFormatter)
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(
-                role = Role.Button,
-                onClickLabel = stringResource(R.string.analysis_confluence_bar_tap_cd),
-                onClick = onClick
-            )
-            .padding(vertical = 8.dp)
-            .testTag("confluence_bipolar_gauge_button"),
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+            .padding(vertical = 4.dp)
+            .testTag("confluence_score_history_chart_container"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Canvas(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(14.dp)
-                .testTag("confluence_bipolar_gauge")
+                .height(106.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val barHeight = 8.dp.toPx()
-            val barTop = (size.height - barHeight) / 2f
-            val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("confluence_score_history_chart")
+            ) {
+                val leftPad = 5.dp.toPx()
+                val topPad = 10.dp.toPx()
+                val bottomPad = 10.dp.toPx()
+                val rightPad = 10.dp.toPx()
+                val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val usableWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                val plotEndX = leftPad + usableWidth
 
-            drawRoundRect(
-                color = trackBackground,
-                topLeft = Offset(0f, barTop),
-                size = Size(size.width, barHeight),
-                cornerRadius = corner
-            )
+                fun yForScore(score: Float): Float {
+                    val norm = ((score.coerceIn(-100f, 100f) + 100f) / 200f)
+                    return topPad + usableHeight * (1f - norm)
+                }
 
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        sellColor.copy(alpha = 0.65f),
-                        trackBackground,
-                        buyColor.copy(alpha = 0.65f)
-                    )
-                ),
-                topLeft = Offset(0f, barTop),
-                size = Size(size.width, barHeight),
-                cornerRadius = corner
-            )
+                val zeroY = yForScore(0f)
+                val strongBuyY = yForScore(55f)
+                val strongSellY = yForScore(-55f)
 
-            val centerX = size.width / 2f
-            drawLine(
-                color = centerTickColor.copy(alpha = 0.65f),
-                start = Offset(centerX, barTop - 2.dp.toPx()),
-                end = Offset(centerX, barTop + barHeight + 2.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
+                // Subtle Strong Buy (+55..+100) and Strong Sell (-55..-100) reference zones
+                drawRect(
+                    color = buyColor.copy(alpha = 0.06f),
+                    topLeft = Offset(leftPad, topPad),
+                    size = Size(usableWidth, (strongBuyY - topPad).coerceAtLeast(0f))
+                )
+                drawRect(
+                    color = sellColor.copy(alpha = 0.06f),
+                    topLeft = Offset(leftPad, strongSellY),
+                    size = Size(usableWidth, (topPad + usableHeight - strongSellY).coerceAtLeast(0f))
+                )
 
-            val markerX = (size.width * animatedFractionState.value).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
-            val markerRadius = 6.dp.toPx()
-            drawCircle(
-                color = Color.White,
-                radius = markerRadius,
-                center = Offset(markerX, size.height / 2f)
-            )
-            drawCircle(
-                color = markerColor,
-                radius = markerRadius - 2.dp.toPx(),
-                center = Offset(markerX, size.height / 2f)
-            )
+                val fineDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                drawLine(
+                    color = buyColor.copy(alpha = 0.30f),
+                    start = Offset(leftPad, strongBuyY),
+                    end = Offset(plotEndX, strongBuyY),
+                    strokeWidth = 0.9.dp.toPx(),
+                    pathEffect = fineDash
+                )
+                drawLine(
+                    color = sellColor.copy(alpha = 0.30f),
+                    start = Offset(leftPad, strongSellY),
+                    end = Offset(plotEndX, strongSellY),
+                    strokeWidth = 0.9.dp.toPx(),
+                    pathEffect = fineDash
+                )
+
+                // Centerline at 0
+                drawLine(
+                    color = zeroLineColor,
+                    start = Offset(leftPad, zeroY),
+                    end = Offset(plotEndX, zeroY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                )
+
+                val seriesScores: List<Float> = when {
+                    scoreHistory.size >= 2 -> scoreHistory.dropLast(1).map { it.score.coerceIn(-100, 100).toFloat() } + animatedLatestScore
+                    else -> listOf(animatedLatestScore, animatedLatestScore)
+                }
+
+                val count = seriesScores.size
+                val stepX = if (count > 1) usableWidth / (count - 1).toFloat() else usableWidth
+                val strokeWidthPx = 2.dp.toPx()
+
+                // Draw bipolar segments split cleanly at zero crossings
+                for (i in 0 until count - 1) {
+                    val s1 = seriesScores[i]
+                    val s2 = seriesScores[i + 1]
+                    val x1 = leftPad + i * stepX
+                    val x2 = leftPad + (i + 1) * stepX
+                    val y1 = yForScore(s1)
+                    val y2 = yForScore(s2)
+
+                    val crossesZero = (s1 > 0f && s2 < 0f) || (s1 < 0f && s2 > 0f)
+                    if (crossesZero) {
+                        val t = (s1 / (s1 - s2)).coerceIn(0f, 1f)
+                        val crossX = x1 + (x2 - x1) * t
+                        drawBipolarSegment(
+                            xStart = x1,
+                            yStart = y1,
+                            xEnd = crossX,
+                            yEnd = zeroY,
+                            zeroY = zeroY,
+                            isBullish = s1 >= 0f,
+                            buyColor = buyColor,
+                            sellColor = sellColor,
+                            strokeWidthPx = strokeWidthPx
+                        )
+                        drawBipolarSegment(
+                            xStart = crossX,
+                            yStart = zeroY,
+                            xEnd = x2,
+                            yEnd = y2,
+                            zeroY = zeroY,
+                            isBullish = s2 >= 0f,
+                            buyColor = buyColor,
+                            sellColor = sellColor,
+                            strokeWidthPx = strokeWidthPx
+                        )
+                    } else {
+                        val isBullish = if (s1 == 0f && s2 == 0f) {
+                            currentScore >= 0
+                        } else {
+                            (s1 + s2) >= 0f
+                        }
+                        drawBipolarSegment(
+                            xStart = x1,
+                            yStart = y1,
+                            xEnd = x2,
+                            yEnd = y2,
+                            zeroY = zeroY,
+                            isBullish = isBullish,
+                            buyColor = buyColor,
+                            sellColor = sellColor,
+                            strokeWidthPx = strokeWidthPx
+                        )
+                    }
+                }
+
+                // Standardized hollow-ring event markers matching LineChartCompose & BarChartCompose
+                val eventDotRadiusPx = 3.5.dp.toPx()
+                val eventDotStrokePx = 2.dp.toPx()
+                if (scoreHistory.size >= 2) {
+                    scoreHistory.forEachIndexed { idx, point ->
+                        if (idx < count - 1 && point.isKeyEvent) {
+                            val px = leftPad + idx * stepX
+                            val py = yForScore(point.score.coerceIn(-100, 100).toFloat())
+                            val ptColor = when (point.verdict) {
+                                TradingVerdict.STRONG_BUY, TradingVerdict.BUY -> buyColor
+                                TradingVerdict.STRONG_SELL, TradingVerdict.SELL -> sellColor
+                                TradingVerdict.NEUTRAL -> zeroLineColor
+                            }
+                            drawCircle(
+                                color = surfaceBackgroundColor,
+                                radius = eventDotRadiusPx,
+                                center = Offset(px, py),
+                                style = Fill
+                            )
+                            drawCircle(
+                                color = ptColor,
+                                radius = eventDotRadiusPx,
+                                center = Offset(px, py),
+                                style = Stroke(width = eventDotStrokePx)
+                            )
+                        }
+                    }
+                }
+
+                // Standardized live pulsing endpoint matching LineChartCompose & BarChartCompose
+                val lastX = plotEndX
+                val lastY = yForScore(animatedLatestScore)
+                val haloMinRadius = 3.5.dp.toPx()
+                val haloMaxRadius = 9.5.dp.toPx()
+                val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
+                val currentHaloAlpha = (1f - pulseProgress) * 0.36f
+                drawCircle(
+                    color = markerColor.copy(alpha = currentHaloAlpha),
+                    radius = currentHaloRadius,
+                    center = Offset(lastX, lastY),
+                    style = Fill
+                )
+                drawCircle(
+                    color = surfaceBackgroundColor,
+                    radius = 4.2.dp.toPx(),
+                    center = Offset(lastX, lastY),
+                    style = Fill
+                )
+                drawCircle(
+                    color = markerColor.copy(alpha = pulseCoreAlpha),
+                    radius = 3.0.dp.toPx(),
+                    center = Offset(lastX, lastY),
+                    style = Fill
+                )
+            }
+
+            // Compact vertical scale labels (+100 / +55 / 0 / -55 / -100)
+            Column(
+                modifier = Modifier
+                    .width(28.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                ScaleAxisLabel("+100", buyColor.copy(alpha = 0.85f))
+                ScaleAxisLabel("+55", buyColor.copy(alpha = 0.65f))
+                ScaleAxisLabel("0", MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                ScaleAxisLabel("-55", sellColor.copy(alpha = 0.65f))
+                ScaleAxisLabel("-100", sellColor.copy(alpha = 0.85f))
+            }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 34.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(R.string.analysis_confluence_scale_sell),
+                text = startLabel ?: stringResource(R.string.analysis_confluence_chart_history_start),
                 style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                color = sellColor.copy(alpha = 0.85f)
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             )
             Text(
-                text = stringResource(R.string.analysis_confluence_scale_neutral),
-                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = stringResource(R.string.analysis_confluence_scale_buy),
-                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                color = buyColor.copy(alpha = 0.85f)
+                text = stringResource(R.string.analysis_confluence_chart_now),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             )
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBipolarSegment(
+    xStart: Float,
+    yStart: Float,
+    xEnd: Float,
+    yEnd: Float,
+    zeroY: Float,
+    isBullish: Boolean,
+    buyColor: Color,
+    sellColor: Color,
+    strokeWidthPx: Float
+) {
+    val segColor = if (isBullish) buyColor else sellColor
+    val areaPath = Path().apply {
+        moveTo(xStart, zeroY)
+        lineTo(xStart, yStart)
+        lineTo(xEnd, yEnd)
+        lineTo(xEnd, zeroY)
+        close()
+    }
+    val topY = minOf(yStart, yEnd, zeroY)
+    val bottomY = maxOf(yStart, yEnd, zeroY)
+    val brush = if (isBullish) {
+        Brush.verticalGradient(
+            colors = listOf(segColor.copy(alpha = 0.24f), segColor.copy(alpha = 0.02f)),
+            startY = topY,
+            endY = zeroY.coerceAtLeast(topY + 1f)
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(segColor.copy(alpha = 0.02f), segColor.copy(alpha = 0.24f)),
+            startY = zeroY,
+            endY = bottomY.coerceAtLeast(zeroY + 1f)
+        )
+    }
+    drawPath(path = areaPath, brush = brush)
+    drawLine(
+        color = segColor,
+        start = Offset(xStart, yStart),
+        end = Offset(xEnd, yEnd),
+        strokeWidth = strokeWidthPx,
+        cap = StrokeCap.Round
+    )
+}
+
+@Composable
+private fun ScaleAxisLabel(
+    text: String,
+    color: Color
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+        fontSize = 9.5.sp,
+        lineHeight = 11.sp,
+        color = color,
+        textAlign = TextAlign.End,
+        maxLines = 1
+    )
 }
 
 @Composable
@@ -407,51 +583,35 @@ private fun TradingConfluenceSkeleton() {
                     .background(shimmerBrush)
             )
         }
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                .height(106.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(shimmerBrush)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(CircleShape)
-                        .background(shimmerBrush)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 50.dp, height = 10.dp)
-                        .clip(CircleShape)
-                        .background(shimmerBrush)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 10.dp)
-                        .clip(CircleShape)
-                        .background(shimmerBrush)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(width = 52.dp, height = 10.dp)
-                        .clip(CircleShape)
-                        .background(shimmerBrush)
-                )
-            }
+                    .size(width = 48.dp, height = 10.dp)
+                    .clip(CircleShape)
+                    .background(shimmerBrush)
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 82.dp, height = 10.dp)
+                    .clip(CircleShape)
+                    .background(shimmerBrush)
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 42.dp, height = 10.dp)
+                    .clip(CircleShape)
+                    .background(shimmerBrush)
+            )
         }
     }
 }
-

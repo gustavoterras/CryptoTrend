@@ -4,6 +4,8 @@ import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.CoinbaseProductsServiceImpl
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
+import br.com.terras.app.coinbase.ws.AdvancedTradeWsEnvelope
+import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
 import br.com.terras.app.coingecko.fx.CoinGeckoUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.coingecko.price.CoinGeckoSimplePriceService
@@ -192,6 +194,7 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
 
         wsClient.webSocket(urlString = coinbaseWsUrl) {
             send(Frame.Text(buildTickerBatchSubscribeFrame(productIds)))
+            send(Frame.Text(AdvancedTradeWsProtocol.buildHeartbeatsSubscribeFrame()))
 
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
@@ -248,29 +251,23 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         fxRate: Double,
         nowMillis: Long = System.currentTimeMillis()
     ): TickerBatchFrameOutcome {
-        val root = runCatching { json.parseToJsonElement(rawText).jsonObject }.getOrNull()
+        val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
             ?: return TickerBatchFrameOutcome.Ignored
 
-        val type = root["type"]?.jsonPrimitive?.contentOrNull?.lowercase(Locale.US)
-            ?: return TickerBatchFrameOutcome.Ignored
-
-        if (type == "error") {
-            val reason = root["reason"]?.jsonPrimitive?.contentOrNull
-                ?: root["message"]?.jsonPrimitive?.contentOrNull
-                ?: "Coinbase ticker_batch subscription error"
-            return TickerBatchFrameOutcome.Rejected(reason)
+        if (envelope is AdvancedTradeWsEnvelope.Error) {
+            return TickerBatchFrameOutcome.Rejected(envelope.message)
         }
 
-        if (type == "subscriptions") {
-            val channels = root["channels"] as? JsonArray ?: return TickerBatchFrameOutcome.Ignored
+        val msg = envelope as AdvancedTradeWsEnvelope.ChannelMessage
+
+        if (msg.channel == AdvancedTradeWsProtocol.CHANNEL_SUBSCRIPTIONS) {
             var subscribedCount = 0
-            for (channelItem in channels) {
-                val obj = channelItem as? JsonObject ?: continue
-                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.lowercase(Locale.US)
-                if (name == CHANNEL_TICKER_BATCH || name == CHANNEL_TICKER_1000) {
-                    val products = obj["product_ids"] as? JsonArray
-                    subscribedCount += products?.size ?: 0
-                }
+            for (eventElem in msg.events) {
+                val eventObj = eventElem as? JsonObject ?: continue
+                val subscriptions = eventObj["subscriptions"] as? JsonObject ?: continue
+                val batchProducts = (subscriptions[CHANNEL_TICKER_BATCH] as? JsonArray)
+                    ?: (subscriptions[AdvancedTradeWsProtocol.CHANNEL_TICKER] as? JsonArray)
+                subscribedCount += batchProducts?.size ?: 0
             }
             return if (subscribedCount > 0) {
                 TickerBatchFrameOutcome.Subscribed(subscribedCount)
@@ -279,46 +276,50 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
             }
         }
 
-        if (type != "ticker") return TickerBatchFrameOutcome.Ignored
-
-        val productId = root["product_id"]?.jsonPrimitive?.contentOrNull?.uppercase(Locale.US)
-            ?: return TickerBatchFrameOutcome.Ignored
-        val coinIds = productToCoinIds[productId] ?: return TickerBatchFrameOutcome.Ignored
-
-        val usdPrice = root["price"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-            ?: root["price"]?.jsonPrimitive?.doubleOrNull
-            ?: return TickerBatchFrameOutcome.Ignored
-        if (!usdPrice.isFinite() || usdPrice <= 0.0 || !fxRate.isFinite() || fxRate <= 0.0) {
+        if (msg.channel != CHANNEL_TICKER_BATCH && msg.channel != AdvancedTradeWsProtocol.CHANNEL_TICKER) {
             return TickerBatchFrameOutcome.Ignored
         }
+        if (!fxRate.isFinite() || fxRate <= 0.0) return TickerBatchFrameOutcome.Ignored
 
-        val open24h = root["open_24h"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
-            ?: root["open_24h"]?.jsonPrimitive?.doubleOrNull
-        val change24h = if (open24h != null && open24h.isFinite() && open24h > 0.0) {
-            (((usdPrice - open24h) / open24h) * 100.0).takeIf { it.isFinite() }
+        val timestampMs = msg.timestampMillis ?: nowMillis
+        val emitted = ArrayList<FavoriteLiveTicker>()
+
+        for (eventElem in msg.events) {
+            val eventObj = eventElem as? JsonObject ?: continue
+            val tickers = eventObj["tickers"] as? JsonArray ?: continue
+            for (tickerElem in tickers) {
+                val tickerObj = tickerElem as? JsonObject ?: continue
+                val productId = AdvancedTradeWsProtocol.parseString(tickerObj, "product_id")
+                    ?.uppercase(Locale.US)
+                    ?: continue
+                val coinIds = productToCoinIds[productId] ?: continue
+                val usdPrice = AdvancedTradeWsProtocol.parsePositiveDouble(tickerObj, "price")
+                    ?: continue
+                val change24h = AdvancedTradeWsProtocol.parseFiniteDouble(tickerObj, "price_percent_chg_24_h")
+                val convertedPrice = usdPrice * fxRate
+
+                coinIds.forEach { coinId ->
+                    emitted.add(
+                        FavoriteLiveTicker(
+                            coinId = coinId,
+                            price = convertedPrice,
+                            change24h = change24h,
+                            timestampMillis = timestampMs
+                        )
+                    )
+                }
+            }
+        }
+
+        return if (emitted.isNotEmpty()) {
+            TickerBatchFrameOutcome.Ticks(emitted)
         } else {
-            null
+            TickerBatchFrameOutcome.Ignored
         }
-
-        val timestampMs = root["time"]?.jsonPrimitive?.contentOrNull
-            ?.let { iso -> runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() }
-            ?: nowMillis
-
-        val convertedPrice = usdPrice * fxRate
-        val ticks = coinIds.map { coinId ->
-            FavoriteLiveTicker(
-                coinId = coinId,
-                price = convertedPrice,
-                change24h = change24h,
-                timestampMillis = timestampMs
-            )
-        }
-        return TickerBatchFrameOutcome.Ticks(ticks)
     }
 
     internal companion object {
-        private const val CHANNEL_TICKER_BATCH = "ticker_batch"
-        private const val CHANNEL_TICKER_1000 = "ticker_1000"
+        private const val CHANNEL_TICKER_BATCH = AdvancedTradeWsProtocol.CHANNEL_TICKER_BATCH
         private const val DEFAULT_VS_CURRENCY = "usd"
         private const val QUOTE_USD = "USD"
         private const val RECONNECT_DELAY_MS = 2_000L
@@ -326,28 +327,16 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         private const val FX_REFRESH_INTERVAL_MS = CoinGeckoUsdFxRateService.FX_CACHE_TTL_MS
         private val INVALID_PRODUCT_REGEX = Regex("""\b([A-Z0-9._-]+-USD)\b""", RegexOption.IGNORE_CASE)
 
-        internal fun buildTickerBatchSubscribeFrame(productIds: List<String>): String {
-            return buildJsonObject {
-                put("type", "subscribe")
-                put("product_ids", buildJsonArray {
-                    productIds.forEach { add(JsonPrimitive(it)) }
-                })
-                put("channels", buildJsonArray {
-                    add(
-                        buildJsonObject {
-                            put("name", CHANNEL_TICKER_BATCH)
-                            put("product_ids", buildJsonArray {
-                                productIds.forEach { add(JsonPrimitive(it)) }
-                            })
-                        }
-                    )
-                })
-            }.toString()
-        }
+        internal fun buildTickerBatchSubscribeFrame(productIds: List<String>): String =
+            AdvancedTradeWsProtocol.buildSubscribeFrame(
+                channel = CHANNEL_TICKER_BATCH,
+                productIds = productIds
+            )
 
         internal fun extractInvalidProductId(reason: String): String? {
             if (!reason.contains("valid product", ignoreCase = true) &&
-                !reason.contains("not found", ignoreCase = true)
+                !reason.contains("not found", ignoreCase = true) &&
+                !reason.contains("invalid product", ignoreCase = true)
             ) {
                 return null
             }
@@ -355,6 +344,3 @@ class FavoritesTickerBatchServiceImpl @Inject constructor(
         }
     }
 }
-
-private val JsonPrimitive.contentOrNull: String?
-    get() = if (isString) content else null

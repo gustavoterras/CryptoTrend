@@ -108,6 +108,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -350,6 +351,8 @@ fun PriceAlertQuickSheet(
     onDeleteConfluenceAlert: (alertId: Long) -> Unit = {},
     activeVsCurrency: String = quoteCurrencyCode.lowercase(Locale.US).ifBlank { currentVsCurrency() },
     usdToBrlRate: Double? = null,
+    initialSuggestedTargetPrice: Double? = null,
+    initialSuggestedDirection: PriceAlertDirection? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -357,27 +360,24 @@ fun PriceAlertQuickSheet(
     var activeMode by remember(initialMode) { mutableStateOf(initialMode) }
 
     // Price alert state
-    var selectedDirection by remember { mutableStateOf(PriceAlertDirection.ABOVE) }
-    var targetPriceInput by remember(currentPrice) {
-        val suggested = if (currentPrice > 0.0) currentPrice * 1.05 else 0.0
+    var selectedDirection by remember(initialSuggestedDirection, currentPrice, initialSuggestedTargetPrice) {
+        val defaultDir = initialSuggestedDirection ?: when {
+            initialSuggestedTargetPrice != null && currentPrice > 0.0 && initialSuggestedTargetPrice < currentPrice ->
+                PriceAlertDirection.BELOW
+            else -> PriceAlertDirection.ABOVE
+        }
+        mutableStateOf(defaultDir)
+    }
+    var targetPriceInput by remember(currentPrice, initialSuggestedTargetPrice) {
+        val suggested = initialSuggestedTargetPrice?.takeIf { it.isFinite() && it > 0.0 }
+            ?: if (currentPrice > 0.0) currentPrice * 1.05 else 0.0
         mutableStateOf(formatEditableTargetPrice(suggested))
     }
     var showValidationError by remember { mutableStateOf(false) }
     var priceAlertFrequency by remember { mutableStateOf(ConfluenceAlertFrequency.ONCE) }
 
     // Confluence alert state
-    var confluenceHorizon by remember(selectedTradingHorizon) {
-        mutableStateOf(
-            if (selectedTradingHorizon == TradingHorizon.SWING) {
-                ConfluenceAlertHorizon.SWING
-            } else {
-                ConfluenceAlertHorizon.SHORT_TERM
-            }
-        )
-    }
-    var confluenceCondition by remember { mutableStateOf(ConfluenceAlertCondition.ABOVE) }
-    var confluenceScoreInput by remember { mutableStateOf("55") }
-    var showConfluenceValidationError by remember { mutableStateOf(false) }
+    var selectedConfluenceSignal by remember { mutableStateOf(ConfluenceAlertSignalPreset.STRONG_BUY) }
     var confluenceFrequency by remember { mutableStateOf(ConfluenceAlertFrequency.ONCE) }
 
     var showPermissionWarning by remember { mutableStateOf(false) }
@@ -466,8 +466,8 @@ fun PriceAlertQuickSheet(
                     stringResource(R.string.alert_mode_confluence)
                 ),
                 defaultSelectedItemIndex = modes.indexOf(activeMode).coerceAtLeast(0),
+                size = SegmentedControlSize.LARGE,
                 equalWidth = true,
-                itemHeight = 48.dp,
                 itemTestTags = modes.map { "quick_alert_mode_${it.name.lowercase(Locale.US)}" },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -499,8 +499,8 @@ fun PriceAlertQuickSheet(
                             "▼ ${stringResource(R.string.alert_direction_below)}"
                         ),
                         defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
+                        size = SegmentedControlSize.MEDIUM,
                         equalWidth = true,
-                        itemHeight = 48.dp,
                         itemTestTags = listOf(
                             "alert_direction_above_chip",
                             "alert_direction_below_chip"
@@ -648,36 +648,16 @@ fun PriceAlertQuickSheet(
                     createButtonTestTag = "alert_create_submit_button"
                 )
             } else {
-                val liveScoreForSelectedHorizon = confluenceResult
-                    ?.takeIf {
-                        !it.isLoadingInitial &&
-                            ((confluenceHorizon == ConfluenceAlertHorizon.SHORT_TERM &&
-                                it.horizon == TradingHorizon.SHORT_TERM) ||
-                                (confluenceHorizon == ConfluenceAlertHorizon.SWING &&
-                                    it.horizon == TradingHorizon.SWING))
-                    }
+                val liveScore = confluenceResult
+                    ?.takeIf { !it.isLoadingInitial }
                     ?.score
 
                 ConfluenceAlertFormFields(
-                    selectedHorizon = confluenceHorizon,
-                    onSelectHorizon = { confluenceHorizon = it },
-                    selectedCondition = confluenceCondition,
-                    onSelectCondition = { condition ->
-                        confluenceCondition = condition
-                        val currentVal = parseConfluenceTargetScoreInput(confluenceScoreInput)
-                        if (condition == ConfluenceAlertCondition.ABOVE && currentVal != null && currentVal < 0) {
-                            confluenceScoreInput = (-currentVal).toString()
-                        } else if (condition == ConfluenceAlertCondition.BELOW && currentVal != null && currentVal > 0) {
-                            confluenceScoreInput = (-currentVal).toString()
-                        }
-                    },
-                    targetScoreInput = confluenceScoreInput,
-                    onTargetScoreInputChange = { confluenceScoreInput = it },
-                    showValidationError = showConfluenceValidationError,
-                    onClearValidationError = { showConfluenceValidationError = false },
+                    selectedSignal = selectedConfluenceSignal,
+                    onSelectSignal = { selectedConfluenceSignal = it },
                     selectedFrequency = confluenceFrequency,
                     onSelectFrequency = { confluenceFrequency = it },
-                    currentLiveScore = liveScoreForSelectedHorizon
+                    currentLiveScore = liveScore
                 )
 
                 if (coinConfluenceAlerts.isNotEmpty()) {
@@ -726,21 +706,16 @@ fun PriceAlertQuickSheet(
                         }
                     },
                     onCreateClick = {
-                        val parsedScore = parseConfluenceTargetScoreInput(confluenceScoreInput)
-                        if (parsedScore == null) {
-                            showConfluenceValidationError = true
-                        } else {
-                            requestNotificationPermission {
-                                showPermissionWarning = false
-                                onCreateConfluenceAlert(
-                                    ConfluenceAlertFormSubmission(
-                                        horizon = confluenceHorizon,
-                                        condition = confluenceCondition,
-                                        targetScore = parsedScore,
-                                        frequency = confluenceFrequency
-                                    )
+                        requestNotificationPermission {
+                            showPermissionWarning = false
+                            onCreateConfluenceAlert(
+                                ConfluenceAlertFormSubmission(
+                                    horizon = ConfluenceAlertHorizon.SHORT_TERM,
+                                    condition = selectedConfluenceSignal.condition,
+                                    targetScore = selectedConfluenceSignal.targetScore,
+                                    frequency = confluenceFrequency
                                 )
-                            }
+                            )
                         }
                     },
                     createButtonTestTag = "confluence_alert_create_submit_button"

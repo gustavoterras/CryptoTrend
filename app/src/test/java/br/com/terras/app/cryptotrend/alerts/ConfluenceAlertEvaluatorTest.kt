@@ -138,6 +138,64 @@ class ConfluenceAlertEvaluatorTest {
         assertTrue(repo.markedCalls.isEmpty())
     }
 
+    @Test
+    fun `evaluateActiveAlerts does not trigger when active pillars are in conflict`() = runTest {
+        val alert = ConfluenceAlertRecord(
+            id = 20L,
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            tradeType = ConfluenceTradeType.BUY,
+            horizon = ConfluenceAlertHorizon.SHORT_TERM,
+            condition = ConfluenceAlertCondition.ABOVE,
+            targetScore = 22,
+            repeatEnabled = false,
+            repeatIntervalMinutes = 15,
+            isEnabled = true,
+            createdAtMillis = 100L
+        )
+        assertTrue(alert.isSatisfiedBy(score = 35, activePillarCount = 3, hasConflict = false))
+        assertFalse(alert.isSatisfiedBy(score = 35, activePillarCount = 3, hasConflict = true))
+
+        // Bullish chart vs strongly bearish sentiment -> triggers pillar conflict in calculator
+        val bearishSentimentDetail = bullishCoinDetail().copy(
+            priceChangePercentageList = listOf(
+                CoinDetailPricePercentageVO("1H", "-4.5%", TrendColor.DOWN, rawPercentage = -4.5),
+                CoinDetailPricePercentageVO("1D", "-12.0%", TrendColor.DOWN, rawPercentage = -12.0)
+            ),
+            extraPriceChangePercentageList = listOf(
+                CoinDetailPricePercentageVO("7D", "-18.0%", TrendColor.DOWN, rawPercentage = -18.0)
+            ),
+            sentiment = CoinDetailSentimentVO(
+                upPercentage = 20.0,
+                downPercentage = 80.0,
+                upLabel = "20%",
+                downLabel = "80%"
+            )
+        )
+        val repo = FakeConfluenceAlertRepository(listOf(alert))
+        val evaluator = ConfluenceAlertEvaluator(
+            confluenceAlertRepository = repo,
+            detailUseCase = FakeDetailUseCase(
+                detailResult = Result.success(bearishSentimentDetail),
+                chartResult = Result.success(bullishChartDetail())
+            ),
+            orderBookService = UnavailableOrderBookService,
+            whaleActivityRepository = NoOpWhaleActivityRepository,
+            scheduler = RecordingScheduler()
+        )
+
+        val firedIds = mutableListOf<Long>()
+        val ok = evaluator.evaluateActiveAlerts(nowMillis = 2_000_000L) { a, _ ->
+            firedIds += a.id
+        }
+
+        assertTrue(ok)
+        assertTrue(firedIds.isEmpty())
+        assertTrue(repo.markedCalls.isEmpty())
+    }
+
     private fun bullishCoinDetail(): CoinDetailVO = CoinDetailVO(
         symbol = "BTC",
         name = "Bitcoin",

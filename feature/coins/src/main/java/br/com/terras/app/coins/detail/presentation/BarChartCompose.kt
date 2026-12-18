@@ -79,6 +79,7 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
 import br.com.terras.app.coins.detail.domain.ChartLiquidityWallsOverlay
 import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
+import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
@@ -119,16 +120,21 @@ data class CandlePoint(
 
 fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
     if (isEmpty()) return emptyList()
+    val normalizedVolumes = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
+        volumes = map { it.volume },
+        prices = map { it.y }
+    )
     if (size <= targetCount) {
         return mapIndexed { index, dp ->
             val prev = getOrNull(index - 1)
             val prevPrice = prev?.y ?: dp.y
-            val open = prevPrice
+            val open = dp.open?.takeIf { it.isFinite() && it > 0.0 } ?: prevPrice
             val close = dp.y
-            val high = maxOf(open, close) * 1.0015
-            val low = minOf(open, close) * 0.9985
-            val fallbackVolume = (abs(close - open).coerceAtLeast(close * 0.002)) * 120.0
-            val pointVolume = if (dp.volume > 0.0 && dp.volume.isFinite()) dp.volume else fallbackVolume
+            val realHigh = dp.high?.takeIf { it.isFinite() && it > 0.0 }
+            val realLow = dp.low?.takeIf { it.isFinite() && it > 0.0 }
+            val high = if (realHigh != null) maxOf(realHigh, open, close) else maxOf(open, close) * 1.0015
+            val low = if (realLow != null) minOf(realLow, open, close) else minOf(open, close) * 0.9985
+            val pointVolume = normalizedVolumes.getOrElse(index) { 0.0 }
             CandlePoint(
                 open = open,
                 high = high,
@@ -146,6 +152,7 @@ fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
         }
     }
 
+    val isPurePerCandleSeries = all { it.open != null }
     val result = ArrayList<CandlePoint>(targetCount)
     var previousClose: Double? = null
     for (bucketIndex in 0 until targetCount) {
@@ -155,19 +162,25 @@ fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
 
         val firstPoint = this[start]
         val lastPoint = this[endExclusive - 1]
-        val open = previousClose ?: firstPoint.y
+        val open = firstPoint.open?.takeIf { it.isFinite() && it > 0.0 } ?: previousClose ?: firstPoint.y
         val close = lastPoint.y
         var maxPrice = max(open, close)
         var minPrice = min(open, close)
         var volumeMax = 0.0
+        var volumeSum = 0.0
         var volumeCount = 0
         for (i in start until endExclusive) {
             val pt = this[i]
-            val y = pt.y
-            if (y > maxPrice) maxPrice = y
-            if (y < minPrice) minPrice = y
-            if (pt.volume > 0.0 && pt.volume.isFinite()) {
-                if (pt.volume > volumeMax) volumeMax = pt.volume
+            val ptHigh = pt.high?.takeIf { it.isFinite() && it > 0.0 } ?: pt.y
+            val ptLow = pt.low?.takeIf { it.isFinite() && it > 0.0 } ?: pt.y
+            if (ptHigh > maxPrice) maxPrice = ptHigh
+            if (ptLow < minPrice) minPrice = ptLow
+            if (pt.y > maxPrice) maxPrice = pt.y
+            if (pt.y < minPrice) minPrice = pt.y
+            val v = normalizedVolumes.getOrElse(i) { 0.0 }
+            if (v > 0.0 && v.isFinite()) {
+                if (v > volumeMax) volumeMax = v
+                volumeSum += v
                 volumeCount++
             }
         }
@@ -176,12 +189,17 @@ fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
             maxPrice *= 1.0015
             minPrice *= 0.9985
         }
-        val relativeRange = ((maxPrice - minPrice) / close.coerceAtLeast(1e-9)).coerceIn(0.0, 0.08)
-        val activityFactor = 1.0 + (relativeRange * 0.35)
         val bucketVolume = if (volumeCount > 0) {
-            volumeMax * activityFactor
+            if (isPurePerCandleSeries) {
+                volumeSum
+            } else {
+                val relativeRange = ((maxPrice - minPrice) / close.coerceAtLeast(1e-9)).coerceIn(0.0, 0.08)
+                val activityFactor = 1.0 + (relativeRange * 0.35)
+                volumeMax * activityFactor
+            }
         } else {
-            ((maxPrice - minPrice).coerceAtLeast(close * 0.002)) * 120.0
+            result.lastOrNull()?.volume
+                ?: ((maxPrice - minPrice).coerceAtLeast(close * 0.002)) * 120.0
         }
 
         result.add(

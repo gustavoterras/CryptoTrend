@@ -87,7 +87,12 @@ class ConfluenceAlertEvaluator @Inject constructor(
                     )
                 )
 
-                if (alert.isSatisfiedBy(score = result.score, activePillarCount = result.activePillarCount)) {
+                if (alert.isSatisfiedBy(
+                        score = result.score,
+                        activePillarCount = result.activePillarCount,
+                        hasConflict = result.hasConflict
+                    )
+                ) {
                     confluenceAlertRepository.markTriggered(
                         alertId = alert.id,
                         triggeredScore = result.score,

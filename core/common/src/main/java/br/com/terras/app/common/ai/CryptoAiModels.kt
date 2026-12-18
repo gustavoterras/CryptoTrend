@@ -160,6 +160,7 @@ data class AiChartAnalysisRequest(
     val activeIndicatorsSummary: String? = null,
     val orderBookSummary: String? = null,
     val portfolioPositionSummary: String? = null,
+    val confluenceSignalsSummary: String? = null,
     val macroContextSummary: String? = null,
     val languageTag: String = "pt",
     val followUpQuestion: String? = null,

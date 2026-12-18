@@ -15,6 +15,8 @@ import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
+import br.com.terras.app.coins.detail.network.LiveCandleTick
+import br.com.terras.app.coins.detail.network.LiveMarketStreamEvent
 import br.com.terras.app.coins.detail.network.LivePriceSource
 import br.com.terras.app.coins.detail.network.LivePriceTick
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
@@ -69,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -117,6 +120,8 @@ private class FakeDetailPortfolioLocalRepository : PortfolioLocalRepository {
 
 private class FakeCoinWebSocketService : CoinWebSocketService {
     val ticksFlow = MutableSharedFlow<LivePriceTick>(extraBufferCapacity = 16)
+    val candleBatchesFlow = MutableSharedFlow<List<LiveCandleTick>>(extraBufferCapacity = 16)
+    val marketStreamEventsFlow = MutableSharedFlow<LiveMarketStreamEvent>(extraBufferCapacity = 16)
     var lastRequestedCoinId: String? = null
     var lastRequestedSymbol: String? = null
     var lastRequestedVsCurrency: String? = null
@@ -131,6 +136,21 @@ private class FakeCoinWebSocketService : CoinWebSocketService {
         lastRequestedVsCurrency = vsCurrency
         return ticksFlow
     }
+
+    override fun observeLiveCandleBatches(
+        coinId: String,
+        coinSymbol: String,
+        vsCurrency: String
+    ): Flow<List<LiveCandleTick>> = candleBatchesFlow
+
+    override fun observeLiveMarketStream(
+        coinId: String,
+        coinSymbol: String,
+        vsCurrency: String
+    ): Flow<LiveMarketStreamEvent> = merge(
+        super.observeLiveMarketStream(coinId, coinSymbol, vsCurrency),
+        marketStreamEventsFlow
+    )
 }
 
 private class FakeCoinbaseOrderBookService : CoinbaseOrderBookService {
@@ -656,6 +676,34 @@ class DetailViewModelTest {
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
         Assert.assertFalse(viewModel.isRealTimeActive.value)
+    }
+
+    @Test
+    fun `WHEN chart is Error and ToggleRealTime receives candle batch THEN bootstraps live 5m chart`() = runBlocking {
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(mockCoinDetailVOStub.copy(symbol = "BTC"))
+        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.failure(RuntimeException("429"))
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        Assert.assertEquals(Error, viewModel.chart.value)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+        val expectedVs = currentVsCurrency()
+        val bucketStart = 1_764_150_000_000L
+        webSocketService.candleBatchesFlow.tryEmit(
+            listOf(
+                LiveCandleTick("bitcoin", expectedVs, bucketStart, 500.0, 510.0, 495.0, 508.0, 12.0),
+                LiveCandleTick("bitcoin", expectedVs, bucketStart + 300_000L, 508.0, 520.0, 505.0, 518.0, 15.0)
+            )
+        )
+
+        val chartState = viewModel.chart.value as SuccessChart
+        Assert.assertEquals(2, chartState.chart.chartData.size)
+        Assert.assertEquals(508.0, chartState.chart.chartData[0].y, 0.01)
+        Assert.assertEquals(518.0, chartState.chart.chartData[1].y, 0.01)
+        Assert.assertEquals(508.0, chartState.chart.chartData[1].open!!, 0.01)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
     }
 
     @Test
@@ -1462,5 +1510,244 @@ class DetailViewModelTest {
         Assert.assertEquals(1, chartIndicatorRepository.profiles.value.size)
         Assert.assertEquals(ChartOverlayIndicator.EMA, viewModel.activeChartIndicator.value)
         Assert.assertTrue(viewModel.isVolumeIndicatorEnabled.value)
+    }
+
+    @Test
+    fun `WHEN ToggleRealTime runs THEN transitions through CONNECTING, CONNECTED, RECONNECTING, and Unavailable stops RT`() = runBlocking {
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC")
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.IDLE,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+        Assert.assertTrue(viewModel.isRealTimeActive.value)
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.CONNECTING,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        val expectedVs = currentVsCurrency()
+        webSocketService.marketStreamEventsFlow.tryEmit(
+            LiveMarketStreamEvent.Connected("bitcoin", expectedVs)
+        )
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.CONNECTED,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        webSocketService.marketStreamEventsFlow.tryEmit(
+            LiveMarketStreamEvent.Reconnecting("transient")
+        )
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.RECONNECTING,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        webSocketService.ticksFlow.tryEmit(
+            LivePriceTick(
+                coinId = "bitcoin",
+                vsCurrency = expectedVs,
+                price = 620.0,
+                timestampMillis = 1_764_150_100_000L
+            )
+        )
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.CONNECTED,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        webSocketService.marketStreamEventsFlow.tryEmit(
+            LiveMarketStreamEvent.Unavailable("failed")
+        )
+        Assert.assertFalse(viewModel.isRealTimeActive.value)
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.IDLE,
+            viewModel.realTimeConnectionStatus.value
+        )
+        Assert.assertNotNull(viewModel.refreshErrorMessage.value)
+    }
+
+    @Test
+    fun `WHEN HOUR_4 chart is active with RT enabled THEN preserves HOUR_4 points and updates live tail bar`() = runBlocking {
+        val t0 = 1_764_000_000_000L
+        val t1 = t0 + 14_400_000L // +4h
+        val t2 = t1 + 14_400_000L // +4h
+        val multiDayPoints = listOf(
+            DataPoint("Day 1", 400.0, "00:00", "$400.00", timestampMillis = t0),
+            DataPoint("Day 1", 410.0, "04:00", "$410.00", timestampMillis = t1),
+            DataPoint("Day 1", 420.0, "08:00", "$420.00", timestampMillis = t2)
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC")
+        )
+        coEvery {
+            userCase.getChartDetailById("bitcoin", DaysOfChart.HOUR_4.value)
+        } returns Result.success(CoinChartDetailVO(chartData = multiDayPoints))
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.HOUR_4.value))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+
+        val expectedVs = currentVsCurrency()
+        // Candles within the last 4h bar update it in place without dumping 5m bars across the 4h axis
+        val batchInBar = (0 until 12).map { idx ->
+            LiveCandleTick(
+                coinId = "bitcoin",
+                vsCurrency = expectedVs,
+                startTimestampMillis = t2 + idx * 300_000L,
+                open = 500.0 + idx,
+                high = 505.0 + idx,
+                low = 498.0 + idx,
+                close = 502.0 + idx,
+                volume = 10.0
+            )
+        }
+        webSocketService.candleBatchesFlow.tryEmit(batchInBar)
+
+        val chartPoints = (viewModel.chart.value as SuccessChart).chart.chartData
+        Assert.assertEquals(3, chartPoints.size)
+        Assert.assertEquals(t0, chartPoints.first().timestampMillis)
+        Assert.assertEquals(513.0, chartPoints.last().y, 0.01)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
+    }
+
+    @Test
+    fun `WHEN LoadChart switches to 7D while RT active THEN keeps RT active and overlays live price onto 7D chart`() = runBlocking {
+        val dayChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("Today", 500.0, "10:00", "$500.00", timestampMillis = 1_764_100_000_000L)
+            )
+        )
+        val t0 = 1_763_600_000_000L
+        val t1 = t0 + 3_600_000L
+        val weekChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("W1", 480.0, "10:00", "$480.00", timestampMillis = t0),
+                DataPoint("W2", 495.0, "11:00", "$495.00", timestampMillis = t1)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC")
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.DAY.value) } returns Result.success(dayChart)
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.WEEK.value) } returns Result.success(weekChart)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.DAY.value))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+
+        val expectedVs = currentVsCurrency()
+        webSocketService.ticksFlow.tryEmit(
+            LivePriceTick(
+                coinId = "bitcoin",
+                vsCurrency = expectedVs,
+                price = 530.0,
+                timestampMillis = t1 + 600_000L // within the latest 1h bar
+            )
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.WEEK.value))
+
+        Assert.assertTrue(viewModel.isRealTimeActive.value)
+        val chartState = viewModel.chart.value as SuccessChart
+        Assert.assertEquals(DaysOfChart.WEEK.value, chartState.days)
+        Assert.assertEquals(2, chartState.chart.chartData.size)
+        Assert.assertEquals(530.0, chartState.chart.chartData.last().y, 0.01)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
+    }
+
+    @Test
+    fun `WHEN Refresh succeeds during active RT session THEN preserves live price and live candles`() = runBlocking {
+        val restDetail = mockCoinDetailVOStub.copy(
+            name = "Bitcoin",
+            symbol = "BTC",
+            price = "$450.00",
+            rawPrice = 450.0
+        )
+        val restChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("Rest", 450.0, "09:00", "$450.00", timestampMillis = 1_764_140_000_000L)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(restDetail)
+        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.success(restChart)
+        coEvery { userCase.getInsightsByCoinId("bitcoin") } returns Result.success(listOf(mockCoinInsightVOStub))
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+
+        val expectedVs = currentVsCurrency()
+        val liveTimestamp = 1_764_150_600_000L
+        webSocketService.candleBatchesFlow.tryEmit(
+            listOf(
+                LiveCandleTick("bitcoin", expectedVs, 1_764_150_000_000L, 600.0, 610.0, 595.0, 605.0, 10.0),
+                LiveCandleTick("bitcoin", expectedVs, 1_764_150_300_000L, 605.0, 620.0, 602.0, 618.0, 12.0)
+            )
+        )
+        webSocketService.ticksFlow.tryEmit(
+            LivePriceTick(
+                coinId = "bitcoin",
+                vsCurrency = expectedVs,
+                price = 622.5,
+                change24h = 3.5,
+                timestampMillis = liveTimestamp
+            )
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.Refresh("bitcoin", days = 1))
+
+        val detailAfter = (viewModel.detail.value as SuccessDetail).coin
+        Assert.assertEquals(622.5, detailAfter.rawPrice, 0.0001)
+        Assert.assertEquals(liveTimestamp, viewModel.lastUpdatedAtMillis.value)
+        val chartAfter = (viewModel.chart.value as SuccessChart).chart.chartData
+        Assert.assertTrue(chartAfter.size >= 2)
+        Assert.assertEquals(622.5, chartAfter.last().y, 0.0001)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
+    }
+
+    @Test
+    fun `WHEN CoinGecko chart with rolling volume is active with RT candle batch THEN keeps live volumes calibrated without cliff`() = runBlocking {
+        val t0 = 1_764_150_000_000L
+        val t1 = t0 + 300_000L
+        val coinGeckoAnchor = 35_000_000_000.0
+        val restChart = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("Rest", 60_000.0, "09:55", "$60,000.00", timestampMillis = t0, volume = coinGeckoAnchor),
+                DataPoint("Rest", 60_100.0, "10:00", "$60,100.00", timestampMillis = t1, volume = coinGeckoAnchor)
+            )
+        )
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC", rawPrice = 60_100.0)
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.DAY.value) } returns Result.success(restChart)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.DAY.value))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+
+        val expectedVs = currentVsCurrency()
+        webSocketService.candleBatchesFlow.tryEmit(
+            listOf(
+                LiveCandleTick("bitcoin", expectedVs, t1, 60_050.0, 60_200.0, 60_000.0, 60_150.0, 10.0),
+                LiveCandleTick("bitcoin", expectedVs, t1 + 300_000L, 60_150.0, 60_500.0, 60_120.0, 60_420.0, 22.0)
+            )
+        )
+
+        val chartPoints = (viewModel.chart.value as SuccessChart).chart.chartData
+        Assert.assertEquals(3, chartPoints.size)
+        Assert.assertEquals(coinGeckoAnchor, chartPoints[0].volume, 1.0)
+        Assert.assertTrue(chartPoints[1].volume > 1_000_000_000.0)
+        Assert.assertTrue(chartPoints[2].volume > chartPoints[1].volume)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
     }
 }

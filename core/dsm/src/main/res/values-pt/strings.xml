@@ -80,6 +80,8 @@
     <string name="detail_removed_favorite">%1$s removido dos favoritos</string>
     <string name="detail_updated_at">Atualizado às %1$s</string>
     <string name="detail_live_badge">Ao vivo</string>
+    <string name="detail_live_connecting">Conectando…</string>
+    <string name="detail_live_reconnecting">Reconectando…</string>
     <string name="detail_chart_period_rt">Vivo</string>
     <string name="detail_rt_toggle_cd">Alternar atualização de preço em tempo real</string>
     <string name="detail_header_vol_24h">Vol 24h</string>
@@ -677,14 +679,14 @@
     <string name="whale_sentiment_accumulation">Acumulação</string>
     <string name="whale_sentiment_distribution">Pressão Vendedora</string>
     <string name="whale_sentiment_neutral">Neutro</string>
-    <string name="whale_walls_card_title">Profundidade &amp; Paredes (Coinbase)</string>
+    <string name="whale_walls_card_title">Profundidade &amp; Paredes</string>
     <string name="whale_walls_bid_title">Compra (Suporte)</string>
     <string name="whale_walls_ask_title">Venda (Resistência)</string>
     <string name="whale_walls_dominance">Compra %1$d%% • Venda %2$d%%</string>
     <string name="whale_walls_empty">Nenhuma parede acima de %1$s nos níveis atuais do livro.</string>
-    <string name="whale_walls_unavailable">Profundidade do Order Book da Coinbase indisponível para este ativo.</string>
-    <string name="whale_walls_loading">Montando curva de liquidez na Coinbase…</string>
-    <string name="whale_depth_live_badge">15s</string>
+    <string name="whale_walls_unavailable">Profundidade do livro de ordens indisponível para este ativo.</string>
+    <string name="whale_walls_loading">Montando curva de liquidez…</string>
+    <string name="whale_depth_live_badge">3s</string>
     <string name="whale_depth_paused_badge">Pausado</string>
     <string name="whale_depth_pause_cd">Pausar atualização do gráfico</string>
     <string name="whale_depth_resume_cd">Retomar atualização ao vivo</string>
@@ -748,7 +750,7 @@
     <string-array name="ai_whale_loading_phrases">
         <item>Rastreando grandes transferências de %1$s…</item>
         <item>Medindo pressão de entrada e saída em exchanges…</item>
-        <item>Mapeando paredes de liquidez na Coinbase…</item>
+        <item>Mapeando paredes de liquidez no livro de ordens…</item>
         <item>Consolidando confluência de fluxo institucional…</item>
     </string-array>
     <string name="analysis_help_cd">Explicar %1$s</string>
@@ -784,12 +786,13 @@
     <string name="analysis_depth_bias_buy">Mais capital comprando abaixo do preço (%1$d%% compras vs %2$d%% vendas)</string>
     <string name="analysis_depth_bias_sell">Mais barreiras vendendo acima do preço (%1$d%% vendas vs %2$d%% compras)</string>
     <string name="analysis_depth_bias_balanced">Liquidez equilibrada entre compras e vendas perto do preço atual</string>
-    <string name="analysis_depth_zone_resistance_header">RESISTÊNCIA — VENDAS ACIMA DO PREÇO</string>
-    <string name="analysis_depth_zone_support_header">SUPORTE — COMPRAS ABAIXO DO PREÇO</string>
+    <string name="analysis_depth_zone_resistance_header">RESISTÊNCIA (VENDAS)</string>
+    <string name="analysis_depth_zone_support_header">SUPORTE (COMPRAS)</string>
     <string name="analysis_depth_zone_up_to">Até %1$s</string>
     <string name="analysis_depth_zone_whale_tag">Baleia</string>
-    <string name="analysis_depth_zone_spot_divider">Preço atual: %1$s</string>
-    <string name="analysis_depth_zone_hint">Cada barra acumula o total em $ do preço atual até aquela faixa. Toque para detalhar.</string>
+    <string name="analysis_depth_zone_spot_divider">Spot: %1$s</string>
+    <string name="analysis_depth_zone_hint">Esquerda (verde) mostra suporte; direita (vermelho) mostra resistência a partir do preço atual. Toque para detalhar.</string>
+    <string name="analysis_depth_inspected_point">%1$s · %2$s (%3$s) · Acumulado: %4$s</string>
     <string name="analysis_depth_zone_detail">%1$d níveis somados  ·  Barreira: %2$s</string>
     <string name="analysis_depth_zone_detail_plain">%1$d níveis de ordens acumulados até %2$s</string>
     <string name="analysis_depth_wall_bid_title">Maior Barreira de Compra</string>
@@ -815,11 +818,11 @@
     <string name="analysis_help_exchange_flow_bullet_3">Saldo Líquido = Saídas menos Entradas. Positivo favorece compradores; negativo indica pressão vendedora.</string>
     <string name="analysis_help_exchange_flow_tip">Quando a fatia verde domina acima de 60%, baleias estão tirando moedas de circulação em vez de enviá-las para vender.</string>
     <string name="analysis_help_liquidity_title">Liquidez por Faixa de Preço</string>
-    <string name="analysis_help_liquidity_summary">Mostra quanto dinheiro acumulado existe segurando quedas abaixo do preço atual e barrando altas acima dele, com atualização configurável de 1s a 15s.</string>
-    <string name="analysis_help_liquidity_bullet_1">Faixas verdes (embaixo): total de compras acumuladas do preço atual até cada alvo de queda.</string>
-    <string name="analysis_help_liquidity_bullet_2">Faixas vermelhas (em cima): total de vendas acumuladas do preço atual até cada alvo de subida.</string>
-    <string name="analysis_help_liquidity_bullet_3">O selo Baleia destaca a faixa que contém uma concentração gigante de ordens capaz de travar o preço.</string>
-    <string name="analysis_help_liquidity_tip">Compare o tamanho das barras verdes e vermelhas na mesma escala: barras verdes maiores indicam suporte mais forte que a resistência.</string>
+    <string name="analysis_help_liquidity_summary">Mostra a liquidez de compra acumulada à esquerda (verde) e a resistência de venda à direita (vermelho) ao redor do preço atual, com atualização de 1s a 15s.</string>
+    <string name="analysis_help_liquidity_bullet_1">Área verde (esquerda): total de compras acumuladas segurando quedas a partir do preço atual.</string>
+    <string name="analysis_help_liquidity_bullet_2">Área vermelha (direita): total de vendas acumuladas barrando altas a partir do preço atual.</string>
+    <string name="analysis_help_liquidity_bullet_3">Marcadores de parede destacam faixas com concentração gigante de ordens.</string>
+    <string name="analysis_help_liquidity_tip">Compare a altura da área verde (esquerda) com a vermelha (direita) na mesma escala: mais verde indica suporte mais forte que a resistência.</string>
     <string name="analysis_help_order_book_title">Livro de Ordens (Order Book)</string>
     <string name="analysis_help_order_book_summary">Exibe em tempo real as ordens limitadas abertas esperando para comprar (esquerda, verde) e vender (direita, vermelho) em cada faixa de preço.</string>
     <string name="analysis_help_order_book_bullet_1">Spread: diferença entre a melhor oferta de compra e a melhor de venda. Quanto menor, maior a liquidez e menor o custo ao entrar.</string>
@@ -837,6 +840,12 @@
     <string name="analysis_help_whale_wallets_bullet_1">Veja saldo estimado e última atividade de grandes detentores sem conectar sua carteira.</string>
     <string name="analysis_help_whale_wallets_bullet_2">Toque em Adicionar para acompanhar qualquer endereço público EVM, Bitcoin ou Solana.</string>
     <string name="analysis_help_whale_wallets_tip">Toque em uma carteira para abrir seu histórico completo no explorador público.</string>
+    <string name="analysis_help_aggression_title">Fluxo Executado (CVD)</string>
+    <string name="analysis_help_aggression_summary">Mede negócios realmente executados a mercado nos últimos 10 minutos — diferente do livro de ordens, aqui o comprador ou vendedor fechou negócio imediatamente, com atualização configurável de 1s a 15s.</string>
+    <string name="analysis_help_aggression_bullet_1">Curva CVD e Barras: linha subindo e barras verdes mostram compradores agredindo vendedores; linha caindo e barras vermelhas mostram pressão vendedora real.</string>
+    <string name="analysis_help_aggression_bullet_2">Saldo Baleias vs. Varejo: separa o saldo líquido de grandes ordens das ordens menores para revelar divergências.</string>
+    <string name="analysis_help_aggression_bullet_3">Varreduras e Ritmo: destaca sequências rápidas no mesmo lado e mede a velocidade de negócios por minuto.</string>
+    <string name="analysis_help_aggression_tip">Observe quando o saldo das baleias fica positivo enquanto o varejo vende perto de um suporte — sinal clássico de absorção.</string>
 
     <!-- Trading Confluence Indicator -->
     <string name="analysis_confluence_title">Sinal de Confluência</string>
@@ -850,13 +859,14 @@
     <string name="analysis_confluence_agreement_label">Concordância %1$d%%</string>
     <string name="analysis_confluence_active_pillars">%1$d/%2$d pilares ativos</string>
     <string name="analysis_confluence_conflict_notice">Sinais divergentes entre pilares — divergência direcional detectada.</string>
-    <string name="analysis_confluence_partial_notice">Pesos adaptados automaticamente para os pilares ativos (%1$d/4 disponíveis).</string>
+    <string name="analysis_confluence_partial_notice">Pesos adaptados automaticamente para os pilares ativos (%1$d/5 disponíveis).</string>
     <string name="analysis_confluence_insufficient_notice">Aguardando ao menos 2 pilares ativos para formar direção.</string>
     <string name="analysis_confluence_scale_sell">Venda (-100)</string>
     <string name="analysis_confluence_scale_neutral">0</string>
     <string name="analysis_confluence_scale_buy">Compra (+100)</string>
-    <string name="analysis_confluence_pillar_technical">Técnico (EMA · RSI)</string>
+    <string name="analysis_confluence_pillar_technical">Técnico (EMA · RSI · VWAP)</string>
     <string name="analysis_confluence_pillar_order_book">Livro &amp; Liquidez</string>
+    <string name="analysis_confluence_pillar_executed_flow">Fluxo Executado (CVD)</string>
     <string name="analysis_confluence_pillar_whale_flow">Fluxo de Baleias</string>
     <string name="analysis_confluence_pillar_sentiment">Sentimento &amp; Momentum</string>
     <string name="analysis_confluence_weight_tag">%1$d%% peso</string>
@@ -874,6 +884,11 @@
     <string name="analysis_confluence_reason_ob_imbalance">Compras %1$d%% vs Vendas %2$d%%</string>
     <string name="analysis_confluence_reason_ob_wall_support">Suporte próximo</string>
     <string name="analysis_confluence_reason_ob_wall_resistance">Resistência próxima</string>
+    <string name="analysis_confluence_reason_cvd_loading">Acompanhando negócios em tempo real…</string>
+    <string name="analysis_confluence_reason_cvd_unavailable">Aguardando volume executado — peso redistribuído</string>
+    <string name="analysis_confluence_reason_cvd_summary">CVD 10m %1$s · Baleias %2$s · %3$d neg/m</string>
+    <string name="analysis_confluence_reason_cvd_sweep_buy">Varredura compradora ativa</string>
+    <string name="analysis_confluence_reason_cvd_sweep_sell">Varredura vendedora ativa</string>
     <string name="analysis_confluence_reason_whale_loading">Analisando fluxo em corretoras…</string>
     <string name="analysis_confluence_reason_whale_unavailable">Sem fluxo recente em corretoras — peso redistribuído</string>
     <string name="analysis_confluence_reason_whale_flow">Saídas %1$d%% · Entradas %2$d%% (%3$d movs.)</string>
@@ -884,12 +899,49 @@
     <string name="analysis_confluence_disclaimer">Termômetro probabilístico baseado em mercado e dados on-chain. Não é recomendação financeira.</string>
     <string name="analysis_confluence_bar_tap_cd">Ver detalhes dos pilares do sinal de confluência</string>
 
-    <string name="analysis_help_confluence_title">Sinal de Confluência (Compra / Venda)</string>
-    <string name="analysis_help_confluence_summary">Reúne indicadores técnicos do gráfico, liquidez do livro de ordens, fluxo de baleias on-chain e momentum em um placar único de -100 a +100.</string>
-    <string name="analysis_help_confluence_bullet_1">Placar verde (+18 a +100): múltiplos pilares apontam confluência compradora e suporte.</string>
-    <string name="analysis_help_confluence_bullet_2">Placar vermelho (-18 a -100): predominam pressão vendedora, barreiras acima ou depósitos em corretoras.</string>
-    <string name="analysis_help_confluence_bullet_3">Curto Prazo prioriza Order Book e RSI; Swing prioriza tendência e Fluxo de Baleias. Conflitos mantêm o sinal em Neutro.</string>
-    <string name="analysis_help_confluence_tip">Priorize sinais com Concordância alta (%) e sem aviso de divergência, sempre respeitando seu gerenciamento de risco.</string>
+    <!-- Smart Confluence Regime, Alerts & Entry Setups -->
+    <string name="analysis_confluence_regime_trending_up">Tendência de Alta</string>
+    <string name="analysis_confluence_regime_trending_down">Tendência de Baixa</string>
+    <string name="analysis_confluence_regime_squeeze">Compressão (Pré-rompimento)</string>
+    <string name="analysis_confluence_regime_ranging">Lateralização</string>
+    <string name="analysis_confluence_alert_spoofing">Risco de spoofing: livro comprador vs venda no fluxo</string>
+    <string name="analysis_confluence_alert_short_trap">Armadilha vendedora: barreiras acima vs compra no fluxo</string>
+    <string name="analysis_confluence_alert_buy_absorption">Absorção compradora detectada no suporte</string>
+    <string name="analysis_confluence_alert_sell_absorption">Absorção vendedora detectada na resistência</string>
+    <string name="analysis_confluence_alert_overextended_buy">Esticado na alta — aguarde recuo (anti-FOMO)</string>
+    <string name="analysis_confluence_alert_overextended_sell">Esticado na baixa — aguarde repique</string>
+    <string name="analysis_setup_section_title">Opções de Entrada</string>
+    <string name="analysis_setup_tab_conservative">Conservadora</string>
+    <string name="analysis_setup_tab_breakout">Rompimento</string>
+    <string name="analysis_setup_recommended_badge">Ideal</string>
+    <string name="analysis_setup_dir_long_pullback">Compra no Recuo</string>
+    <string name="analysis_setup_dir_long_breakout">Compra no Rompimento</string>
+    <string name="analysis_setup_dir_short_pullback">Venda / Realização na Resistência</string>
+    <string name="analysis_setup_dir_short_breakdown">Venda na Perda do Suporte</string>
+    <string name="analysis_setup_rr_badge">R:R 1:%1$s</string>
+    <string name="analysis_setup_label_entry_zone">Zona de Entrada</string>
+    <string name="analysis_setup_label_entry_trigger">Gatilho</string>
+    <string name="analysis_setup_label_stop">Invalidação (Stop)</string>
+    <string name="analysis_setup_label_targets">Alvos (TP1 · TP2)</string>
+    <string name="analysis_setup_anchor_order_book">Baseado na parede de liquidez do Livro de Ordens</string>
+    <string name="analysis_setup_anchor_vwap">Baseado na VWAP institucional do período</string>
+    <string name="analysis_setup_anchor_ema">Baseado na EMA21 como suporte/resistência</string>
+    <string name="analysis_setup_anchor_bollinger">Baseado nos limites da Banda de Bollinger</string>
+    <string name="analysis_setup_anchor_atr">Calibrado pela volatilidade dinâmica ATR (%1$s%%)</string>
+    <string name="analysis_setup_confirm_cvd">Confirmar fluxo CVD na mesma direção ao atingir o nível.</string>
+    <string name="analysis_setup_status_wait_pill">Aguardar</string>
+    <string name="analysis_setup_wait_conflict">Sinais em conflito entre pilares — aguarde confirmação perto de %1$s.</string>
+    <string name="analysis_setup_wait_conflict_generic">Sinais em conflito entre pilares — melhor aguardar definição de direção.</string>
+    <string name="analysis_setup_wait_rr">Relação Risco/Retorno desfavorável no preço atual — observe recuo em %1$s.</string>
+    <string name="analysis_setup_wait_overextended">Preço muito esticado longe da VWAP/suporte — evite topo; observe %1$s.</string>
+    <string name="analysis_setup_alert_trigger_cta">Criar alerta no gatilho</string>
+
+    <string name="analysis_help_confluence_title">Confluência &amp; Opções de Entrada</string>
+    <string name="analysis_help_confluence_summary">Combina 5 pilares (Técnico EMA/RSI/VWAP, Livro de Ordens, Fluxo Executado CVD, Fluxo de Baleias e Momentum) de -100 a +100 e calcula cenários de entrada e risco.</string>
+    <string name="analysis_help_confluence_bullet_1">Placar verde (+18 a +100) ou vermelho (-18 a -100): os pesos se ajustam ao regime atual (Tendência, Lateralidade ou Compressão).</string>
+    <string name="analysis_help_confluence_bullet_2">Proteções Inteligentes: cruza o Livro contra o CVD real das baleias para detectar risco de spoofing, absorção e compras esticadas.</string>
+    <string name="analysis_help_confluence_bullet_3">Opções de Entrada: gera plano Conservador (no recuo/suporte) e Rompimento com Zona, Stop estrutural, Alvos e Risco/Retorno (R:R).</string>
+    <string name="analysis_help_confluence_tip">Priorize entradas com Concordância alta, R:R acima de 1:1,5 e CVD alinhado. Leitura técnica probabilística — não é recomendação financeira.</string>
 
     <!-- Confluence Signal Alerts -->
     <string name="alert_mode_price">Preço</string>
@@ -898,6 +950,9 @@
     <string name="alert_confluence_edit_title">Editar Alerta de Confluência</string>
     <string name="alert_confluence_create_from_signal_cd">Criar alerta de confluência</string>
     <string name="alert_confluence_create_from_signal_cta">Criar alerta de confluência</string>
+    <string name="alert_confluence_signal_label">Avisar quando o sinal atingir</string>
+    <string name="alert_confluence_conflict_guard_note">Dispara apenas quando os pilares confirmam o sinal sem conflito.</string>
+    <string name="alert_confluence_current_score_simple">Pontuação atual: %1$s</string>
     <string name="alert_confluence_horizon_label">Horizonte do indicador</string>
     <string name="alert_confluence_condition_label">Avisar quando a pontuação ficar</string>
     <string name="alert_confluence_condition_above">Acima ou igual (≥)</string>
@@ -916,13 +971,32 @@
     <string name="alert_confluence_frequency_always_desc">Renotifica enquanto na faixa (~15 min do sistema)</string>
     <string name="alert_confluence_repeat_system_note">Aviso sistêmico: em segundo plano, o Android verifica os alertas no mínimo a cada ~15 min (limite do sistema).</string>
     <string name="alert_confluence_create_cta">Criar alerta</string>
-    <string name="alert_confluence_created_snackbar">Alerta de confluência para %1$s (%2$s): %3$s %4$s</string>
+    <string name="alert_confluence_created_snackbar">Alerta de confluência para %1$s: %2$s (%3$s %4$s)</string>
     <string name="alert_confluence_coin_existing_title">Alertas de confluência de %1$s (%2$d)</string>
     <string name="alert_confluence_status_repeating">Ativo • %1$s</string>
     <string name="alert_confluence_status_repeating_last">Ativo (%1$s) • Último: %2$s (placar %3$s)</string>
     <string name="alert_confluence_status_triggered">Disparado em %1$s • placar %2$s</string>
     <string name="alert_confluence_notification_title">%1$s (%2$s) Confluência atingiu %3$s</string>
-    <string name="alert_confluence_notification_body">Placar %1$s (%2$s • %3$d%% concordância) • Condição: %4$s</string>
+    <string name="alert_confluence_notification_body">%1$s (%2$s • %3$d%% concordância) • Alvo: %4$s</string>
+    <string name="confluence_timeline_section_title">Linha do Tempo de Sinais</string>
+    <string name="confluence_timeline_empty">Nenhum evento direcional de compra ou venda registrado ainda.</string>
+    <string name="confluence_timeline_tap_details">Toque no evento para ver detalhes e opções de entrada</string>
+    <string name="analysis_confluence_chart_strong_zones">Zonas fortes ±55</string>
+    <string name="analysis_confluence_chart_history_start">Início</string>
+    <string name="analysis_confluence_chart_now">Agora</string>
+    <string name="confluence_event_recorded_at">Registrado às %1$s</string>
+    <string name="confluence_event_context_title">Contexto e Explicação do Evento</string>
+    <string name="confluence_regime_desc_trending_up">Preço sustentado acima das médias principais com estrutura de alta.</string>
+    <string name="confluence_regime_desc_trending_down">Preço operando abaixo das médias principais sob pressão vendedora.</string>
+    <string name="confluence_regime_desc_squeeze">Volatilidade muito comprimida — atenção para um rompimento direcional iminente.</string>
+    <string name="confluence_regime_desc_ranging">Mercado lateralizado em faixa de preço; recuos nos extremos têm melhor risco/retorno.</string>
+    <string name="confluence_alert_desc_spoofing">Livro mostra forte suporte comprador, mas baleias estão vendendo no fluxo real — risco de armadilha (spoofing).</string>
+    <string name="confluence_alert_desc_short_trap">Barreiras pesadas de venda no livro confrontadas por compras fortes das baleias — risco de armadilha vendedora.</string>
+    <string name="confluence_alert_desc_buy_absorption">Baleias estão absorvendo as vendas do varejo na região de suporte, reforçando a defesa compradora.</string>
+    <string name="confluence_alert_desc_sell_absorption">Baleias estão absorvendo as compras do varejo na resistência, reforçando a oferta vendedora.</string>
+    <string name="confluence_alert_desc_overextended_buy">Preço muito esticado acima do equilíbrio (RSI/banda alta) — evite FOMO e aguarde um recuo.</string>
+    <string name="confluence_alert_desc_overextended_sell">Preço muito esticado abaixo do equilíbrio (RSI/banda baixa) — evite vender no fundo e aguarde repique.</string>
+
     <string name="alert_manager_tab_all">Todos (%1$d)</string>
     <string name="alert_manager_tab_price">Preço (%1$d)</string>
     <string name="alert_manager_tab_confluence">Confluência (%1$d)</string>
@@ -967,4 +1041,40 @@
     <string name="drawer_currency_usd">USD ($)</string>
     <string name="drawer_currency_brl">BRL (R$)</string>
     <string name="drawer_footer_independent_hint">Idioma e moeda funcionam de forma independente em Mercado, Gráficos, Alertas e Portfólio.</string>
+
+    <!-- Fluxo Executado (CVD) -->
+    <string name="whale_tape_title">Fluxo Executado (CVD)</string>
+    <string name="whale_tape_live_badge">Ao vivo</string>
+    <string name="whale_tape_paused_badge">Pausado</string>
+    <string name="whale_tape_interval_cd">Selecionar intervalo de atualização do fluxo executado</string>
+    <string name="whale_tape_pause_cd">Pausar atualização do fluxo executado</string>
+    <string name="whale_tape_resume_cd">Retomar atualização do fluxo executado</string>
+    <string name="whale_tape_cvd_label">Curva CVD (10m)</string>
+    <string name="whale_tape_buy_pct">Compra %1$d%%</string>
+    <string name="whale_tape_sell_pct">Venda %1$d%%</string>
+    <string name="whale_tape_whale_prints_summary">Baleias ≥ %1$s · ▲ %2$d / ▼ %3$d</string>
+    <string name="whale_tape_verdict_divergence_bull">Divergência institucional: baleias comprando (%1$s) enquanto varejo vende (%2$s).</string>
+    <string name="whale_tape_verdict_divergence_bear">Divergência de distribuição: baleias vendendo (%1$s) enquanto varejo compra (%2$s).</string>
+    <string name="whale_tape_verdict_bull">Compradores agredindo ofertas ativamente (%1$s CVD líquido em 10m).</string>
+    <string name="whale_tape_verdict_bear">Vendedores agredindo o livro ativamente (%1$s CVD líquido em 10m).</string>
+    <string name="whale_tape_verdict_balanced">Execução equilibrada — sem agressão dominante até agora.</string>
+    <string name="whale_tape_whales_net_label">Baleias ≥ %1$s</string>
+    <string name="whale_tape_retail_net_label">Varejo</string>
+    <string name="whale_tape_pace_label">Ritmo</string>
+    <string name="whale_tape_pace_value">%1$d/min</string>
+    <string name="whale_tape_sweep_badge">Varredura %1$s%2$d · %3$s</string>
+    <string name="whale_tape_axis_start">-10m</string>
+    <string name="whale_tape_axis_now">Agora</string>
+    <string name="whale_tape_filter_all">Todos</string>
+    <string name="whale_tape_filter_whales">Baleias</string>
+    <string name="whale_tape_col_time">Hora</string>
+    <string name="whale_tape_col_price">Preço · Qtd</string>
+    <string name="whale_tape_col_value">Valor</string>
+    <string name="whale_tape_whale_badge">BALEIA</string>
+    <string name="whale_tape_loading">Conectando ao fluxo de negócios…</string>
+    <string name="whale_tape_empty_all">Aguardando negócios executados a mercado…</string>
+    <string name="whale_tape_empty_whales">Nenhum negócio de baleia acima de %1$s no fluxo recente ainda.</string>
+    <string name="whale_tape_unavailable">Fluxo executado indisponível para este ativo.</string>
+    <string name="whale_tape_show_more">Mostrar mais (%1$d)</string>
+    <string name="whale_tape_show_less">Mostrar menos</string>
 </resources>

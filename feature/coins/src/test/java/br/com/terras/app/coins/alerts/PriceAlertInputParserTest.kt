@@ -69,6 +69,34 @@ class PriceAlertInputParserTest {
     }
 
     @Test
+    fun `ConfluenceAlertSignalPreset maps stored thresholds to the four signal levels`() {
+        assertEquals(
+            ConfluenceAlertSignalPreset.BUY,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.ABOVE, 22)
+        )
+        assertEquals(
+            ConfluenceAlertSignalPreset.BUY,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.ABOVE, 18)
+        )
+        assertEquals(
+            ConfluenceAlertSignalPreset.STRONG_BUY,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.ABOVE, 55)
+        )
+        assertEquals(
+            ConfluenceAlertSignalPreset.SELL,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.BELOW, -22)
+        )
+        assertEquals(
+            ConfluenceAlertSignalPreset.STRONG_SELL,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.BELOW, -55)
+        )
+        assertEquals(
+            ConfluenceAlertSignalPreset.STRONG_SELL,
+            ConfluenceAlertSignalPreset.fromAlert(ConfluenceAlertCondition.BELOW, -75)
+        )
+    }
+
+    @Test
     fun `PriceAlertsViewModel delegates toggle, delete, updateAlert, confluence alerts, and refreshLivePrices`() = runTest {
         val sampleAlert = PriceAlertRecord(
             id = 5L,

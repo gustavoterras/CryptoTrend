@@ -64,6 +64,7 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.buildTypewriterAnnotatedString
 import br.com.terras.app.dsm.ui.component.parseRichInlineMarkdown
 import br.com.terras.app.dsm.ui.component.rememberCoinInlineContent
@@ -348,8 +349,8 @@ internal fun PortfolioAiModeTabs(
     SegmentedControl(
         items = tabs.map { it.second },
         defaultSelectedItemIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0),
+        size = SegmentedControlSize.LARGE,
         equalWidth = true,
-        itemHeight = 48.dp,
         chipHorizontalPadding = 8.dp,
         itemTestTags = tabs.map { (tab, _) -> "portfolio_ai_tab_${tab.name.lowercase(Locale.US)}" },
         modifier = modifier

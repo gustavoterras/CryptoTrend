@@ -105,6 +105,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -346,8 +347,8 @@ internal fun PriceAlertsScreenContent(
                             stringResource(R.string.alert_manager_tab_confluence, confluenceAlerts.size)
                         ),
                         defaultSelectedItemIndex = filterTabs.indexOf(selectedFilter).coerceAtLeast(0),
+                        size = SegmentedControlSize.LARGE,
                         equalWidth = true,
-                        itemHeight = 48.dp,
                         chipHorizontalPadding = 8.dp,
                         itemTestTags = filterTabs.map { "alerts_filter_${it.name.lowercase(Locale.US)}" },
                         modifier = Modifier
@@ -785,13 +786,7 @@ private fun DedicatedConfluenceAlertRowItem(
     } else {
         TrendColor.DOWN.textColor
     }
-    val horizonLabel = stringResource(
-        if (alert.horizon == ConfluenceAlertHorizon.SHORT_TERM) {
-            R.string.analysis_confluence_horizon_short
-        } else {
-            R.string.analysis_confluence_horizon_swing
-        }
-    )
+    val signalLabel = confluenceSignalLabel(alert.condition, alert.targetScore)
     val conditionSymbol = if (alert.condition == ConfluenceAlertCondition.ABOVE) "▲ ≥" else "▼ ≤"
     val targetText = "$conditionSymbol ${formatConfluenceSignedScore(alert.targetScore)}"
     val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
@@ -881,7 +876,7 @@ private fun DedicatedConfluenceAlertRowItem(
                         )
                     }
                     Text(
-                        text = horizonLabel,
+                        text = signalLabel,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface,
@@ -1077,8 +1072,8 @@ private fun EditPriceAlertSheet(
                         "▼ ${stringResource(R.string.alert_direction_below)}"
                     ),
                     defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
+                    size = SegmentedControlSize.LARGE,
                     equalWidth = true,
-                    itemHeight = 48.dp,
                     itemTestTags = listOf(
                         "edit_alert_direction_above_chip",
                         "edit_alert_direction_below_chip"

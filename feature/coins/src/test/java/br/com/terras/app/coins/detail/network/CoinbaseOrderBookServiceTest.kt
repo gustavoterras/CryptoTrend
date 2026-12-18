@@ -2,13 +2,16 @@ package br.com.terras.app.coins.detail.network
 
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,11 +24,12 @@ class CoinbaseOrderBookServiceTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
-    fun `buildSubscribeFrame targets level2_batch channel for pair`() {
+    fun `buildSubscribeFrame targets Advanced Trade level2 channel for pair`() {
         val frame = CoinbaseOrderBookServiceImpl.buildSubscribeFrame("BTC-USD")
-        assertTrue(frame.contains("\"type\":\"subscribe\""))
-        assertTrue(frame.contains("\"product_ids\":[\"BTC-USD\"]"))
-        assertTrue(frame.contains("\"channels\":[\"level2_batch\"]"))
+        val obj = json.parseToJsonElement(frame).jsonObject
+        assertEquals("subscribe", obj["type"]?.jsonPrimitive?.content)
+        assertEquals("level2", obj["channel"]?.jsonPrimitive?.content)
+        assertEquals("BTC-USD", obj["product_ids"]?.jsonArray?.first()?.jsonPrimitive?.content)
     }
 
     @Test
@@ -121,40 +125,104 @@ class CoinbaseOrderBookServiceTest {
     }
 
     @Test
-    fun `processRawFrame handles snapshot delta error and wrong product_id`() = runBlocking {
+    fun `processRawFrame handles Advanced Trade l2_data snapshot delta removal error and wrong product_id`() = runBlocking {
         val service = CoinbaseOrderBookServiceImpl(
-            wsClient = HttpClient(CIO),
+            wsClient = HttpClient(OkHttp),
             json = json
         )
         val aggregator = OrderBookAggregator("BTC-USD")
         val mutex = Mutex()
 
+        val snapshotFrame = """
+            {
+              "channel": "l2_data",
+              "timestamp": "2026-11-26T10:00:00Z",
+              "sequence_num": 0,
+              "events": [
+                {
+                  "type": "snapshot",
+                  "product_id": "BTC-USD",
+                  "updates": [
+                    {"side": "bid", "price_level": "50000", "new_quantity": "1"},
+                    {"side": "offer", "price_level": "50010", "new_quantity": "2"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
         val snapshotOutcome = service.processRawFrame(
-            rawText = """{"type":"snapshot","product_id":"BTC-USD","bids":[["50000","1"]],"asks":[["50010","2"]]}""",
+            rawText = snapshotFrame,
             productId = "BTC-USD",
             aggregator = aggregator,
             mutex = mutex
         )
         assertTrue(snapshotOutcome is OrderBookFrameOutcome.SnapshotApplied)
 
+        val wrongProductFrame = """
+            {
+              "channel": "l2_data",
+              "sequence_num": 1,
+              "events": [
+                {
+                  "type": "update",
+                  "product_id": "ETH-USD",
+                  "updates": [{"side": "bid", "price_level": "3000", "new_quantity": "1"}]
+                }
+              ]
+            }
+        """.trimIndent()
         val wrongProductOutcome = service.processRawFrame(
-            rawText = """{"type":"l2update","product_id":"ETH-USD","changes":[["buy","3000","1"]]}""",
+            rawText = wrongProductFrame,
             productId = "BTC-USD",
             aggregator = aggregator,
             mutex = mutex
         )
         assertTrue(wrongProductOutcome is OrderBookFrameOutcome.Ignored)
 
+        val validDeltaFrame = """
+            {
+              "channel": "l2_data",
+              "sequence_num": 2,
+              "events": [
+                {
+                  "type": "update",
+                  "product_id": "BTC-USD",
+                  "updates": [
+                    {"side": "bid", "price_level": "50005", "new_quantity": "1.5"},
+                    {"side": "bid", "price_level": "50000", "new_quantity": "0"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
         val validDeltaOutcome = service.processRawFrame(
-            rawText = """{"type":"l2update","product_id":"BTC-USD","changes":[["buy","50005","1.5"]]}""",
+            rawText = validDeltaFrame,
             productId = "BTC-USD",
             aggregator = aggregator,
             mutex = mutex
         )
         assertTrue(validDeltaOutcome is OrderBookFrameOutcome.DeltaApplied)
 
+        val snapAfterDelta = aggregator.buildSnapshot()!!
+        assertEquals(1, snapAfterDelta.bids.size)
+        assertEquals(50005.0, snapAfterDelta.bids.first().price, 0.0001)
+        assertEquals(1.5, snapAfterDelta.bids.first().size, 0.0001)
+
+        val noopDeltaFrame = """
+            {
+              "channel": "l2_data",
+              "sequence_num": 3,
+              "events": [
+                {
+                  "type": "update",
+                  "product_id": "BTC-USD",
+                  "updates": [{"side": "bid", "price_level": "50005", "new_quantity": "1.5"}]
+                }
+              ]
+            }
+        """.trimIndent()
         val noopDeltaOutcome = service.processRawFrame(
-            rawText = """{"type":"l2update","product_id":"BTC-USD","changes":[["buy","50005","1.5"]]}""",
+            rawText = noopDeltaFrame,
             productId = "BTC-USD",
             aggregator = aggregator,
             mutex = mutex
@@ -162,7 +230,7 @@ class CoinbaseOrderBookServiceTest {
         assertFalse(noopDeltaOutcome is OrderBookFrameOutcome.DeltaApplied)
 
         val errorOutcome = service.processRawFrame(
-            rawText = """{"type":"error","message":"Failed to subscribe","reason":"FOO-USD is not a valid product"}""",
+            rawText = """{"type":"error","message":"FOO-USD is not a valid product"}""",
             productId = "FOO-USD",
             aggregator = aggregator,
             mutex = mutex

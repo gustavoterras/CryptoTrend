@@ -20,11 +20,11 @@ android {
 
     buildTypes {
         release {
-            buildConfigField("String", "BASE_WS_URL", "\"wss://ws-feed.exchange.coinbase.com\"")
+            buildConfigField("String", "BASE_WS_URL", "\"wss://advanced-trade-ws.coinbase.com\"")
             buildConfigField("String", "BASE_REST_PRODUCTS_URL", "\"https://api.exchange.coinbase.com/products\"")
         }
         debug {
-            buildConfigField("String", "BASE_WS_URL", "\"wss://ws-feed.exchange.coinbase.com\"")
+            buildConfigField("String", "BASE_WS_URL", "\"wss://advanced-trade-ws.coinbase.com\"")
             buildConfigField("String", "BASE_REST_PRODUCTS_URL", "\"https://api.exchange.coinbase.com/products\"")
         }
     }

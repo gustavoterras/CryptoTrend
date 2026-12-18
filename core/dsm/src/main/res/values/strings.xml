@@ -80,6 +80,8 @@
     <string name="detail_removed_favorite">%1$s removed from favorites</string>
     <string name="detail_updated_at">Updated at %1$s</string>
     <string name="detail_live_badge">Live</string>
+    <string name="detail_live_connecting">Connecting…</string>
+    <string name="detail_live_reconnecting">Reconnecting…</string>
     <string name="detail_chart_period_rt">Live</string>
     <string name="detail_rt_toggle_cd">Toggle real-time price updates</string>
     <string name="detail_header_vol_24h">24h Vol</string>
@@ -677,14 +679,14 @@
     <string name="whale_sentiment_accumulation">Accumulation</string>
     <string name="whale_sentiment_distribution">Sell Pressure</string>
     <string name="whale_sentiment_neutral">Neutral</string>
-    <string name="whale_walls_card_title">Liquidity Depth &amp; Whale Walls (Coinbase)</string>
+    <string name="whale_walls_card_title">Liquidity Depth &amp; Whale Walls</string>
     <string name="whale_walls_bid_title">Bid Depth (Support)</string>
     <string name="whale_walls_ask_title">Ask Depth (Resistance)</string>
     <string name="whale_walls_dominance">Bid %1$d%% • Ask %2$d%%</string>
     <string name="whale_walls_empty">No whale walls above %1$s on current depth levels.</string>
-    <string name="whale_walls_unavailable">Coinbase order book depth is unavailable for this asset.</string>
-    <string name="whale_walls_loading">Building live Coinbase liquidity depth…</string>
-    <string name="whale_depth_live_badge">15s</string>
+    <string name="whale_walls_unavailable">Order book depth is unavailable for this asset.</string>
+    <string name="whale_walls_loading">Building live liquidity depth…</string>
+    <string name="whale_depth_live_badge">3s</string>
     <string name="whale_depth_paused_badge">Paused</string>
     <string name="whale_depth_pause_cd">Pause depth chart updates</string>
     <string name="whale_depth_resume_cd">Resume live depth chart updates</string>
@@ -748,7 +750,7 @@
     <string-array name="ai_whale_loading_phrases">
         <item>Scanning recent whale transfers for %1$s…</item>
         <item>Measuring exchange inflow vs. outflow pressure…</item>
-        <item>Mapping Coinbase order book liquidity walls…</item>
+        <item>Mapping order book liquidity walls…</item>
         <item>Synthesizing institutional flow confluence…</item>
     </string-array>
     <string name="analysis_help_cd">Explain %1$s</string>
@@ -784,12 +786,13 @@
     <string name="analysis_depth_bias_buy">Stronger buy support below price (%1$d%% Bids vs %2$d%% Asks)</string>
     <string name="analysis_depth_bias_sell">Heavier sell barriers above price (%1$d%% Asks vs %2$d%% Bids)</string>
     <string name="analysis_depth_bias_balanced">Balanced buy and sell liquidity around current price</string>
-    <string name="analysis_depth_zone_resistance_header">SELL RESISTANCE (ABOVE CURRENT PRICE)</string>
-    <string name="analysis_depth_zone_support_header">BUY SUPPORT (BELOW CURRENT PRICE)</string>
+    <string name="analysis_depth_zone_resistance_header">SELL RESISTANCE</string>
+    <string name="analysis_depth_zone_support_header">BUY SUPPORT</string>
     <string name="analysis_depth_zone_up_to">Up to %1$s</string>
     <string name="analysis_depth_zone_whale_tag">Whale</string>
-    <string name="analysis_depth_zone_spot_divider">Current price: %1$s</string>
-    <string name="analysis_depth_zone_hint">Bars show total cumulative $ from current price up to each level. Tap a row for details.</string>
+    <string name="analysis_depth_zone_spot_divider">Spot: %1$s</string>
+    <string name="analysis_depth_zone_hint">Left (green) maps buy support; right (red) maps sell resistance from spot price. Tap chart to inspect.</string>
+    <string name="analysis_depth_inspected_point">%1$s · %2$s (%3$s) · Depth: %4$s</string>
     <string name="analysis_depth_zone_detail">%1$d order levels  ·  Whale wall: %2$s</string>
     <string name="analysis_depth_zone_detail_plain">%1$d order levels accumulated up to %2$s</string>
     <string name="analysis_depth_wall_bid_title">Strongest Buy Wall</string>
@@ -815,11 +818,11 @@
     <string name="analysis_help_exchange_flow_bullet_3">Net Flow = Withdrawals minus Deposits. Positive favors buyers; negative signals sell pressure.</string>
     <string name="analysis_help_exchange_flow_tip">When the green share dominates above 60%, whales are pulling supply off the market rather than preparing to sell.</string>
     <string name="analysis_help_liquidity_title">Liquidity by Price Zone</string>
-    <string name="analysis_help_liquidity_summary">Maps how much cumulative buy support sits below the current price and how much sell resistance sits above it, with configurable refresh intervals (1s to 15s).</string>
-    <string name="analysis_help_liquidity_bullet_1">Green zones (below current price): Total buy orders cushioning a drop down to each price target.</string>
-    <string name="analysis_help_liquidity_bullet_2">Red zones (above current price): Total sell orders blocking a rally up to each price target.</string>
-    <string name="analysis_help_liquidity_bullet_3">Whale tags mark zones containing an unusually large order wall that often slows or reverses price.</string>
-    <string name="analysis_help_liquidity_tip">Compare the bar lengths top vs. bottom on the same scale: longer green bars mean stronger support than overhead resistance.</string>
+    <string name="analysis_help_liquidity_summary">Maps cumulative buy support on the left (green) and sell resistance on the right (red) around the current price, with configurable refresh intervals (1s to 15s).</string>
+    <string name="analysis_help_liquidity_bullet_1">Green area (left): Total buy orders cushioning a drop outward from current price.</string>
+    <string name="analysis_help_liquidity_bullet_2">Red area (right): Total sell orders blocking a rally outward from current price.</string>
+    <string name="analysis_help_liquidity_bullet_3">Wall markers highlight price levels with unusually large concentrated orders.</string>
+    <string name="analysis_help_liquidity_tip">Compare the left vs. right curves on the same scale: a taller green side means stronger support than overhead resistance.</string>
     <string name="analysis_help_order_book_title">Order Book</string>
     <string name="analysis_help_order_book_summary">Displays live open limit orders waiting to buy (left, green) and sell (right, red) at each exact price level.</string>
     <string name="analysis_help_order_book_bullet_1">Spread: Gap between the best buy and best sell price. Tighter spreads mean high liquidity and lower entry cost.</string>
@@ -837,6 +840,12 @@
     <string name="analysis_help_whale_wallets_bullet_1">Track balances and recent activity of major holders without connecting any wallet.</string>
     <string name="analysis_help_whale_wallets_bullet_2">Tap Add to monitor any public EVM, Bitcoin, or Solana address.</string>
     <string name="analysis_help_whale_wallets_tip">Tap a wallet row to inspect its full history on the public explorer.</string>
+    <string name="analysis_help_aggression_title">Executed Flow (CVD)</string>
+    <string name="analysis_help_aggression_summary">Tracks real completed market trades over a rolling 10-minute window — unlike open limit orders, these executions moved price, with configurable refresh intervals (1s to 15s).</string>
+    <string name="analysis_help_aggression_bullet_1">CVD Curve &amp; Bars: Rising line and green bars mean buyers are aggressively lifting offers; falling line and red bars mean sellers are hitting bids.</string>
+    <string name="analysis_help_aggression_bullet_2">Whales vs. Retail Net: Separates large institutional fills from smaller retail orders to expose smart-money divergence.</string>
+    <string name="analysis_help_aggression_bullet_3">Sweeps &amp; Pace: Flags consecutive rapid orders on one side and shows live trades per minute.</string>
+    <string name="analysis_help_aggression_tip">Watch for whale net delta turning positive while retail sells or price holds a support wall — a classic absorption clue.</string>
 
     <!-- Trading Confluence Indicator -->
     <string name="analysis_confluence_title">Confluence Signal</string>
@@ -850,13 +859,14 @@
     <string name="analysis_confluence_agreement_label">Agreement %1$d%%</string>
     <string name="analysis_confluence_active_pillars">%1$d/%2$d pillars active</string>
     <string name="analysis_confluence_conflict_notice">Mixed signals across pillars — directional divergence detected.</string>
-    <string name="analysis_confluence_partial_notice">Weights adapted automatically for available pillars (%1$d/4 active).</string>
+    <string name="analysis_confluence_partial_notice">Weights adapted automatically for available pillars (%1$d/5 active).</string>
     <string name="analysis_confluence_insufficient_notice">Waiting for at least 2 active pillars to form a directional signal.</string>
     <string name="analysis_confluence_scale_sell">Sell (-100)</string>
     <string name="analysis_confluence_scale_neutral">0</string>
     <string name="analysis_confluence_scale_buy">Buy (+100)</string>
-    <string name="analysis_confluence_pillar_technical">Technical (EMA · RSI)</string>
+    <string name="analysis_confluence_pillar_technical">Technical (EMA · RSI · VWAP)</string>
     <string name="analysis_confluence_pillar_order_book">Order Book &amp; Liquidity</string>
+    <string name="analysis_confluence_pillar_executed_flow">Executed Flow (CVD)</string>
     <string name="analysis_confluence_pillar_whale_flow">Whale Exchange Flow</string>
     <string name="analysis_confluence_pillar_sentiment">Sentiment &amp; Momentum</string>
     <string name="analysis_confluence_weight_tag">%1$d%% wt</string>
@@ -874,6 +884,11 @@
     <string name="analysis_confluence_reason_ob_imbalance">Bids %1$d%% vs Asks %2$d%%</string>
     <string name="analysis_confluence_reason_ob_wall_support">Support wall nearby</string>
     <string name="analysis_confluence_reason_ob_wall_resistance">Resistance wall nearby</string>
+    <string name="analysis_confluence_reason_cvd_loading">Streaming real market trades…</string>
+    <string name="analysis_confluence_reason_cvd_unavailable">Waiting for live trade volume — weight redistributed</string>
+    <string name="analysis_confluence_reason_cvd_summary">10m CVD %1$s · Whales %2$s · %3$d trades/m</string>
+    <string name="analysis_confluence_reason_cvd_sweep_buy">Buy sweep active</string>
+    <string name="analysis_confluence_reason_cvd_sweep_sell">Sell sweep active</string>
     <string name="analysis_confluence_reason_whale_loading">Scanning exchange flows…</string>
     <string name="analysis_confluence_reason_whale_unavailable">No recent exchange flow — weight redistributed</string>
     <string name="analysis_confluence_reason_whale_flow">Outflows %1$d%% · Inflows %2$d%% (%3$d txs)</string>
@@ -884,12 +899,49 @@
     <string name="analysis_confluence_disclaimer">Analytical probability gauge based on live market &amp; on-chain data. Not financial advice.</string>
     <string name="analysis_confluence_bar_tap_cd">View confluence signal pillar breakdown</string>
 
-    <string name="analysis_help_confluence_title">Confluence Signal (Buy / Sell)</string>
-    <string name="analysis_help_confluence_summary">Combines technical indicators, Coinbase order book liquidity, on-chain whale flows, and market momentum into a single score from -100 to +100.</string>
-    <string name="analysis_help_confluence_bullet_1">Green score (+18 to +100): Multiple pillars align toward buying pressure and support.</string>
-    <string name="analysis_help_confluence_bullet_2">Red score (-18 to -100): Selling pressure, overhead resistance, or exchange inflows dominate.</string>
-    <string name="analysis_help_confluence_bullet_3">Short-Term prioritizes Order Book and RSI; Swing prioritizes trend and Whale Exchange Flow. Conflicts auto-hold Neutral.</string>
-    <string name="analysis_help_confluence_tip">Look for high Agreement (%) without conflict banners before trusting a directional reading, and always confirm risk management first.</string>
+    <!-- Smart Confluence Regime, Alerts & Entry Setups -->
+    <string name="analysis_confluence_regime_trending_up">Uptrend</string>
+    <string name="analysis_confluence_regime_trending_down">Downtrend</string>
+    <string name="analysis_confluence_regime_squeeze">Compression (Breakout near)</string>
+    <string name="analysis_confluence_regime_ranging">Ranging</string>
+    <string name="analysis_confluence_alert_spoofing">Spoofing risk: strong bids vs whale selling</string>
+    <string name="analysis_confluence_alert_short_trap">Bear trap risk: strong asks vs whale buying</string>
+    <string name="analysis_confluence_alert_buy_absorption">Buy absorption detected at support</string>
+    <string name="analysis_confluence_alert_sell_absorption">Sell absorption detected at resistance</string>
+    <string name="analysis_confluence_alert_overextended_buy">Stretched high — wait for pullback</string>
+    <string name="analysis_confluence_alert_overextended_sell">Stretched low — wait for bounce</string>
+    <string name="analysis_setup_section_title">Suggested Entries</string>
+    <string name="analysis_setup_tab_conservative">Conservative</string>
+    <string name="analysis_setup_tab_breakout">Breakout</string>
+    <string name="analysis_setup_recommended_badge">Best Fit</string>
+    <string name="analysis_setup_dir_long_pullback">Long on Pullback</string>
+    <string name="analysis_setup_dir_long_breakout">Long on Breakout</string>
+    <string name="analysis_setup_dir_short_pullback">Short / Trim at Resistance</string>
+    <string name="analysis_setup_dir_short_breakdown">Short / Exit on Breakdown</string>
+    <string name="analysis_setup_rr_badge">R:R 1:%1$s</string>
+    <string name="analysis_setup_label_entry_zone">Entry Zone</string>
+    <string name="analysis_setup_label_entry_trigger">Trigger</string>
+    <string name="analysis_setup_label_stop">Invalidation (Stop)</string>
+    <string name="analysis_setup_label_targets">Targets (TP1 · TP2)</string>
+    <string name="analysis_setup_anchor_order_book">Anchored on Order Book liquidity wall</string>
+    <string name="analysis_setup_anchor_vwap">Anchored on institutional VWAP</string>
+    <string name="analysis_setup_anchor_ema">Anchored on EMA21 trend support/resistance</string>
+    <string name="analysis_setup_anchor_bollinger">Anchored on Bollinger Band boundary</string>
+    <string name="analysis_setup_anchor_atr">Calibrated by dynamic ATR volatility (%1$s%%)</string>
+    <string name="analysis_setup_confirm_cvd">Confirm positive/negative CVD volume before executing.</string>
+    <string name="analysis_setup_status_wait_pill">Wait</string>
+    <string name="analysis_setup_wait_conflict">Signals are conflicting across pillars — wait for alignment around %1$s before entering.</string>
+    <string name="analysis_setup_wait_conflict_generic">Signals are conflicting across pillars — hold off until direction clarifies.</string>
+    <string name="analysis_setup_wait_rr">Risk:Reward is unfavorable at current price — look for pullback near %1$s.</string>
+    <string name="analysis_setup_wait_overextended">Price is stretched away from VWAP/support — avoid chasing; watch %1$s.</string>
+    <string name="analysis_setup_alert_trigger_cta">Alert at entry</string>
+
+    <string name="analysis_help_confluence_title">Confluence Signal &amp; Setups</string>
+    <string name="analysis_help_confluence_summary">Combines 5 pillars (Technical EMA/RSI/VWAP, Order Book, Executed CVD Flow, Whale Flows, and Momentum) into a score from -100 to +100, generating pullback &amp; breakout zones.</string>
+    <string name="analysis_help_confluence_bullet_1">Green (+18 to +100) / Red (-18 to -100): Weights dynamically shift depending on whether market is Trending, Ranging, or in Compression.</string>
+    <string name="analysis_help_confluence_bullet_2">Smart Protections: Cross-checks Order Book walls against real Whale CVD to flag spoofing traps, absorption, and stretched FOMO entries.</string>
+    <string name="analysis_help_confluence_bullet_3">Suggested Entries: Computes Conservative (Pullback) and Breakout setups anchored to real walls, VWAP, and ATR volatility with Risk:Reward ratios.</string>
+    <string name="analysis_help_confluence_tip">Prioritize setups with high Agreement (%), R:R above 1:1.5, and aligned CVD confirmation. Analytical tool only — not financial advice.</string>
 
     <!-- Confluence Signal Alerts -->
     <string name="alert_mode_price">Price</string>
@@ -898,6 +950,9 @@
     <string name="alert_confluence_edit_title">Edit Confluence Alert</string>
     <string name="alert_confluence_create_from_signal_cd">Create confluence alert</string>
     <string name="alert_confluence_create_from_signal_cta">Create confluence alert</string>
+    <string name="alert_confluence_signal_label">Notify when signal reaches</string>
+    <string name="alert_confluence_conflict_guard_note">Only triggers when active pillars confirm the signal without conflict.</string>
+    <string name="alert_confluence_current_score_simple">Current score: %1$s</string>
     <string name="alert_confluence_horizon_label">Signal horizon</string>
     <string name="alert_confluence_condition_label">Notify when score is</string>
     <string name="alert_confluence_condition_above">Above or equal (≥)</string>
@@ -916,13 +971,32 @@
     <string name="alert_confluence_frequency_always_desc">Re-alerts while in range (~15 min system limit)</string>
     <string name="alert_confluence_repeat_system_note">System note: Android checks background alerts at least every ~15 min (system limit).</string>
     <string name="alert_confluence_create_cta">Create alert</string>
-    <string name="alert_confluence_created_snackbar">Confluence alert for %1$s (%2$s): %3$s %4$s</string>
+    <string name="alert_confluence_created_snackbar">Confluence alert for %1$s: %2$s (%3$s %4$s)</string>
     <string name="alert_confluence_coin_existing_title">Confluence alerts for %1$s (%2$d)</string>
     <string name="alert_confluence_status_repeating">Active • %1$s</string>
     <string name="alert_confluence_status_repeating_last">Active (%1$s) • Last: %2$s (score %3$s)</string>
     <string name="alert_confluence_status_triggered">Triggered at %1$s • score %2$s</string>
     <string name="alert_confluence_notification_title">%1$s (%2$s) Confluence reached %3$s</string>
-    <string name="alert_confluence_notification_body">Score %1$s (%2$s • %3$d%% agreement) • Condition: %4$s</string>
+    <string name="alert_confluence_notification_body">%1$s (%2$s • %3$d%% agreement) • Target: %4$s</string>
+    <string name="confluence_timeline_section_title">Signal Event Timeline</string>
+    <string name="confluence_timeline_empty">No directional buy or sell events recorded yet.</string>
+    <string name="confluence_timeline_tap_details">Tap event for details and entry plan</string>
+    <string name="analysis_confluence_chart_strong_zones">Strong zones ±55</string>
+    <string name="analysis_confluence_chart_history_start">Start</string>
+    <string name="analysis_confluence_chart_now">Now</string>
+    <string name="confluence_event_recorded_at">Recorded at %1$s</string>
+    <string name="confluence_event_context_title">Event Context &amp; Signals</string>
+    <string name="confluence_regime_desc_trending_up">Price is holding above key moving averages with upward structure.</string>
+    <string name="confluence_regime_desc_trending_down">Price is trading below key moving averages under downward pressure.</string>
+    <string name="confluence_regime_desc_squeeze">Volatility is tightly compressed — watch for an imminent directional breakout.</string>
+    <string name="confluence_regime_desc_ranging">Market is moving sideways inside a range; pullbacks to boundaries are favored.</string>
+    <string name="confluence_alert_desc_spoofing">Order book bids look heavy, but whales are actively selling into them — treat bid support as a potential trap.</string>
+    <string name="confluence_alert_desc_short_trap">Ask walls appear heavy above price, while whales are buying aggressively — risk of a bear trap / short squeeze.</string>
+    <string name="confluence_alert_desc_buy_absorption">Whales are absorbing retail selling near support, strengthening the bullish defense zone.</string>
+    <string name="confluence_alert_desc_sell_absorption">Whales are absorbing retail buying near resistance, reinforcing overhead supply.</string>
+    <string name="confluence_alert_desc_overextended_buy">Price is stretched well above equilibrium (high RSI / band edge) — avoid chasing and wait for a pullback.</string>
+    <string name="confluence_alert_desc_overextended_sell">Price is stretched well below equilibrium (low RSI / band edge) — avoid panic selling and watch for a bounce.</string>
+
     <string name="alert_manager_tab_all">All (%1$d)</string>
     <string name="alert_manager_tab_price">Price (%1$d)</string>
     <string name="alert_manager_tab_confluence">Confluence (%1$d)</string>
@@ -967,4 +1041,40 @@
     <string name="drawer_currency_usd">USD ($)</string>
     <string name="drawer_currency_brl">BRL (R$)</string>
     <string name="drawer_footer_independent_hint">Language and currency update independently across Market, Charts, Alerts, and Portfolio.</string>
+
+    <!-- Executed Flow (CVD) -->
+    <string name="whale_tape_title">Executed Flow (CVD)</string>
+    <string name="whale_tape_live_badge">Live</string>
+    <string name="whale_tape_paused_badge">Paused</string>
+    <string name="whale_tape_interval_cd">Select executed flow refresh interval</string>
+    <string name="whale_tape_pause_cd">Pause executed flow updates</string>
+    <string name="whale_tape_resume_cd">Resume executed flow updates</string>
+    <string name="whale_tape_cvd_label">CVD Curve (10m)</string>
+    <string name="whale_tape_buy_pct">Buy %1$d%%</string>
+    <string name="whale_tape_sell_pct">Sell %1$d%%</string>
+    <string name="whale_tape_whale_prints_summary">Whales ≥ %1$s · ▲ %2$d / ▼ %3$d</string>
+    <string name="whale_tape_verdict_divergence_bull">Smart-money divergence: whales net buying (%1$s) while retail sells (%2$s).</string>
+    <string name="whale_tape_verdict_divergence_bear">Distribution divergence: whales net selling (%1$s) into retail buying (%2$s).</string>
+    <string name="whale_tape_verdict_bull">Buyers lifting offers aggressively (%1$s net CVD over 10m).</string>
+    <string name="whale_tape_verdict_bear">Sellers hitting bids aggressively (%1$s net CVD over 10m).</string>
+    <string name="whale_tape_verdict_balanced">Two-sided execution — no dominant taker flow yet.</string>
+    <string name="whale_tape_whales_net_label">Whales ≥ %1$s</string>
+    <string name="whale_tape_retail_net_label">Retail</string>
+    <string name="whale_tape_pace_label">Pace</string>
+    <string name="whale_tape_pace_value">%1$d/min</string>
+    <string name="whale_tape_sweep_badge">Sweep %1$s%2$d · %3$s</string>
+    <string name="whale_tape_axis_start">-10m</string>
+    <string name="whale_tape_axis_now">Now</string>
+    <string name="whale_tape_filter_all">All</string>
+    <string name="whale_tape_filter_whales">Whales</string>
+    <string name="whale_tape_col_time">Time</string>
+    <string name="whale_tape_col_price">Price · Size</string>
+    <string name="whale_tape_col_value">Value</string>
+    <string name="whale_tape_whale_badge">WHALE</string>
+    <string name="whale_tape_loading">Connecting to live trade flow…</string>
+    <string name="whale_tape_empty_all">Waiting for live market trades…</string>
+    <string name="whale_tape_empty_whales">No whale prints above %1$s in the recent flow yet.</string>
+    <string name="whale_tape_unavailable">Live executed flow is unavailable for this asset.</string>
+    <string name="whale_tape_show_more">Show more (%1$d)</string>
+    <string name="whale_tape_show_less">Show less</string>
 </resources>

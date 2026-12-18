@@ -470,6 +470,7 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
         }
 
         val indicatorsBlock = request.activeIndicatorsSummary?.takeIf { it.isNotBlank() }
+        val confluenceBlock = request.confluenceSignalsSummary?.takeIf { it.isNotBlank() }
         val macroBlock = request.macroContextSummary?.takeIf { it.isNotBlank() }
         val enrichedSampledSummary = buildString {
             append(request.sampledPointsSummary)
@@ -481,11 +482,19 @@ class FirebaseCryptoAiAnalyzer @Inject constructor(
                 }
                 append("\n\n").append(instruction).append(":\n").append(indicatorsBlock)
             }
+            if (confluenceBlock != null) {
+                val confluenceInstruction = if (isPt) {
+                    "[SINAIS DE CONFLUÊNCIA MULTI-PILAR DO APP — OBRIGATÓRIO: Integre o veredito de confluência, a pontuação consolidada (-100 a +100), o nível de acordo entre pilares, eventuais alertas de conflito ou armadilhas/absorção e os setups estruturais abaixo diretamente na sua leitura de viés, cenários e gestão de risco. Se houver conflito entre pilares ou divergência em relação ao gráfico, destaque isso claramente.]"
+                } else {
+                    "[APP MULTI-PILLAR CONFLUENCE SIGNALS — MANDATORY: Integrate the confluence verdict, consolidated score (-100 to +100), pillar agreement percentage, any conflict/trap/absorption smart alerts, and structural setups below directly into your directional bias, scenarios, and risk management. If pillars conflict or diverge from the chart, call that out explicitly.]"
+                }
+                append("\n\n").append(confluenceInstruction).append("\n").append(confluenceBlock)
+            }
             if (macroBlock != null) {
                 val macroInstruction = if (isPt) {
-                    "[COMPLEMENTO DE VISÃO MACRO NO CHAT — OBRIGATÓRIO: O usuário escolheu complementar a análise gráfica anterior com uma VISÃO MACRO UNIFICADA nesta nova resposta do chat. Sem repetir literalmente a introdução da análise anterior, conecte os pontos técnicos já discutidos aos novos dados abaixo (fluxo on-chain de baleias em exchanges, paredes de liquidez/profundidade do livro de ordens, sentimento da comunidade, fundamentos de mercado e notícias recentes) para entregar uma síntese macro coesa destacando confluências, divergências e cenários práticos.]"
+                    "[COMPLEMENTO DE VISÃO MACRO NO CHAT — OBRIGATÓRIO: O usuário escolheu complementar a análise gráfica anterior com uma VISÃO MACRO UNIFICADA nesta nova resposta do chat. Sem repetir literalmente a introdução da análise anterior, conecte os pontos técnicos e os sinais de confluência aos novos dados abaixo (fluxo on-chain de baleias em exchanges, paredes de liquidez/profundidade do livro de ordens, sentimento da comunidade, fundamentos de mercado e notícias recentes) para entregar uma síntese macro coesa destacando confluências, divergências e cenários práticos.]"
                 } else {
-                    "[MACRO VIEW CHAT COMPLEMENT — MANDATORY: The user chose to expand the previous chart analysis with a UNIFIED MACRO VIEW in this new chat turn. Without repeating the earlier intro verbatim, connect the technical reading already discussed with the new data below (on-chain whale exchange flow, order book depth/whale walls, community sentiment, market fundamentals, and recent news) to deliver one cohesive macro synthesis highlighting confluences, divergences, and practical scenarios.]"
+                    "[MACRO VIEW CHAT COMPLEMENT — MANDATORY: The user chose to expand the previous chart analysis with a UNIFIED MACRO VIEW in this new chat turn. Without repeating the earlier intro verbatim, connect the technical reading and confluence signals with the new data below (on-chain whale exchange flow, order book depth/whale walls, community sentiment, market fundamentals, and recent news) to deliver one cohesive macro synthesis highlighting confluences, divergences, and practical scenarios.]"
                 }
                 append("\n\n").append(macroInstruction).append("\n").append(macroBlock)
             }

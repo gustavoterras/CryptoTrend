@@ -280,4 +280,102 @@ class ChartTechnicalIndicatorCalculatorTest {
         assertTrue(overlay.lines[1].values.last()!! > overlay.lines[0].values.last()!!)
         assertTrue(overlay.lines[2].values.last()!! < overlay.lines[0].values.last()!!)
     }
+
+    @Test
+    fun `normalizeVolumeSeries fills gaps from valid neighbors without injecting synthetic outliers`() {
+        val prices = listOf(90_000.0, 90_100.0, 90_250.0, 90_400.0)
+        val rawVolumes = listOf(0.0, 12.0, Double.NaN, 18.0)
+
+        val normalized = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
+            volumes = rawVolumes,
+            prices = prices
+        )
+
+        assertEquals(listOf(12.0, 12.0, 12.0, 18.0), normalized)
+    }
+
+    @Test
+    fun `normalizeVolumeSeries falls back to price-derived activity only when all volumes are invalid`() {
+        val prices = listOf(100.0, 110.0, 110.0)
+        val normalized = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
+            volumes = listOf(0.0, -5.0, Double.NaN),
+            prices = prices
+        )
+
+        assertEquals(3, normalized.size)
+        assertTrue(normalized.all { it > 0.0 })
+        // Bar 1 has delta 10.0 -> 10 * 120 = 1200.0
+        assertEquals(1200.0, normalized[1], 1e-6)
+    }
+
+    @Test
+    fun `volumeAtOrLatest ignores trailing zero when no index selected and returns exact index when selected`() {
+        val overlay = ChartVolumeOverlayData(
+            volumes = listOf(100.0, 250.0, 0.0),
+            isUpFlags = listOf(true, true, false),
+            maLines = emptyList()
+        )
+
+        assertEquals(250.0, overlay.volumeAtOrLatest(null)!!, 1e-6)
+        assertEquals(0.0, overlay.volumeAtOrLatest(2)!!, 1e-6)
+        assertEquals(100.0, overlay.volumeAtOrLatest(0)!!, 1e-6)
+    }
+
+    @Test
+    fun `calculateRsiSeries uses Wilder smoothing and returns all nulls when series lacks enough deltas`() {
+        // Need period + 1 points for period deltas; 4 points is insufficient for RSI(4)
+        val tooShort = ChartTechnicalIndicatorCalculator.calculateRsiSeries(
+            prices = listOf(100.0, 102.0, 104.0, 106.0),
+            period = 4
+        )
+        assertEquals(listOf<Double?>(null, null, null, null), tooShort)
+
+        // RSI(3) on [10, 12, 11, 14, 13]:
+        // deltas: +2, -1, +3, -1
+        // idx 3 seed: avgGain = (2 + 0 + 3)/3 = 5/3, avgLoss = (0 + 1 + 0)/3 = 1/3 -> RS = 5 -> RSI = 100 - 100/6 = 83.333333
+        // idx 4: avgGain = ((5/3)*2 + 0)/3 = 10/9, avgLoss = ((1/3)*2 + 1)/3 = 5/9 -> RS = 2 -> RSI = 100 - 100/3 = 66.666667
+        val rsi3 = ChartTechnicalIndicatorCalculator.calculateRsiSeries(
+            prices = listOf(10.0, 12.0, 11.0, 14.0, 13.0),
+            period = 3
+        )
+        assertNull(rsi3[0])
+        assertNull(rsi3[1])
+        assertNull(rsi3[2])
+        assertEquals(100.0 - (100.0 / 6.0), rsi3[3]!!, 1e-6)
+        assertEquals(100.0 - (100.0 / 3.0), rsi3[4]!!, 1e-6)
+    }
+
+    @Test
+    fun `calculateVwapSeries evicts zero-timestamp entries from rolling window and rejects non-positive OHLC`() {
+        val dayMs = ChartIndicatorConfig.DAY_MILLIS
+        val baseTs = 1_700_000_000_000L
+        val vwap = ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+            prices = listOf(100.0, 20.0, 40.0),
+            volumes = listOf(1_000.0, 100.0, 100.0),
+            highs = listOf(100.0, 0.0, 45.0),
+            lows = listOf(100.0, 0.0, 35.0),
+            timestamps = listOf(0L, baseTs, baseTs + 2L * dayMs),
+            days = 1
+        )
+        // Bar 1 has highs=0/lows=0 so falls back to close=20.0, and leading 0L ts is evicted
+        assertEquals(20.0, vwap.vwap[1]!!, 1e-6)
+        // Bar 2 (at +2d with 1d window): bar 0 (ts=0) & bar 1 (baseTs < cutoff) evicted -> only bar 2 TP = (45+35+40)/3 = 40.0
+        assertEquals(40.0, vwap.vwap[2]!!, 1e-6)
+    }
+
+    @Test
+    fun `calculateSma and calculateEma recover cleanly after non-finite input`() {
+        val prices = listOf(10.0, Double.NaN, 20.0, 30.0, 40.0)
+        val sma = ChartTechnicalIndicatorCalculator.calculateSma(prices, period = 2)
+        assertNull(sma[1])
+        assertNull(sma[2])
+        assertEquals(25.0, sma[3]!!, 1e-6)
+        assertEquals(35.0, sma[4]!!, 1e-6)
+
+        val ema = ChartTechnicalIndicatorCalculator.calculateEma(prices, period = 2)
+        assertNull(ema[1])
+        assertNull(ema[2])
+        assertEquals(25.0, ema[3]!!, 1e-6)
+        assertEquals((40.0 - 25.0) * (2.0 / 3.0) + 25.0, ema[4]!!, 1e-6)
+    }
 }

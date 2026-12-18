@@ -8,14 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,7 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -43,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -59,9 +53,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,12 +69,8 @@ import br.com.terras.app.database.alerts.ConfluenceTradeType
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
-import br.com.terras.app.dsm.ui.component.RippleTextField
-import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
-import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
-import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -91,8 +81,31 @@ enum class QuickAlertMode {
     CONFLUENCE
 }
 
+enum class ConfluenceAlertSignalPreset(
+    val condition: ConfluenceAlertCondition,
+    val targetScore: Int
+) {
+    BUY(condition = ConfluenceAlertCondition.ABOVE, targetScore = 22),
+    STRONG_BUY(condition = ConfluenceAlertCondition.ABOVE, targetScore = 55),
+    SELL(condition = ConfluenceAlertCondition.BELOW, targetScore = -22),
+    STRONG_SELL(condition = ConfluenceAlertCondition.BELOW, targetScore = -55);
+
+    val isBullish: Boolean
+        get() = condition == ConfluenceAlertCondition.ABOVE
+
+    companion object {
+        fun fromAlert(
+            condition: ConfluenceAlertCondition,
+            targetScore: Int
+        ): ConfluenceAlertSignalPreset = when (condition) {
+            ConfluenceAlertCondition.ABOVE -> if (targetScore >= 45) STRONG_BUY else BUY
+            ConfluenceAlertCondition.BELOW -> if (targetScore <= -45) STRONG_SELL else SELL
+        }
+    }
+}
+
 data class ConfluenceAlertFormSubmission(
-    val horizon: ConfluenceAlertHorizon,
+    val horizon: ConfluenceAlertHorizon = ConfluenceAlertHorizon.SHORT_TERM,
     val condition: ConfluenceAlertCondition,
     val targetScore: Int,
     val frequency: ConfluenceAlertFrequency
@@ -124,6 +137,17 @@ internal fun formatConfluenceSignedScore(score: Int): String = when {
 }
 
 @Composable
+internal fun confluenceSignalLabel(
+    condition: ConfluenceAlertCondition,
+    targetScore: Int
+): String = when (ConfluenceAlertSignalPreset.fromAlert(condition, targetScore)) {
+    ConfluenceAlertSignalPreset.STRONG_BUY -> stringResource(R.string.analysis_confluence_verdict_strong_buy)
+    ConfluenceAlertSignalPreset.BUY -> stringResource(R.string.analysis_confluence_verdict_buy)
+    ConfluenceAlertSignalPreset.SELL -> stringResource(R.string.analysis_confluence_verdict_sell)
+    ConfluenceAlertSignalPreset.STRONG_SELL -> stringResource(R.string.analysis_confluence_verdict_strong_sell)
+}
+
+@Composable
 internal fun confluenceFrequencyLabel(frequency: ConfluenceAlertFrequency): String = when (frequency) {
     ConfluenceAlertFrequency.ONCE -> stringResource(R.string.alert_confluence_frequency_once)
     ConfluenceAlertFrequency.ONCE_A_DAY -> stringResource(R.string.alert_confluence_frequency_daily)
@@ -139,36 +163,21 @@ private fun confluenceFrequencyDescription(frequency: ConfluenceAlertFrequency):
 
 @Composable
 internal fun ConfluenceAlertFormFields(
-    selectedHorizon: ConfluenceAlertHorizon,
-    onSelectHorizon: (ConfluenceAlertHorizon) -> Unit,
-    selectedCondition: ConfluenceAlertCondition,
-    onSelectCondition: (ConfluenceAlertCondition) -> Unit,
-    targetScoreInput: String,
-    onTargetScoreInputChange: (String) -> Unit,
-    showValidationError: Boolean,
-    onClearValidationError: () -> Unit,
+    selectedSignal: ConfluenceAlertSignalPreset,
+    onSelectSignal: (ConfluenceAlertSignalPreset) -> Unit,
     selectedFrequency: ConfluenceAlertFrequency,
     onSelectFrequency: (ConfluenceAlertFrequency) -> Unit,
     currentLiveScore: Int? = null
 ) {
     val buyColor = TrendColor.UP.textColor
     val sellColor = TrendColor.DOWN.textColor
-    val parsedScore = remember(targetScoreInput) { parseConfluenceTargetScoreInput(targetScoreInput) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (currentLiveScore != null) {
-            val horizonName = stringResource(
-                if (selectedHorizon == ConfluenceAlertHorizon.SHORT_TERM) {
-                    R.string.analysis_confluence_horizon_short
-                } else {
-                    R.string.analysis_confluence_horizon_swing
-                }
-            )
             Text(
                 text = stringResource(
-                    R.string.alert_confluence_current_score,
-                    formatConfluenceSignedScore(currentLiveScore),
-                    horizonName
+                    R.string.alert_confluence_current_score_simple,
+                    formatConfluenceSignedScore(currentLiveScore)
                 ),
                 style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                 fontWeight = FontWeight.SemiBold,
@@ -181,149 +190,121 @@ internal fun ConfluenceAlertFormFields(
             )
         }
 
-        // Horizon: Short-Term vs Swing
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = stringResource(R.string.alert_confluence_horizon_label),
+                text = stringResource(R.string.alert_confluence_signal_label),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.surface
             )
-            val horizons = listOf(ConfluenceAlertHorizon.SHORT_TERM, ConfluenceAlertHorizon.SWING)
-            SegmentedControl(
-                items = listOf(
-                    stringResource(R.string.analysis_confluence_horizon_short),
-                    stringResource(R.string.analysis_confluence_horizon_swing)
-                ),
-                defaultSelectedItemIndex = horizons.indexOf(selectedHorizon).coerceAtLeast(0),
-                equalWidth = true,
-                itemHeight = 48.dp,
-                itemTestTags = listOf(
-                    "confluence_alert_horizon_short_chip",
-                    "confluence_alert_horizon_swing_chip"
-                ),
-                modifier = Modifier.fillMaxWidth(),
-                onItemSelection = { index ->
-                    horizons.getOrNull(index)?.let(onSelectHorizon)
-                }
-            )
-        }
 
-        // Score condition: Above (Buy zone) or Below (Sell zone)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.alert_confluence_condition_label),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.surface
-            )
-            val conditions = listOf(ConfluenceAlertCondition.ABOVE, ConfluenceAlertCondition.BELOW)
-            SegmentedControl(
-                items = listOf(
-                    "▲ ${stringResource(R.string.alert_confluence_condition_above)}",
-                    "▼ ${stringResource(R.string.alert_confluence_condition_below)}"
-                ),
-                defaultSelectedItemIndex = conditions.indexOf(selectedCondition).coerceAtLeast(0),
-                equalWidth = true,
-                itemHeight = 48.dp,
-                itemTestTags = listOf(
-                    "confluence_alert_condition_above_chip",
-                    "confluence_alert_condition_below_chip"
-                ),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                onItemSelection = { index ->
-                    conditions.getOrNull(index)?.let(onSelectCondition)
-                }
-            )
-        }
-
-        // Quick score presets
-        val presets = if (selectedCondition == ConfluenceAlertCondition.ABOVE) {
-            listOf(18, 35, 55, 75)
-        } else {
-            listOf(-18, -35, -55, -75)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            presets.forEach { preset ->
-                val isSelectedPreset = parsedScore == preset
-                val presetColor = if (preset >= 0) buyColor else sellColor
-                Surface(
-                    onClick = {
-                        onTargetScoreInputChange(preset.toString())
-                        onClearValidationError()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelectedPreset) presetColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isSelectedPreset) presetColor else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("confluence_alert_preset_${preset}_chip")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = formatConfluenceSignedScore(preset),
-                            style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = presetColor
-                        )
-                    }
-                }
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ConfluenceSignalOptionTile(
+                    preset = ConfluenceAlertSignalPreset.BUY,
+                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.BUY,
+                    accentColor = buyColor,
+                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.BUY) },
+                    modifier = Modifier.weight(1f)
+                )
+                ConfluenceSignalOptionTile(
+                    preset = ConfluenceAlertSignalPreset.STRONG_BUY,
+                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.STRONG_BUY,
+                    accentColor = buyColor,
+                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.STRONG_BUY) },
+                    modifier = Modifier.weight(1f)
+                )
             }
-        }
 
-        // Target score input (-100..+100) with +/- sign flip button for IMEs without minus key
-        RippleTextField(
-            value = targetScoreInput,
-            onValueChange = { updated ->
-                onTargetScoreInputChange(updated)
-                onClearValidationError()
-            },
-            label = stringResource(R.string.alert_confluence_target_score_label),
-            placeholder = stringResource(R.string.alert_confluence_target_score_placeholder),
-            trailingIcon = {
-                TextButton(
-                    onClick = {
-                        val current = parseConfluenceTargetScoreInput(targetScoreInput)
-                        val flipped = when {
-                            current != null && current != 0 -> (-current).toString()
-                            targetScoreInput.startsWith("-") -> targetScoreInput.removePrefix("-")
-                            else -> "-${targetScoreInput.removePrefix("+")}"
-                        }
-                        onTargetScoreInputChange(flipped)
-                        onClearValidationError()
-                    },
-                    modifier = Modifier.testTag("confluence_alert_flip_sign_button")
-                ) {
-                    Text(
-                        text = "+/-",
-                        style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.scrim
-                    )
-                }
-            },
-            isError = showValidationError,
-            errorMessage = stringResource(R.string.alert_confluence_error_invalid_score),
-            size = RippleTextFieldSize.FILL,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.testTag("confluence_alert_score_input")
-        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ConfluenceSignalOptionTile(
+                    preset = ConfluenceAlertSignalPreset.SELL,
+                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.SELL,
+                    accentColor = sellColor,
+                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.SELL) },
+                    modifier = Modifier.weight(1f)
+                )
+                ConfluenceSignalOptionTile(
+                    preset = ConfluenceAlertSignalPreset.STRONG_SELL,
+                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.STRONG_SELL,
+                    accentColor = sellColor,
+                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.STRONG_SELL) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.alert_confluence_conflict_guard_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
 
         // Frequency dropdown selector (Only once / Once a day / Always)
         AlertFrequencyDropdown(
             selectedFrequency = selectedFrequency,
             onSelectFrequency = onSelectFrequency
         )
+    }
+}
+
+@Composable
+private fun ConfluenceSignalOptionTile(
+    preset: ConfluenceAlertSignalPreset,
+    isSelected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = confluenceSignalLabel(preset.condition, preset.targetScore)
+    val operator = if (preset.isBullish) "≥" else "≤"
+    val thresholdText = "$operator ${formatConfluenceSignedScore(preset.targetScore)}"
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (isSelected) accentColor.copy(alpha = 0.14f) else Color.Transparent,
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) accentColor else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .heightIn(min = 58.dp)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .testTag("confluence_alert_signal_${preset.name.lowercase(Locale.US)}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (isSelected) accentColor else MaterialTheme.colorScheme.surface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = thresholdText,
+                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                fontWeight = FontWeight.Medium,
+                color = if (isSelected) accentColor.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -474,13 +455,7 @@ internal fun CoinConfluenceAlertRowItem(
     } else {
         TrendColor.DOWN.textColor
     }
-    val horizonLabel = stringResource(
-        if (alert.horizon == ConfluenceAlertHorizon.SHORT_TERM) {
-            R.string.analysis_confluence_horizon_short
-        } else {
-            R.string.analysis_confluence_horizon_swing
-        }
-    )
+    val signalLabel = confluenceSignalLabel(alert.condition, alert.targetScore)
     val conditionPrefix = if (alert.condition == ConfluenceAlertCondition.ABOVE) "▲ ≥" else "▼ ≤"
     val targetFormatted = "$conditionPrefix ${formatConfluenceSignedScore(alert.targetScore)}"
     val frequencyLabel = confluenceFrequencyLabel(alert.frequency)
@@ -540,10 +515,12 @@ internal fun CoinConfluenceAlertRowItem(
                     )
                 }
                 Text(
-                    text = horizonLabel,
+                    text = signalLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
@@ -590,10 +567,9 @@ internal fun EditConfluenceAlertSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    var selectedHorizon by remember(alert.id) { mutableStateOf(alert.horizon) }
-    var selectedCondition by remember(alert.id) { mutableStateOf(alert.condition) }
-    var targetScoreInput by remember(alert.id) { mutableStateOf(alert.targetScore.toString()) }
-    var showValidationError by remember { mutableStateOf(false) }
+    var selectedSignal by remember(alert.id) {
+        mutableStateOf(ConfluenceAlertSignalPreset.fromAlert(alert.condition, alert.targetScore))
+    }
     var selectedFrequency by remember(alert.id) { mutableStateOf(alert.frequency) }
 
     ModalBottomSheet(
@@ -649,22 +625,8 @@ internal fun EditConfluenceAlertSheet(
             }
 
             ConfluenceAlertFormFields(
-                selectedHorizon = selectedHorizon,
-                onSelectHorizon = { selectedHorizon = it },
-                selectedCondition = selectedCondition,
-                onSelectCondition = { condition ->
-                    selectedCondition = condition
-                    val currentVal = parseConfluenceTargetScoreInput(targetScoreInput)
-                    if (condition == ConfluenceAlertCondition.ABOVE && currentVal != null && currentVal < 0) {
-                        targetScoreInput = (-currentVal).toString()
-                    } else if (condition == ConfluenceAlertCondition.BELOW && currentVal != null && currentVal > 0) {
-                        targetScoreInput = (-currentVal).toString()
-                    }
-                },
-                targetScoreInput = targetScoreInput,
-                onTargetScoreInputChange = { targetScoreInput = it },
-                showValidationError = showValidationError,
-                onClearValidationError = { showValidationError = false },
+                selectedSignal = selectedSignal,
+                onSelectSignal = { selectedSignal = it },
                 selectedFrequency = selectedFrequency,
                 onSelectFrequency = { selectedFrequency = it }
             )
@@ -677,19 +639,14 @@ internal fun EditConfluenceAlertSheet(
                     .padding(top = 8.dp)
                     .testTag("edit_confluence_alert_save_button"),
                 onClick = {
-                    val parsed = parseConfluenceTargetScoreInput(targetScoreInput)
-                    if (parsed == null) {
-                        showValidationError = true
-                    } else {
-                        onSave(
-                            ConfluenceAlertFormSubmission(
-                                horizon = selectedHorizon,
-                                condition = selectedCondition,
-                                targetScore = parsed,
-                                frequency = selectedFrequency
-                            )
+                    onSave(
+                        ConfluenceAlertFormSubmission(
+                            horizon = ConfluenceAlertHorizon.SHORT_TERM,
+                            condition = selectedSignal.condition,
+                            targetScore = selectedSignal.targetScore,
+                            frequency = selectedFrequency
                         )
-                    }
+                    )
                 }
             )
         }

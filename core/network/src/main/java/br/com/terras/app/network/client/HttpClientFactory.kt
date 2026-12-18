@@ -3,7 +3,7 @@ package br.com.terras.app.network.client
 import android.util.Log
 import br.com.terras.app.cryptotrend.core.network.BuildConfig
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.compression.ContentEncoding
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -17,6 +17,7 @@ import io.ktor.client.request.header
 import io.ktor.http.ContentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,8 +56,17 @@ class KtorHttpClientFactory @Inject constructor(
 ) : HttpClientFactory {
 
     override fun createHttpClient(spec: HttpClientSpec): HttpClient {
-        return HttpClient(CIO) {
+        return HttpClient(OkHttp) {
             expectSuccess = true
+
+            engine {
+                config {
+                    connectTimeout(spec.connectTimeoutMillis, TimeUnit.MILLISECONDS)
+                    readTimeout(spec.socketTimeoutMillis, TimeUnit.MILLISECONDS)
+                    writeTimeout(spec.socketTimeoutMillis, TimeUnit.MILLISECONDS)
+                    retryOnConnectionFailure(true)
+                }
+            }
 
             install(ContentEncoding) {
                 gzip()
@@ -96,16 +106,25 @@ class KtorHttpClientFactory @Inject constructor(
     }
 
     override fun createWebSocketClient(spec: WebSocketClientSpec): HttpClient {
-        return HttpClient(CIO) {
-            install(HttpTimeout) {
-                connectTimeoutMillis = spec.connectTimeoutMillis
+        return HttpClient(OkHttp) {
+            engine {
+                config {
+                    connectTimeout(spec.connectTimeoutMillis, TimeUnit.MILLISECONDS)
+                    readTimeout(0L, TimeUnit.MILLISECONDS)
+                    writeTimeout(HttpClientSpec.DEFAULT_SOCKET_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    pingInterval(spec.pingIntervalMillis, TimeUnit.MILLISECONDS)
+                    retryOnConnectionFailure(true)
+                }
             }
+
             install(WebSockets) {
                 pingIntervalMillis = spec.pingIntervalMillis
             }
+
             install(ContentNegotiation) {
                 json(json)
             }
+
             if (BuildConfig.DEBUG) {
                 install(Logging) {
                     logger = object : Logger {

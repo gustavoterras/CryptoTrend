@@ -339,12 +339,23 @@ object ChartTechnicalIndicatorCalculator {
         }
         val result = ArrayList<Double?>(prices.size)
         var runningSum = 0.0
+        var invalidInWindow = 0
         for (i in prices.indices) {
-            runningSum += prices[i]
-            if (i >= period) {
-                runningSum -= prices[i - period]
+            val price = prices[i]
+            if (price.isFinite()) {
+                runningSum += price
+            } else {
+                invalidInWindow++
             }
-            if (i >= period - 1) {
+            if (i >= period) {
+                val outgoing = prices[i - period]
+                if (outgoing.isFinite()) {
+                    runningSum -= outgoing
+                } else {
+                    invalidInWindow--
+                }
+            }
+            if (i >= period - 1 && invalidInWindow == 0) {
                 result.add(runningSum / period)
             } else {
                 result.add(null)
@@ -361,24 +372,32 @@ object ChartTechnicalIndicatorCalculator {
         val result = ArrayList<Double?>(prices.size)
         val multiplier = 2.0 / (period + 1.0)
         var seedSum = 0.0
+        var seedCount = 0
+        var seeded = false
         var prevEma = 0.0
 
-        for (i in prices.indices) {
-            val price = prices[i]
-            when {
-                i < period - 1 -> {
-                    seedSum += price
+        for (price in prices) {
+            if (!price.isFinite()) {
+                if (!seeded) {
+                    seedSum = 0.0
+                    seedCount = 0
+                }
+                result.add(null)
+                continue
+            }
+            if (!seeded) {
+                seedSum += price
+                seedCount++
+                if (seedCount < period) {
                     result.add(null)
-                }
-                i == period - 1 -> {
-                    seedSum += price
+                } else {
                     prevEma = seedSum / period
+                    seeded = true
                     result.add(prevEma)
                 }
-                else -> {
-                    prevEma = (price - prevEma) * multiplier + prevEma
-                    result.add(prevEma)
-                }
+            } else {
+                prevEma = (price - prevEma) * multiplier + prevEma
+                result.add(prevEma)
             }
         }
         return result
@@ -400,6 +419,11 @@ object ChartTechnicalIndicatorCalculator {
             return BollingerResult(upper = nulls, middle = nulls, lower = nulls)
         }
 
+        val safeMultiplier = if (stdDevMultiplier.isFinite() && stdDevMultiplier >= 0.0) {
+            stdDevMultiplier
+        } else {
+            ChartIndicatorConfig.DEFAULT_BOLL_STD_DEV
+        }
         val upper = ArrayList<Double?>(prices.size)
         val middle = ArrayList<Double?>(prices.size)
         val lower = ArrayList<Double?>(prices.size)
@@ -411,9 +435,21 @@ object ChartTechnicalIndicatorCalculator {
                 lower.add(null)
             } else {
                 var sum = 0.0
+                var hasNonFinite = false
                 val start = i - period + 1
                 for (j in start..i) {
-                    sum += prices[j]
+                    val p = prices[j]
+                    if (!p.isFinite()) {
+                        hasNonFinite = true
+                        break
+                    }
+                    sum += p
+                }
+                if (hasNonFinite) {
+                    upper.add(null)
+                    middle.add(null)
+                    lower.add(null)
+                    continue
                 }
                 val mean = sum / period
 
@@ -422,8 +458,8 @@ object ChartTechnicalIndicatorCalculator {
                     val diff = prices[j] - mean
                     varianceSum += diff * diff
                 }
-                val stdDev = sqrt(varianceSum / period)
-                val offset = stdDev * stdDevMultiplier
+                val stdDev = sqrt((varianceSum / period).coerceAtLeast(0.0))
+                val offset = stdDev * safeMultiplier
 
                 middle.add(mean)
                 upper.add(mean + offset)
@@ -472,13 +508,14 @@ object ChartTechnicalIndicatorCalculator {
             val vol = volumes.getOrElse(i) { 0.0 }
             val tp = if (highs != null && lows != null &&
                 i in highs.indices && i in lows.indices &&
-                highs[i].isFinite() && lows[i].isFinite() && close.isFinite()
+                highs[i].isFinite() && lows[i].isFinite() && close.isFinite() &&
+                highs[i] > 0.0 && lows[i] > 0.0 && close > 0.0
             ) {
                 (highs[i] + lows[i] + close) / 3.0
             } else {
                 close
             }
-            if (tp.isFinite() && vol.isFinite() && vol > 0.0) {
+            if (tp.isFinite() && tp > 0.0 && vol.isFinite() && vol > 0.0) {
                 typicalPrices[i] = tp
                 validVolumes[i] = vol
             }
@@ -491,7 +528,7 @@ object ChartTechnicalIndicatorCalculator {
                 val cutoff = currentTs - windowMs
                 while (windowStart < i) {
                     val startTs = timestamps?.getOrNull(windowStart) ?: 0L
-                    if (startTs > 0L && startTs < cutoff) {
+                    if (startTs <= 0L || startTs < cutoff) {
                         windowStart++
                     } else {
                         break
@@ -706,6 +743,36 @@ object ChartTechnicalIndicatorCalculator {
         }
     }
 
+    fun normalizeVolumeSeries(
+        volumes: List<Double>,
+        prices: List<Double>
+    ): List<Double> {
+        if (volumes.isEmpty()) return emptyList()
+        val hasAnyPositive = volumes.any { it.isFinite() && it > 0.0 }
+        if (!hasAnyPositive) {
+            return List(volumes.size) { idx ->
+                val price = prices.getOrNull(idx)?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                val prevPrice = prices.getOrNull(idx - 1)?.takeIf { it.isFinite() && it > 0.0 } ?: price
+                if (price > 0.0) {
+                    (kotlin.math.abs(price - prevPrice).coerceAtLeast(price * 0.002)) * 120.0
+                } else {
+                    0.0
+                }
+            }
+        }
+
+        val firstPositive = volumes.first { it.isFinite() && it > 0.0 }
+        var lastValid = firstPositive
+        return volumes.map { v ->
+            if (v.isFinite() && v > 0.0) {
+                lastValid = v
+                v
+            } else {
+                lastValid
+            }
+        }
+    }
+
     fun calculateVolume(
         volumes: List<Double>,
         isUpFlags: List<Boolean>,
@@ -732,33 +799,49 @@ object ChartTechnicalIndicatorCalculator {
 
     fun calculateRsiSeries(prices: List<Double>, period: Int): List<Double?> {
         if (prices.isEmpty() || period <= 0) return emptyList()
-        if (prices.size < 2) return List(prices.size) { null }
+        if (prices.size <= period) return List(prices.size) { null }
 
         val result = ArrayList<Double?>(prices.size)
         result.add(null) // index 0 has no price delta
 
         var avgGain = 0.0
         var avgLoss = 0.0
-        val effectiveSeedPeriod = period.coerceAtMost(prices.lastIndex)
+        var validDeltas = 0
+        var seeded = false
 
         for (i in 1 until prices.size) {
-            val delta = prices[i] - prices[i - 1]
+            val prev = prices[i - 1]
+            val curr = prices[i]
+            if (!prev.isFinite() || !curr.isFinite()) {
+                if (!seeded) {
+                    avgGain = 0.0
+                    avgLoss = 0.0
+                    validDeltas = 0
+                }
+                result.add(null)
+                continue
+            }
+            val delta = curr - prev
             val gain = if (delta > 0.0) delta else 0.0
             val loss = if (delta < 0.0) -delta else 0.0
 
-            if (i < effectiveSeedPeriod) {
+            if (!seeded) {
                 avgGain += gain
                 avgLoss += loss
-                result.add(null)
-            } else if (i == effectiveSeedPeriod) {
-                avgGain = (avgGain + gain) / effectiveSeedPeriod
-                avgLoss = (avgLoss + loss) / effectiveSeedPeriod
-                val rsi = when {
-                    avgLoss == 0.0 && avgGain == 0.0 -> 50.0
-                    avgLoss == 0.0 -> 100.0
-                    else -> 100.0 - (100.0 / (1.0 + (avgGain / avgLoss)))
+                validDeltas++
+                if (validDeltas < period) {
+                    result.add(null)
+                } else {
+                    avgGain /= period
+                    avgLoss /= period
+                    seeded = true
+                    val rsi = when {
+                        avgLoss == 0.0 && avgGain == 0.0 -> 50.0
+                        avgLoss == 0.0 -> 100.0
+                        else -> 100.0 - (100.0 / (1.0 + (avgGain / avgLoss)))
+                    }
+                    result.add(rsi.coerceIn(0.0, 100.0))
                 }
-                result.add(rsi.coerceIn(0.0, 100.0))
             } else {
                 avgGain = ((avgGain * (period - 1)) + gain) / period
                 avgLoss = ((avgLoss * (period - 1)) + loss) / period
@@ -811,7 +894,8 @@ data class ChartVolumeOverlayData(
         if (index != null && index in volumes.indices) {
             return volumes[index].takeIf { it.isFinite() }
         }
-        return volumes.lastOrNull { it.isFinite() }
+        return volumes.lastOrNull { it.isFinite() && it > 0.0 }
+            ?: volumes.lastOrNull { it.isFinite() }
     }
 
     fun isUpAtOrLatest(index: Int?): Boolean {

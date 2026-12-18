@@ -5,6 +5,8 @@ import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinWebSocketServiceImpl
+import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesService
+import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesServiceImpl
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
@@ -42,7 +44,8 @@ object ApiModule {
         productsService: CoinbaseProductsService,
         cacheStore: ListCacheStore,
         circuitBreaker: NetworkCircuitBreaker,
-        @CoinbaseWsUrl coinbaseWsUrl: String
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        fxRateService: UsdFxRateService
     ): CoinWebSocketService = CoinWebSocketServiceImpl(
         wsClient = wsClient,
         simplePriceService = simplePriceService,
@@ -50,7 +53,8 @@ object ApiModule {
         productsService = productsService,
         cacheStore = cacheStore,
         circuitBreaker = circuitBreaker,
-        coinbaseWsUrl = coinbaseWsUrl
+        coinbaseWsUrl = coinbaseWsUrl,
+        fxRateService = fxRateService
     )
 
     @Provides
@@ -62,6 +66,22 @@ object ApiModule {
         @CoinbaseWsUrl coinbaseWsUrl: String,
         fxRateService: UsdFxRateService
     ): CoinbaseOrderBookService = CoinbaseOrderBookServiceImpl(
+        wsClient = wsClient,
+        json = json,
+        productsService = productsService,
+        coinbaseWsUrl = coinbaseWsUrl,
+        fxRateService = fxRateService
+    )
+
+    @Provides
+    @Singleton
+    fun provideCoinbaseMarketTradesService(
+        @WebSocketHttpClient wsClient: HttpClient,
+        json: Json,
+        productsService: CoinbaseProductsService,
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        fxRateService: UsdFxRateService
+    ): CoinbaseMarketTradesService = CoinbaseMarketTradesServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,

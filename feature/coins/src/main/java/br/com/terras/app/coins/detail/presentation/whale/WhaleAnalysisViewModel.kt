@@ -7,8 +7,13 @@ import br.com.terras.app.coins.detail.domain.model.CoinDetailPlatformVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
+import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
+import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
+import br.com.terras.app.coins.detail.network.MarketTradesStreamEvent
+import br.com.terras.app.coins.detail.network.NoOpCoinbaseMarketTradesService
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.coins.detail.network.TradeTapeFilter
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState
@@ -93,7 +98,11 @@ data class WhaleAnalysisUiState(
     val isOrderBookWallsLoading: Boolean = false,
     val isOrderBookUnavailable: Boolean = false,
     val isOrderBookPaused: Boolean = false,
-    val orderBookRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_15,
+    val orderBookRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_3,
+    val tradeFlow: LiveTradeFlowSnapshot = LiveTradeFlowSnapshot.EMPTY,
+    val tradeTapeFilter: TradeTapeFilter = TradeTapeFilter.ALL,
+    val isTradeTapePaused: Boolean = false,
+    val tradeFlowRefreshInterval: OrderBookRefreshInterval = OrderBookRefreshInterval.SECONDS_3,
     val watchlistItems: List<WhaleWalletWatchItem> = emptyList(),
     val isAddWalletModalVisible: Boolean = false,
     val addWalletAddressInput: String = "",
@@ -114,7 +123,8 @@ class WhaleAnalysisViewModel @Inject constructor(
     private val watchlistRepository: WhaleWatchlistRepository,
     private val orderBookService: CoinbaseOrderBookService,
     private val aiAnalyzer: CryptoAiAnalyzer,
-    private val aiHistoryRepository: AiAnalysisHistoryRepository
+    private val aiHistoryRepository: AiAnalysisHistoryRepository,
+    private val marketTradesService: CoinbaseMarketTradesService = NoOpCoinbaseMarketTradesService
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(WhaleAnalysisUiState())
@@ -132,10 +142,13 @@ class WhaleAnalysisViewModel @Inject constructor(
     private var lastOrderBookAppliedAtMillis: Long = 0L
     internal var clockMillis: () -> Long = { System.currentTimeMillis() }
 
+    private var latestTradeFlowSnapshot: LiveTradeFlowSnapshot? = null
+    private var lastTradeFlowAppliedAtMillis: Long = 0L
     private var loadJob: Job? = null
     private var customWatchlistJob: Job? = null
     private var aiHistoryJob: Job? = null
     private var internalOrderBookJob: Job? = null
+    private var marketTradesJob: Job? = null
     private var aiAnalysisJob: Job? = null
 
     fun bindCoinContext(
@@ -172,12 +185,16 @@ class WhaleAnalysisViewModel @Inject constructor(
             boundCoinId = cleanCoinId
             rawSnapshot = null
             latestOrderBookSnapshot = null
+            latestTradeFlowSnapshot = null
             hasExternalOrderBookFeed = false
             externalOrderBookManaged = false
             lastOrderBookAppliedAtMillis = 0L
+            lastTradeFlowAppliedAtMillis = 0L
             loadJob?.cancel()
             internalOrderBookJob?.cancel()
             internalOrderBookJob = null
+            marketTradesJob?.cancel()
+            marketTradesJob = null
             aiAnalysisJob?.cancel()
 
             _uiState.value = WhaleAnalysisUiState(
@@ -330,6 +347,41 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
+    fun toggleTradeTapePaused() {
+        val nextPaused = !_uiState.value.isTradeTapePaused
+        _uiState.update { state ->
+            val latest = latestTradeFlowSnapshot
+            if (!nextPaused && latest != null) {
+                lastTradeFlowAppliedAtMillis = clockMillis()
+                state.copy(isTradeTapePaused = false, tradeFlow = latest)
+            } else {
+                state.copy(isTradeTapePaused = nextPaused)
+            }
+        }
+    }
+
+    fun selectTradeFlowRefreshInterval(interval: OrderBookRefreshInterval) {
+        val wasPaused = _uiState.value.isTradeTapePaused
+        _uiState.update {
+            it.copy(
+                tradeFlowRefreshInterval = interval,
+                isTradeTapePaused = false
+            )
+        }
+        latestTradeFlowSnapshot?.let { snap ->
+            val now = clockMillis()
+            val elapsed = now - lastTradeFlowAppliedAtMillis
+            if (wasPaused || _uiState.value.tradeFlow.cvdTimeline.isEmpty() || elapsed >= interval.throttleMillis) {
+                lastTradeFlowAppliedAtMillis = now
+                _uiState.update { it.copy(tradeFlow = snap) }
+            }
+        }
+    }
+
+    fun selectTradeTapeFilter(filter: TradeTapeFilter) {
+        _uiState.update { it.copy(tradeTapeFilter = filter) }
+    }
+
     fun toggleExpanded() {
         setExpanded(!_uiState.value.isExpanded)
     }
@@ -344,9 +396,12 @@ class WhaleAnalysisViewModel @Inject constructor(
             if (!hasExternalOrderBookFeed && !externalOrderBookManaged) {
                 ensureInternalOrderBookObservation()
             }
+            ensureMarketTradesObservation()
         } else {
             internalOrderBookJob?.cancel()
             internalOrderBookJob = null
+            marketTradesJob?.cancel()
+            marketTradesJob = null
         }
     }
 
@@ -619,6 +674,80 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
+    private fun ensureMarketTradesObservation() {
+        val state = _uiState.value
+        if (state.coinSymbol.isBlank() || marketTradesJob?.isActive == true) {
+            return
+        }
+        marketTradesJob = viewModelScope.launch {
+            _uiState.update { current ->
+                current.copy(
+                    tradeFlow = current.tradeFlow.copy(
+                        isLoading = current.tradeFlow.recentTrades.isEmpty(),
+                        isUnavailable = false
+                    )
+                )
+            }
+            val available = runCatching { marketTradesService.isPairAvailable(state.coinSymbol) }
+                .getOrDefault(false)
+            if (!available) {
+                _uiState.update { current ->
+                    current.copy(
+                        tradeFlow = LiveTradeFlowSnapshot.EMPTY.copy(
+                            isLoading = false,
+                            isUnavailable = true
+                        )
+                    )
+                }
+                return@launch
+            }
+            marketTradesService.observeMarketTrades(state.coinSymbol)
+                .catch {
+                    _uiState.update { current ->
+                        current.copy(
+                            tradeFlow = current.tradeFlow.copy(
+                                isConnected = false,
+                                isLoading = false,
+                                isUnavailable = current.tradeFlow.recentTrades.isEmpty()
+                            )
+                        )
+                    }
+                }
+                .collect { event ->
+                    when (event) {
+                        is MarketTradesStreamEvent.Snapshot -> {
+                            latestTradeFlowSnapshot = event.data
+                            val now = clockMillis()
+                            _uiState.update { current ->
+                                if (current.isTradeTapePaused) {
+                                    current
+                                } else {
+                                    val hasTimeline = current.tradeFlow.cvdTimeline.isNotEmpty()
+                                    val elapsed = now - lastTradeFlowAppliedAtMillis
+                                    if (!hasTimeline || elapsed >= current.tradeFlowRefreshInterval.throttleMillis) {
+                                        lastTradeFlowAppliedAtMillis = now
+                                        current.copy(tradeFlow = event.data)
+                                    } else {
+                                        current
+                                    }
+                                }
+                            }
+                        }
+                        is MarketTradesStreamEvent.Unavailable -> {
+                            _uiState.update { current ->
+                                current.copy(
+                                    tradeFlow = LiveTradeFlowSnapshot.EMPTY.copy(
+                                        isLoading = false,
+                                        isUnavailable = true
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     private fun observeCustomWatchlist(coinId: String) {
         customWatchlistJob?.cancel()
         customWatchlistJob = viewModelScope.launch {
@@ -847,6 +976,7 @@ class WhaleAnalysisViewModel @Inject constructor(
         customWatchlistJob?.cancel()
         aiHistoryJob?.cancel()
         internalOrderBookJob?.cancel()
+        marketTradesJob?.cancel()
         aiAnalysisJob?.cancel()
         super.onCleared()
     }

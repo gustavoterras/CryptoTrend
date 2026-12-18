@@ -55,7 +55,9 @@ import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import androidx.compose.animation.AnimatedVisibility
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.theme.typography
@@ -336,28 +338,69 @@ internal fun RippleButtonsCatalogSection() {
 
 @Composable
 internal fun SegmentedControlCatalogSection() {
+    val operations = listOf("Buy", "Sell", "Transfer")
+    val transferSubOptions = listOf("Transfer In", "Transfer Out")
     val periods = listOf("1D", "7D", "30D", "90D", "1Y")
-    var selectedEqualIndex by remember { mutableIntStateOf(0) }
-    var selectedCompactIndex by remember { mutableIntStateOf(1) }
+    var selectedOperationIndex by remember { mutableIntStateOf(2) }
+    var selectedTransferSubIndex by remember { mutableIntStateOf(0) }
+    var selectedMediumIndex by remember { mutableIntStateOf(1) }
+    var selectedSmallIndex by remember { mutableIntStateOf(0) }
 
     CatalogSectionBlock(
         title = stringResource(R.string.dsm_sec_segmented),
-        subtitle = stringResource(R.string.dsm_label_selected, periods[selectedEqualIndex])
+        subtitle = "Sizes (LARGE, MEDIUM, SMALL) · ${stringResource(R.string.dsm_label_selected, operations[selectedOperationIndex])}"
     ) {
+        Text(
+            text = "LARGE (Primary) → SMALL (Sub-option)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         SegmentedControl(
-            items = periods,
-            defaultSelectedItemIndex = selectedEqualIndex,
+            items = operations,
+            defaultSelectedItemIndex = selectedOperationIndex,
+            size = SegmentedControlSize.LARGE,
             equalWidth = true,
             modifier = Modifier.fillMaxWidth(),
-            onItemSelection = { selectedEqualIndex = it }
+            onItemSelection = { selectedOperationIndex = it }
         )
 
+        AnimatedVisibility(visible = selectedOperationIndex == 2) {
+            SegmentedControl(
+                items = transferSubOptions,
+                defaultSelectedItemIndex = selectedTransferSubIndex,
+                size = SegmentedControlSize.SMALL,
+                equalWidth = true,
+                modifier = Modifier.fillMaxWidth(),
+                onItemSelection = { selectedTransferSubIndex = it }
+            )
+        }
+
+        Text(
+            text = "MEDIUM (40dp)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         SegmentedControl(
             items = listOf("BRL", "USD", "BTC"),
-            defaultSelectedItemIndex = selectedCompactIndex,
+            defaultSelectedItemIndex = selectedMediumIndex,
+            size = SegmentedControlSize.MEDIUM,
             useFixedWidth = true,
             itemWidth = 68.dp,
-            onItemSelection = { selectedCompactIndex = it }
+            onItemSelection = { selectedMediumIndex = it }
+        )
+
+        Text(
+            text = "SMALL (32dp)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SegmentedControl(
+            items = periods,
+            defaultSelectedItemIndex = selectedSmallIndex,
+            size = SegmentedControlSize.SMALL,
+            equalWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+            onItemSelection = { selectedSmallIndex = it }
         )
     }
 }

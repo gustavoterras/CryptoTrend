@@ -5,7 +5,11 @@ import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
+import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
+import br.com.terras.app.coins.detail.network.CvdTimeBucket
+import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
+import br.com.terras.app.coins.detail.network.MarketTradesStreamEvent
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
@@ -36,8 +40,10 @@ import br.com.terras.app.common.onchain.WhaleWatchlistRepository
 import br.com.terras.app.onchain.repository.WhaleActivityRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -383,20 +389,20 @@ class WhaleAnalysisViewModelTest {
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_000.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Tick 8s later is throttled (< 15s)
-        fakeClock = 18_000L
+        // Tick 1.5s later is throttled (< 3s default)
+        fakeClock = 11_500L
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_500.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Tick 15.5s later applies cleanly
-        fakeClock = 25_500L
+        // Tick 3.5s later applies cleanly
+        fakeClock = 13_500L
         vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Pause freezes chart even after >15s
+        // Pause freezes chart even after >3s
         vm.toggleOrderBookPaused()
         assertTrue(vm.uiState.value.isOrderBookPaused)
-        fakeClock = 45_000L
+        fakeClock = 25_000L
         vm.updateExternalOrderBookSnapshot(bookWithBid(72_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
@@ -419,7 +425,7 @@ class WhaleAnalysisViewModelTest {
         vm.clockMillis = { fakeClock }
         vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
 
-        assertEquals(OrderBookRefreshInterval.SECONDS_15, vm.uiState.value.orderBookRefreshInterval)
+        assertEquals(OrderBookRefreshInterval.SECONDS_3, vm.uiState.value.orderBookRefreshInterval)
         assertEquals(
             listOf(15, 10, 5, 3, 1),
             OrderBookRefreshInterval.entries.map { it.seconds }
@@ -438,29 +444,29 @@ class WhaleAnalysisViewModelTest {
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_000.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        // Switch to 3s interval while within 3s: keeps existing value until 3s elapses
-        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_3)
-        assertEquals(OrderBookRefreshInterval.SECONDS_3, vm.uiState.value.orderBookRefreshInterval)
+        // Switch to 15s interval while within 15s: keeps existing value until 15s elapses
+        vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_15)
+        assertEquals(OrderBookRefreshInterval.SECONDS_15, vm.uiState.value.orderBookRefreshInterval)
 
-        fakeClock = 12_000L // +2s (< 3s) -> throttled
+        fakeClock = 20_000L // +10s (< 15s) -> throttled
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_200.0))
         assertEquals(70_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        fakeClock = 13_100L // +3.1s (>= 3s) -> applied
+        fakeClock = 25_100L // +15.1s (>= 15s) -> applied
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_300.0))
         assertEquals(70_300.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
         // Switch to 1s interval
         vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_1)
         assertEquals(OrderBookRefreshInterval.SECONDS_1, vm.uiState.value.orderBookRefreshInterval)
-        fakeClock = 14_200L // +1.1s (>= 1s) -> applied
+        fakeClock = 26_200L // +1.1s (>= 1s) -> applied
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_400.0))
         assertEquals(70_400.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
         // Pause, buffer a new snapshot, and switch to 5s -> unpauses and applies immediately
         vm.toggleOrderBookPaused()
         assertTrue(vm.uiState.value.isOrderBookPaused)
-        fakeClock = 16_000L
+        fakeClock = 28_000L
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_500.0))
         assertEquals(70_400.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
@@ -471,11 +477,11 @@ class WhaleAnalysisViewModelTest {
 
         // Also confirm 10s throttle behavior
         vm.selectOrderBookRefreshInterval(OrderBookRefreshInterval.SECONDS_10)
-        fakeClock = 25_000L // +9s (< 10s) -> throttled
+        fakeClock = 37_000L // +9s (< 10s) -> throttled
         vm.updateExternalOrderBookSnapshot(bookWithBid(70_900.0))
         assertEquals(70_500.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
 
-        fakeClock = 26_100L // +10.1s (>= 10s) -> applied
+        fakeClock = 38_100L // +10.1s (>= 10s) -> applied
         vm.updateExternalOrderBookSnapshot(bookWithBid(71_000.0))
         assertEquals(71_000.0, vm.uiState.value.orderBookWalls?.strongestBidWall?.price ?: 0.0, 0.01)
     }
@@ -517,5 +523,65 @@ class WhaleAnalysisViewModelTest {
 
         vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_125.50, "$70,125.50", emptyList())
         assertTrue(vm.uiState.value === initialState)
+    }
+
+    @Test
+    fun tradeFlow_respectsRefreshIntervalThrottleAndUnpausesOnIntervalSelect() = runTest {
+        val stream = MutableSharedFlow<MarketTradesStreamEvent>(extraBufferCapacity = 8)
+        val fakeTradesService = object : CoinbaseMarketTradesService {
+            override suspend fun isPairAvailable(coinSymbol: String): Boolean = true
+            override fun observeMarketTrades(coinSymbol: String): Flow<MarketTradesStreamEvent> =
+                stream.asSharedFlow()
+        }
+        var fakeNow = 10_000L
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(available = false),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository(),
+            marketTradesService = fakeTradesService
+        ).apply {
+            clockMillis = { fakeNow }
+        }
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        vm.setExpanded(true)
+        advanceUntilIdle()
+
+        val initialSnap = LiveTradeFlowSnapshot(
+            isConnected = true,
+            cvdUsd = 10_000.0,
+            cvdTimeline = listOf(CvdTimeBucket(1L, 2L, 10_000.0, 10_000.0, 10_000.0, 0.0, 1))
+        )
+        stream.emit(MarketTradesStreamEvent.Snapshot(initialSnap))
+        advanceUntilIdle()
+        assertEquals(10_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
+
+        // Default interval is 3s; snapshot 1s later is throttled
+        fakeNow += 1_000L
+        val throttledSnap = initialSnap.copy(cvdUsd = 25_000.0)
+        stream.emit(MarketTradesStreamEvent.Snapshot(throttledSnap))
+        advanceUntilIdle()
+        assertEquals(10_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
+
+        // Selecting 1s interval immediately applies buffered latest snapshot
+        vm.selectTradeFlowRefreshInterval(OrderBookRefreshInterval.SECONDS_1)
+        assertEquals(OrderBookRefreshInterval.SECONDS_1, vm.uiState.value.tradeFlowRefreshInterval)
+        assertEquals(25_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
+
+        // Pausing holds updates, then selecting a new interval resumes and applies latest
+        vm.toggleTradeTapePaused()
+        assertTrue(vm.uiState.value.isTradeTapePaused)
+        fakeNow += 5_000L
+        val whilePausedSnap = initialSnap.copy(cvdUsd = 42_000.0)
+        stream.emit(MarketTradesStreamEvent.Snapshot(whilePausedSnap))
+        advanceUntilIdle()
+        assertEquals(25_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
+
+        vm.selectTradeFlowRefreshInterval(OrderBookRefreshInterval.SECONDS_5)
+        assertFalse(vm.uiState.value.isTradeTapePaused)
+        assertEquals(OrderBookRefreshInterval.SECONDS_5, vm.uiState.value.tradeFlowRefreshInterval)
+        assertEquals(42_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
     }
 }

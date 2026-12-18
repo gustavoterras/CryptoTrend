@@ -167,8 +167,8 @@ fun DayTradeParamsCard(
                             stringResource(R.string.ai_daytrade_direction_short)
                         ),
                         defaultSelectedItemIndex = if (state.isLongDirection) 0 else 1,
+                        size = SegmentedControlSize.LARGE,
                         equalWidth = true,
-                        itemHeight = 48.dp,
                         itemTestTags = listOf("day_trade_direction_long", "day_trade_direction_short"),
                         enabled = !isSubmitting,
                         modifier = Modifier.fillMaxWidth(),
@@ -233,8 +233,8 @@ fun DayTradeParamsCard(
                             stringResource(R.string.ai_daytrade_risk_mode_fixed, state.currencyCode)
                         ),
                         defaultSelectedItemIndex = if (state.isPercentRiskMode) 0 else 1,
+                        size = SegmentedControlSize.MEDIUM,
                         equalWidth = true,
-                        itemHeight = 48.dp,
                         itemTestTags = listOf("day_trade_risk_mode_percent", "day_trade_risk_mode_fixed"),
                         enabled = !isSubmitting,
                         modifier = Modifier.fillMaxWidth(),

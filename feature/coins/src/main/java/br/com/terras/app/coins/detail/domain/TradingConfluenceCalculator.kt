@@ -3,6 +3,7 @@ package br.com.terras.app.coins.detail.domain
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
+import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
@@ -26,6 +27,7 @@ enum class TradingVerdict {
 enum class ConfluencePillarType {
     TECHNICAL,
     ORDER_BOOK,
+    EXECUTED_FLOW,
     WHALE_FLOW,
     SENTIMENT_MOMENTUM
 }
@@ -48,6 +50,17 @@ sealed interface ConfluencePillarReason {
         val askPercent: Int,
         val hasNearbySupportWall: Boolean,
         val hasNearbyResistanceWall: Boolean
+    ) : ConfluencePillarReason
+
+    data object ExecutedFlowLoading : ConfluencePillarReason
+    data object ExecutedFlowUnavailable : ConfluencePillarReason
+    data class ExecutedFlowSummary(
+        val cvdDeltaUsd: Double,
+        val whaleCvdUsd: Double,
+        val retailCvdUsd: Double,
+        val tradesPerMinute: Int,
+        val hasSweep: Boolean,
+        val sweepIsBuy: Boolean
     ) : ConfluencePillarReason
 
     data object WhaleFlowLoading : ConfluencePillarReason
@@ -85,7 +98,11 @@ data class TradingConfluenceResult(
     val hasConflict: Boolean,
     val isPartialData: Boolean,
     val isLoadingInitial: Boolean,
-    val pillars: List<ConfluencePillarResult>
+    val pillars: List<ConfluencePillarResult>,
+    val entryPlan: TradingEntryPlan = TradingEntryPlan.EMPTY,
+    val rawScore: Int = score,
+    val smoothedScoreExact: Double = score.toDouble(),
+    val rawHasConflict: Boolean = hasConflict
 )
 
 data class TradingConfluenceInput(
@@ -100,22 +117,44 @@ data class TradingConfluenceInput(
     val hasLoadedWhaleData: Boolean,
     val isWhaleLoading: Boolean,
     val supportedNetworks: List<BlockchainNetwork>,
-    val coinDetail: CoinDetailVO?
+    val coinDetail: CoinDetailVO?,
+    val chartHighs: List<Double?> = emptyList(),
+    val chartLows: List<Double?> = emptyList(),
+    val chartTimestamps: List<Long> = emptyList(),
+    val tradeFlow: LiveTradeFlowSnapshot = LiveTradeFlowSnapshot.EMPTY,
+    val spotPrice: Double = 0.0,
+    val usdToLocalRate: Double = 1.0,
+    val previousScore: Double? = null,
+    val elapsedMillis: Long? = null,
+    val previousVerdict: TradingVerdict? = null,
+    val suppressConflictOverride: Boolean = false,
+    val forcedVerdict: TradingVerdict? = null
 )
 
 /**
  * Pure JVM engine computing a multi-pillar Buy / Neutral / Sell confluence signal (-100..+100)
- * from chart indicators, live order book depth, on-chain exchange flows, and sentiment/momentum.
- *
- * Automatically redistributes weights when pillars are unavailable and caps to NEUTRAL when
- * active pillars show strong structural conflict or insufficient breadth (< 2 pillars).
+ * from chart indicators (EMA, RSI, Bollinger, VWAP, ATR), live order book depth, executed CVD flow,
+ * on-chain whale flows, and sentiment/momentum — plus smart regime weighting, trap/absorption detection,
+ * time-based EMA smoothing, verdict hysteresis, and concrete entry setups with structural stops,
+ * targets, and Risk:Reward ratios.
  */
 object TradingConfluenceCalculator {
 
+    // Stateless single-shot thresholds
     private const val STRONG_BUY_THRESHOLD = 55
     private const val BUY_THRESHOLD = 18
     private const val SELL_THRESHOLD = -18
     private const val STRONG_SELL_THRESHOLD = -55
+
+    // Hysteresis entry / exit thresholds when a previous verdict is active
+    private const val HYST_STRONG_BUY_ENTER = 58
+    private const val HYST_STRONG_BUY_EXIT = 48
+    private const val HYST_BUY_ENTER = 22
+    private const val HYST_BUY_EXIT = 12
+    private const val HYST_SELL_ENTER = -22
+    private const val HYST_SELL_EXIT = -12
+    private const val HYST_STRONG_SELL_ENTER = -58
+    private const val HYST_STRONG_SELL_EXIT = -48
 
     private const val CONFLICT_SINGLE_PILLAR_THRESHOLD = 35
     private const val CONFLICT_OPPOSING_WEIGHT_THRESHOLD = 30
@@ -124,20 +163,45 @@ object TradingConfluenceCalculator {
     private const val NEARBY_WALL_DISTANCE_PCT = 1.5
     private const val WALL_MEDIAN_MULTIPLE_THRESHOLD = 1.8
 
+    // Fallback per-sample EMA weights when elapsedMillis is omitted
+    private const val MOMENTUM_RETENTION_WEIGHT = 0.75
+    private const val MOMENTUM_NEW_SAMPLE_WEIGHT = 0.25
+
+    // Real-time EMA half-lives (in seconds) so rapid order-book ticks cannot whipsaw the score
+    internal const val SHORT_TERM_HALF_LIFE_SECONDS = 30.0
+    internal const val SWING_HALF_LIFE_SECONDS = 90.0
+    private const val MIN_ELAPSED_SECONDS = 0.25
+    private const val MAX_ELAPSED_SECONDS = 300.0
+
     fun calculate(input: TradingConfluenceInput): TradingConfluenceResult {
-        val baseWeights = baseWeightsFor(input.horizon)
+        val fallbackSpot = input.spotPrice.takeIf { it.isFinite() && it > 0.0 }
+            ?: input.coinDetail?.rawPrice?.takeIf { it.isFinite() && it > 0.0 }
+            ?: (input.orderBookWalls?.spotPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { it * (input.usdToLocalRate.takeIf { r -> r.isFinite() && r > 0.0 } ?: 1.0) })
+            ?: 0.0
+
+        val techContext = TradingConfluenceSetupBuilder.analyzeTechnicalContext(
+            prices = input.chartPrices,
+            highs = input.chartHighs,
+            lows = input.chartLows,
+            volumes = input.chartVolumes,
+            timestamps = input.chartTimestamps,
+            fallbackSpotPrice = fallbackSpot
+        )
 
         val technicalDraft = evaluateTechnical(
             prices = input.chartPrices,
             volumes = input.chartVolumes,
             isChartLoading = input.isChartLoading,
-            horizon = input.horizon
+            horizon = input.horizon,
+            techContext = techContext
         )
         val orderBookDraft = evaluateOrderBook(
             walls = input.orderBookWalls,
             isLoading = input.isOrderBookLoading,
             isUnavailable = input.isOrderBookUnavailable
         )
+        val executedFlowDraft = evaluateExecutedFlow(tradeFlow = input.tradeFlow)
         val whaleFlowDraft = evaluateWhaleFlow(
             flow = input.exchangeFlow,
             hasLoaded = input.hasLoadedWhaleData,
@@ -149,7 +213,18 @@ object TradingConfluenceCalculator {
             horizon = input.horizon
         )
 
-        val drafts = listOf(technicalDraft, orderBookDraft, whaleFlowDraft, sentimentDraft)
+        val drafts = listOf(
+            technicalDraft,
+            orderBookDraft,
+            executedFlowDraft,
+            whaleFlowDraft,
+            sentimentDraft
+        )
+        val baseWeights = baseWeightsFor(
+            horizon = input.horizon,
+            regime = techContext.marketRegime,
+            hasExecutedFlow = executedFlowDraft.isAvailable
+        )
         val effectiveWeights = redistributeWeights(drafts, baseWeights)
 
         val pillars = drafts.map { draft ->
@@ -167,7 +242,7 @@ object TradingConfluenceCalculator {
         val activeCount = activePillars.size
         val isPartialData = activeCount in 1 until pillars.size
         val isLoadingInitial = activeCount == 0 &&
-            (input.isChartLoading || input.isOrderBookLoading || input.isWhaleLoading)
+            (input.isChartLoading || input.isOrderBookLoading || input.isWhaleLoading || input.tradeFlow.isLoading)
 
         if (activeCount == 0) {
             return TradingConfluenceResult(
@@ -179,13 +254,53 @@ object TradingConfluenceCalculator {
                 hasConflict = false,
                 isPartialData = false,
                 isLoadingInitial = isLoadingInitial,
-                pillars = pillars
+                pillars = pillars,
+                entryPlan = TradingEntryPlan.EMPTY
             )
         }
 
-        val netScore = (activePillars.sumOf { it.score * it.effectiveWeightPercent } / 100.0)
+        val preliminaryScore = (activePillars.sumOf { it.score * it.effectiveWeightPercent } / 100.0)
             .roundToInt()
             .coerceIn(-100, 100)
+
+        val smartAlerts = TradingConfluenceSetupBuilder.detectSmartAlerts(
+            tech = techContext,
+            orderBookWalls = input.orderBookWalls,
+            orderBookScore = orderBookDraft.score,
+            orderBookAvailable = orderBookDraft.isAvailable,
+            executedFlowScore = executedFlowDraft.score,
+            executedFlowAvailable = executedFlowDraft.isAvailable,
+            tradeFlow = input.tradeFlow,
+            preliminaryScore = preliminaryScore
+        )
+
+        var adjustedScoreDouble = activePillars.sumOf { pillar ->
+            val obMultiplier = when {
+                pillar.type == ConfluencePillarType.ORDER_BOOK &&
+                    (ConfluenceSmartAlert.SPOOFING_RISK in smartAlerts ||
+                        ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts) -> 0.55
+                else -> 1.0
+            }
+            (pillar.score * obMultiplier * pillar.effectiveWeightPercent) / 100.0
+        }
+
+        if (ConfluenceSmartAlert.BUY_ABSORPTION in smartAlerts) adjustedScoreDouble += 8.0
+        if (ConfluenceSmartAlert.SELL_ABSORPTION in smartAlerts) adjustedScoreDouble -= 8.0
+
+        val rawNetScoreDouble = adjustedScoreDouble.coerceIn(-100.0, 100.0)
+        val rawNetScore = rawNetScoreDouble.roundToInt().coerceIn(-100, 100)
+        val prev = input.previousScore?.takeIf { it.isFinite() }
+        val smoothedScoreDouble = if (prev != null) {
+            val alpha = computeSmoothingAlpha(
+                horizon = input.horizon,
+                elapsedMillis = input.elapsedMillis
+            )
+            (prev * (1.0 - alpha) + rawNetScoreDouble * alpha)
+                .coerceIn(-100.0, 100.0)
+        } else {
+            rawNetScoreDouble
+        }
+        val netScore = smoothedScoreDouble.roundToInt().coerceIn(-100, 100)
 
         val hasStrongBull = activePillars.any { it.score >= CONFLICT_SINGLE_PILLAR_THRESHOLD }
         val hasStrongBear = activePillars.any { it.score <= -CONFLICT_SINGLE_PILLAR_THRESHOLD }
@@ -196,26 +311,46 @@ object TradingConfluenceCalculator {
             .filter { it.score <= -CONFLICT_OPPOSING_PILLAR_THRESHOLD }
             .sumOf { it.effectiveWeightPercent }
 
-        val hasConflict = activeCount >= 2 && (
+        val rawHasConflict = activeCount >= 2 && (
             (hasStrongBull && hasStrongBear) ||
                 (bullishWeight >= CONFLICT_OPPOSING_WEIGHT_THRESHOLD &&
                     bearishWeight >= CONFLICT_OPPOSING_WEIGHT_THRESHOLD)
             )
+        val effectiveHasConflict = rawHasConflict && !input.suppressConflictOverride
 
-        val verdict = when {
-            activeCount < 2 -> TradingVerdict.NEUTRAL
-            hasConflict -> TradingVerdict.NEUTRAL
-            netScore >= STRONG_BUY_THRESHOLD -> TradingVerdict.STRONG_BUY
-            netScore >= BUY_THRESHOLD -> TradingVerdict.BUY
-            netScore <= STRONG_SELL_THRESHOLD -> TradingVerdict.STRONG_SELL
-            netScore <= SELL_THRESHOLD -> TradingVerdict.SELL
-            else -> TradingVerdict.NEUTRAL
+        val rawVerdict = resolveVerdict(
+            activeCount = activeCount,
+            hasConflict = effectiveHasConflict,
+            netScore = netScore,
+            previousVerdict = input.previousVerdict
+        )
+
+        // Anti-FOMO clamp: step STRONG_BUY -> BUY (or STRONG_SELL -> SELL) when overextended
+        val unclampedVerdict = when {
+            rawVerdict == TradingVerdict.STRONG_BUY &&
+                ConfluenceSmartAlert.OVEREXTENDED_BUY in smartAlerts -> TradingVerdict.BUY
+            rawVerdict == TradingVerdict.STRONG_SELL &&
+                ConfluenceSmartAlert.OVEREXTENDED_SELL in smartAlerts -> TradingVerdict.SELL
+            else -> rawVerdict
         }
+        val verdict = input.forcedVerdict ?: unclampedVerdict
 
         val agreementPercent = computeAgreementPercent(
             activePillars = activePillars,
             netScore = netScore,
-            hasConflict = hasConflict
+            hasConflict = effectiveHasConflict
+        )
+
+        val entryPlan = TradingConfluenceSetupBuilder.buildEntryPlan(
+            tech = techContext,
+            orderBookWalls = input.orderBookWalls,
+            usdToLocalRate = input.usdToLocalRate,
+            verdict = verdict,
+            score = netScore,
+            activePillarCount = activeCount,
+            hasConflict = effectiveHasConflict,
+            executedFlowScore = if (executedFlowDraft.isAvailable) executedFlowDraft.score else 0,
+            smartAlerts = smartAlerts
         )
 
         return TradingConfluenceResult(
@@ -224,28 +359,158 @@ object TradingConfluenceCalculator {
             verdict = verdict,
             agreementPercent = agreementPercent,
             activePillarCount = activeCount,
-            hasConflict = hasConflict,
+            hasConflict = effectiveHasConflict,
             isPartialData = isPartialData,
             isLoadingInitial = isLoadingInitial,
-            pillars = pillars
+            pillars = pillars,
+            entryPlan = entryPlan,
+            rawScore = rawNetScore,
+            smoothedScoreExact = smoothedScoreDouble,
+            rawHasConflict = rawHasConflict
         )
     }
 
-    private fun baseWeightsFor(horizon: TradingHorizon): Map<ConfluencePillarType, Int> =
-        when (horizon) {
-            TradingHorizon.SHORT_TERM -> mapOf(
-                ConfluencePillarType.TECHNICAL to 35,
-                ConfluencePillarType.ORDER_BOOK to 35,
-                ConfluencePillarType.WHALE_FLOW to 15,
-                ConfluencePillarType.SENTIMENT_MOMENTUM to 15
-            )
-            TradingHorizon.SWING -> mapOf(
-                ConfluencePillarType.TECHNICAL to 35,
-                ConfluencePillarType.ORDER_BOOK to 15,
-                ConfluencePillarType.WHALE_FLOW to 30,
-                ConfluencePillarType.SENTIMENT_MOMENTUM to 20
-            )
+    private fun computeSmoothingAlpha(
+        horizon: TradingHorizon,
+        elapsedMillis: Long?
+    ): Double {
+        if (elapsedMillis == null) return MOMENTUM_NEW_SAMPLE_WEIGHT
+        val dtSeconds = (elapsedMillis / 1000.0).coerceIn(MIN_ELAPSED_SECONDS, MAX_ELAPSED_SECONDS)
+        val halfLifeSeconds = when (horizon) {
+            TradingHorizon.SHORT_TERM -> SHORT_TERM_HALF_LIFE_SECONDS
+            TradingHorizon.SWING -> SWING_HALF_LIFE_SECONDS
         }
+        return (1.0 - Math.pow(0.5, dtSeconds / halfLifeSeconds)).coerceIn(0.01, 0.95)
+    }
+
+    private fun resolveVerdict(
+        activeCount: Int,
+        hasConflict: Boolean,
+        netScore: Int,
+        previousVerdict: TradingVerdict?
+    ): TradingVerdict {
+        if (activeCount < 2 || hasConflict) return TradingVerdict.NEUTRAL
+        if (previousVerdict == null) {
+            return when {
+                netScore >= STRONG_BUY_THRESHOLD -> TradingVerdict.STRONG_BUY
+                netScore >= BUY_THRESHOLD -> TradingVerdict.BUY
+                netScore <= STRONG_SELL_THRESHOLD -> TradingVerdict.STRONG_SELL
+                netScore <= SELL_THRESHOLD -> TradingVerdict.SELL
+                else -> TradingVerdict.NEUTRAL
+            }
+        }
+        return when (previousVerdict) {
+            TradingVerdict.STRONG_BUY -> when {
+                netScore >= HYST_STRONG_BUY_EXIT -> TradingVerdict.STRONG_BUY
+                netScore >= HYST_BUY_EXIT -> TradingVerdict.BUY
+                netScore <= HYST_STRONG_SELL_ENTER -> TradingVerdict.STRONG_SELL
+                netScore <= HYST_SELL_ENTER -> TradingVerdict.SELL
+                else -> TradingVerdict.NEUTRAL
+            }
+            TradingVerdict.BUY -> when {
+                netScore >= HYST_STRONG_BUY_ENTER -> TradingVerdict.STRONG_BUY
+                netScore >= HYST_BUY_EXIT -> TradingVerdict.BUY
+                netScore <= HYST_STRONG_SELL_ENTER -> TradingVerdict.STRONG_SELL
+                netScore <= HYST_SELL_ENTER -> TradingVerdict.SELL
+                else -> TradingVerdict.NEUTRAL
+            }
+            TradingVerdict.SELL -> when {
+                netScore <= HYST_STRONG_SELL_ENTER -> TradingVerdict.STRONG_SELL
+                netScore <= HYST_SELL_EXIT -> TradingVerdict.SELL
+                netScore >= HYST_STRONG_BUY_ENTER -> TradingVerdict.STRONG_BUY
+                netScore >= HYST_BUY_ENTER -> TradingVerdict.BUY
+                else -> TradingVerdict.NEUTRAL
+            }
+            TradingVerdict.STRONG_SELL -> when {
+                netScore <= HYST_STRONG_SELL_EXIT -> TradingVerdict.STRONG_SELL
+                netScore <= HYST_SELL_EXIT -> TradingVerdict.SELL
+                netScore >= HYST_STRONG_BUY_ENTER -> TradingVerdict.STRONG_BUY
+                netScore >= HYST_BUY_ENTER -> TradingVerdict.BUY
+                else -> TradingVerdict.NEUTRAL
+            }
+            TradingVerdict.NEUTRAL -> when {
+                netScore >= HYST_STRONG_BUY_ENTER -> TradingVerdict.STRONG_BUY
+                netScore >= HYST_BUY_ENTER -> TradingVerdict.BUY
+                netScore <= HYST_STRONG_SELL_ENTER -> TradingVerdict.STRONG_SELL
+                netScore <= HYST_SELL_ENTER -> TradingVerdict.SELL
+                else -> TradingVerdict.NEUTRAL
+            }
+        }
+    }
+
+    private fun baseWeightsFor(
+        horizon: TradingHorizon,
+        regime: MarketRegime,
+        hasExecutedFlow: Boolean
+    ): Map<ConfluencePillarType, Int> {
+        if (!hasExecutedFlow) {
+            return when (horizon) {
+                TradingHorizon.SHORT_TERM -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 35,
+                    ConfluencePillarType.ORDER_BOOK to 35,
+                    ConfluencePillarType.EXECUTED_FLOW to 0,
+                    ConfluencePillarType.WHALE_FLOW to 15,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 15
+                )
+                TradingHorizon.SWING -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 35,
+                    ConfluencePillarType.ORDER_BOOK to 15,
+                    ConfluencePillarType.EXECUTED_FLOW to 0,
+                    ConfluencePillarType.WHALE_FLOW to 30,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 20
+                )
+            }
+        }
+
+        return when (horizon) {
+            TradingHorizon.SHORT_TERM -> when (regime) {
+                MarketRegime.SQUEEZE_BREAKOUT -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 24,
+                    ConfluencePillarType.ORDER_BOOK to 30,
+                    ConfluencePillarType.EXECUTED_FLOW to 26,
+                    ConfluencePillarType.WHALE_FLOW to 10,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 10
+                )
+                MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 30,
+                    ConfluencePillarType.ORDER_BOOK to 24,
+                    ConfluencePillarType.EXECUTED_FLOW to 24,
+                    ConfluencePillarType.WHALE_FLOW to 12,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 10
+                )
+                MarketRegime.RANGING -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 26,
+                    ConfluencePillarType.ORDER_BOOK to 32,
+                    ConfluencePillarType.EXECUTED_FLOW to 20,
+                    ConfluencePillarType.WHALE_FLOW to 12,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 10
+                )
+            }
+            TradingHorizon.SWING -> when (regime) {
+                MarketRegime.SQUEEZE_BREAKOUT -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 32,
+                    ConfluencePillarType.ORDER_BOOK to 16,
+                    ConfluencePillarType.EXECUTED_FLOW to 18,
+                    ConfluencePillarType.WHALE_FLOW to 20,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 14
+                )
+                MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 34,
+                    ConfluencePillarType.ORDER_BOOK to 12,
+                    ConfluencePillarType.EXECUTED_FLOW to 16,
+                    ConfluencePillarType.WHALE_FLOW to 24,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 14
+                )
+                MarketRegime.RANGING -> mapOf(
+                    ConfluencePillarType.TECHNICAL to 30,
+                    ConfluencePillarType.ORDER_BOOK to 18,
+                    ConfluencePillarType.EXECUTED_FLOW to 14,
+                    ConfluencePillarType.WHALE_FLOW to 24,
+                    ConfluencePillarType.SENTIMENT_MOMENTUM to 14
+                )
+            }
+        }
+    }
 
     private data class PillarDraft(
         val type: ConfluencePillarType,
@@ -258,7 +523,7 @@ object TradingConfluenceCalculator {
         drafts: List<PillarDraft>,
         baseWeights: Map<ConfluencePillarType, Int>
     ): Map<ConfluencePillarType, Int> {
-        val available = drafts.filter { it.isAvailable }
+        val available = drafts.filter { it.isAvailable && baseWeights.getValue(it.type) > 0 }
         val totalBaseAvailable = available.sumOf { baseWeights.getValue(it.type) }
         if (available.isEmpty() || totalBaseAvailable <= 0) {
             return drafts.associate { it.type to 0 }
@@ -292,7 +557,8 @@ object TradingConfluenceCalculator {
         prices: List<Double>,
         volumes: List<Double>,
         isChartLoading: Boolean,
-        horizon: TradingHorizon
+        horizon: TradingHorizon,
+        techContext: TechnicalContextSnapshot
     ): PillarDraft {
         val cleanPrices = prices.filter { it.isFinite() && it > 0.0 }
         if (cleanPrices.size < 15) {
@@ -309,24 +575,16 @@ object TradingConfluenceCalculator {
         }
 
         val latestPrice = cleanPrices.last()
-        val shortPeriod = 9
-        val longPeriod = if (cleanPrices.size >= 21) 21 else cleanPrices.size
-
-        val emaShort = ChartTechnicalIndicatorCalculator.calculateEma(cleanPrices, shortPeriod)
-            .lastOrNull { it != null && it.isFinite() } ?: latestPrice
-        val emaLong = ChartTechnicalIndicatorCalculator.calculateEma(cleanPrices, longPeriod)
-            .lastOrNull { it != null && it.isFinite() } ?: latestPrice
-
+        val emaShort = techContext.emaShort
+        val emaLong = techContext.emaLong
         val emaBullish = emaShort >= emaLong
-        val emaSpreadPct = if (emaLong > 0.0) ((emaShort - emaLong) / emaLong) * 100.0 else 0.0
+        val emaSpreadPct = techContext.emaSpreadPct
         val emaCrossScore = if (emaBullish) 24.0 else -24.0
         val priceAboveShortScore = if (latestPrice >= emaShort) 14.0 else -14.0
         val spreadBoost = (emaSpreadPct * 4.0).coerceIn(-12.0, 12.0)
         val emaTotal = (emaCrossScore + priceAboveShortScore + spreadBoost).coerceIn(-50.0, 50.0)
 
-        val rsiValue = ChartTechnicalIndicatorCalculator.calculateRsiSeries(cleanPrices, 14)
-            .lastOrNull { it != null && it.isFinite() }
-            ?: 50.0
+        val rsiValue = techContext.rsiValue
         val rsiRounded = rsiValue.roundToInt().coerceIn(0, 100)
 
         val rsiComponent = when (horizon) {
@@ -349,14 +607,10 @@ object TradingConfluenceCalculator {
             }
         }
 
-        val bollPeriod = if (cleanPrices.size >= 20) 20 else cleanPrices.size
-        val boll = ChartTechnicalIndicatorCalculator.calculateBollinger(cleanPrices, bollPeriod, 2.0)
-        val upper = boll.upper.lastOrNull { it != null && it.isFinite() }
-        val lower = boll.lower.lastOrNull { it != null && it.isFinite() }
+        val pctB = techContext.bollPctB
         var bollOverbought = false
         var bollOversold = false
-        val bollComponent = if (upper != null && lower != null && upper > lower) {
-            val pctB = ((latestPrice - lower) / (upper - lower)).coerceIn(-0.2, 1.2)
+        val bollComponent = if (pctB != null) {
             bollOversold = pctB <= 0.12
             bollOverbought = pctB >= 0.88
             when (horizon) {
@@ -386,8 +640,17 @@ object TradingConfluenceCalculator {
             }
         }
 
+        // Gentle VWAP confirmation (+6/-6 when volume series supports VWAP)
+        val vwapScore = techContext.vwapDistancePct?.let { distPct ->
+            when {
+                distPct in 0.1..2.0 -> 6.0
+                distPct in -2.0..-0.1 -> -6.0
+                else -> 0.0
+            }
+        } ?: 0.0
+
         val emaWeight = if (horizon == TradingHorizon.SWING) 1.05 else 0.80
-        var combined = (emaTotal * emaWeight) + rsiComponent + bollComponent
+        var combined = (emaTotal * emaWeight) + rsiComponent + bollComponent + vwapScore
         if (volumeConfirmed && abs(combined) >= 12.0) {
             combined *= 1.15
         }
@@ -448,6 +711,50 @@ object TradingConfluenceCalculator {
                 askPercent = walls.askDominancePercent,
                 hasNearbySupportWall = nearbySupport,
                 hasNearbyResistanceWall = nearbyResistance
+            )
+        )
+    }
+
+    private fun evaluateExecutedFlow(tradeFlow: LiveTradeFlowSnapshot): PillarDraft {
+        val totalVolume = tradeFlow.buyVolumeUsd + tradeFlow.sellVolumeUsd
+        if (tradeFlow.isUnavailable || tradeFlow.totalTradesInWindow < 3 || totalVolume <= 0.0) {
+            return PillarDraft(
+                type = ConfluencePillarType.EXECUTED_FLOW,
+                isAvailable = false,
+                score = 0,
+                reason = if (tradeFlow.isLoading && !tradeFlow.isUnavailable) {
+                    ConfluencePillarReason.ExecutedFlowLoading
+                } else {
+                    ConfluencePillarReason.ExecutedFlowUnavailable
+                }
+            )
+        }
+
+        val ratioScore = ((tradeFlow.buyPressureRatio - 0.5f) * 140.0).coerceIn(-70.0, 70.0)
+        val whaleTotal = tradeFlow.whaleBuyVolumeUsd + tradeFlow.whaleSellVolumeUsd
+        val whaleScore = if (whaleTotal >= 2_500.0) {
+            val whaleRatio = ((tradeFlow.whaleCvdUsd) / whaleTotal).coerceIn(-1.0, 1.0)
+            whaleRatio * 28.0
+        } else {
+            0.0
+        }
+        val sweepScore = tradeFlow.activeSweep?.takeIf { it.tradeCount >= 3 }?.let { sweep ->
+            if (sweep.isBuy) 12.0 else -12.0
+        } ?: 0.0
+
+        val combined = (ratioScore + whaleScore + sweepScore).roundToInt().coerceIn(-100, 100)
+
+        return PillarDraft(
+            type = ConfluencePillarType.EXECUTED_FLOW,
+            isAvailable = true,
+            score = combined,
+            reason = ConfluencePillarReason.ExecutedFlowSummary(
+                cvdDeltaUsd = tradeFlow.cvdUsd,
+                whaleCvdUsd = tradeFlow.whaleCvdUsd,
+                retailCvdUsd = tradeFlow.retailCvdUsd,
+                tradesPerMinute = tradeFlow.tradesPerMinute,
+                hasSweep = tradeFlow.activeSweep != null,
+                sweepIsBuy = tradeFlow.activeSweep?.isBuy == true
             )
         )
     }

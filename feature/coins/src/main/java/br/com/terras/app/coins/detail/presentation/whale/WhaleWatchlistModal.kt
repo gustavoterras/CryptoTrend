@@ -58,6 +58,7 @@ import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -191,8 +192,8 @@ fun WhaleAddWalletModal(
                         defaultSelectedItemIndex = evmNetworks
                             .indexOf(state.addWalletSelectedNetwork)
                             .coerceAtLeast(0),
+                        size = SegmentedControlSize.MEDIUM,
                         equalWidth = false,
-                        itemHeight = 48.dp,
                         chipHorizontalPadding = 14.dp,
                         itemTestTags = evmNetworks.map { "whale_network_chip_${it.name.lowercase()}" },
                         modifier = Modifier
@@ -220,8 +221,8 @@ fun WhaleAddWalletModal(
                     stringResource(R.string.whale_add_modal_scope_all)
                 ),
                 defaultSelectedItemIndex = if (state.addWalletCoinScoped) 0 else 1,
+                size = SegmentedControlSize.LARGE,
                 equalWidth = true,
-                itemHeight = 48.dp,
                 itemTestTags = listOf("whale_scope_coin_chip", "whale_scope_all_chip"),
                 modifier = Modifier.fillMaxWidth(),
                 onItemSelection = { index ->
