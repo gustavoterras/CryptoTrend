@@ -1259,8 +1259,8 @@ class DetailViewModelTest {
     @Test
     fun `WHEN chart indicators are active on screen THEN AnalyzeChartWithAi includes calculated indicator summaries and triggers fresh analysis when indicators change`() = runTest {
         val sampleChart = CoinChartDetailVO(
-            chartData = (1..30).map { idx ->
-                val price = 480.0 + idx * 2.5
+            chartData = (1..120).map { idx ->
+                val price = 480.0 + idx * 0.65
                 DataPoint(
                     date = "May $idx",
                     y = price,
