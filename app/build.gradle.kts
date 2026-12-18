@@ -27,23 +27,19 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-        val admobAppId = (findProperty("ADMOB_APP_ID")?.toString()
-            ?: System.getenv("ADMOB_APP_ID"))
+        val admobAppId = providers.gradleProperty("ADMOB_APP_ID")
+            .orElse(providers.environmentVariable("ADMOB_APP_ID"))
+            .orNull
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: "ca-app-pub-3940256099942544~3347511713"
-        val admobBannerAdUnitId = (findProperty("ADMOB_BANNER_AD_UNIT_ID")?.toString()
-            ?: System.getenv("ADMOB_BANNER_AD_UNIT_ID"))
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: "ca-app-pub-3940256099942544/6300978111"
-        val admobRewardedAdUnitId = (findProperty("ADMOB_REWARDED_AD_UNIT_ID")?.toString()
-            ?: System.getenv("ADMOB_REWARDED_AD_UNIT_ID"))
+        val admobRewardedAdUnitId = providers.gradleProperty("ADMOB_REWARDED_AD_UNIT_ID")
+            .orElse(providers.environmentVariable("ADMOB_REWARDED_AD_UNIT_ID"))
+            .orNull
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: "ca-app-pub-3940256099942544/5224354917"
         manifestPlaceholders["admobAppId"] = admobAppId
-        buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"${admobBannerAdUnitId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"${admobRewardedAdUnitId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
