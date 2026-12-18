@@ -139,7 +139,6 @@ import br.com.terras.app.coins.alerts.PriceAlertQuickSheet
 import br.com.terras.app.coins.alerts.QuickAlertMode
 import br.com.terras.app.coins.alerts.formatConfluenceSignedScore
 import br.com.terras.app.coins.detail.presentation.whale.OrderBookRefreshInterval
-import br.com.terras.app.coins.detail.presentation.whale.WhaleAddWalletModal
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisSection
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisUiState
@@ -298,8 +297,6 @@ fun DetailActivityCompose(
                 onSetWhaleExpanded = whaleViewModel::setExpanded,
                 onRefreshWhaleSection = { whaleViewModel.refresh(force = true) },
                 onSelectWhaleTab = whaleViewModel::selectTab,
-                onOpenWhaleAddWallet = whaleViewModel::openAddWalletModal,
-                onDeleteWhaleCustomWallet = whaleViewModel::deleteCustomWallet,
                 onOpenWhaleAiAnalysis = { whaleViewModel.openAiAnalysisSheet(forceRefresh = false) },
                 onToggleWhaleOrderBookPaused = whaleViewModel::toggleOrderBookPaused,
                 onSelectWhaleOrderBookRefreshInterval = whaleViewModel::selectOrderBookRefreshInterval,
@@ -615,18 +612,6 @@ fun DetailActivityCompose(
             else -> {}
         }
     }
-
-    if (whaleUiState.isAddWalletModalVisible) {
-        WhaleAddWalletModal(
-            state = whaleUiState,
-            onAddressChange = whaleViewModel::onAddWalletAddressChange,
-            onLabelChange = whaleViewModel::onAddWalletLabelChange,
-            onNetworkSelected = whaleViewModel::onAddWalletNetworkSelected,
-            onScopeChanged = whaleViewModel::onAddWalletScopeChanged,
-            onSave = whaleViewModel::saveCustomWallet,
-            onDismiss = whaleViewModel::dismissAddWalletModal
-        )
-    }
 }
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
@@ -647,8 +632,6 @@ fun OnCoinDetailSuccess(
     onSetWhaleExpanded: (Boolean) -> Unit = {},
     onRefreshWhaleSection: () -> Unit = {},
     onSelectWhaleTab: (WhaleAnalysisTab) -> Unit = {},
-    onOpenWhaleAddWallet: () -> Unit = {},
-    onDeleteWhaleCustomWallet: (Long) -> Unit = {},
     onOpenWhaleAiAnalysis: () -> Unit = {},
     onToggleWhaleOrderBookPaused: () -> Unit = {},
     onSelectWhaleOrderBookRefreshInterval: (OrderBookRefreshInterval) -> Unit = {},
@@ -1353,8 +1336,18 @@ fun OnCoinDetailSuccess(
                                 val targetCandleCount = remember(currentChartState.days) {
                                     DaysOfChart.resolveTargetCandleCount(currentChartState.days)
                                 }
-                                val candles = remember(chartData, isBarChart, targetCandleCount) {
-                                    if (isBarChart) chartData.toCandlePoints(targetCount = targetCandleCount) else emptyList()
+                                val candleIntervalMs = remember(currentChartState.days) {
+                                    DaysOfChart.resolveCandleIntervalMs(currentChartState.days)
+                                }
+                                val candles = remember(chartData, isBarChart, targetCandleCount, candleIntervalMs) {
+                                    if (isBarChart) {
+                                        chartData.toCandlePoints(
+                                            targetCount = targetCandleCount,
+                                            candleIntervalMs = candleIntervalMs
+                                        )
+                                    } else {
+                                        emptyList()
+                                    }
                                 }
                                 val indicatorOverlay = remember(
                                     chartData,
@@ -1733,9 +1726,6 @@ fun OnCoinDetailSuccess(
                                 onToggleExpand = onToggleWhaleSection,
                                 onRefresh = onRefreshWhaleSection,
                                 onSelectTab = onSelectWhaleTab,
-                                onOpenExplorerUrl = onArticleClick,
-                                onOpenAddWallet = onOpenWhaleAddWallet,
-                                onDeleteCustomWallet = onDeleteWhaleCustomWallet,
                                 onOpenAiAnalysis = onOpenWhaleAiAnalysis,
                                 onToggleOrderBookPaused = onToggleWhaleOrderBookPaused,
                                 onSelectOrderBookRefreshInterval = onSelectWhaleOrderBookRefreshInterval,

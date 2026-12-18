@@ -38,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -203,18 +202,24 @@ fun PortfolioComparisonScreenCompose(
                 } else {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 2.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         ComparisonResultSection(
                             comparison = state.comparison!!,
                             aiState = state.aiComparisonState,
-                            onRequestAi = viewModel::openComparisonAiSheet,
-                            onReset = viewModel::resetComparison
+                            onRequestAi = viewModel::openComparisonAiSheet
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
                     }
+
+                    ComparisonResultBottomBar(
+                        aiState = state.aiComparisonState,
+                        onReset = viewModel::resetComparison,
+                        onRequestAi = viewModel::openComparisonAiSheet
+                    )
                 }
             }
         }
@@ -468,8 +473,7 @@ private fun ComparisonAddressField(
 private fun androidx.compose.foundation.layout.ColumnScope.ComparisonResultSection(
     comparison: PortfolioComparison,
     aiState: AiAnalysisUiState<AiPortfolioComparisonReport>,
-    onRequestAi: () -> Unit,
-    onReset: () -> Unit
+    onRequestAi: () -> Unit
 ) {
     val a = comparison.sideA
     val b = comparison.sideB
@@ -588,10 +592,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.ComparisonResultSecti
         }
     }
 
-    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
     // Top divergences
     if (comparison.topDivergences.isNotEmpty()) {
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = stringResource(R.string.comparison_section_divergences),
@@ -628,27 +631,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.ComparisonResultSecti
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 
-    // AI Comparative Analysis Section
-    ComparisonAiSection(
-        sideALabel = a.title,
-        sideBLabel = b.title,
-        aiState = aiState,
-        onRequestAi = onRequestAi
-    )
-
-    TextButton(
-        onClick = onReset,
-        modifier = Modifier
-            .align(Alignment.CenterHorizontally)
-            .defaultMinSize(minHeight = 48.dp)
-            .testTag("comparison_reset_btn")
-    ) {
-        Text(
-            text = stringResource(R.string.comparison_action_new),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+    // Inline saved AI preview or error feedback when available
+    if (aiState is AiAnalysisUiState.Success || aiState is AiAnalysisUiState.Error) {
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        ComparisonAiInlineStatus(
+            aiState = aiState,
+            onOpenAi = onRequestAi
         )
     }
 }
@@ -714,46 +704,121 @@ private fun ComparisonMetricRow(
 }
 
 @Composable
-private fun ComparisonAiSection(
-    sideALabel: String,
-    sideBLabel: String,
+private fun ComparisonResultBottomBar(
     aiState: AiAnalysisUiState<AiPortfolioComparisonReport>,
+    onReset: () -> Unit,
     onRequestAi: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = stringResource(R.string.comparison_section_ai),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.surface
-        )
+    val aiButtonLabel = when (aiState) {
+        is AiAnalysisUiState.Success -> stringResource(R.string.comparison_ai_view_saved_short)
+        is AiAnalysisUiState.Loading,
+        is AiAnalysisUiState.Streaming -> stringResource(R.string.comparison_ai_loading_short)
+        is AiAnalysisUiState.Idle,
+        is AiAnalysisUiState.Error -> stringResource(R.string.watchonly_action_analyze)
+    }
 
-        val buttonLabel = when (aiState) {
-            is AiAnalysisUiState.Success -> stringResource(R.string.comparison_ai_view_saved)
-            is AiAnalysisUiState.Loading,
-            is AiAnalysisUiState.Streaming -> stringResource(R.string.comparison_ai_loading)
-            is AiAnalysisUiState.Idle,
-            is AiAnalysisUiState.Error -> stringResource(R.string.comparison_ai_trigger)
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RippleButton(
+                text = stringResource(R.string.comparison_action_new),
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.SECONDARY,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("comparison_reset_btn"),
+                onClick = onReset
+            )
 
-        val isAiLoading = aiState is AiAnalysisUiState.Loading || aiState is AiAnalysisUiState.Streaming
-        RippleButton(
-            text = buttonLabel,
-            size = RippleButtonSize.FILL,
-            variant = RippleButtonVariant.SECONDARY,
-            isLoading = isAiLoading,
-            modifier = Modifier.testTag("comparison_ai_trigger_btn"),
-            onClick = onRequestAi
-        )
-
-        if (aiState is AiAnalysisUiState.Success) {
-            Text(
-                text = aiState.data.headline,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            RippleButton(
+                text = aiButtonLabel,
+                size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("comparison_ai_trigger_btn"),
+                onClick = onRequestAi
             )
         }
+    }
+}
+
+@Composable
+private fun ComparisonAiInlineStatus(
+    aiState: AiAnalysisUiState<AiPortfolioComparisonReport>,
+    onOpenAi: () -> Unit
+) {
+    when (aiState) {
+        is AiAnalysisUiState.Success -> {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable(onClick = onOpenAi)
+                    .testTag("comparison_ai_saved_summary")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_ai_sparkle_24dp),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.scrim,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.comparison_section_ai),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.surface
+                        )
+                        Text(
+                            text = aiState.data.headline,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+        is AiAnalysisUiState.Error -> {
+            Text(
+                text = aiState.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("comparison_ai_error_msg")
+            )
+        }
+        is AiAnalysisUiState.Idle,
+        is AiAnalysisUiState.Loading,
+        is AiAnalysisUiState.Streaming -> Unit
     }
 }

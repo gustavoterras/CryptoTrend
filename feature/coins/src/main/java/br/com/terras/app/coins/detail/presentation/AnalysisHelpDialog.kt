@@ -47,9 +47,7 @@ enum class AnalysisHelpTopic {
     EXCHANGE_FLOW,
     ORDER_BOOK,
     LIQUIDITY_DEPTH,
-    AGGRESSION_FLOW,
-    WHALE_TRANSACTIONS,
-    WHALE_WALLETS
+    AGGRESSION_FLOW
 }
 
 private enum class BulletTone {
@@ -146,27 +144,6 @@ private fun AnalysisHelpTopic.toSpec(): AnalysisHelpSpec = when (this) {
             AnalysisHelpBullet(R.string.analysis_help_aggression_bullet_3, BulletTone.NEGATIVE)
         ),
         tipRes = R.string.analysis_help_aggression_tip
-    )
-    AnalysisHelpTopic.WHALE_TRANSACTIONS -> AnalysisHelpSpec(
-        iconRes = R.drawable.ic_swap_vert_24dp,
-        titleRes = R.string.analysis_help_whale_txs_title,
-        summaryRes = R.string.analysis_help_whale_txs_summary,
-        bullets = listOf(
-            AnalysisHelpBullet(R.string.analysis_help_whale_txs_bullet_1, BulletTone.POSITIVE),
-            AnalysisHelpBullet(R.string.analysis_help_whale_txs_bullet_2, BulletTone.NEGATIVE),
-            AnalysisHelpBullet(R.string.analysis_help_whale_txs_bullet_3, BulletTone.ACCENT)
-        ),
-        tipRes = R.string.analysis_help_whale_txs_tip
-    )
-    AnalysisHelpTopic.WHALE_WALLETS -> AnalysisHelpSpec(
-        iconRes = R.drawable.ic_portfolio_24dp,
-        titleRes = R.string.analysis_help_whale_wallets_title,
-        summaryRes = R.string.analysis_help_whale_wallets_summary,
-        bullets = listOf(
-            AnalysisHelpBullet(R.string.analysis_help_whale_wallets_bullet_1, BulletTone.ACCENT),
-            AnalysisHelpBullet(R.string.analysis_help_whale_wallets_bullet_2, BulletTone.POSITIVE)
-        ),
-        tipRes = R.string.analysis_help_whale_wallets_tip
     )
 }
 

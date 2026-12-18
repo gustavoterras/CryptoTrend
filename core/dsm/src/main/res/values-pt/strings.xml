@@ -641,6 +641,8 @@
     <string name="comparison_ai_sheet_title">Comparativo com IA</string>
     <string name="comparison_ai_sheet_subtitle">%1$s vs %2$s</string>
     <string name="comparison_ai_view_saved">Ver análise comparativa salva</string>
+    <string name="comparison_ai_view_saved_short">Ver análise IA</string>
+    <string name="comparison_ai_loading_short">Analisando…</string>
     <string name="comparison_ai_history_title">Comparativos salvos (%1$d)</string>
     <string name="comparison_ai_new_analysis">Nova análise comparativa</string>
 

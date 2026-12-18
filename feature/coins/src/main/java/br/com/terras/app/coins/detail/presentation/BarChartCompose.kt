@@ -87,11 +87,16 @@ import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
+import br.com.terras.app.common.toChartAxisTime
+import br.com.terras.app.common.toChartDay
+import br.com.terras.app.common.toChartHour
+import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -118,12 +123,23 @@ data class CandlePoint(
     val isUp: Boolean get() = close >= open
 }
 
-fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
+fun List<DataPoint>.toCandlePoints(
+    targetCount: Int = 48,
+    candleIntervalMs: Long? = null,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): List<CandlePoint> {
     if (isEmpty()) return emptyList()
     val normalizedVolumes = ChartTechnicalIndicatorCalculator.normalizeVolumeSeries(
         volumes = map { it.volume },
         prices = map { it.y }
     )
+    if (candleIntervalMs != null && candleIntervalMs > 0L && any { it.timestampMillis > 0L }) {
+        return toTimeBucketedCandlePoints(
+            normalizedVolumes = normalizedVolumes,
+            candleIntervalMs = candleIntervalMs,
+            zoneId = zoneId
+        )
+    }
     if (size <= targetCount) {
         return mapIndexed { index, dp ->
             val prev = getOrNull(index - 1)
@@ -223,6 +239,111 @@ fun List<DataPoint>.toCandlePoints(targetCount: Int = 48): List<CandlePoint> {
     return result
 }
 
+private fun List<DataPoint>.toTimeBucketedCandlePoints(
+    normalizedVolumes: List<Double>,
+    candleIntervalMs: Long,
+    zoneId: ZoneId
+): List<CandlePoint> {
+    val indexedTimestamped = mapIndexedNotNull { index, dp ->
+        if (dp.timestampMillis > 0L) {
+            dp to normalizedVolumes.getOrElse(index) { 0.0 }
+        } else {
+            null
+        }
+    }.sortedBy { it.first.timestampMillis }
+    if (indexedTimestamped.isEmpty()) return emptyList()
+
+    val buckets = LinkedHashMap<Long, MutableList<Pair<DataPoint, Double>>>()
+    for (entry in indexedTimestamped) {
+        val bucketStart = DaysOfChart.alignTimestampToCandleBucket(
+            timestampMillis = entry.first.timestampMillis,
+            candleIntervalMs = candleIntervalMs,
+            zoneId = zoneId
+        )
+        buckets.getOrPut(bucketStart) { ArrayList(4) }.add(entry)
+    }
+    if (buckets.isEmpty()) return emptyList()
+
+    val firstBucketStart = buckets.keys.first()
+    val lastBucketStart = buckets.keys.last()
+    val spanHours = ((lastBucketStart - firstBucketStart).coerceAtLeast(0L) + candleIntervalMs) / 3_600_000L
+
+    val result = ArrayList<CandlePoint>(buckets.size)
+    var previousClose: Double? = null
+    for ((bucketStart, entries) in buckets) {
+        val firstPoint = entries.first().first
+        val lastPoint = entries.last().first
+        val open = firstPoint.open?.takeIf { it.isFinite() && it > 0.0 } ?: previousClose ?: firstPoint.y
+        val close = lastPoint.y
+        var maxPrice = max(open, close)
+        var minPrice = min(open, close)
+        var hasRealOhlc = false
+        var volumeMax = 0.0
+        var volumeSum = 0.0
+        var volumeCount = 0
+        var allPerCandleOhlcv = true
+
+        for ((pt, vol) in entries) {
+            if (pt.open == null) allPerCandleOhlcv = false
+            val realHigh = pt.high?.takeIf { it.isFinite() && it > 0.0 }
+            val realLow = pt.low?.takeIf { it.isFinite() && it > 0.0 }
+            if (realHigh != null || realLow != null) hasRealOhlc = true
+            val ptHigh = realHigh ?: pt.y
+            val ptLow = realLow ?: pt.y
+            if (ptHigh > maxPrice) maxPrice = ptHigh
+            if (ptLow < minPrice) minPrice = ptLow
+            if (pt.y > maxPrice) maxPrice = pt.y
+            if (pt.y < minPrice) minPrice = pt.y
+            if (vol > 0.0 && vol.isFinite()) {
+                if (vol > volumeMax) volumeMax = vol
+                volumeSum += vol
+                volumeCount++
+            }
+        }
+
+        if (maxPrice == minPrice && !hasRealOhlc) {
+            maxPrice *= 1.0015
+            minPrice *= 0.9985
+        }
+        val bucketVolume = if (volumeCount > 0) {
+            if (allPerCandleOhlcv) {
+                volumeSum
+            } else {
+                val relativeRange = ((maxPrice - minPrice) / close.coerceAtLeast(1e-9)).coerceIn(0.0, 0.08)
+                val activityFactor = 1.0 + (relativeRange * 0.35)
+                volumeMax * activityFactor
+            }
+        } else {
+            result.lastOrNull()?.volume
+                ?: ((maxPrice - minPrice).coerceAtLeast(close * 0.002)) * 120.0
+        }
+
+        val alignedAxisLabel = bucketStart.toChartAxisTime(spanHours, zoneId)
+        val alignedHourLabel = bucketStart.toChartHour(zoneId)
+        val alignedDayLabel = bucketStart.toChartDay(zoneId)
+        val alignedDate = bucketStart.toFormatDate(zoneId)
+
+        result.add(
+            CandlePoint(
+                open = open,
+                high = maxPrice,
+                low = minPrice,
+                close = close,
+                date = alignedDate,
+                priceLabel = lastPoint.yLabel ?: close.formatMoney(),
+                xLabel = alignedAxisLabel,
+                hourLabel = alignedHourLabel,
+                dayLabel = alignedDayLabel,
+                startTimestampMillis = bucketStart,
+                endTimestampMillis = bucketStart + candleIntervalMs,
+                volume = bucketVolume
+            )
+        )
+        previousClose = close
+    }
+    return result
+}
+
 @Composable
 fun BarChartCompose(
     modifier: Modifier = Modifier,
@@ -258,7 +379,18 @@ fun BarChartCompose(
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
     val markerHolder = remember { CandleMarkerPositionHolder() }
 
-    val candles = candlesOverride ?: remember(data) { data.toCandlePoints(targetCount = 48) }
+    val resolvedTargetCandleCount = remember(selectedDays) {
+        DaysOfChart.resolveTargetCandleCount(selectedDays)
+    }
+    val resolvedCandleIntervalMs = remember(selectedDays) {
+        DaysOfChart.resolveCandleIntervalMs(selectedDays)
+    }
+    val candles = candlesOverride ?: remember(data, resolvedTargetCandleCount, resolvedCandleIntervalMs) {
+        data.toCandlePoints(
+            targetCount = resolvedTargetCandleCount,
+            candleIntervalMs = resolvedCandleIntervalMs
+        )
+    }
     if (candles.isEmpty()) return
 
     val chartStateKey = resolveChartInteractionStateKey(
@@ -1343,13 +1475,24 @@ fun BarChartCompose(
                     Color(0xFFFF6B63)
                 }
 
-                val isDayPeriod = selectedDays <= DaysOfChart.DAY.value
-                val occurrenceLabel = if (isDayPeriod) {
+                val isSubDayCandle = (resolvedCandleIntervalMs ?: 0L) < 24L * 3_600_000L
+                val chartSpanMs = if (candles.size >= 2) {
+                    (candles.last().endTimestampMillis - candles.first().startTimestampMillis)
+                        .coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val isMultiDayIntraday = isSubDayCandle && chartSpanMs > 24L * 3_600_000L
+                val occurrenceLabel = if (isSubDayCandle && !isMultiDayIntraday) {
                     stringResource(R.string.chart_label_time)
                 } else {
                     stringResource(R.string.chart_label_date)
                 }
-                val occurrenceValue = if (isDayPeriod) currentCandle.hourLabel else currentCandle.dayLabel
+                val occurrenceValue = when {
+                    !isSubDayCandle -> currentCandle.dayLabel
+                    isMultiDayIntraday -> "${currentCandle.dayLabel.take(5)} ${currentCandle.hourLabel}"
+                    else -> currentCandle.hourLabel
+                }
 
                 Card(
                     shape = RoundedCornerShape(10.dp),

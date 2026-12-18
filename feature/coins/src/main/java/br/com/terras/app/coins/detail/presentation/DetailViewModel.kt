@@ -1821,7 +1821,15 @@ class DetailViewModel @Inject constructor(
         val pt = isPortuguese
         val config = _chartIndicatorConfig.value
         val targetCandleCount = DaysOfChart.resolveTargetCandleCount(days)
-        val candles = if (isBarChart) points.toCandlePoints(targetCount = targetCandleCount) else emptyList()
+        val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(days)
+        val candles = if (isBarChart) {
+            points.toCandlePoints(
+                targetCount = targetCandleCount,
+                candleIntervalMs = candleIntervalMs
+            )
+        } else {
+            emptyList()
+        }
         val seriesPrices = if (isBarChart && candles.isNotEmpty()) {
             candles.map { it.close }
         } else {

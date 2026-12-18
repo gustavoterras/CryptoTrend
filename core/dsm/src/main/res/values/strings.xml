@@ -641,6 +641,8 @@
     <string name="comparison_ai_sheet_title">AI Wallet Comparison</string>
     <string name="comparison_ai_sheet_subtitle">%1$s vs %2$s</string>
     <string name="comparison_ai_view_saved">View saved AI comparison</string>
+    <string name="comparison_ai_view_saved_short">View AI report</string>
+    <string name="comparison_ai_loading_short">Analyzing…</string>
     <string name="comparison_ai_history_title">Saved comparisons (%1$d)</string>
     <string name="comparison_ai_new_analysis">New AI comparison</string>
 
