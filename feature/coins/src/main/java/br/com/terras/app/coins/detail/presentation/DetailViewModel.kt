@@ -857,6 +857,7 @@ class DetailViewModel @Inject constructor(
     private var lastLoadedChartDays: Int = DaysOfChart.DAY.value
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
+    private var isScreenForeground: Boolean = true
     private var hasReceivedLivePriceForSession: Boolean = false
     private var hasReceivedLiveCandlesForSession: Boolean = false
     private var latestLiveCandlesForSession: List<LiveCandleTick> = emptyList()
@@ -1284,6 +1285,12 @@ class DetailViewModel @Inject constructor(
                             )
                         )
                     }
+                    if (pairAvailable && isScreenForeground) {
+                        startRealTimeIfAvailable(
+                            coinId = id,
+                            coinSymbol = result.symbol
+                        )
+                    }
                 }
                 .onFailure {
                     syncStaleSnapshotTimestamp()
@@ -1309,9 +1316,42 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    fun onScreenForeground() {
+        isScreenForeground = true
+        val coinId = currentCoinId.value.trim()
+        val symbol = currentCoinSymbol.trim()
+        if (coinId.isEmpty() || symbol.isEmpty()) return
+        val cleanSymbol = symbol.uppercase(Locale.US)
+        val knownAvailability = _orderBookPairAvailability.value
+        if (knownAvailability != null && knownAvailability.first == cleanSymbol && knownAvailability.second) {
+            startRealTimeIfAvailable(coinId = coinId, coinSymbol = symbol)
+        }
+    }
+
+    fun onScreenBackground() {
+        isScreenForeground = false
+        stopRealTime()
+    }
+
     fun toggleRealTime(enabled: Boolean, coinId: String, coinSymbol: String = "") {
+        if (!enabled) {
+            stopRealTime()
+            return
+        }
+        startRealTimeIfAvailable(
+            coinId = coinId,
+            coinSymbol = coinSymbol,
+            resetAiState = true
+        )
+    }
+
+    private fun startRealTimeIfAvailable(
+        coinId: String,
+        coinSymbol: String = "",
+        resetAiState: Boolean = false
+    ) {
         val normalizedCoinId = coinId.trim()
-        if (!enabled || normalizedCoinId.isEmpty()) {
+        if (normalizedCoinId.isEmpty()) {
             stopRealTime()
             return
         }
@@ -1340,7 +1380,9 @@ class DetailViewModel @Inject constructor(
         }
 
         webSocketJob?.cancel()
-        resetChartAiState()
+        if (resetAiState) {
+            resetChartAiState()
+        }
         activeRealTimeCoinId = normalizedCoinId
         hasReceivedLivePriceForSession = false
         hasReceivedLiveCandlesForSession = false
@@ -1361,7 +1403,7 @@ class DetailViewModel @Inject constructor(
             try {
                 webSocketService.observeLiveMarketStream(
                     coinId = normalizedCoinId,
-                    coinSymbol = resolvedSymbol
+                    coinSymbol = cleanSymbol
                 ).collect { event ->
                     when (event) {
                         is LiveMarketStreamEvent.Connected -> {
@@ -1371,11 +1413,7 @@ class DetailViewModel @Inject constructor(
                             _realTimeConnectionStatus.value = RealTimeConnectionStatus.RECONNECTING
                         }
                         is LiveMarketStreamEvent.Unavailable -> {
-                            _refreshErrorMessage.value = if (isPortuguese) {
-                                "Tempo real indisponível no momento."
-                            } else {
-                                "Real-time stream is unavailable right now."
-                            }
+                            // Silently fall back to CoinGecko data; next foreground resume or pull-to-refresh will retry.
                             stopRealTime()
                         }
                         is LiveMarketStreamEvent.CandleBatch -> {
@@ -1536,7 +1574,8 @@ class DetailViewModel @Inject constructor(
                     if (index == 0 || item.priceChangeTime.equals("1D", ignoreCase = true)) {
                         item.copy(
                             priceChangeValue = validated.formattedChange24h,
-                            trendColor = updatedTrend
+                            trendColor = updatedTrend,
+                            rawPercentage = validated.change24h ?: item.rawPercentage
                         )
                     } else {
                         item
@@ -1703,7 +1742,8 @@ class DetailViewModel @Inject constructor(
                 if (index == 0 || item.priceChangeTime.equals("1D", ignoreCase = true)) {
                     item.copy(
                         priceChangeValue = liveFirst.priceChangeValue,
-                        trendColor = liveFirst.trendColor
+                        trendColor = liveFirst.trendColor,
+                        rawPercentage = liveFirst.rawPercentage ?: item.rawPercentage
                     )
                 } else {
                     item
@@ -1798,7 +1838,9 @@ class DetailViewModel @Inject constructor(
         val formatUsdShort: (Double) -> String = { usd -> (usd * displayFxRate).formatShortMoney(locale) }
         val baseTimeframe = DaysOfChart.entries.firstOrNull { it.value == chartSuccess.days }?.text
             ?: "${chartSuccess.days}D"
-        val timeframeLabel = if (_isRealTimeActive.value) {
+        val timeframeLabel = if (_isRealTimeActive.value &&
+            _realTimeConnectionStatus.value == RealTimeConnectionStatus.CONNECTED
+        ) {
             if (isPortuguese) "$baseTimeframe • Ao Vivo" else "$baseTimeframe • Live"
         } else {
             baseTimeframe
@@ -3320,6 +3362,12 @@ class DetailViewModel @Inject constructor(
                                         currentState = current,
                                         fetched = result
                                     )
+                                )
+                            }
+                            if (pairAvailable && isScreenForeground) {
+                                startRealTimeIfAvailable(
+                                    coinId = id,
+                                    coinSymbol = result.symbol
                                 )
                             }
                             if (newsName.isBlank() && result.name.isNotBlank()) {

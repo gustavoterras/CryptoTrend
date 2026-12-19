@@ -1,9 +1,9 @@
 package br.com.terras.app.coins.detail.network
 
+import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
-import br.com.terras.app.coinbase.ws.AdvancedTradeWsEnvelope
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
 import br.com.terras.app.coins.detail.domain.model.OrderBookDeepLevelVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
@@ -12,9 +12,12 @@ import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.network.di.DefaultHttpClient
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -76,6 +79,7 @@ internal sealed interface OrderBookFrameOutcome {
 }
 
 private class OrderBookRejectedException(message: String) : RuntimeException(message)
+private class OrderBookTransientErrorException(message: String) : RuntimeException(message)
 private class OrderBookSequenceGapException : RuntimeException("Coinbase l2_data sequence gap detected")
 
 internal class OrderBookAggregator(
@@ -129,9 +133,26 @@ internal class OrderBookAggregator(
         return changed
     }
 
-    fun applyAdvancedTradeSnapshot(updates: JsonArray?): Boolean {
+    fun clearBook() {
         bids.clear()
         asks.clear()
+    }
+
+    fun hasBookData(): Boolean = bids.isNotEmpty() && asks.isNotEmpty()
+
+    fun applyLevel(isBid: Boolean, price: Double, size: Double): Boolean {
+        if (!price.isFinite() || price <= 0.0 || !size.isFinite() || size < 0.0) return false
+        val book = if (isBid) bids else asks
+        return if (size <= 0.0) {
+            book.remove(price) != null
+        } else {
+            val previous = book.put(price, size)
+            previous != size
+        }
+    }
+
+    fun applyAdvancedTradeSnapshot(updates: JsonArray?): Boolean {
+        clearBook()
         return applyAdvancedTradeUpdates(updates)
     }
 
@@ -141,24 +162,21 @@ internal class OrderBookAggregator(
         for (item in updates) {
             val obj = item as? kotlinx.serialization.json.JsonObject ?: continue
             val side = AdvancedTradeWsProtocol.parseString(obj, "side")?.lowercase(Locale.US) ?: continue
-            val price = AdvancedTradeWsProtocol.parsePositiveDouble(obj, "price_level") ?: continue
-            val size = AdvancedTradeWsProtocol.parseNonNegativeDouble(obj, "new_quantity") ?: continue
+            val price = AdvancedTradeWsProtocol.parsePositiveDouble(obj, "price_level")
+                ?: AdvancedTradeWsProtocol.parsePositiveDouble(obj, "px")
+                ?: continue
+            val size = AdvancedTradeWsProtocol.parseNonNegativeDouble(obj, "new_quantity")
+                ?: AdvancedTradeWsProtocol.parseNonNegativeDouble(obj, "qty")
+                ?: continue
 
-            val book = when (side) {
-                "bid", "buy" -> bids
-                "offer", "ask", "sell" -> asks
+            val isBid = when (side) {
+                "bid", "buy" -> true
+                "offer", "ask", "sell" -> false
                 else -> continue
             }
 
-            if (size <= 0.0) {
-                if (book.remove(price) != null) {
-                    changed = true
-                }
-            } else {
-                val previous = book.put(price, size)
-                if (previous != size) {
-                    changed = true
-                }
+            if (applyLevel(isBid = isBid, price = price, size = size)) {
+                changed = true
             }
         }
         return changed
@@ -555,7 +573,9 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val json: Json,
     private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
-    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
+    @DefaultHttpClient private val restClient: HttpClient? = null,
+    @CoinbaseProductsUrl private val productsUrl: String = CoinbaseBuildConfig.BASE_REST_PRODUCTS_URL
 ) : CoinbaseOrderBookService {
 
     override suspend fun isPairAvailable(coinSymbol: String): Boolean =
@@ -576,13 +596,17 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         val stateMutex = Mutex()
         var hasDirtyUpdate = false
         var hasEverReceivedSnapshot = false
+        var isWsLive = false
         var initialConnectFailures = 0
         var activeMultiplier = multiplier.value
 
-        fun buildCurrentSnapshotLocked(targetMultiplier: OrderBookMultiplier = activeMultiplier): OrderBookSnapshotVO? =
+        fun buildCurrentSnapshotLocked(
+            targetMultiplier: OrderBookMultiplier = activeMultiplier,
+            live: Boolean = isWsLive
+        ): OrderBookSnapshotVO? =
             aggregator.buildSnapshot(
                 multiplier = targetMultiplier,
-                isLive = true
+                isLive = live
             )
 
         val multiplierJob = launch {
@@ -591,7 +615,7 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                     activeMultiplier = nextMultiplier
                     if (hasEverReceivedSnapshot) {
                         hasDirtyUpdate = false
-                        buildCurrentSnapshotLocked(nextMultiplier)
+                        buildCurrentSnapshotLocked(targetMultiplier = nextMultiplier)
                     } else {
                         null
                     }
@@ -619,44 +643,85 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
             }
         }
 
+        // Fast REST Level-2 seed & fallback while WebSocket is connecting or reconnecting.
+        // Stops issuing REST requests completely whenever the live WebSocket L2 snapshot is active.
+        val restFallbackJob = if (restClient != null) {
+            launch {
+                while (isActive) {
+                    val wsActive = stateMutex.withLock { isWsLive }
+                    if (!wsActive) {
+                        val restBook = fetchRestOrderBook(productId)
+                        if (restBook != null) {
+                            val snapshot = stateMutex.withLock {
+                                if (isWsLive) {
+                                    null
+                                } else {
+                                    aggregator.applySnapshot(restBook.first, restBook.second)
+                                    if (aggregator.hasBookData()) {
+                                        hasEverReceivedSnapshot = true
+                                        hasDirtyUpdate = false
+                                        buildCurrentSnapshotLocked(live = false)
+                                    } else {
+                                        null
+                                    }
+                                }
+                            }
+                            if (snapshot != null) {
+                                send(OrderBookStreamEvent.Snapshot(snapshot))
+                            }
+                        }
+                    }
+                    delay(REST_FALLBACK_POLL_MS)
+                }
+            }
+        } else {
+            null
+        }
+
         try {
             var reconnectDelayMs = RECONNECT_DELAY_MS
+            var sequenceGapBackoffMs = SEQUENCE_GAP_INITIAL_DELAY_MS
             while (currentCoroutineContext().isActive) {
                 try {
                     wsClient.webSocket(urlString = coinbaseWsUrl) {
                         send(Frame.Text(buildSubscribeFrame(productId)))
                         send(Frame.Text(AdvancedTradeWsProtocol.buildHeartbeatsSubscribeFrame()))
-                        reconnectDelayMs = RECONNECT_DELAY_MS
-                        var lastSequenceNum: Long? = null
+                        var lastConnectionSequenceNum: Long? = null
+                        var hasSocketSnapshot = false
 
                         for (frame in incoming) {
                             if (frame !is Frame.Text) continue
                             val rawText = frame.readText()
-                            val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
-                            if (envelope is AdvancedTradeWsEnvelope.ChannelMessage) {
-                                val seq = envelope.sequenceNum
-                                val prev = lastSequenceNum
-                                if (seq != null && prev != null && seq > prev + 1L) {
-                                    throw OrderBookSequenceGapException()
-                                }
-                                if (seq != null) {
-                                    lastSequenceNum = seq
-                                }
-                            }
-
-                            val outcome = processRawFrame(
+                            val parsed = StreamingL2FrameParser.parseAndApply(
                                 rawText = rawText,
                                 productId = productId,
                                 aggregator = aggregator,
                                 mutex = stateMutex
+                            ) ?: continue
+
+                            val isSnapshotApplied = parsed.outcome is OrderBookFrameOutcome.SnapshotApplied
+                            val seqCheck = evaluateConnectionSequence(
+                                prevSeq = lastConnectionSequenceNum,
+                                nextSeq = parsed.sequenceNum,
+                                hasSocketSnapshot = hasSocketSnapshot,
+                                isSnapshotApplied = isSnapshotApplied
                             )
-                            when (outcome) {
+                            if (seqCheck.isGap) {
+                                throw OrderBookSequenceGapException()
+                            }
+                            lastConnectionSequenceNum = seqCheck.nextLastSeq
+
+                            when (val outcome = parsed.outcome) {
                                 is OrderBookFrameOutcome.SnapshotApplied -> {
-                                    hasEverReceivedSnapshot = true
+                                    hasSocketSnapshot = true
                                     initialConnectFailures = 0
+                                    reconnectDelayMs = RECONNECT_DELAY_MS
+                                    sequenceGapBackoffMs = SEQUENCE_GAP_INITIAL_DELAY_MS
                                     val snapshot = stateMutex.withLock {
+                                        hasEverReceivedSnapshot = true
+                                        isWsLive = true
                                         hasDirtyUpdate = false
-                                        buildCurrentSnapshotLocked()
+                                        buildCurrentSnapshotLocked(live = true)
                                     }
                                     if (snapshot != null) {
                                         send(OrderBookStreamEvent.Snapshot(snapshot))
@@ -671,16 +736,24 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                                     throw OrderBookSequenceGapException()
                                 }
                                 is OrderBookFrameOutcome.Rejected -> {
-                                    throw OrderBookRejectedException(outcome.reason)
+                                    when {
+                                        isHeartbeatsError(outcome.reason) -> Unit
+                                        isPermanentProductError(outcome.reason) ->
+                                            throw OrderBookRejectedException(outcome.reason)
+                                        else ->
+                                            throw OrderBookTransientErrorException(outcome.reason)
+                                    }
                                 }
                                 is OrderBookFrameOutcome.Ignored -> Unit
                             }
                         }
                     }
 
-                    if (!hasEverReceivedSnapshot) {
+                    stateMutex.withLock { isWsLive = false }
+                    val hasAnySnapshot = stateMutex.withLock { hasEverReceivedSnapshot }
+                    if (!hasAnySnapshot) {
                         initialConnectFailures++
-                        if (initialConnectFailures >= MAX_INITIAL_CONNECT_FAILURES) {
+                        if (initialConnectFailures >= MAX_INITIAL_CONNECT_FAILURES && restClient == null) {
                             send(OrderBookStreamEvent.Unavailable)
                             return@channelFlow
                         }
@@ -690,15 +763,24 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: OrderBookSequenceGapException) {
-                    // Resync cleanly by reopening the session for a fresh l2_data snapshot
-                    delay(500L)
+                    stateMutex.withLock { isWsLive = false }
+                    // Resync cleanly with exponential backoff to prevent tight reconnect loops
+                    delay(sequenceGapBackoffMs)
+                    sequenceGapBackoffMs = (sequenceGapBackoffMs * 2).coerceAtMost(MAX_RETRY_MS)
                 } catch (_: OrderBookRejectedException) {
+                    stateMutex.withLock { isWsLive = false }
                     send(OrderBookStreamEvent.Unavailable)
                     return@channelFlow
+                } catch (_: OrderBookTransientErrorException) {
+                    stateMutex.withLock { isWsLive = false }
+                    delay(reconnectDelayMs)
+                    reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
                 } catch (_: Throwable) {
-                    if (!hasEverReceivedSnapshot) {
+                    stateMutex.withLock { isWsLive = false }
+                    val hasAnySnapshot = stateMutex.withLock { hasEverReceivedSnapshot }
+                    if (!hasAnySnapshot) {
                         initialConnectFailures++
-                        if (initialConnectFailures >= MAX_INITIAL_CONNECT_FAILURES) {
+                        if (initialConnectFailures >= MAX_INITIAL_CONNECT_FAILURES && restClient == null) {
                             send(OrderBookStreamEvent.Unavailable)
                             return@channelFlow
                         }
@@ -708,10 +790,29 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                 }
             }
         } finally {
+            restFallbackJob?.cancel()
             tickerJob.cancel()
             multiplierJob.cancel()
         }
     }.flowOn(Dispatchers.Default)
+
+    private suspend fun fetchRestOrderBook(productId: String): Pair<JsonArray, JsonArray>? {
+        val client = restClient ?: return null
+        val cleanBase = productsUrl.trimEnd('/')
+        return try {
+            val body = client.get("$cleanBase/$productId/book?level=2").bodyAsText()
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return null
+            val bids = root["bids"] as? JsonArray ?: return null
+            val asks = root["asks"] as? JsonArray ?: return null
+            if (bids.isEmpty() || asks.isEmpty()) return null
+            bids to asks
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     internal suspend fun processRawFrame(
         rawText: String,
@@ -719,61 +820,61 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         aggregator: OrderBookAggregator,
         mutex: Mutex
     ): OrderBookFrameOutcome {
-        val envelope = AdvancedTradeWsProtocol.parseEnvelope(rawText, json)
-            ?: return OrderBookFrameOutcome.Ignored
-
-        if (envelope is AdvancedTradeWsEnvelope.Error) {
-            return OrderBookFrameOutcome.Rejected(envelope.message)
-        }
-
-        val msg = envelope as AdvancedTradeWsEnvelope.ChannelMessage
-        if (msg.channel != AdvancedTradeWsProtocol.CHANNEL_L2_DATA) {
-            return OrderBookFrameOutcome.Ignored
-        }
-
-        var appliedSnapshot = false
-        var appliedDelta = false
-
-        for (eventElem in msg.events) {
-            val eventObj = eventElem as? kotlinx.serialization.json.JsonObject ?: continue
-            val frameProduct = AdvancedTradeWsProtocol.parseString(eventObj, "product_id")
-            if (!frameProduct.isNullOrBlank() && !frameProduct.equals(productId, ignoreCase = true)) {
-                continue
-            }
-            val eventType = AdvancedTradeWsProtocol.parseString(eventObj, "type")?.lowercase(Locale.US)
-            val updates = eventObj["updates"] as? JsonArray ?: continue
-
-            when (eventType) {
-                "snapshot" -> {
-                    mutex.withLock {
-                        aggregator.applyAdvancedTradeSnapshot(updates)
-                    }
-                    appliedSnapshot = true
-                }
-                "update" -> {
-                    val changed = mutex.withLock {
-                        aggregator.applyAdvancedTradeUpdates(updates)
-                    }
-                    if (changed) {
-                        appliedDelta = true
-                    }
-                }
-            }
-        }
-
-        return when {
-            appliedSnapshot -> OrderBookFrameOutcome.SnapshotApplied
-            appliedDelta -> OrderBookFrameOutcome.DeltaApplied
-            else -> OrderBookFrameOutcome.Ignored
-        }
+        return StreamingL2FrameParser.parseAndApply(
+            rawText = rawText,
+            productId = productId,
+            aggregator = aggregator,
+            mutex = mutex
+        )?.outcome ?: OrderBookFrameOutcome.Ignored
     }
+
+    internal data class SequenceCheckResult(
+        val nextLastSeq: Long?,
+        val isGap: Boolean
+    )
 
     companion object {
         private const val QUOTE_USD = "USD"
         private const val EMIT_THROTTLE_MS = 500L
+        private const val REST_FALLBACK_POLL_MS = 3_000L
         private const val RECONNECT_DELAY_MS = 2_000L
+        private const val SEQUENCE_GAP_INITIAL_DELAY_MS = 500L
         private const val MAX_RETRY_MS = 30_000L
-        private const val MAX_INITIAL_CONNECT_FAILURES = 2
+        private const val MAX_INITIAL_CONNECT_FAILURES = 5
+
+        /**
+         * Coinbase Advanced Trade `sequence_num` is connection-wide across all subscribed
+         * channels (`subscriptions`, `heartbeats`, `l2_data`). Continuity must therefore be
+         * tracked across every envelope carrying a `sequence_num`, and gaps should only trigger
+         * a resync after a snapshot has been applied on the current socket.
+         */
+        internal fun evaluateConnectionSequence(
+            prevSeq: Long?,
+            nextSeq: Long?,
+            hasSocketSnapshot: Boolean,
+            isSnapshotApplied: Boolean
+        ): SequenceCheckResult {
+            if (nextSeq == null) {
+                return SequenceCheckResult(nextLastSeq = prevSeq, isGap = false)
+            }
+            if (hasSocketSnapshot && !isSnapshotApplied && prevSeq != null && nextSeq > prevSeq + 1L) {
+                return SequenceCheckResult(nextLastSeq = prevSeq, isGap = true)
+            }
+            val updated = if (prevSeq == null || nextSeq > prevSeq || isSnapshotApplied) {
+                nextSeq
+            } else {
+                prevSeq
+            }
+            return SequenceCheckResult(nextLastSeq = updated, isGap = false)
+        }
+
+        internal fun isPermanentProductError(message: String): Boolean =
+            message.contains("valid product", ignoreCase = true) ||
+                message.contains("invalid product", ignoreCase = true) ||
+                message.contains("not found", ignoreCase = true)
+
+        internal fun isHeartbeatsError(message: String): Boolean =
+            message.contains("heartbeat", ignoreCase = true)
 
         internal fun buildSubscribeFrame(productId: String): String =
             AdvancedTradeWsProtocol.buildSubscribeFrame(

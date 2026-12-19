@@ -83,6 +83,7 @@ import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
+import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatMoney
@@ -369,6 +370,7 @@ fun BarChartCompose(
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
+    simBotOverlay: SimBotChartOverlay? = null,
     onSelectedCandleIndexChange: ((Int?) -> Unit)? = null,
     isLive: Boolean = false,
     fxRate: Double = 1.0,
@@ -378,6 +380,7 @@ fun BarChartCompose(
     if (data.isEmpty()) return
 
     val isDark = LocalIsDarkTheme.current
+    val simColorScheme = MaterialTheme.colorScheme
     val effectiveUpColor = upColor ?: if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
     val effectiveDownColor = downColor ?: if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
@@ -1150,6 +1153,27 @@ fun BarChartCompose(
                         drawLinesAndBadges = true,
                         fxRate = fxRate,
                         vsCurrency = vsCurrency
+                    )
+                }
+
+                if (simBotOverlay?.activeTrade != null) {
+                    drawChartSimBotOverlay(
+                        simBotOverlay = simBotOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = chartBottom,
+                        yAxisReservedWidthPx = maxYLabelWidthPx + yLabelEndInsetPx + 14.dp.toPx(),
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        entryColor = simColorScheme.inversePrimary,
+                        stopColor = simColorScheme.error,
+                        targetColor = simColorScheme.scrim,
+                        pillFillColor = simColorScheme.background,
+                        fxRate = fxRate,
+                        priceLocale = priceLocale
                     )
                 }
 

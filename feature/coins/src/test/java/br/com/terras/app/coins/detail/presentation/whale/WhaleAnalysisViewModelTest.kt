@@ -553,4 +553,136 @@ class WhaleAnalysisViewModelTest {
         assertEquals(OrderBookRefreshInterval.SECONDS_5, vm.uiState.value.tradeFlowRefreshInterval)
         assertEquals(42_000.0, vm.uiState.value.tradeFlow.cvdUsd, 0.01)
     }
+
+    @Test
+    fun externalOrderBook_collapsedAfterHiddenClearsUnavailableFlag() = runTest {
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = FakeWhaleActivityRepository(sampleSnapshot()),
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(available = true),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository()
+        )
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        vm.updateExternalOrderBookState(OrderBookUiState.Hidden)
+        assertTrue(vm.uiState.value.isOrderBookUnavailable)
+
+        vm.updateExternalOrderBookState(OrderBookUiState.Collapsed("BTC-USD"))
+        assertFalse(vm.uiState.value.isOrderBookUnavailable)
+
+        vm.setExpanded(true)
+        assertTrue(vm.uiState.value.isOrderBookWallsLoading)
+        assertFalse(vm.uiState.value.isOrderBookUnavailable)
+    }
+
+    @Test
+    fun setExpandedBeforeBindCoinContext_startsWhaleAndTradeFlowOnceBound() = runTest {
+        val repo = FakeWhaleActivityRepository(sampleSnapshot())
+        val stream = MutableSharedFlow<MarketTradesStreamEvent>(extraBufferCapacity = 4)
+        var observedSymbol: String? = null
+        val fakeTradesService = object : CoinbaseMarketTradesService {
+            override suspend fun isPairAvailable(coinSymbol: String): Boolean = true
+            override fun observeMarketTrades(coinSymbol: String): Flow<MarketTradesStreamEvent> {
+                observedSymbol = coinSymbol
+                return stream.asSharedFlow()
+            }
+        }
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = repo,
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(available = false),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository(),
+            marketTradesService = fakeTradesService
+        )
+
+        vm.setExpanded(true)
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isExpanded)
+        assertEquals(1, repo.fetchCount)
+        assertEquals("BTC", observedSymbol)
+    }
+
+    @Test
+    fun refreshIfStale_andForegroundLifecycle_refreshesAfterIntervalAndPausesStreamsInBackground() = runTest {
+        var fakeNow = 1_000_000L
+        var snapshotFetchedAt = fakeNow
+        var fetchCalls = 0
+        val repo = object : WhaleActivityRepository {
+            override suspend fun fetchWhaleSnapshot(
+                coinId: String,
+                coinSymbol: String,
+                spotPriceUsd: Double,
+                platforms: List<CoinPlatformContract>,
+                customWatchlist: List<WhaleWatchlistRecord>,
+                forceRefresh: Boolean
+            ): Result<WhaleAnalysisSnapshot> {
+                fetchCalls++
+                snapshotFetchedAt = fakeNow
+                return Result.success(sampleSnapshot().copy(fetchedAtMillis = snapshotFetchedAt))
+            }
+
+            override suspend fun fetchWalletStatus(
+                record: WhaleWatchlistRecord,
+                coinId: String,
+                coinSymbol: String,
+                spotPriceUsd: Double,
+                platforms: List<CoinPlatformContract>
+            ): WhaleWalletWatchItem = throw UnsupportedOperationException()
+
+            override fun clearCache(coinId: String?) = Unit
+        }
+        var tradeSubscriptions = 0
+        val stream = MutableSharedFlow<MarketTradesStreamEvent>(extraBufferCapacity = 4)
+        val fakeTradesService = object : CoinbaseMarketTradesService {
+            override suspend fun isPairAvailable(coinSymbol: String): Boolean = true
+            override fun observeMarketTrades(coinSymbol: String): Flow<MarketTradesStreamEvent> {
+                tradeSubscriptions++
+                return stream.asSharedFlow()
+            }
+        }
+        val vm = WhaleAnalysisViewModel(
+            whaleRepository = repo,
+            watchlistRepository = FakeWhaleWatchlistRepository(),
+            orderBookService = FakeOrderBookService(available = false),
+            aiAnalyzer = FakeWhaleAiAnalyzer(),
+            aiHistoryRepository = FakeAiHistoryRepository(),
+            marketTradesService = fakeTradesService
+        ).apply {
+            clockMillis = { fakeNow }
+        }
+
+        vm.bindCoinContext("bitcoin", "Bitcoin", "BTC", 70_000.0, "$70,000", emptyList())
+        vm.setExpanded(true)
+        advanceUntilIdle()
+        assertEquals(1, fetchCalls)
+        assertEquals(1, tradeSubscriptions)
+
+        // Not stale yet (2 minutes elapsed)
+        fakeNow += 2 * 60_000L
+        vm.refreshIfStale()
+        advanceUntilIdle()
+        assertEquals(1, fetchCalls)
+
+        // Stale after 3 minutes -> silent auto-refresh triggers
+        fakeNow += 60_000L
+        vm.refreshIfStale()
+        advanceUntilIdle()
+        assertEquals(2, fetchCalls)
+
+        // Going to background suppresses refresh and pauses trades; returning after 3m resumes both
+        vm.setScreenForeground(false)
+        fakeNow += 3 * 60_000L
+        vm.refreshIfStale()
+        advanceUntilIdle()
+        assertEquals(2, fetchCalls)
+
+        vm.setScreenForeground(true)
+        advanceUntilIdle()
+        assertEquals(3, fetchCalls)
+        assertEquals(2, tradeSubscriptions)
+    }
 }

@@ -84,9 +84,17 @@ class CoinbaseProductsServiceImpl @Inject constructor(
         val cleanBase = productsUrl.trimEnd('/')
         return try {
             val response = client.get("$cleanBase/$productId")
-            val available = response.status.value in 200..299
-            availabilityCache[cleanSymbol] = available
-            available
+            when {
+                response.status.value in 200..299 -> {
+                    availabilityCache[cleanSymbol] = true
+                    true
+                }
+                response.status == HttpStatusCode.NotFound -> {
+                    availabilityCache[cleanSymbol] = false
+                    false
+                }
+                else -> true
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ClientRequestException) {

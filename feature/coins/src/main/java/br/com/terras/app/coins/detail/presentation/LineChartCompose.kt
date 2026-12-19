@@ -68,6 +68,7 @@ import br.com.terras.app.coins.detail.domain.ChartRsiOverlayData
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.model.DataPoint
+import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.common.formatAxisMoney
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -106,6 +107,7 @@ fun LineChartCompose(
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
+    simBotOverlay: SimBotChartOverlay? = null,
     selectedDays: Int? = null,
     coinSymbol: String? = null,
     isLive: Boolean = false,
@@ -922,6 +924,28 @@ fun LineChartCompose(
                         drawLinesAndBadges = true,
                         fxRate = fxRate,
                         vsCurrency = vsCurrency
+                    )
+                }
+
+                if (simBotOverlay?.activeTrade != null) {
+                    drawChartSimBotOverlay(
+                        simBotOverlay = simBotOverlay,
+                        minVisiblePrice = displayMin,
+                        maxVisiblePrice = displayMax,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        plotTopPx = paddingTop,
+                        plotBottomPx = plotBottom,
+                        yAxisReservedWidthPx = if (showYLabels) maxYLabelWidthPx + yLabelEndInsetPx + 14.dp.toPx() else 0f,
+                        priceToY = ::priceToY,
+                        textMeasurer = textMeasurer,
+                        entryColor = colorScheme.inversePrimary,
+                        stopColor = colorScheme.error,
+                        targetColor = colorScheme.scrim,
+                        pillFillColor = colorScheme.background,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        fxRate = fxRate,
+                        priceLocale = priceLocale
                     )
                 }
             }

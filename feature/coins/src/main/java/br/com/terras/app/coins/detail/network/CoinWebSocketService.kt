@@ -169,8 +169,13 @@ class CoinWebSocketServiceImpl @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WebSocketRejectedException) {
-                emit(LiveMarketStreamEvent.Unavailable(e.message))
-                return@flow
+                if (isPermanentProductError(e.message.orEmpty())) {
+                    emit(LiveMarketStreamEvent.Unavailable(e.message))
+                    return@flow
+                }
+                emit(LiveMarketStreamEvent.Reconnecting(e.message))
+                delay(reconnectDelayMs)
+                reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(MAX_RETRY_MS)
             } catch (t: Throwable) {
                 emit(LiveMarketStreamEvent.Reconnecting(t.message))
                 delay(reconnectDelayMs)
@@ -315,7 +320,14 @@ class CoinWebSocketServiceImpl @Inject constructor(
                         }
                         emit(LiveMarketStreamEvent.CandleBatch(outcome.candles))
                     }
-                    is MarketStreamFrameOutcome.Rejected -> throw WebSocketRejectedException(outcome.reason)
+                    is MarketStreamFrameOutcome.Rejected -> {
+                        if (outcome.reason.contains("candles", ignoreCase = true)) {
+                            // Keep live ticker running even if optional candles channel is rejected
+                            Unit
+                        } else {
+                            throw WebSocketRejectedException(outcome.reason)
+                        }
+                    }
                     is MarketStreamFrameOutcome.Ignored -> Unit
                 }
             }
@@ -615,6 +627,11 @@ class CoinWebSocketServiceImpl @Inject constructor(
         private const val RECONNECT_DELAY_MS = 2_000L
         private const val MAX_RETRY_MS = 30_000L
         private const val MIN_EMIT_INTERVAL_MS = 400L
+
+        internal fun isPermanentProductError(message: String): Boolean =
+            message.contains("valid product", ignoreCase = true) ||
+                message.contains("invalid product", ignoreCase = true) ||
+                message.contains("not found", ignoreCase = true)
 
         internal fun buildCoinbaseSubscribeFrame(productId: String): String =
             AdvancedTradeWsProtocol.buildSubscribeFrame(

@@ -324,6 +324,171 @@ class CoinbaseOrderBookServiceTest {
         assertEquals(59_900.0, updatedUsd.bids.first().price, 0.0001)
     }
 
+    @Test
+    fun `StreamingL2FrameParser supports CDP px and qty keys and reversed JSON key order`() = runBlocking {
+        val aggregator = OrderBookAggregator("BTC-USD")
+        val mutex = Mutex()
+
+        val cdpSnapshot = """
+            {
+              "events": [
+                {
+                  "updates": [
+                    {"side": "bid", "px": "68450.50", "qty": "1.25", "event_time": "2026-06-15T01:52:23Z"},
+                    {"side": "offer", "px": "68451.00", "qty": "0.45", "event_time": "2026-06-15T01:52:23Z"}
+                  ],
+                  "type": "snapshot",
+                  "product_id": "BTC-USD"
+                }
+              ],
+              "sequence_num": 1,
+              "channel": "l2_data"
+            }
+        """.trimIndent()
+
+        val parsedSnap = StreamingL2FrameParser.parseAndApply(
+            rawText = cdpSnapshot,
+            productId = "BTC-USD",
+            aggregator = aggregator,
+            mutex = mutex
+        )
+        assertNotNull(parsedSnap)
+        assertEquals("l2_data", parsedSnap!!.channel)
+        assertEquals(1L, parsedSnap.sequenceNum)
+        assertTrue(parsedSnap.outcome is OrderBookFrameOutcome.SnapshotApplied)
+
+        val snap = aggregator.buildSnapshot()!!
+        assertEquals(68450.0, snap.bids.first().price, 0.0001)
+        assertEquals(1.25, snap.bids.first().size, 0.0001)
+        assertEquals(68451.0, snap.asks.first().price, 0.0001)
+        assertEquals(0.45, snap.asks.first().size, 0.0001)
+        // Raw top-of-book spread verifies exact unrounded px parsing: 68451.00 - 68450.50 = 0.50
+        assertEquals(0.50, snap.spreadAbsolute, 0.0001)
+
+        val cdpUpdate = """
+            {
+              "channel": "l2_data",
+              "sequence_num": 2,
+              "events": [
+                {
+                  "type": "update",
+                  "product_id": "BTC-USD",
+                  "updates": [
+                    {"side": "bid", "px": "68450.50", "qty": "0"},
+                    {"side": "bid", "px": "68450.75", "qty": "2.10"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsedUpdate = StreamingL2FrameParser.parseAndApply(
+            rawText = cdpUpdate,
+            productId = "BTC-USD",
+            aggregator = aggregator,
+            mutex = mutex
+        )
+        assertNotNull(parsedUpdate)
+        assertEquals(2L, parsedUpdate!!.sequenceNum)
+        assertTrue(parsedUpdate.outcome is OrderBookFrameOutcome.DeltaApplied)
+
+        val afterUpdate = aggregator.buildSnapshot()!!
+        assertEquals(1, afterUpdate.bids.size)
+        assertEquals(2.10, afterUpdate.bids.first().size, 0.0001)
+        // Raw top-of-book spread after update: 68451.00 - 68450.75 = 0.25
+        assertEquals(0.25, afterUpdate.spreadAbsolute, 0.0001)
+    }
+
+    @Test
+    fun `connection-wide sequence tracking stays continuous across subscriptions heartbeats and l2_data`() = runBlocking {
+        val aggregator = OrderBookAggregator("BTC-USD")
+        val mutex = Mutex()
+        var lastSeq: Long? = null
+        var hasSocketSnapshot = false
+
+        val frames = listOf(
+            """{"channel":"subscriptions","sequence_num":0,"events":[{"subscriptions":{"level2":["BTC-USD"]}}]}""",
+            """{"channel":"l2_data","sequence_num":1,"events":[{"type":"snapshot","product_id":"BTC-USD","updates":[{"side":"bid","price_level":"70000","new_quantity":"1.0"},{"side":"offer","price_level":"70001","new_quantity":"1.0"}]}]}""",
+            """{"channel":"subscriptions","sequence_num":2,"events":[{"subscriptions":{"level2":["BTC-USD"],"heartbeats":["heartbeats"]}}]}""",
+            """{"channel":"heartbeats","sequence_num":3,"events":[{"current_time":"2026-06-15T01:52:24Z","heartbeat_counter":"1"}]}""",
+            """{"channel":"l2_data","sequence_num":4,"events":[{"type":"update","product_id":"BTC-USD","updates":[{"side":"bid","price_level":"70000.50","new_quantity":"2.0"}]}]}"""
+        )
+
+        for (frame in frames) {
+            val parsed = StreamingL2FrameParser.parseAndApply(frame, "BTC-USD", aggregator, mutex)!!
+            val isSnap = parsed.outcome is OrderBookFrameOutcome.SnapshotApplied
+            val check = CoinbaseOrderBookServiceImpl.evaluateConnectionSequence(
+                prevSeq = lastSeq,
+                nextSeq = parsed.sequenceNum,
+                hasSocketSnapshot = hasSocketSnapshot,
+                isSnapshotApplied = isSnap
+            )
+            assertFalse("Expected no sequence gap at seq=${parsed.sequenceNum}", check.isGap)
+            lastSeq = check.nextLastSeq
+            if (isSnap) hasSocketSnapshot = true
+        }
+        assertEquals(4L, lastSeq)
+        assertTrue(hasSocketSnapshot)
+
+        // True dropped frame (seq 5 missing, seq 6 arrives) must trigger gap after snapshot
+        val gapCheck = CoinbaseOrderBookServiceImpl.evaluateConnectionSequence(
+            prevSeq = lastSeq,
+            nextSeq = 6L,
+            hasSocketSnapshot = true,
+            isSnapshotApplied = false
+        )
+        assertTrue(gapCheck.isGap)
+
+        // Gap before first snapshot is received must NOT discard the incoming snapshot
+        val preSnapshotCheck = CoinbaseOrderBookServiceImpl.evaluateConnectionSequence(
+            prevSeq = 0L,
+            nextSeq = 5L,
+            hasSocketSnapshot = false,
+            isSnapshotApplied = true
+        )
+        assertFalse(preSnapshotCheck.isGap)
+        assertEquals(5L, preSnapshotCheck.nextLastSeq)
+    }
+
+    @Test
+    fun `StreamingL2FrameParser handles large 10000-level snapshot cleanly`() = runBlocking {
+        val aggregator = OrderBookAggregator("BTC-USD")
+        val mutex = Mutex()
+        val sb = StringBuilder(600_000)
+        sb.append("""{"channel":"l2_data","sequence_num":1,"events":[{"type":"snapshot","product_id":"BTC-USD","updates":[""")
+        for (i in 0 until 5_000) {
+            if (i > 0) sb.append(',')
+            sb.append("""{"side":"bid","price_level":"${65000.0 - i * 0.5}","new_quantity":"1.25"}""")
+            sb.append(',')
+            sb.append("""{"side":"offer","price_level":"${65001.0 + i * 0.5}","new_quantity":"0.75"}""")
+        }
+        sb.append("]}]}")
+
+        val parsed = StreamingL2FrameParser.parseAndApply(
+            rawText = sb.toString(),
+            productId = "BTC-USD",
+            aggregator = aggregator,
+            mutex = mutex
+        )
+        assertNotNull(parsed)
+        assertTrue(parsed!!.outcome is OrderBookFrameOutcome.SnapshotApplied)
+        val snapshot = aggregator.buildSnapshot(multiplier = OrderBookMultiplier.X1)!!
+        assertEquals(65000.0, snapshot.bids.first().price, 0.0001)
+        assertEquals(65001.0, snapshot.asks.first().price, 0.0001)
+    }
+
+    @Test
+    fun `error classification distinguishes permanent product errors heartbeats errors and transient errors`() {
+        assertTrue(CoinbaseOrderBookServiceImpl.isPermanentProductError("FOO-USD is not a valid product"))
+        assertTrue(CoinbaseOrderBookServiceImpl.isPermanentProductError("Invalid product id"))
+        assertTrue(CoinbaseOrderBookServiceImpl.isPermanentProductError("Product not found"))
+        assertFalse(CoinbaseOrderBookServiceImpl.isPermanentProductError("Too many requests"))
+        assertFalse(CoinbaseOrderBookServiceImpl.isPermanentProductError("slow consumer"))
+
+        assertTrue(CoinbaseOrderBookServiceImpl.isHeartbeatsError("Failed to subscribe to heartbeats channel"))
+        assertFalse(CoinbaseOrderBookServiceImpl.isHeartbeatsError("Too many requests"))
+    }
+
     private fun jsonStringTuple(vararg values: String): JsonArray = buildJsonArray {
         values.forEach { add(JsonPrimitive(it)) }
     }

@@ -117,9 +117,7 @@ class KtorHttpClientFactory @Inject constructor(
                 }
             }
 
-            install(WebSockets) {
-                pingIntervalMillis = spec.pingIntervalMillis
-            }
+            install(WebSockets)
 
             install(ContentNegotiation) {
                 json(json)

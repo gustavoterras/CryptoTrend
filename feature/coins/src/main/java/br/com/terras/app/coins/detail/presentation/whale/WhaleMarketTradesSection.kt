@@ -552,7 +552,7 @@ private fun CvdTrajectoryCanvas(
                 if (clampedH > 0f) {
                     drawRoundRect(
                         color = (if (isPositive) buyColor else sellColor).copy(alpha = 0.24f),
-                        topLeft = Offset((xCenter - barWidth / 2f).coerceIn(0f, size.width - barWidth), barTop),
+                        topLeft = Offset((xCenter - barWidth / 2f).coerceIn(0f, (size.width - barWidth).coerceAtLeast(0f)), barTop),
                         size = Size(barWidth, clampedH),
                         cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
                     )

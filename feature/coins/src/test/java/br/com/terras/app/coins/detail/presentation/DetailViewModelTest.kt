@@ -620,6 +620,7 @@ class DetailViewModelTest {
     @Test
     fun `WHEN ToggleRealTime enabled THEN validates tick updates price 24h change timestamp and chart`() = runBlocking {
         val initialDetail = mockCoinDetailVOStub.copy(
+            symbol = "BTC",
             rawPrice = 500.0,
             priceChangePercentageList = listOf(
                 CoinDetailPricePercentageVO("1D", "+1,0%", TrendColor.UP)
@@ -659,6 +660,7 @@ class DetailViewModelTest {
         Assert.assertEquals(525.75.formatLivePrice(Locale.US), updatedDetail.price)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.trendColor)
         Assert.assertEquals(TrendColor.DOWN, updatedDetail.priceChangePercentageList.first().trendColor)
+        Assert.assertEquals(-2.5, updatedDetail.priceChangePercentageList.first().rawPercentage!!, 0.0001)
         Assert.assertEquals(liveTimestamp, viewModel.lastUpdatedAtMillis.value)
 
         val updatedChart = (viewModel.chart.value as SuccessChart).chart.chartData
@@ -1502,18 +1504,17 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun `WHEN ToggleRealTime runs THEN transitions through CONNECTING, CONNECTED, RECONNECTING, and Unavailable stops RT`() = runBlocking {
+    fun `WHEN LoadDetail loads supported coin THEN auto-starts RT through CONNECTING, CONNECTED, RECONNECTING, and Unavailable falls back silently`() = runBlocking {
         coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
             mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC")
         )
 
-        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         Assert.assertEquals(
             DetailViewModel.RealTimeConnectionStatus.IDLE,
             viewModel.realTimeConnectionStatus.value
         )
 
-        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
         Assert.assertTrue(viewModel.isRealTimeActive.value)
         Assert.assertEquals(
             DetailViewModel.RealTimeConnectionStatus.CONNECTING,
@@ -1557,7 +1558,37 @@ class DetailViewModelTest {
             DetailViewModel.RealTimeConnectionStatus.IDLE,
             viewModel.realTimeConnectionStatus.value
         )
-        Assert.assertNotNull(viewModel.refreshErrorMessage.value)
+        Assert.assertNull(viewModel.refreshErrorMessage.value)
+    }
+
+    @Test
+    fun `WHEN screen moves to background and returns to foreground THEN pauses and resumes always-on RT`() = runBlocking {
+        coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
+            mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC")
+        )
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
+        Assert.assertTrue(viewModel.isRealTimeActive.value)
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.CONNECTING,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        viewModel.onScreenBackground()
+        Assert.assertFalse(viewModel.isRealTimeActive.value)
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.IDLE,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        viewModel.onScreenForeground()
+        Assert.assertTrue(viewModel.isRealTimeActive.value)
+        Assert.assertEquals(
+            DetailViewModel.RealTimeConnectionStatus.CONNECTING,
+            viewModel.realTimeConnectionStatus.value
+        )
+
+        viewModel.onScreenBackground()
     }
 
     @Test
@@ -1655,7 +1686,10 @@ class DetailViewModelTest {
             name = "Bitcoin",
             symbol = "BTC",
             price = "$450.00",
-            rawPrice = 450.0
+            rawPrice = 450.0,
+            priceChangePercentageList = listOf(
+                CoinDetailPricePercentageVO("1D", "-1.0%", TrendColor.DOWN, rawPercentage = -1.0)
+            )
         )
         val restChart = CoinChartDetailVO(
             chartData = listOf(
@@ -1691,6 +1725,7 @@ class DetailViewModelTest {
 
         val detailAfter = (viewModel.detail.value as SuccessDetail).coin
         Assert.assertEquals(622.5, detailAfter.rawPrice, 0.0001)
+        Assert.assertEquals(3.5, detailAfter.priceChangePercentageList.first().rawPercentage!!, 0.0001)
         Assert.assertEquals(liveTimestamp, viewModel.lastUpdatedAtMillis.value)
         val chartAfter = (viewModel.chart.value as SuccessChart).chart.chartData
         Assert.assertTrue(chartAfter.size >= 2)

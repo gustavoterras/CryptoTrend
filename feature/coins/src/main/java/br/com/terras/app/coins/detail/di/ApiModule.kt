@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.detail.di
 
+import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
@@ -12,6 +13,7 @@ import br.com.terras.app.coins.detail.network.CoinbaseOrderBookServiceImpl
 import br.com.terras.app.coingecko.di.CoinGeckoBaseUrl
 import br.com.terras.app.coingecko.di.CoinGeckoClient
 import br.com.terras.app.database.cache.ListCacheStore
+import br.com.terras.app.network.di.DefaultHttpClient
 import br.com.terras.app.network.di.WebSocketHttpClient
 import dagger.Module
 import dagger.Provides
@@ -54,12 +56,16 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         json: Json,
         productsService: CoinbaseProductsService,
-        @CoinbaseWsUrl coinbaseWsUrl: String
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        @DefaultHttpClient restClient: HttpClient,
+        @CoinbaseProductsUrl productsUrl: String
     ): CoinbaseOrderBookService = CoinbaseOrderBookServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,
-        coinbaseWsUrl = coinbaseWsUrl
+        coinbaseWsUrl = coinbaseWsUrl,
+        restClient = restClient,
+        productsUrl = productsUrl
     )
 
     @Provides
@@ -68,11 +74,15 @@ object ApiModule {
         @WebSocketHttpClient wsClient: HttpClient,
         json: Json,
         productsService: CoinbaseProductsService,
-        @CoinbaseWsUrl coinbaseWsUrl: String
+        @CoinbaseWsUrl coinbaseWsUrl: String,
+        @DefaultHttpClient restClient: HttpClient,
+        @CoinbaseProductsUrl productsUrl: String
     ): CoinbaseMarketTradesService = CoinbaseMarketTradesServiceImpl(
         wsClient = wsClient,
         json = json,
         productsService = productsService,
-        coinbaseWsUrl = coinbaseWsUrl
+        coinbaseWsUrl = coinbaseWsUrl,
+        restClient = restClient,
+        productsUrl = productsUrl
     )
 }

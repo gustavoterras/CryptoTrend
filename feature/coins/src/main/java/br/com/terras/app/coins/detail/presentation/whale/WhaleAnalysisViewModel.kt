@@ -134,6 +134,7 @@ class WhaleAnalysisViewModel @Inject constructor(
 
     private var latestTradeFlowSnapshot: LiveTradeFlowSnapshot? = null
     private var lastTradeFlowAppliedAtMillis: Long = 0L
+    private var isScreenForeground: Boolean = true
     private var loadJob: Job? = null
     private var aiHistoryJob: Job? = null
     private var internalOrderBookJob: Job? = null
@@ -165,6 +166,7 @@ class WhaleAnalysisViewModel @Inject constructor(
         currentPlatforms = mappedPlatforms
 
         if (coinChanged) {
+            val wasExpanded = _uiState.value.isExpanded
             val targets = KnownWhaleRegistry.resolveTargets(
                 coinId = cleanCoinId,
                 coinSymbol = cleanSymbol,
@@ -192,9 +194,14 @@ class WhaleAnalysisViewModel @Inject constructor(
                 coinSymbol = cleanSymbol,
                 spotPriceUsd = spotPriceUsd,
                 spotPriceFormatted = spotPriceFormatted,
+                isExpanded = wasExpanded,
                 supportedNetworks = supported
             )
             observeAiHistory(cleanCoinId)
+            if (wasExpanded && isScreenForeground) {
+                loadWhaleData(forceRefresh = false)
+                ensureMarketTradesObservation()
+            }
         } else {
             val current = _uiState.value
             val needsMetadataUpdate = current.coinName != coinName ||
@@ -220,6 +227,13 @@ class WhaleAnalysisViewModel @Inject constructor(
                         spotPriceFormatted = spotPriceFormatted.ifBlank { state.spotPriceFormatted },
                         supportedNetworks = supported
                     )
+                }
+                val updated = _uiState.value
+                if (updated.isExpanded && isScreenForeground) {
+                    if (!updated.hasLoadedOnce && !updated.isLoading) {
+                        loadWhaleData(forceRefresh = false)
+                    }
+                    ensureMarketTradesObservation()
                 }
             }
         }
@@ -253,6 +267,16 @@ class WhaleAnalysisViewModel @Inject constructor(
                 hasExternalOrderBookFeed = true
                 internalOrderBookJob?.cancel()
                 internalOrderBookJob = null
+                val current = _uiState.value
+                val shouldShowLoading = current.isExpanded && current.orderBookWalls == null
+                if (current.isOrderBookUnavailable || current.isOrderBookWallsLoading != shouldShowLoading) {
+                    _uiState.update {
+                        it.copy(
+                            isOrderBookWallsLoading = shouldShowLoading,
+                            isOrderBookUnavailable = false
+                        )
+                    }
+                }
             }
             is OrderBookUiState.Hidden -> {
                 hasExternalOrderBookFeed = false
@@ -377,11 +401,16 @@ class WhaleAnalysisViewModel @Inject constructor(
         if (_uiState.value.isExpanded == expanded) return
         _uiState.update { it.copy(isExpanded = expanded) }
         if (expanded) {
+            if (!isScreenForeground) return
             if (!_uiState.value.hasLoadedOnce && !_uiState.value.isLoading) {
                 loadWhaleData(forceRefresh = false)
             }
             if (!hasExternalOrderBookFeed && !externalOrderBookManaged) {
                 ensureInternalOrderBookObservation()
+            } else if (externalOrderBookManaged && hasExternalOrderBookFeed &&
+                _uiState.value.orderBookWalls == null && !_uiState.value.isOrderBookUnavailable
+            ) {
+                _uiState.update { it.copy(isOrderBookWallsLoading = true) }
             }
             ensureMarketTradesObservation()
         } else {
@@ -392,9 +421,43 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
+    fun setScreenForeground(foreground: Boolean) {
+        if (isScreenForeground == foreground) return
+        isScreenForeground = foreground
+        if (!foreground) {
+            internalOrderBookJob?.cancel()
+            internalOrderBookJob = null
+            marketTradesJob?.cancel()
+            marketTradesJob = null
+            return
+        }
+        val current = _uiState.value
+        if (current.isExpanded) {
+            if (!current.hasLoadedOnce && !current.isLoading) {
+                loadWhaleData(forceRefresh = false)
+            } else {
+                refreshIfStale()
+            }
+            if (!hasExternalOrderBookFeed && !externalOrderBookManaged) {
+                ensureInternalOrderBookObservation()
+            }
+            ensureMarketTradesObservation()
+        }
+    }
+
     fun refresh(force: Boolean = true) {
         if (!_uiState.value.isExpanded && !force) return
         loadWhaleData(forceRefresh = true)
+    }
+
+    fun refreshIfStale(maxAgeMillis: Long = WHALE_AUTO_REFRESH_INTERVAL_MS) {
+        val state = _uiState.value
+        if (!state.isExpanded || !isScreenForeground || state.coinId.isBlank()) return
+        if (state.isLoading || state.isRefreshing) return
+        val lastFetched = state.fetchedAtMillis
+        if (lastFetched == null || clockMillis() - lastFetched >= maxAgeMillis) {
+            loadWhaleData(forceRefresh = true, silent = state.hasLoadedOnce)
+        }
     }
 
     fun selectTab(tab: WhaleAnalysisTab) {
@@ -425,18 +488,20 @@ class WhaleAnalysisViewModel @Inject constructor(
         }
     }
 
-    private fun loadWhaleData(forceRefresh: Boolean) {
+    private fun loadWhaleData(forceRefresh: Boolean, silent: Boolean = false) {
         val state = _uiState.value
         if (state.coinId.isBlank()) return
 
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoading = !it.hasLoadedOnce,
-                    isRefreshing = it.hasLoadedOnce,
-                    errorMessage = null
-                )
+            if (!silent) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = !it.hasLoadedOnce,
+                        isRefreshing = it.hasLoadedOnce,
+                        errorMessage = null
+                    )
+                }
             }
             val customWallets = runCatching { watchlistRepository.getCustomWallets(state.coinId) }
                 .getOrDefault(latestCustomRecords)
@@ -471,13 +536,17 @@ class WhaleAnalysisViewModel @Inject constructor(
                     }
                 },
                 onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            hasLoadedOnce = true,
-                            errorMessage = error.localizedMessage ?: "Unable to fetch whale activity."
-                        )
+                    _uiState.update { current ->
+                        if (silent && current.hasLoadedOnce) {
+                            current.copy(isLoading = false, isRefreshing = false)
+                        } else {
+                            current.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                hasLoadedOnce = true,
+                                errorMessage = error.localizedMessage ?: "Unable to fetch whale activity."
+                            )
+                        }
                     }
                 }
             )
@@ -580,8 +649,9 @@ class WhaleAnalysisViewModel @Inject constructor(
                                     current
                                 } else {
                                     val hasTimeline = current.tradeFlow.cvdTimeline.isNotEmpty()
+                                    val connectionChanged = event.data.isConnected != current.tradeFlow.isConnected
                                     val elapsed = now - lastTradeFlowAppliedAtMillis
-                                    if (!hasTimeline || elapsed >= current.tradeFlowRefreshInterval.throttleMillis) {
+                                    if (!hasTimeline || connectionChanged || elapsed >= current.tradeFlowRefreshInterval.throttleMillis) {
                                         lastTradeFlowAppliedAtMillis = now
                                         current.copy(tradeFlow = event.data)
                                     } else {
@@ -797,7 +867,8 @@ class WhaleAnalysisViewModel @Inject constructor(
         super.onCleared()
     }
 
-    private companion object {
-        const val AUTO_ANALYSIS_BASELINE_USD = 0.0
+    companion object {
+        private const val AUTO_ANALYSIS_BASELINE_USD = 0.0
+        const val WHALE_AUTO_REFRESH_INTERVAL_MS = 3 * 60_000L
     }
 }

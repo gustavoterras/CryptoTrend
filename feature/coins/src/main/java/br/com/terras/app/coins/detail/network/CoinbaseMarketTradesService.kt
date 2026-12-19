@@ -1,14 +1,19 @@
 package br.com.terras.app.coins.detail.network
 
+import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsEnvelope
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.network.di.DefaultHttpClient
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -25,10 +30,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 import kotlin.math.min
 
 enum class TradeTapeFilter {
@@ -113,6 +122,7 @@ internal sealed interface MarketTradesFrameOutcome {
 }
 
 private class MarketTradesRejectedException(message: String) : RuntimeException(message)
+private class MarketTradesTransientErrorException(message: String) : RuntimeException(message)
 
 internal class MarketTradeFlowAggregator(
     private val coinSymbol: String,
@@ -142,12 +152,48 @@ internal class MarketTradeFlowAggregator(
     private var retailSellVolumeUsd: Double = 0.0
     private var whaleBuyCount: Int = 0
     private var whaleSellCount: Int = 0
+    private var serverClockOffsetMs: Long? = null
+
+    /**
+     * Calibrates the offset between the local device/emulator clock and Coinbase's UTC server
+     * clock so sliding CVD windows and trades-per-minute remain accurate even if the device clock
+     * is skewed by minutes, hours, or months.
+     */
+    fun updateServerClock(serverNowMillis: Long) {
+        if (serverNowMillis <= 0L) return
+        val diff = nowProvider() - serverNowMillis
+        serverClockOffsetMs = if (abs(diff) > CLOCK_SKEW_SNAP_THRESHOLD_MS) diff else 0L
+    }
+
+    private fun effectiveNowMillis(): Long = nowProvider() - (serverClockOffsetMs ?: 0L)
 
     fun ingestTrades(
-        rawTrades: List<ParsedRawTrade>
+        rawTrades: List<ParsedRawTrade>,
+        serverNowMillis: Long? = null
     ): Int {
         if (rawTrades.isEmpty()) return 0
-        val now = nowProvider()
+
+        if (serverNowMillis != null && serverNowMillis > 0L) {
+            updateServerClock(serverNowMillis)
+        } else {
+            val maxTradeTs = rawTrades.maxOf { it.timestampMillis }
+            val localNow = nowProvider()
+            val existingOffset = serverClockOffsetMs
+            if (existingOffset == null) {
+                if (maxTradeTs > localNow + FALLBACK_FUTURE_SKEW_MS ||
+                    localNow - maxTradeTs > FALLBACK_PAST_SKEW_MS
+                ) {
+                    serverClockOffsetMs = localNow - maxTradeTs
+                }
+            } else if (existingOffset != 0L) {
+                val currentEffectiveNow = localNow - existingOffset
+                if (maxTradeTs > currentEffectiveNow + CLOCK_SKEW_SNAP_THRESHOLD_MS) {
+                    serverClockOffsetMs = localNow - maxTradeTs
+                }
+            }
+        }
+
+        val now = effectiveNowMillis()
         pruneExpiredWindow(now)
 
         // Sort chronologically ascending so newest trade ends up at the head of recentTrades
@@ -182,10 +228,7 @@ internal class MarketTradeFlowAggregator(
                 isWhalePrint = isWhale
             )
 
-            recentTrades.addFirst(item)
-            while (recentTrades.size > maxRecentTrades) {
-                recentTrades.removeLast()
-            }
+            insertRecentTrade(item)
 
             if (now - raw.timestampMillis <= windowMillis) {
                 addWindowEntry(
@@ -203,10 +246,12 @@ internal class MarketTradeFlowAggregator(
         return ingested
     }
 
+    fun tradeCountInWindow(): Int = windowEntries.size
+
     fun buildSnapshot(
         isConnected: Boolean
     ): LiveTradeFlowSnapshot {
-        val now = nowProvider()
+        val now = effectiveNowMillis()
         pruneExpiredWindow(now)
 
         val totalVolume = buyVolumeUsd + sellVolumeUsd
@@ -364,8 +409,37 @@ internal class MarketTradeFlowAggregator(
         }
     }
 
+    private fun insertRecentTrade(item: MarketTradeItem) {
+        if (recentTrades.isEmpty() || item.timestampMillis >= recentTrades.first().timestampMillis) {
+            recentTrades.addFirst(item)
+        } else {
+            var insertIdx = recentTrades.size
+            for (i in recentTrades.indices) {
+                if (item.timestampMillis >= recentTrades[i].timestampMillis) {
+                    insertIdx = i
+                    break
+                }
+            }
+            recentTrades.add(insertIdx, item)
+        }
+        while (recentTrades.size > maxRecentTrades) {
+            recentTrades.removeLast()
+        }
+    }
+
     private fun addWindowEntry(entry: WindowEntry) {
-        windowEntries.addLast(entry)
+        if (windowEntries.isEmpty() || entry.timestampMillis >= windowEntries.last().timestampMillis) {
+            windowEntries.addLast(entry)
+        } else {
+            var insertIdx = 0
+            for (i in windowEntries.lastIndex downTo 0) {
+                if (windowEntries[i].timestampMillis <= entry.timestampMillis) {
+                    insertIdx = i + 1
+                    break
+                }
+            }
+            windowEntries.add(insertIdx, entry)
+        }
         if (entry.isBuy) {
             buyVolumeUsd += entry.notionalUsd
             if (entry.isWhalePrint) {
@@ -427,6 +501,9 @@ internal class MarketTradeFlowAggregator(
         private const val CVD_MIN_SPAN_FOR_BUCKETS_MS = 4_000L
         private const val MIN_SWEEP_TRADES = 3
         private const val SWEEP_MAX_GAP_MS = 3_000L
+        private const val CLOCK_SKEW_SNAP_THRESHOLD_MS = 5_000L
+        private const val FALLBACK_FUTURE_SKEW_MS = 60_000L
+        private const val FALLBACK_PAST_SKEW_MS = 30 * 60_000L
 
         private val MAJOR_SYMBOLS = setOf("BTC", "ETH")
 
@@ -455,7 +532,9 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
     @WebSocketHttpClient private val wsClient: HttpClient,
     private val json: Json,
     private val productsService: CoinbaseProductsService = NoOpCoinbaseProductsService,
-    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL
+    @CoinbaseWsUrl private val coinbaseWsUrl: String = CoinbaseBuildConfig.BASE_WS_URL,
+    @DefaultHttpClient private val restClient: HttpClient? = null,
+    @CoinbaseProductsUrl private val productsUrl: String = CoinbaseBuildConfig.BASE_REST_PRODUCTS_URL
 ) : CoinbaseMarketTradesService {
 
     override suspend fun isPairAvailable(coinSymbol: String): Boolean {
@@ -476,6 +555,9 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
         val aggregator = MarketTradeFlowAggregator(coinSymbol = cleanSymbol)
         var dirty = false
         var connected = false
+        var isWsLive = false
+        var isRestHealthy = false
+        var hasEverEmittedData = false
 
         val emitterJob = launch {
             while (isActive) {
@@ -483,12 +565,63 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                 val snapshot = stateMutex.withLock {
                     if (!dirty) return@withLock null
                     dirty = false
-                    aggregator.buildSnapshot(isConnected = connected)
+                    hasEverEmittedData = true
+                    aggregator.buildSnapshot(isConnected = connected || isRestHealthy)
                 }
                 if (snapshot != null) {
                     send(MarketTradesStreamEvent.Snapshot(snapshot))
                 }
             }
+        }
+
+        // Fast REST trade history seed & fallback while WebSocket is connecting or reconnecting.
+        // Automatically pauses REST polling whenever the live WebSocket trade stream is active.
+        val restFallbackJob = if (restClient != null) {
+            launch {
+                while (isActive) {
+                    val wsActive = stateMutex.withLock { isWsLive }
+                    if (!wsActive) {
+                        val restResult = fetchRestTrades(productId)
+                        if (restResult != null) {
+                            val immediate = stateMutex.withLock {
+                                if (restResult.serverNowMillis != null) {
+                                    aggregator.updateServerClock(restResult.serverNowMillis)
+                                }
+                                val count = aggregator.ingestTrades(
+                                    rawTrades = restResult.trades,
+                                    serverNowMillis = restResult.serverNowMillis
+                                )
+                                isRestHealthy = true
+                                if (!hasEverEmittedData && aggregator.tradeCountInWindow() > 0) {
+                                    hasEverEmittedData = true
+                                    dirty = false
+                                    aggregator.buildSnapshot(isConnected = true)
+                                } else {
+                                    if (count > 0 || hasEverEmittedData) {
+                                        dirty = true
+                                    }
+                                    null
+                                }
+                            }
+                            if (immediate != null) {
+                                send(MarketTradesStreamEvent.Snapshot(immediate))
+                            }
+                        } else {
+                            stateMutex.withLock {
+                                if (isRestHealthy) {
+                                    isRestHealthy = false
+                                    if (hasEverEmittedData && !connected) {
+                                        dirty = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    delay(REST_FALLBACK_POLL_MS)
+                }
+            }
+        } else {
+            null
         }
 
         var attempt = 0
@@ -502,6 +635,9 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
 
                         stateMutex.withLock {
                             connected = true
+                            if (hasEverEmittedData || aggregator.tradeCountInWindow() > 0) {
+                                dirty = true
+                            }
                         }
 
                         for (frame in incoming) {
@@ -514,27 +650,40 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                             )) {
                                 is MarketTradesFrameOutcome.TradesIngested -> {
                                     if (outcome.count > 0) {
-                                        val isInitialEmit = stateMutex.withLock {
-                                            val firstEmit = !dirty && aggregator.buildSnapshot(
-                                                isConnected = true
-                                            ).totalTradesInWindow <= outcome.count
-                                            dirty = true
-                                            firstEmit
-                                        }
-                                        if (isInitialEmit) {
-                                            val immediate = stateMutex.withLock {
+                                        val immediate = stateMutex.withLock {
+                                            isWsLive = true
+                                            if (!hasEverEmittedData && aggregator.tradeCountInWindow() > 0) {
+                                                hasEverEmittedData = true
                                                 dirty = false
                                                 aggregator.buildSnapshot(isConnected = true)
+                                            } else {
+                                                dirty = true
+                                                null
                                             }
+                                        }
+                                        if (immediate != null) {
                                             send(MarketTradesStreamEvent.Snapshot(immediate))
                                         }
                                     }
                                 }
                                 is MarketTradesFrameOutcome.Rejected -> {
-                                    throw MarketTradesRejectedException(outcome.reason)
+                                    when {
+                                        isHeartbeatsError(outcome.reason) -> Unit
+                                        isPermanentProductError(outcome.reason) ->
+                                            throw MarketTradesRejectedException(outcome.reason)
+                                        else ->
+                                            throw MarketTradesTransientErrorException(outcome.reason)
+                                    }
                                 }
                                 MarketTradesFrameOutcome.Ignored -> Unit
                             }
+                        }
+                    }
+                    stateMutex.withLock {
+                        connected = false
+                        isWsLive = false
+                        if (hasEverEmittedData) {
+                            dirty = true
                         }
                     }
                 } catch (e: CancellationException) {
@@ -542,10 +691,21 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                 } catch (_: MarketTradesRejectedException) {
                     send(MarketTradesStreamEvent.Unavailable)
                     return@channelFlow
+                } catch (_: MarketTradesTransientErrorException) {
+                    stateMutex.withLock {
+                        connected = false
+                        isWsLive = false
+                        if (hasEverEmittedData) {
+                            dirty = true
+                        }
+                    }
                 } catch (_: Throwable) {
                     stateMutex.withLock {
                         connected = false
-                        dirty = true
+                        isWsLive = false
+                        if (hasEverEmittedData) {
+                            dirty = true
+                        }
                     }
                 }
 
@@ -557,9 +717,99 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
                 delay(backoffMs)
             }
         } finally {
+            restFallbackJob?.cancel()
             emitterJob.cancel()
         }
     }.flowOn(Dispatchers.Default)
+
+    private data class RestTradesBatch(
+        val trades: List<ParsedRawTrade>,
+        val serverNowMillis: Long?
+    )
+
+    private suspend fun fetchRestTrades(productId: String): RestTradesBatch? {
+        val client = restClient ?: return null
+        // 1. Primary: Coinbase Advanced Trade public market trades (exact same taker side & trade_id format as WS)
+        fetchAdvancedTradeRestTrades(client, productId)?.let { return it }
+        // 2. Fallback: Coinbase Exchange public trades endpoint (maker side -> inverted to taker side)
+        return fetchExchangeRestTrades(client, productId)
+    }
+
+    private suspend fun fetchAdvancedTradeRestTrades(
+        client: HttpClient,
+        productId: String
+    ): RestTradesBatch? {
+        return try {
+            val response = client.get("$ADVANCED_TRADE_TICKER_BASE_URL/$productId/ticker?limit=$REST_TRADES_LIMIT")
+            if (response.status.value !in 200..299) return null
+            val serverNowMillis = parseHttpDateMillis(response.headers[HttpHeaders.Date])
+            val body = response.bodyAsText()
+            val trades = parseAdvancedTradeRestTickerJson(
+                rawBody = body,
+                expectedProductId = productId,
+                fallbackTimestampMillis = serverNowMillis ?: System.currentTimeMillis()
+            )
+            if (trades.isEmpty()) null else RestTradesBatch(trades, serverNowMillis)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun fetchExchangeRestTrades(
+        client: HttpClient,
+        productId: String
+    ): RestTradesBatch? {
+        val cleanBase = productsUrl.trimEnd('/')
+        return try {
+            val response = client.get("$cleanBase/$productId/trades?limit=$REST_TRADES_LIMIT")
+            if (response.status.value !in 200..299) return null
+            val serverNowMillis = parseHttpDateMillis(response.headers[HttpHeaders.Date])
+            val body = response.bodyAsText()
+            val trades = parseExchangeRestTradesJson(
+                rawBody = body,
+                expectedProductId = productId,
+                fallbackTimestampMillis = serverNowMillis ?: System.currentTimeMillis()
+            )
+            if (trades.isEmpty()) null else RestTradesBatch(trades, serverNowMillis)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    internal fun parseAdvancedTradeRestTickerJson(
+        rawBody: String,
+        expectedProductId: String,
+        fallbackTimestampMillis: Long
+    ): List<ParsedRawTrade> {
+        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val tradesArray = root["trades"] as? JsonArray ?: return emptyList()
+        return parseTradesJsonArray(
+            tradesArray = tradesArray,
+            expectedProductId = expectedProductId,
+            fallbackTimestampMillis = fallbackTimestampMillis,
+            invertMakerSide = false
+        )
+    }
+
+    internal fun parseExchangeRestTradesJson(
+        rawBody: String,
+        expectedProductId: String,
+        fallbackTimestampMillis: Long
+    ): List<ParsedRawTrade> {
+        val tradesArray = runCatching { json.parseToJsonElement(rawBody).jsonArray }.getOrNull()
+            ?: return emptyList()
+        return parseTradesJsonArray(
+            tradesArray = tradesArray,
+            expectedProductId = expectedProductId,
+            fallbackTimestampMillis = fallbackTimestampMillis,
+            invertMakerSide = true
+        )
+    }
 
     internal suspend fun processRawFrame(
         rawText: String,
@@ -573,19 +823,28 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
         return when (envelope) {
             is AdvancedTradeWsEnvelope.Error -> MarketTradesFrameOutcome.Rejected(envelope.message)
             is AdvancedTradeWsEnvelope.ChannelMessage -> {
+                val envelopeTimestamp = envelope.timestampMillis
+                if (envelopeTimestamp != null) {
+                    mutex.withLock {
+                        aggregator.updateServerClock(envelopeTimestamp)
+                    }
+                }
                 if (envelope.channel != AdvancedTradeWsProtocol.CHANNEL_MARKET_TRADES) {
                     return MarketTradesFrameOutcome.Ignored
                 }
                 val parsed = parseMarketTradesEvents(
                     events = envelope.events,
                     expectedProductId = productId,
-                    fallbackTimestampMillis = envelope.timestampMillis ?: System.currentTimeMillis()
+                    fallbackTimestampMillis = envelopeTimestamp ?: System.currentTimeMillis()
                 )
                 if (parsed.isEmpty()) {
                     return MarketTradesFrameOutcome.Ignored
                 }
                 val count = mutex.withLock {
-                    aggregator.ingestTrades(parsed)
+                    aggregator.ingestTrades(
+                        rawTrades = parsed,
+                        serverNowMillis = envelopeTimestamp
+                    )
                 }
                 MarketTradesFrameOutcome.TradesIngested(count)
             }
@@ -602,45 +861,88 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
         for (eventElement in events) {
             val eventObj = runCatching { eventElement.jsonObject }.getOrNull() ?: continue
             val tradesArray = eventObj["trades"] as? JsonArray ?: continue
-            for (tradeElement in tradesArray) {
-                val tradeObj = runCatching { tradeElement.jsonObject }.getOrNull() ?: continue
-                val tradeProductId = AdvancedTradeWsProtocol.parseString(tradeObj, "product_id")
-                if (!tradeProductId.isNullOrBlank() && !tradeProductId.equals(expectedProductId, ignoreCase = true)) {
-                    continue
-                }
-                val priceUsd = AdvancedTradeWsProtocol.parsePositiveDouble(tradeObj, "price") ?: continue
-                val size = AdvancedTradeWsProtocol.parsePositiveDouble(tradeObj, "size") ?: continue
-                val sideRaw = AdvancedTradeWsProtocol.parseString(tradeObj, "side")?.uppercase(Locale.US)
-                    ?: continue
-                val isBuy = when (sideRaw) {
-                    "BUY" -> true
-                    "SELL" -> false
-                    else -> continue
-                }
-                val tradeId = AdvancedTradeWsProtocol.parseString(tradeObj, "trade_id").orEmpty()
-                val timestampMillis = AdvancedTradeWsProtocol.parseIsoTimestampMillis(
-                    iso = AdvancedTradeWsProtocol.parseString(tradeObj, "time"),
-                    fallbackMillis = fallbackTimestampMillis
+            result.addAll(
+                parseTradesJsonArray(
+                    tradesArray = tradesArray,
+                    expectedProductId = expectedProductId,
+                    fallbackTimestampMillis = fallbackTimestampMillis,
+                    invertMakerSide = false
                 )
-                result.add(
-                    ParsedRawTrade(
-                        tradeId = tradeId,
-                        productId = tradeProductId ?: expectedProductId,
-                        priceUsd = priceUsd,
-                        size = size,
-                        isBuy = isBuy,
-                        timestampMillis = timestampMillis
-                    )
-                )
+            )
+        }
+        return result
+    }
+
+    private fun parseTradesJsonArray(
+        tradesArray: JsonArray,
+        expectedProductId: String,
+        fallbackTimestampMillis: Long,
+        invertMakerSide: Boolean
+    ): List<ParsedRawTrade> {
+        if (tradesArray.isEmpty()) return emptyList()
+        val result = ArrayList<ParsedRawTrade>(tradesArray.size)
+        for (tradeElement in tradesArray) {
+            val tradeObj = runCatching { tradeElement.jsonObject }.getOrNull() ?: continue
+            val tradeProductId = AdvancedTradeWsProtocol.parseString(tradeObj, "product_id")
+            if (!tradeProductId.isNullOrBlank() && !tradeProductId.equals(expectedProductId, ignoreCase = true)) {
+                continue
             }
+            val priceUsd = AdvancedTradeWsProtocol.parsePositiveDouble(tradeObj, "price") ?: continue
+            val size = AdvancedTradeWsProtocol.parsePositiveDouble(tradeObj, "size") ?: continue
+            val sideRaw = AdvancedTradeWsProtocol.parseString(tradeObj, "side")?.uppercase(Locale.US)
+                ?: continue
+            val rawIsBuy = when (sideRaw) {
+                "BUY" -> true
+                "SELL" -> false
+                else -> continue
+            }
+            val isBuy = if (invertMakerSide) !rawIsBuy else rawIsBuy
+            val tradeId = AdvancedTradeWsProtocol.parseString(tradeObj, "trade_id")
+                ?: AdvancedTradeWsProtocol.parseLong(tradeObj, "trade_id")?.toString()
+                ?: ""
+            val timestampMillis = AdvancedTradeWsProtocol.parseIsoTimestampMillis(
+                iso = AdvancedTradeWsProtocol.parseString(tradeObj, "time"),
+                fallbackMillis = fallbackTimestampMillis
+            )
+            result.add(
+                ParsedRawTrade(
+                    tradeId = tradeId,
+                    productId = tradeProductId ?: expectedProductId,
+                    priceUsd = priceUsd,
+                    size = size,
+                    isBuy = isBuy,
+                    timestampMillis = timestampMillis
+                )
+            )
         }
         return result
     }
 
     companion object {
         private const val UI_EMIT_THROTTLE_MS = 350L
+        private const val REST_FALLBACK_POLL_MS = 4_000L
+        private const val REST_TRADES_LIMIT = 100
         private const val INITIAL_RECONNECT_DELAY_MS = 1_500L
         private const val MAX_RECONNECT_DELAY_MS = 30_000L
+        private const val ADVANCED_TRADE_TICKER_BASE_URL =
+            "https://api.coinbase.com/api/v3/brokerage/market/products"
+
+        internal fun parseHttpDateMillis(dateHeader: String?): Long? {
+            if (dateHeader.isNullOrBlank()) return null
+            return runCatching {
+                ZonedDateTime.parse(dateHeader.trim(), DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .toInstant()
+                    .toEpochMilli()
+            }.getOrNull()
+        }
+
+        internal fun isPermanentProductError(message: String): Boolean =
+            message.contains("valid product", ignoreCase = true) ||
+                message.contains("invalid product", ignoreCase = true) ||
+                message.contains("not found", ignoreCase = true)
+
+        internal fun isHeartbeatsError(message: String): Boolean =
+            message.contains("heartbeat", ignoreCase = true)
 
         internal fun buildSubscribeFrame(productId: String): String =
             AdvancedTradeWsProtocol.buildSubscribeFrame(

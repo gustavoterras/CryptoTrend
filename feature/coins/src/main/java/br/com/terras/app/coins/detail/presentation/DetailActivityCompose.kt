@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,7 +98,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -181,7 +186,6 @@ import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.simbot.domain.SimBotNotificationEvent
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.presentation.SimBotActivationSheet
-import br.com.terras.app.simbot.presentation.SimBotChartOverlay as SimBotChartOverlayView
 import br.com.terras.app.simbot.presentation.SimBotTopBarButton
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -268,9 +272,45 @@ fun DetailActivityCompose(
         )
     }
 
-    LaunchedEffect(viewModel, whaleViewModel) {
-        viewModel.orderBookState.collect { latestOrderBookState ->
-            whaleViewModel.updateExternalOrderBookState(latestOrderBookState)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, viewModel, whaleViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    viewModel.onScreenForeground()
+                    whaleViewModel.setScreenForeground(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.onScreenBackground()
+                    whaleViewModel.setScreenForeground(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.onScreenBackground()
+            whaleViewModel.setScreenForeground(false)
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, viewModel, whaleViewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.orderBookState.collect { latestOrderBookState ->
+                whaleViewModel.updateExternalOrderBookState(latestOrderBookState)
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, whaleUiState.isExpanded, id) {
+        if (!whaleUiState.isExpanded) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(WhaleAnalysisViewModel.WHALE_AUTO_REFRESH_INTERVAL_MS)
+                whaleViewModel.refreshIfStale()
+            }
         }
     }
 
@@ -361,15 +401,6 @@ fun DetailActivityCompose(
                 realTimeConnectionStatus = realTimeConnectionStatus,
                 isRealTimeAvailable = isRealTimeAvailable,
                 staleSnapshotTimestampMillis = staleSnapshotTimestampMillis,
-                onToggleRealTime = { enabled ->
-                    viewModel.handleIntent(
-                        DetailViewModel.DetailIntent.ToggleRealTime(
-                            enabled = enabled,
-                            coinId = id,
-                            coinSymbol = state.coin.symbol
-                        )
-                    )
-                },
                 onToggleFavorite = {
                     viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleFavorite(id))
                 },
@@ -702,7 +733,6 @@ fun OnCoinDetailSuccess(
     realTimeConnectionStatus: DetailViewModel.RealTimeConnectionStatus = DetailViewModel.RealTimeConnectionStatus.IDLE,
     isRealTimeAvailable: Boolean = true,
     staleSnapshotTimestampMillis: Long? = null,
-    onToggleRealTime: (Boolean) -> Unit = {},
     onToggleFavorite: () -> Unit = {},
     onToggleOrderBook: (Boolean) -> Unit = {},
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
@@ -1183,51 +1213,17 @@ fun OnCoinDetailSuccess(
                                         )
                                     }
                                 }
-                                val statusSlotHeight = with(LocalDensity.current) { 22.sp.toDp() }.coerceAtLeast(24.dp)
-                                val statusDisplayState = if (isRealTimeAvailable && isRealTimeActive) {
-                                    realTimeConnectionStatus
-                                } else {
-                                    null
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(statusSlotHeight),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    AnimatedContent(
-                                        targetState = statusDisplayState,
-                                        contentAlignment = Alignment.CenterStart,
-                                        transitionSpec = {
-                                            fadeIn(
-                                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-                                            ).togetherWith(
-                                                fadeOut(
-                                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
-                                                )
-                                            ).using(null)
-                                        },
-                                        label = "detailStatusBadgeTransition"
-                                    ) { activeStatus ->
-                                        if (activeStatus != null) {
-                                            LivePulseBadge(
-                                                connectionStatus = activeStatus,
-                                                updatedTimeLabel = updatedTimeLabel,
-                                                modifier = Modifier.testTag("detail_live_badge")
-                                            )
-                                        } else if (updatedTimeLabel != null) {
-                                            Text(
-                                                text = stringResource(R.string.detail_updated_at, updatedTimeLabel),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                                if (updatedTimeLabel != null) {
+                                    Text(
+                                        text = stringResource(R.string.detail_updated_at, updatedTimeLabel),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
@@ -1260,19 +1256,15 @@ fun OnCoinDetailSuccess(
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp)
                     ) {
-                        val effectiveRealTimeActive = isRealTimeAvailable && isRealTimeActive
-                        val totalPeriodButtons = primaryTimeframes.size + if (isRealTimeAvailable) 2 else 1
+                        val totalPeriodButtons = primaryTimeframes.size + 1
                         val totalButtons = totalPeriodButtons + 3
                         val spacingBetweenButtons = 4.dp
                         val minGroupGap = 6.dp
-                        val extraLiveChipWidth = if (isRealTimeAvailable) 10.dp else 0.dp
                         val totalOverhead = (spacingBetweenButtons * (totalPeriodButtons - 1)) +
                             (spacingBetweenButtons * 2) +
-                            minGroupGap +
-                            extraLiveChipWidth
+                            minGroupGap
                         val buttonWidth = ((maxWidth - totalOverhead) / totalButtons)
-                            .coerceIn(26.dp, 36.dp)
-                        val rtChipWidth = (buttonWidth + extraLiveChipWidth).coerceIn(38.dp, 50.dp)
+                            .coerceIn(28.dp, 40.dp)
                         val activeChipTextColor = if (MaterialTheme.colorScheme.scrim.luminance() > 0.4f) {
                             Color(0xFF052E16)
                         } else {
@@ -1288,19 +1280,6 @@ fun OnCoinDetailSuccess(
                                 horizontalArrangement = Arrangement.spacedBy(spacingBetweenButtons),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isRealTimeAvailable) {
-                                    RealTimePeriodChip(
-                                        isActive = effectiveRealTimeActive,
-                                        width = rtChipWidth,
-                                        height = 32.dp,
-                                        onClick = {
-                                            isMoreTimeframesExpanded = false
-                                            onToggleRealTime(!isRealTimeActive)
-                                        },
-                                        modifier = Modifier.testTag("detail_rt_toggle_button")
-                                    )
-                                }
-
                                 SegmentedControl(
                                     items = primaryTimeframes.map { day -> day.text },
                                     defaultSelectedItemIndex = primaryTimeframes.indexOfFirst {
@@ -1329,8 +1308,7 @@ fun OnCoinDetailSuccess(
                                         selectedDaysOfChart(timeframe.value)
                                     },
                                     buttonWidth = buttonWidth,
-                                    activeChipTextColor = activeChipTextColor,
-                                    isRealTimeActive = effectiveRealTimeActive
+                                    activeChipTextColor = activeChipTextColor
                                 )
                             }
 
@@ -1608,39 +1586,6 @@ fun OnCoinDetailSuccess(
                                         label = "detailChartSubPanesHeight"
                                     )
                                     val liveModeActive = isRealTimeAvailable && isRealTimeActive
-                                    val chartMinPriceUsd = remember(chartData, simBotOverlay.activeTrade) {
-                                        val dataMin = chartData.minOfOrNull { it.low ?: it.y } ?: 0.0
-                                        val planMin = simBotOverlay.activeTrade?.let {
-                                            if (it.status.isPositionOpen) {
-                                                val entryPrice = if (it.avgEntryPrice > 0.0) it.avgEntryPrice else it.entryTriggerPrice
-                                                if (it.tp1Hit) {
-                                                    minOf(it.currentStopLossPrice, entryPrice, it.target2Price)
-                                                } else {
-                                                    minOf(it.currentStopLossPrice, entryPrice, it.target1Price, it.target2Price)
-                                                }
-                                            } else {
-                                                it.entryTriggerPrice
-                                            }
-                                        }
-                                        if (planMin != null && planMin > 0.0) minOf(dataMin, planMin) else dataMin
-                                    }
-                                    val chartMaxPriceUsd = remember(chartData, simBotOverlay.activeTrade) {
-                                        val dataMax = chartData.maxOfOrNull { it.high ?: it.y } ?: 0.0
-                                        val planMax = simBotOverlay.activeTrade?.let {
-                                            if (it.status.isPositionOpen) {
-                                                val entryPrice = if (it.avgEntryPrice > 0.0) it.avgEntryPrice else it.entryTriggerPrice
-                                                if (it.tp1Hit) {
-                                                    maxOf(it.currentStopLossPrice, entryPrice, it.target2Price)
-                                                } else {
-                                                    maxOf(it.currentStopLossPrice, entryPrice, it.target1Price, it.target2Price)
-                                                }
-                                            } else {
-                                                it.entryTriggerPrice
-                                            }
-                                        }
-                                        if (planMax != null && planMax > 0.0) maxOf(dataMax, planMax) else dataMax
-                                    }
-                                    val hasSimBotVisuals = simBotOverlay.activeTrade != null || simBotOverlay.markers.isNotEmpty()
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1663,6 +1608,7 @@ fun OnCoinDetailSuccess(
                                                 volumeOverlay = volumeOverlay,
                                                 rsiOverlay = rsiOverlay,
                                                 wallsOverlay = wallsOverlay,
+                                                simBotOverlay = simBotOverlay,
                                                 onSelectedCandleIndexChange = { selectedCandleIndex = it },
                                                 isLive = liveModeActive,
                                                 fxRate = effectiveFxRate,
@@ -1686,20 +1632,13 @@ fun OnCoinDetailSuccess(
                                                 volumeOverlay = volumeOverlay,
                                                 rsiOverlay = rsiOverlay,
                                                 wallsOverlay = wallsOverlay,
+                                                simBotOverlay = simBotOverlay,
                                                 selectedDays = currentChartState.days,
                                                 coinSymbol = state.coin.symbol,
                                                 isLive = liveModeActive,
                                                 fxRate = effectiveFxRate,
                                                 priceLocale = moneyLocale,
                                                 vsCurrency = activeCurrency
-                                            )
-                                        }
-                                        if (hasSimBotVisuals) {
-                                            SimBotChartOverlayView(
-                                                overlay = simBotOverlay,
-                                                minChartPrice = chartMinPriceUsd,
-                                                maxChartPrice = chartMaxPriceUsd,
-                                                modifier = Modifier.fillMaxSize()
                                             )
                                         }
                                     }
@@ -2247,7 +2186,9 @@ fun OnCoinDetailSuccess(
         if (showAiChartSheet) {
             val days = (chartDetailState as? SuccessChart)?.days ?: currentSelectedDays
             val baseTimeframe = DaysOfChart.entries.firstOrNull { it.value == days }?.text ?: "${days}D"
-            val activeTimeframe = if (isRealTimeActive) {
+            val activeTimeframe = if (isRealTimeActive &&
+                realTimeConnectionStatus == DetailViewModel.RealTimeConnectionStatus.CONNECTED
+            ) {
                 "$baseTimeframe • ${stringResource(R.string.detail_chart_period_rt)}"
             } else {
                 baseTimeframe
@@ -2608,169 +2549,6 @@ private fun OnCoinDetailError(
                 RippleButton(
                     text = stringResource(R.string.action_retry),
                     onClick = onRetry
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LivePulseBadge(
-    connectionStatus: DetailViewModel.RealTimeConnectionStatus,
-    updatedTimeLabel: String?,
-    modifier: Modifier = Modifier
-) {
-    val isConnected = connectionStatus == DetailViewModel.RealTimeConnectionStatus.CONNECTED
-    val isReconnecting = connectionStatus == DetailViewModel.RealTimeConnectionStatus.RECONNECTING
-    val transition = rememberInfiniteTransition(label = "detailLiveBadgePulse")
-    val coreAlphaState = transition.animateFloat(
-        initialValue = if (isConnected) 0.45f else 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isConnected) 750 else 1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "detailLiveCoreAlpha"
-    )
-    val haloAlphaState = transition.animateFloat(
-        initialValue = if (isConnected) 0.55f else 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "detailLiveHaloAlpha"
-    )
-    val badgeColor = when {
-        isConnected -> TrendColor.UP.textColor
-        isReconnecting -> Color(0xFFF59E0B)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val badgeText = when {
-        isConnected && updatedTimeLabel != null ->
-            "${stringResource(R.string.detail_live_badge)} • $updatedTimeLabel"
-        isConnected ->
-            stringResource(R.string.detail_live_badge)
-        isReconnecting ->
-            stringResource(R.string.detail_live_reconnecting)
-        else ->
-            stringResource(R.string.detail_live_connecting)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = badgeColor.copy(alpha = if (isConnected) 0.14f else 0.10f),
-        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier.size(10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isConnected) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .graphicsLayer { alpha = haloAlphaState.value }
-                            .clip(CircleShape)
-                            .background(badgeColor)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .graphicsLayer { alpha = coreAlphaState.value }
-                        .clip(CircleShape)
-                        .background(badgeColor)
-                )
-            }
-            Text(
-                text = badgeText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = badgeColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun RealTimePeriodChip(
-    isActive: Boolean,
-    width: Dp,
-    height: Dp,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accentColor = MaterialTheme.colorScheme.scrim
-    val selectedTextColor = if (accentColor.luminance() > 0.4f) Color(0xFF052E16) else Color.White
-
-    val chipShape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .widthIn(min = width)
-            .clickable(onClickLabel = stringResource(R.string.detail_rt_toggle_cd), onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(height)
-                .widthIn(min = width)
-                .clip(chipShape)
-                .background(
-                    if (isActive) accentColor else MaterialTheme.colorScheme.tertiary
-                )
-                .padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                if (isActive) {
-                    val transition = rememberInfiniteTransition(label = "rtChipBlink")
-                    val blinkAlphaState = transition.animateFloat(
-                        initialValue = 0.3f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "rtChipDotAlpha"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .graphicsLayer { alpha = blinkAlphaState.value }
-                            .clip(CircleShape)
-                            .background(selectedTextColor)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(TrendColor.UP.textColor)
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.detail_chart_period_rt),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isActive) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
                 )
             }
         }

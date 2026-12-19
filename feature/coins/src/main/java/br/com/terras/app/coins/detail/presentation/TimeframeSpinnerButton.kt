@@ -85,8 +85,7 @@ internal fun TimeframeSpinnerButton(
     onSelectTimeframe: (DaysOfChart) -> Unit,
     buttonWidth: Dp,
     activeChipTextColor: Color,
-    modifier: Modifier = Modifier,
-    isRealTimeActive: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     if (secondaryTimeframes.isEmpty()) return
 
