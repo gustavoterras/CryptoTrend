@@ -1,0 +1,48 @@
+package br.com.terras.app.simbot.di
+
+import android.content.Context
+import androidx.room.Room
+import br.com.terras.app.simbot.data.SimBotDao
+import br.com.terras.app.simbot.data.SimBotDatabase
+import br.com.terras.app.simbot.data.SimBotRepository
+import br.com.terras.app.simbot.data.SimBotRepositoryImpl
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object SimBotDatabaseModule {
+
+    @Provides
+    @Singleton
+    fun provideSimBotDatabase(
+        @ApplicationContext context: Context
+    ): SimBotDatabase = Room.databaseBuilder(
+        context,
+        SimBotDatabase::class.java,
+        "simbot_isolated.db"
+    )
+        .fallbackToDestructiveMigration()
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideSimBotDao(database: SimBotDatabase): SimBotDao =
+        database.simBotDao()
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class SimBotBindingModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindSimBotRepository(
+        impl: SimBotRepositoryImpl
+    ): SimBotRepository
+}

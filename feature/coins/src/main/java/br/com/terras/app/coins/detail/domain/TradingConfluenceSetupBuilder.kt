@@ -429,17 +429,28 @@ internal object TradingConfluenceSetupBuilder {
         val anchor: EntrySetupAnchor
     )
 
+    private fun adaptiveIntradayMaxDist(tech: TechnicalContextSnapshot): Double {
+        val isHighVol = tech.atrPercent >= 2.2 || tech.marketRegime == MarketRegime.SQUEEZE_BREAKOUT
+        val atrMultiple = if (isHighVol) 1.8 else 1.4
+        val minPct = if (isHighVol) 2.0 else 1.2
+        val maxPct = if (isHighVol) 5.0 else 3.0
+        return (tech.atrPercent * atrMultiple).coerceIn(minPct, maxPct) / 100.0
+    }
+
     private fun resolveSupportLevel(
         spot: Double,
         tech: TechnicalContextSnapshot,
         walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
+        val maxWallDist = adaptiveIntradayMaxDist(tech)
+        val minAllowedPrice = spot * (1.0 - maxWallDist)
+        val maxTechPrice = spot * (1.0 - maxWallDist * 1.15)
         val candidates = mutableListOf<AnchoredLevel>()
 
         walls?.strongestBidWall
             ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
             ?.let { w ->
-                if (w.price > 0.0 && w.price < spot * 0.998 && w.price >= spot * 0.88) {
+                if (w.price > 0.0 && w.price < spot * 0.998 && w.price >= minAllowedPrice) {
                     candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
                 }
             }
@@ -447,33 +458,36 @@ internal object TradingConfluenceSetupBuilder {
             ?.asSequence()
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
-            ?.firstOrNull { it > 0.0 && it < spot * 0.998 && it >= spot * 0.88 }
+            ?.filter { it > 0.0 && it < spot * 0.998 && it >= minAllowedPrice }
+            ?.maxOrNull() // Closest strong wall below spot within intraday band
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
-        tech.vwapPrice?.takeIf { it < spot * 0.998 && it >= spot * 0.90 }?.let {
+        tech.vwapPrice?.takeIf { it < spot * 0.998 && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
         }
-        tech.emaLong.takeIf { it > 0.0 && it < spot * 0.998 && it >= spot * 0.90 }?.let {
+        tech.emaLong.takeIf { it > 0.0 && it < spot * 0.998 && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_BAND))
         }
-        tech.bollLower?.takeIf { it > 0.0 && it < spot * 0.998 && it >= spot * 0.88 }?.let {
+        tech.bollLower?.takeIf { it > 0.0 && it < spot * 0.998 && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
         }
 
-        val obCandidate = candidates.firstOrNull { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
-        if (obCandidate != null) {
+        val bestOb = candidates
+            .filter { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
+            .maxByOrNull { it.price }
+        if (bestOb != null) {
             val nearbyTech = candidates.firstOrNull {
                 it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL &&
-                    abs(it.price - obCandidate.price) / spot <= 0.008
+                    abs(it.price - bestOb.price) / spot <= 0.008
             }
-            val blended = if (nearbyTech != null) (obCandidate.price + nearbyTech.price) / 2.0 else obCandidate.price
+            val blended = if (nearbyTech != null) (bestOb.price + nearbyTech.price) / 2.0 else bestOb.price
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
         val bestTech = candidates.maxByOrNull { it.price } // closest strong support below spot
         if (bestTech != null) return bestTech
 
-        val atrOffset = max(tech.atrValue * 0.85, spot * 0.01)
+        val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
         return AnchoredLevel((spot - atrOffset).coerceAtLeast(spot * 0.5), EntrySetupAnchor.ATR_VOLATILITY)
     }
 
@@ -482,12 +496,15 @@ internal object TradingConfluenceSetupBuilder {
         tech: TechnicalContextSnapshot,
         walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
+        val maxWallDist = adaptiveIntradayMaxDist(tech)
+        val maxAllowedPrice = spot * (1.0 + maxWallDist)
+        val maxTechPrice = spot * (1.0 + maxWallDist * 1.15)
         val candidates = mutableListOf<AnchoredLevel>()
 
         walls?.strongestAskWall
             ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
             ?.let { w ->
-                if (w.price > spot * 1.002 && w.price <= spot * 1.15) {
+                if (w.price > spot * 1.002 && w.price <= maxAllowedPrice) {
                     candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
                 }
             }
@@ -495,33 +512,36 @@ internal object TradingConfluenceSetupBuilder {
             ?.asSequence()
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
-            ?.firstOrNull { it > spot * 1.002 && it <= spot * 1.15 }
+            ?.filter { it > spot * 1.002 && it <= maxAllowedPrice }
+            ?.minOrNull() // Closest strong wall above spot within intraday band
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
-        tech.vwapPrice?.takeIf { it > spot * 1.002 && it <= spot * 1.12 }?.let {
+        tech.vwapPrice?.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
         }
-        tech.emaLong.takeIf { it > spot * 1.002 && it <= spot * 1.12 }?.let {
+        tech.emaLong.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_BAND))
         }
-        tech.bollUpper?.takeIf { it > spot * 1.002 && it <= spot * 1.15 }?.let {
+        tech.bollUpper?.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
         }
 
-        val obCandidate = candidates.firstOrNull { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
-        if (obCandidate != null) {
+        val bestOb = candidates
+            .filter { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
+            .minByOrNull { it.price }
+        if (bestOb != null) {
             val nearbyTech = candidates.firstOrNull {
                 it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL &&
-                    abs(it.price - obCandidate.price) / spot <= 0.008
+                    abs(it.price - bestOb.price) / spot <= 0.008
             }
-            val blended = if (nearbyTech != null) (obCandidate.price + nearbyTech.price) / 2.0 else obCandidate.price
+            val blended = if (nearbyTech != null) (bestOb.price + nearbyTech.price) / 2.0 else bestOb.price
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
         val bestTech = candidates.minByOrNull { it.price } // closest structural resistance above spot
         if (bestTech != null) return bestTech
 
-        val atrOffset = max(tech.atrValue * 0.85, spot * 0.01)
+        val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
         return AnchoredLevel(spot + atrOffset, EntrySetupAnchor.ATR_VOLATILITY)
     }
 

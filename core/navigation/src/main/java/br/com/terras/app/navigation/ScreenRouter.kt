@@ -22,5 +22,8 @@ sealed interface Screen {
     data object PriceAlerts : Screen
 
     @Serializable
+    data object SimBotReport : Screen
+
+    @Serializable
     data class WebView(val url: String) : Screen
 }

@@ -1,0 +1,345 @@
+package br.com.terras.app.simbot.data
+
+import br.com.terras.app.simbot.domain.SimBotAccount
+import br.com.terras.app.simbot.domain.SimBotAccountStatus
+import br.com.terras.app.simbot.domain.SimBotPauseReason
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimLedgerEntryType
+import br.com.terras.app.simbot.domain.SimPillarSnapshot
+import br.com.terras.app.simbot.domain.SimTradeCloseReason
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import br.com.terras.app.simbot.domain.SimTradeEventType
+import br.com.terras.app.simbot.domain.SimTradeStatus
+import br.com.terras.app.simbot.domain.SimulatedLedgerEntry
+import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import javax.inject.Inject
+import javax.inject.Singleton
+
+interface SimBotRepository {
+    fun observeAccount(): Flow<SimBotAccount?>
+    suspend fun getAccount(): SimBotAccount?
+    suspend fun saveAccount(account: SimBotAccount)
+
+    fun observeAllTrades(): Flow<List<SimulatedTrade>>
+    fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>>
+    fun observeActiveTrades(): Flow<List<SimulatedTrade>>
+    suspend fun getActiveTrades(): List<SimulatedTrade>
+    suspend fun getTradeById(id: Long): SimulatedTrade?
+    suspend fun getLastClosedTimestampForCoin(coinId: String): Long?
+    suspend fun updateTrade(trade: SimulatedTrade)
+    suspend fun markOpenTradesHadAppPause()
+
+    fun observeLedgerEntries(): Flow<List<SimulatedLedgerEntry>>
+    fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>>
+
+    suspend fun commitExecution(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        ledgerEntries: List<SimulatedLedgerEntry>,
+        events: List<SimulatedTradeEvent>,
+        isNewTrade: Boolean
+    ): Long
+
+    suspend fun resetSession(
+        newAccount: SimBotAccount,
+        resetLedgerEntry: SimulatedLedgerEntry,
+        keepReportHistory: Boolean
+    )
+}
+
+@Singleton
+class SimBotRepositoryImpl @Inject constructor(
+    private val dao: SimBotDao
+) : SimBotRepository {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override fun observeAccount(): Flow<SimBotAccount?> =
+        dao.observeAccount().map { it?.toDomain() }
+
+    override suspend fun getAccount(): SimBotAccount? =
+        dao.getAccount()?.toDomain()
+
+    override suspend fun saveAccount(account: SimBotAccount) {
+        dao.upsertAccount(account.toEntity())
+    }
+
+    override fun observeAllTrades(): Flow<List<SimulatedTrade>> =
+        dao.observeAllTrades().map { list -> list.map { it.toDomain() } }
+
+    override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
+        dao.observeTradesByCoin(coinId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeActiveTrades(): Flow<List<SimulatedTrade>> =
+        dao.observeActiveTrades().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getActiveTrades(): List<SimulatedTrade> =
+        dao.getActiveTrades().map { it.toDomain() }
+
+    override suspend fun getTradeById(id: Long): SimulatedTrade? =
+        dao.getTradeById(id)?.toDomain()
+
+    override suspend fun getLastClosedTimestampForCoin(coinId: String): Long? =
+        dao.getLastClosedTimestampForCoin(coinId)
+
+    override suspend fun updateTrade(trade: SimulatedTrade) {
+        dao.updateTrade(trade.toEntity())
+    }
+
+    override suspend fun markOpenTradesHadAppPause() {
+        dao.markOpenTradesHadAppPause()
+    }
+
+    override fun observeLedgerEntries(): Flow<List<SimulatedLedgerEntry>> =
+        dao.observeLedgerEntries().map { list -> list.map { it.toDomain() } }
+
+    override fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>> =
+        dao.observeEventsForTrade(tradeId).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun commitExecution(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        ledgerEntries: List<SimulatedLedgerEntry>,
+        events: List<SimulatedTradeEvent>,
+        isNewTrade: Boolean
+    ): Long = dao.commitExecution(
+        account = account.toEntity(),
+        trade = trade.toEntity(),
+        ledgerEntries = ledgerEntries.map { it.toEntity() },
+        events = events.map { it.toEntity() },
+        isNewTrade = isNewTrade
+    )
+
+    override suspend fun resetSession(
+        newAccount: SimBotAccount,
+        resetLedgerEntry: SimulatedLedgerEntry,
+        keepReportHistory: Boolean
+    ) {
+        dao.resetSession(
+            newAccount = newAccount.toEntity(),
+            resetLedgerEntry = resetLedgerEntry.toEntity(),
+            keepReportHistory = keepReportHistory
+        )
+    }
+
+    private fun SimBotAccountEntity.toDomain() = SimBotAccount(
+        id = id,
+        initialEquityUsd = initialEquityUsd,
+        cashAvailableUsd = cashAvailableUsd,
+        reservedMarginUsd = reservedMarginUsd,
+        realizedPnlUsd = realizedPnlUsd,
+        profile = SimBotRiskProfile.fromStorage(profile),
+        status = SimBotAccountStatus.fromStorage(status),
+        pauseReason = SimBotPauseReason.fromStorage(pauseReason),
+        lastActiveAtMillis = lastActiveAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+
+    private fun SimBotAccount.toEntity() = SimBotAccountEntity(
+        id = 1L,
+        initialEquityUsd = initialEquityUsd,
+        cashAvailableUsd = cashAvailableUsd,
+        reservedMarginUsd = reservedMarginUsd,
+        realizedPnlUsd = realizedPnlUsd,
+        profile = profile.storageKey,
+        status = status.name,
+        pauseReason = pauseReason.name,
+        lastActiveAtMillis = lastActiveAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+
+    private fun SimulatedTradeEntity.toDomain(): SimulatedTrade {
+        val alerts = runCatching {
+            json.decodeFromString<List<String>>(entrySmartAlertsJson)
+        }.getOrDefault(emptyList())
+        val pillars = runCatching {
+            json.decodeFromString<List<SimPillarSnapshot>>(entryPillarsJson)
+        }.getOrDefault(emptyList())
+        return SimulatedTrade(
+            id = id,
+            coinId = coinId,
+            coinSymbol = coinSymbol,
+            coinName = coinName,
+            coinImageUrl = coinImageUrl,
+            profile = SimBotRiskProfile.fromStorage(profile),
+            direction = SimTradeDirection.fromStorage(direction),
+            status = SimTradeStatus.fromStorage(status),
+            setupStyle = setupStyle,
+            setupAnchor = setupAnchor,
+            horizon = horizon,
+            entryLow = entryLow,
+            entryHigh = entryHigh,
+            entryTriggerPrice = entryTriggerPrice,
+            avgEntryPrice = avgEntryPrice,
+            initialStopLossPrice = initialStopLossPrice,
+            currentStopLossPrice = currentStopLossPrice,
+            target1Price = target1Price,
+            target2Price = target2Price,
+            plannedRiskReward = plannedRiskReward,
+            riskAllocatedUsd = riskAllocatedUsd,
+            initialQuantity = initialQuantity,
+            remainingQuantity = remainingQuantity,
+            reservedMarginUsd = reservedMarginUsd,
+            totalFeesUsd = totalFeesUsd,
+            realizedPnlUsd = realizedPnlUsd,
+            closePrice = closePrice,
+            closeReason = SimTradeCloseReason.fromStorage(closeReason),
+            tp1Hit = tp1Hit,
+            tp1FillPrice = tp1FillPrice,
+            tp1FilledAtMillis = tp1FilledAtMillis,
+            createdAtMillis = createdAtMillis,
+            enteredAtMillis = enteredAtMillis,
+            closedAtMillis = closedAtMillis,
+            expiresAtMillis = expiresAtMillis,
+            lastObservedPrice = lastObservedPrice,
+            mfePct = mfePct,
+            maePct = maePct,
+            hadAppPause = hadAppPause,
+            entryScore = entryScore,
+            entryVerdict = entryVerdict,
+            entryAgreementPct = entryAgreementPct,
+            entryMarketRegime = entryMarketRegime,
+            entryAtrPct = entryAtrPct,
+            entryVwapDistancePct = entryVwapDistancePct,
+            entrySmartAlerts = alerts,
+            entryPillars = pillars,
+            tp1Fraction = tp1Fraction,
+            isArchivedSession = isArchivedSession
+        )
+    }
+
+    private fun SimulatedTrade.toEntity() = SimulatedTradeEntity(
+        id = id,
+        coinId = coinId,
+        coinSymbol = coinSymbol,
+        coinName = coinName,
+        coinImageUrl = coinImageUrl,
+        profile = profile.storageKey,
+        direction = direction.name,
+        status = status.name,
+        setupStyle = setupStyle,
+        setupAnchor = setupAnchor,
+        horizon = horizon,
+        entryLow = entryLow,
+        entryHigh = entryHigh,
+        entryTriggerPrice = entryTriggerPrice,
+        avgEntryPrice = avgEntryPrice,
+        initialStopLossPrice = initialStopLossPrice,
+        currentStopLossPrice = currentStopLossPrice,
+        target1Price = target1Price,
+        target2Price = target2Price,
+        plannedRiskReward = plannedRiskReward,
+        riskAllocatedUsd = riskAllocatedUsd,
+        initialQuantity = initialQuantity,
+        remainingQuantity = remainingQuantity,
+        reservedMarginUsd = reservedMarginUsd,
+        totalFeesUsd = totalFeesUsd,
+        realizedPnlUsd = realizedPnlUsd,
+        closePrice = closePrice,
+        closeReason = closeReason.name,
+        tp1Hit = tp1Hit,
+        tp1FillPrice = tp1FillPrice,
+        tp1FilledAtMillis = tp1FilledAtMillis,
+        createdAtMillis = createdAtMillis,
+        enteredAtMillis = enteredAtMillis,
+        closedAtMillis = closedAtMillis,
+        expiresAtMillis = expiresAtMillis,
+        lastObservedPrice = lastObservedPrice,
+        mfePct = mfePct,
+        maePct = maePct,
+        hadAppPause = hadAppPause,
+        entryScore = entryScore,
+        entryVerdict = entryVerdict,
+        entryAgreementPct = entryAgreementPct,
+        entryMarketRegime = entryMarketRegime,
+        entryAtrPct = entryAtrPct,
+        entryVwapDistancePct = entryVwapDistancePct,
+        entrySmartAlertsJson = json.encodeToString(entrySmartAlerts),
+        entryPillarsJson = json.encodeToString(entryPillars),
+        tp1Fraction = tp1Fraction,
+        isArchivedSession = isArchivedSession
+    )
+
+    private fun SimulatedLedgerEntryEntity.toDomain() = SimulatedLedgerEntry(
+        id = id,
+        tradeId = tradeId,
+        coinId = coinId,
+        coinSymbol = coinSymbol,
+        type = SimLedgerEntryType.fromStorage(type),
+        direction = direction?.let { SimTradeDirection.fromStorage(it) },
+        quantity = quantity,
+        unitPrice = unitPrice,
+        notionalUsd = notionalUsd,
+        feeUsd = feeUsd,
+        realizedPnlUsd = realizedPnlUsd,
+        timestampMillis = timestampMillis,
+        note = note
+    )
+
+    private fun SimulatedLedgerEntry.toEntity() = SimulatedLedgerEntryEntity(
+        id = id,
+        tradeId = tradeId,
+        coinId = coinId,
+        coinSymbol = coinSymbol,
+        type = type.name,
+        direction = direction?.name,
+        quantity = quantity,
+        unitPrice = unitPrice,
+        notionalUsd = notionalUsd,
+        feeUsd = feeUsd,
+        realizedPnlUsd = realizedPnlUsd,
+        timestampMillis = timestampMillis,
+        note = note
+    )
+
+    private fun SimulatedTradeEventEntity.toDomain() = SimulatedTradeEvent(
+        id = id,
+        tradeId = tradeId,
+        type = SimTradeEventType.fromStorage(type),
+        price = price,
+        detail = detail,
+        timestampMillis = timestampMillis
+    )
+
+    private fun SimulatedTradeEvent.toEntity() = SimulatedTradeEventEntity(
+        id = id,
+        tradeId = tradeId,
+        type = type.name,
+        price = price,
+        detail = detail,
+        timestampMillis = timestampMillis
+    )
+}
+
+object NoOpSimBotRepository : SimBotRepository {
+    override fun observeAccount(): Flow<SimBotAccount?> = kotlinx.coroutines.flow.flowOf(null)
+    override suspend fun getAccount(): SimBotAccount? = null
+    override suspend fun saveAccount(account: SimBotAccount) = Unit
+    override fun observeAllTrades(): Flow<List<SimulatedTrade>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    override fun observeActiveTrades(): Flow<List<SimulatedTrade>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    override suspend fun getActiveTrades(): List<SimulatedTrade> = emptyList()
+    override suspend fun getTradeById(id: Long): SimulatedTrade? = null
+    override suspend fun getLastClosedTimestampForCoin(coinId: String): Long? = null
+    override suspend fun updateTrade(trade: SimulatedTrade) = Unit
+    override suspend fun markOpenTradesHadAppPause() = Unit
+    override fun observeLedgerEntries(): Flow<List<SimulatedLedgerEntry>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    override fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    override suspend fun commitExecution(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        ledgerEntries: List<SimulatedLedgerEntry>,
+        events: List<SimulatedTradeEvent>,
+        isNewTrade: Boolean
+    ): Long = 0L
+    override suspend fun resetSession(
+        newAccount: SimBotAccount,
+        resetLedgerEntry: SimulatedLedgerEntry,
+        keepReportHistory: Boolean
+    ) = Unit
+}

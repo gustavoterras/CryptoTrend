@@ -66,6 +66,7 @@ fun StickyHeaderView(
     onOpenMenu: (() -> Unit)? = LocalOpenSettingsDrawer.current,
     isOpen: Boolean = LocalIsDrawerOpen.current,
     animateMenuEntrance: Boolean = false,
+    centerContent: @Composable (() -> Unit)? = null,
     trailingAction: @Composable (() -> Unit)? = null
 ) {
     val scale by animateFloatAsState(
@@ -118,32 +119,22 @@ fun StickyHeaderView(
     )
     val openMenuContentDescription = stringResource(R.string.drawer_menu_open_cd)
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(color = MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .height(StickyHeaderHeight)
-            .padding(start = 13.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val logoContainerModifier = Modifier
-            .size(StickyHeaderLogoTouchSize)
-            .clip(CircleShape)
-            .semantics { contentDescription = openMenuContentDescription }
-            .let { mod ->
-                if (onOpenMenu != null) {
-                    mod
-                        .clickable(role = Role.Button, onClick = onOpenMenu)
-                        .testTag("open_settings_drawer_button")
-                } else {
-                    mod
-                }
+    val logoContainerModifier = Modifier
+        .size(StickyHeaderLogoTouchSize)
+        .clip(CircleShape)
+        .semantics { contentDescription = openMenuContentDescription }
+        .let { mod ->
+            if (onOpenMenu != null) {
+                mod
+                    .clickable(role = Role.Button, onClick = onOpenMenu)
+                    .testTag("open_settings_drawer_button")
+            } else {
+                mod
             }
+        }
 
+    val headerStartContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -182,8 +173,45 @@ fun StickyHeaderView(
                 )
             }
         }
+    }
 
-        trailingAction?.invoke()
+    if (centerContent != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(color = MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .height(StickyHeaderHeight)
+                .padding(start = 13.dp, end = 10.dp)
+        ) {
+            Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                headerStartContent()
+            }
+            Box(modifier = Modifier.align(Alignment.Center)) {
+                centerContent()
+            }
+            if (trailingAction != null) {
+                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                    trailingAction()
+                }
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(color = MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .height(StickyHeaderHeight)
+                .padding(start = 13.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                headerStartContent()
+            }
+            trailingAction?.invoke()
+        }
     }
 }
 

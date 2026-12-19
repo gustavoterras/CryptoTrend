@@ -36,18 +36,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,9 +98,14 @@ import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.SegmentedControl
+import br.com.terras.app.dsm.ui.component.SegmentedControlSize
+import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.simbot.presentation.SimBotPortfolioContent
+import br.com.terras.app.simbot.presentation.SimBotViewModel
 import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
 import br.com.terras.app.dsm.ui.component.liquidGlassScrollSync
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
@@ -140,12 +149,17 @@ private val MoneySpanStyle = SpanStyle(
 fun PortfolioActivityCompose(
     viewModel: PortfolioViewModel = hiltViewModel(),
     onChainViewModel: OnChainWalletViewModel = hiltViewModel(),
+    simBotViewModel: SimBotViewModel = hiltViewModel(),
+    requestedSimulatedTab: Boolean? = null,
+    onConsumeRequestedSimulatedTab: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
     onCoinClick: (String) -> Unit,
-    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() }
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
+    onOpenSimBotReport: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
+    val isSimBotActive by simBotViewModel.isBotActive.collectAsStateWithLifecycle()
     val isTransactionEditorOpen by remember(viewModel) {
         viewModel.editorState.map { it.isOpen }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
@@ -182,6 +196,9 @@ fun PortfolioActivityCompose(
         uiState = uiState,
         watchOnlyState = watchOnlyState,
         isAddTransactionOpen = isTransactionEditorOpen,
+        isSimBotActive = isSimBotActive,
+        requestedSimulatedTab = requestedSimulatedTab,
+        onConsumeRequestedSimulatedTab = onConsumeRequestedSimulatedTab,
         onIntent = onIntent,
         onCoinClick = onCoinClick,
         onOpenAiAnalysis = onOpenAiAnalysis,
@@ -192,7 +209,8 @@ fun PortfolioActivityCompose(
         onEmptyImportFetch = onEmptyImportFetch,
         onEmptyImportRequestAi = onEmptyImportRequestAi,
         onEmptyImportConfirm = onEmptyImportConfirm,
-        onEmptyImportReset = onStartEmptyImport
+        onEmptyImportReset = onStartEmptyImport,
+        onOpenSimBotReport = onOpenSimBotReport
     )
 
     if (showAiSheet) {
@@ -373,72 +391,114 @@ fun PortfolioScreenContent(
     onEmptyImportFetch: () -> Unit = {},
     onEmptyImportRequestAi: () -> Unit = {},
     onEmptyImportConfirm: () -> Unit = {},
-    onEmptyImportReset: () -> Unit = {}
+    onEmptyImportReset: () -> Unit = {},
+    isSimBotActive: Boolean = false,
+    requestedSimulatedTab: Boolean? = null,
+    onConsumeRequestedSimulatedTab: () -> Unit = {},
+    onOpenSimBotReport: () -> Unit = {}
 ) {
     val addFabBackdrop = rememberLiquidGlassBackdropState()
+    var isSimulatedTab by rememberSaveable { mutableStateOf(false) }
+    var showSimBotSettingsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(requestedSimulatedTab) {
+        val target = requestedSimulatedTab ?: return@LaunchedEffect
+        isSimulatedTab = target
+        onConsumeRequestedSimulatedTab()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             StickyHeaderView(
-                title = stringResource(R.string.nav_portfolio),
-                trailingAction = if (uiState is PortfolioUiState.Content) {
-                    {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            AnimatedAiButton(
-                                onClick = onOpenAiAnalysis,
-                                testTag = "portfolio_ai_analysis_button"
-                            )
-                            IconButton(
-                                onClick = onOpenComparison,
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("portfolio_topbar_compare_btn")
+                title = null,
+                centerContent = {
+                    PortfolioModeSwitcher(
+                        isSimulated = isSimulatedTab,
+                        isBotActive = isSimBotActive,
+                        onSelectSimulated = { isSimulatedTab = it }
+                    )
+                },
+                trailingAction = when {
+                    isSimulatedTab -> {
+                        {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
-                                    contentDescription = stringResource(R.string.portfolio_shortcut_compare_cd),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("portfolio_privacy_toggle")
-                            ) {
-                                Icon(
-                                    painter = painterResource(
-                                        id = if (uiState.isPrivacyMode) {
-                                            R.drawable.ic_visibility_off_24dp
-                                        } else {
-                                            R.drawable.ic_visibility_24dp
-                                        }
-                                    ),
-                                    contentDescription = stringResource(
-                                        if (uiState.isPrivacyMode) {
-                                            R.string.portfolio_privacy_show_cd
-                                        } else {
-                                            R.string.portfolio_privacy_hide_cd
-                                        }
-                                    ),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                IconButton(
+                                    onClick = onOpenSimBotReport,
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("simbot_topbar_report_btn")
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
+                                        contentDescription = stringResource(R.string.simbot_action_report),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showSimBotSettingsSheet = true },
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("simbot_topbar_settings_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = stringResource(R.string.simbot_settings_cd),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                } else {
-                    null
+                    uiState is PortfolioUiState.Content -> {
+                        {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                AnimatedAiButton(
+                                    onClick = onOpenAiAnalysis,
+                                    testTag = "portfolio_ai_analysis_button"
+                                )
+                                IconButton(
+                                    onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("portfolio_privacy_toggle")
+                                ) {
+                                    Icon(
+                                        painter = painterResource(
+                                            id = if (uiState.isPrivacyMode) {
+                                                R.drawable.ic_visibility_off_24dp
+                                            } else {
+                                                R.drawable.ic_visibility_24dp
+                                            }
+                                        ),
+                                        contentDescription = stringResource(
+                                            if (uiState.isPrivacyMode) {
+                                                R.string.portfolio_privacy_show_cd
+                                            } else {
+                                                R.string.portfolio_privacy_hide_cd
+                                            }
+                                        ),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> null
                 }
             )
         },
         floatingActionButton = {
-            if (uiState is PortfolioUiState.Content) {
+            if (!isSimulatedTab && uiState is PortfolioUiState.Content) {
                 AnimatedAddFab(
                     onClick = { onIntent(PortfolioIntent.OpenNewTransaction()) },
                     isSelected = isAddTransactionOpen,
@@ -453,14 +513,29 @@ fun PortfolioScreenContent(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(
                     state = addFabBackdrop,
-                    enabled = uiState is PortfolioUiState.Content
+                    enabled = !isSimulatedTab && uiState is PortfolioUiState.Content
                 )
                 .liquidGlassScrollSync(
                     state = addFabBackdrop,
-                    enabled = uiState is PortfolioUiState.Content
+                    enabled = !isSimulatedTab && uiState is PortfolioUiState.Content
                 )
         ) {
-            when (uiState) {
+            if (isSimulatedTab) {
+                SimBotPortfolioContent(
+                    topPadding = innerPadding.calculateTopPadding(),
+                    onOpenReport = onOpenSimBotReport,
+                    onCoinClick = onCoinClick,
+                    showSettingsSheet = showSimBotSettingsSheet,
+                    onDismissSettingsSheet = { showSimBotSettingsSheet = false },
+                    coinAvatar = { imageUrl, symbol, sizeDp ->
+                        CoinAvatar(
+                            imageUrl = imageUrl,
+                            symbol = symbol,
+                            sizeDp = sizeDp
+                        )
+                    }
+                )
+            } else when (uiState) {
                 is PortfolioUiState.Loading -> {
                     PortfolioLoadingView(topPadding = innerPadding.calculateTopPadding())
                 }
@@ -490,7 +565,109 @@ fun PortfolioScreenContent(
                             topPadding = innerPadding.calculateTopPadding(),
                             onIntent = onIntent,
                             onCoinClick = onCoinClick,
-                            onOpenAiAnalysis = onOpenAiAnalysis
+                            onOpenAiAnalysis = onOpenAiAnalysis,
+                            onOpenComparison = onOpenComparison
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioModeSwitcher(
+    isSimulated: Boolean,
+    isBotActive: Boolean,
+    onSelectSimulated: (Boolean) -> Unit
+) {
+    val realCd = stringResource(R.string.simbot_mode_real_cd)
+    val botCd = stringResource(R.string.simbot_mode_bot_cd)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.tertiary,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Tab, onClick = { onSelectSimulated(false) })
+                    .semantics { contentDescription = realCd }
+                    .testTag("portfolio_tab_real"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            if (!isSimulated) {
+                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.person_24dp),
+                        contentDescription = null,
+                        tint = if (!isSimulated) {
+                            MaterialTheme.colorScheme.scrim
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Tab, onClick = { onSelectSimulated(true) })
+                    .semantics { contentDescription = botCd }
+                    .testTag("portfolio_tab_simulated"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            if (isSimulated) {
+                                MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.2f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_sim_bot_24dp),
+                        contentDescription = null,
+                        tint = when {
+                            isSimulated -> MaterialTheme.colorScheme.inversePrimary
+                            isBotActive -> MaterialTheme.colorScheme.scrim
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (isBotActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 6.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.scrim)
                         )
                     }
                 }
@@ -972,7 +1149,8 @@ private fun PortfolioSuccessContent(
     topPadding: Dp,
     onIntent: (PortfolioIntent) -> Unit,
     onCoinClick: (String) -> Unit,
-    onOpenAiAnalysis: () -> Unit
+    onOpenAiAnalysis: () -> Unit,
+    onOpenComparison: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snapshot = state.snapshot
@@ -1025,7 +1203,8 @@ private fun PortfolioSuccessContent(
         item(key = "summary_header", contentType = "summary_header") {
             PortfolioSummaryHeader(
                 summary = snapshot.summary,
-                isPrivacyMode = isPrivacyMode
+                isPrivacyMode = isPrivacyMode,
+                onOpenComparison = onOpenComparison
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -1258,7 +1437,8 @@ private fun OfflineQuotesBanner(onRetry: () -> Unit) {
 @Composable
 private fun PortfolioSummaryHeader(
     summary: PortfolioSummaryVO,
-    isPrivacyMode: Boolean
+    isPrivacyMode: Boolean,
+    onOpenComparison: () -> Unit = {}
 ) {
     val displayedBalance = if (isPrivacyMode) PRIVACY_MASK_LONG else summary.totalValueFormatted
     val balanceFontSize = when {
@@ -1277,13 +1457,32 @@ private fun PortfolioSummaryHeader(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = stringResource(R.string.portfolio_summary_total_balance),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.portfolio_summary_total_balance),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                IconButton(
+                    onClick = onOpenComparison,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("portfolio_topbar_compare_btn")
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
+                        contentDescription = stringResource(R.string.portfolio_shortcut_compare_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             OdometerText(
                 text = displayedBalance,
                 rawValue = if (isPrivacyMode) null else summary.totalValue,

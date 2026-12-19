@@ -100,6 +100,18 @@ import br.com.terras.app.database.portfolio.PortfolioLocalRepository
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.onchain.repository.NoOpWhaleActivityRepository
 import br.com.terras.app.onchain.repository.WhaleActivityRepository
+import br.com.terras.app.simbot.data.NoOpSimBotRepository
+import br.com.terras.app.simbot.domain.SimBotAccount
+import br.com.terras.app.simbot.domain.SimBotChartOverlay
+import br.com.terras.app.simbot.domain.SimBotNotificationEvent
+import br.com.terras.app.simbot.domain.SimBotPauseReason
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimConfluenceSignalInput
+import br.com.terras.app.simbot.domain.SimPillarSnapshot
+import br.com.terras.app.simbot.domain.SimSetupCandidateInput
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
@@ -150,7 +162,8 @@ class DetailViewModel @Inject constructor(
     private val chartIndicatorRepository: ChartIndicatorLocalRepository = NoOpChartIndicatorLocalRepository,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
     private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
-    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker
+    private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
+    private val simBotSessionManager: SimBotSessionManager = SimBotSessionManager(NoOpSimBotRepository)
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -300,6 +313,101 @@ class DetailViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
+    val simBotAccount: StateFlow<SimBotAccount?> = simBotSessionManager.account
+    val isSimBotActive: StateFlow<Boolean> = simBotSessionManager.isBotActive
+    val simBotNotifications: kotlinx.coroutines.flow.SharedFlow<SimBotNotificationEvent> =
+        simBotSessionManager.notifications
+
+    val simBotChartOverlay: StateFlow<SimBotChartOverlay> = currentCoinId
+        .flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(SimBotChartOverlay())
+            } else {
+                simBotSessionManager.observeChartOverlayForCoin(coinId)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = SimBotChartOverlay()
+        )
+
+    fun activateSimBot(initialEquityUsd: Double, profile: SimBotRiskProfile) {
+        viewModelScope.launch {
+            simBotSessionManager.activateBot(
+                initialEquityUsd = initialEquityUsd,
+                profile = profile
+            )
+        }
+    }
+
+    fun pauseSimBot() {
+        viewModelScope.launch {
+            simBotSessionManager.pauseBot(SimBotPauseReason.USER)
+        }
+    }
+
+    fun feedSimBotSignal(
+        coinId: String,
+        coinSymbol: String,
+        coinName: String,
+        coinImageUrl: String,
+        spotPriceUsd: Double,
+        result: br.com.terras.app.coins.detail.domain.TradingConfluenceResult
+    ) {
+        if (coinId.isBlank() || !spotPriceUsd.isFinite() || spotPriceUsd <= 0.0) return
+        val input = SimConfluenceSignalInput(
+            coinId = coinId,
+            coinSymbol = coinSymbol,
+            coinName = coinName,
+            coinImageUrl = coinImageUrl,
+            currentPriceUsd = spotPriceUsd,
+            timestampMillis = System.currentTimeMillis(),
+            horizon = result.horizon.name,
+            score = result.score,
+            verdict = result.verdict.name,
+            agreementPercent = result.agreementPercent,
+            marketRegime = result.entryPlan.marketRegime.name,
+            atrPercent = result.entryPlan.atrPercent,
+            vwapPrice = result.entryPlan.vwapPrice,
+            smartAlerts = result.entryPlan.smartAlerts.map { it.name },
+            pillars = result.pillars.map { p ->
+                SimPillarSnapshot(
+                    type = p.type.name,
+                    isAvailable = p.isAvailable,
+                    score = p.score,
+                    baseWeightPercent = p.baseWeightPercent,
+                    effectiveWeightPercent = p.effectiveWeightPercent
+                )
+            },
+            setups = result.entryPlan.setups.map { s ->
+                SimSetupCandidateInput(
+                    style = s.style.name,
+                    direction = if (s.direction == br.com.terras.app.coins.detail.domain.EntrySetupDirection.SHORT) {
+                        SimTradeDirection.SHORT
+                    } else {
+                        SimTradeDirection.LONG
+                    },
+                    status = s.status.name,
+                    entryLow = s.entryLow,
+                    entryHigh = s.entryHigh,
+                    entryTriggerPrice = s.entryTriggerPrice,
+                    stopLossPrice = s.stopLossPrice,
+                    target1Price = s.target1Price,
+                    target2Price = s.target2Price,
+                    riskRewardRatio = s.riskRewardRatio,
+                    anchor = s.anchor.name,
+                    isRecommended = s.isRecommended
+                )
+            },
+            hasConflict = result.hasConflict,
+            isLoadingInitial = result.isLoadingInitial
+        )
+        viewModelScope.launch {
+            simBotSessionManager.onSignalAndPriceUpdate(input)
+        }
+    }
+
     private val _detail: MutableStateFlow<DetailState> = MutableStateFlow(DetailState.Loading)
     val detail: StateFlow<DetailState> = _detail.asStateFlow()
 
@@ -334,6 +442,49 @@ class DetailViewModel @Inject constructor(
                 coinId = coinId,
                 transactions = transactions,
                 livePrice = convertedLivePrice,
+                locale = moneyLocale,
+                targetVsCurrency = vsCurrency,
+                usdToBrlRate = fxRate
+            )
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
+    private val simBotTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> = currentCoinId
+        .flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                simBotSessionManager.observeTradesForCoin(coinId)
+            }
+        }
+
+    val simBotPortfolioInsight: StateFlow<CoinPortfolioInsightVO?> = combine(
+        currentCoinId,
+        _detail,
+        simBotTradesForCoin,
+        activeVsCurrency,
+        _usdToBrlRate,
+        settingsRepository.languageFlow
+    ) { values ->
+        val coinId = values[0] as String
+        val detailState = values[1] as DetailState
+        @Suppress("UNCHECKED_CAST")
+        val trades = values[2] as List<SimulatedTrade>
+        val vsCurrency = values[3] as String
+        val fxRate = values[4] as Double?
+        if (coinId.isBlank() || trades.isEmpty()) {
+            null
+        } else {
+            val livePriceUsd = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice
+            val moneyLocale = localeForVsCurrency(vsCurrency, defaultContentLocale())
+            portfolioCalculator.calculateFromSimTrades(
+                coinId = coinId,
+                trades = trades,
+                livePriceUsd = livePriceUsd,
                 locale = moneyLocale,
                 targetVsCurrency = vsCurrency,
                 usdToBrlRate = fxRate

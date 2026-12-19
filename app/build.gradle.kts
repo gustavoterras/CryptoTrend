@@ -158,6 +158,7 @@ dependencies {
     implementation(project(":feature:coins"))
     implementation(project(":feature:search"))
     implementation(project(":feature:portfolio"))
+    implementation(project(":feature:simbot"))
 
     kover(project(":core:common"))
     kover(project(":core:database"))
@@ -170,6 +171,7 @@ dependencies {
     kover(project(":feature:coins"))
     kover(project(":feature:search"))
     kover(project(":feature:portfolio"))
+    kover(project(":feature:simbot"))
 
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)

@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -789,14 +792,20 @@ internal fun TradeDirectionArrowIcon(
 fun CoinPortfolioSummaryCard(
     insight: CoinPortfolioInsightVO,
     onNavigateToPortfolio: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSimulated: Boolean = false,
+    showModeToggle: Boolean = false,
+    onSelectSimulated: ((Boolean) -> Unit)? = null
 ) {
+    val realCd = stringResource(R.string.simbot_mode_real_cd)
+    val botCd = stringResource(R.string.simbot_mode_bot_cd)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onNavigateToPortfolio)
             .padding(horizontal = 18.dp)
-            .testTag("detail_portfolio_card"),
+            .testTag(if (isSimulated) "detail_simbot_portfolio_card" else "detail_portfolio_card"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -809,9 +818,11 @@ fun CoinPortfolioSummaryCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    painter = painterResource(id = R.drawable.ic_portfolio_24dp),
+                    painter = painterResource(
+                        id = if (isSimulated) R.drawable.ic_sim_bot_24dp else R.drawable.ic_portfolio_24dp
+                    ),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.scrim,
+                    tint = if (isSimulated) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.scrim,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
@@ -820,6 +831,93 @@ fun CoinPortfolioSummaryCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface
                 )
+                if (isSimulated && !showModeToggle) {
+                    Text(
+                        text = stringResource(R.string.simbot_badge_simulated),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.inversePrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                if (showModeToggle && onSelectSimulated != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Tab, onClick = { onSelectSimulated(false) })
+                                .semantics { contentDescription = realCd }
+                                .testTag("detail_portfolio_tab_real"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 34.dp, height = 26.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (!isSimulated) {
+                                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.person_24dp),
+                                    contentDescription = null,
+                                    tint = if (!isSimulated) {
+                                        MaterialTheme.colorScheme.scrim
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Tab, onClick = { onSelectSimulated(true) })
+                                .semantics { contentDescription = botCd }
+                                .testTag("detail_portfolio_tab_simulated"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 34.dp, height = 26.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSimulated) {
+                                            MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.2f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_sim_bot_24dp),
+                                    contentDescription = null,
+                                    tint = if (isSimulated) {
+                                        MaterialTheme.colorScheme.inversePrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Row(

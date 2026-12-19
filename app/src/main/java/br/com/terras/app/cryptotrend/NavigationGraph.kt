@@ -28,6 +28,7 @@ import br.com.terras.app.feeds.presentation.FeedsActivityCompose
 import br.com.terras.app.navigation.Screen
 import br.com.terras.app.portfolio.presentation.PortfolioActivityCompose
 import br.com.terras.app.portfolio.presentation.onchain.PortfolioComparisonScreenCompose
+import br.com.terras.app.simbot.presentation.SimCalibrationReportScreen
 
 @Composable
 fun NavigationGraph(
@@ -37,6 +38,7 @@ fun NavigationGraph(
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     var lastTrackedScreen by remember { mutableStateOf<String?>(null) }
+    var pendingPortfolioSimulatedTab by remember { mutableStateOf<Boolean?>(null) }
     val gateAiWithAd: (() -> Unit) -> Unit = remember(rewardedAdController) {
         { onUnlocked ->
             rewardedAdController.showForAiAnalysis(onRewardGranted = onUnlocked)
@@ -51,6 +53,7 @@ fun NavigationGraph(
             destination.hasRoute<Screen.CoinDetail>() -> "coin_detail"
             destination.hasRoute<Screen.Portfolio>() -> "portfolio"
             destination.hasRoute<Screen.PortfolioComparison>() -> "portfolio_comparison"
+            destination.hasRoute<Screen.SimBotReport>() -> "simbot_report"
             destination.hasRoute<Screen.Feeds>() -> "feeds"
             destination.hasRoute<Screen.WebView>() -> "web_view"
             else -> return@LaunchedEffect
@@ -117,6 +120,7 @@ fun NavigationGraph(
                 id = route.id,
                 navHostController = navController,
                 onNavigateToPortfolio = {
+                    pendingPortfolioSimulatedTab = false
                     navController.navigate(Screen.Portfolio) {
                         popUpTo(navController.graph.findStartDestination().id) {
                             saveState = true
@@ -125,11 +129,28 @@ fun NavigationGraph(
                         restoreState = true
                     }
                 },
-                onRequestAiAccess = gateAiWithAd
+                onNavigateToSimBotPortfolio = {
+                    pendingPortfolioSimulatedTab = true
+                    navController.navigate(Screen.Portfolio) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onRequestAiAccess = gateAiWithAd,
+                onOpenSimBotReport = {
+                    navController.navigate(Screen.SimBotReport) {
+                        launchSingleTop = true
+                    }
+                }
             )
         }
         composable<Screen.Portfolio> {
             PortfolioActivityCompose(
+                requestedSimulatedTab = pendingPortfolioSimulatedTab,
+                onConsumeRequestedSimulatedTab = { pendingPortfolioSimulatedTab = null },
                 onOpenComparison = {
                     navController.navigate(Screen.PortfolioComparison) {
                         launchSingleTop = true
@@ -145,7 +166,17 @@ fun NavigationGraph(
                     )
                     navController.navigate(Screen.CoinDetail(id = coinId))
                 },
-                onRequestAiAccess = gateAiWithAd
+                onRequestAiAccess = gateAiWithAd,
+                onOpenSimBotReport = {
+                    navController.navigate(Screen.SimBotReport) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+        composable<Screen.SimBotReport> {
+            SimCalibrationReportScreen(
+                onBackPress = { navController.popBackStack() }
             )
         }
         composable<Screen.PortfolioComparison> {

@@ -42,6 +42,7 @@ dependencies {
     implementation(libs.play.services.code.scanner)
     implementation(project(":core:navigation"))
     implementation(project(":feature:search"))
+    implementation(project(":feature:simbot"))
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)
     testImplementation(libs.junit)

@@ -13,6 +13,9 @@ import br.com.terras.app.common.toFormatDateTime
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.database.portfolio.PortfolioTransactionRecord
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import br.com.terras.app.simbot.domain.SimTradeStatus
+import br.com.terras.app.simbot.domain.SimulatedTrade
 import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.abs
@@ -45,7 +48,8 @@ data class CoinPortfolioInsightVO(
     val hasRealizedPnL: Boolean,
     val tradeMarkers: List<ChartTradeMarkerVO>,
     val rawTotalPnL: Double = 0.0,
-    val rawTotalPnLPercentage: Double = 0.0
+    val rawTotalPnLPercentage: Double = 0.0,
+    val rawQuantity: Double = 0.0
 )
 
 class CoinDetailPortfolioCalculator @Inject constructor() {
@@ -174,7 +178,131 @@ class CoinDetailPortfolioCalculator @Inject constructor() {
             hasRealizedPnL = abs(realizedPnL) > VALUE_EPSILON,
             tradeMarkers = markers,
             rawTotalPnL = totalPnL,
-            rawTotalPnLPercentage = pnLPct
+            rawTotalPnLPercentage = pnLPct,
+            rawQuantity = quantity
+        )
+    }
+
+    /**
+     * Builds a [CoinPortfolioInsightVO] from executed simulation bot trades
+     * (OPEN, PARTIAL_TP1, CLOSED) so the coin detail portfolio block can display
+     * live bot positions and realized P&L in the active display currency.
+     * Unfilled ARMED/CANCELLED/EXPIRED orders are intentionally excluded.
+     */
+    fun calculateFromSimTrades(
+        coinId: String,
+        trades: List<SimulatedTrade>,
+        livePriceUsd: Double?,
+        locale: Locale = defaultMoneyLocale(),
+        targetVsCurrency: String = currentVsCurrency(),
+        usdToBrlRate: Double? = null
+    ): CoinPortfolioInsightVO? {
+        val normalizedId = coinId.trim().lowercase()
+        if (normalizedId.isEmpty()) return null
+
+        val executedTrades = trades.filter {
+            it.coinId.trim().lowercase() == normalizedId &&
+                (it.status.isPositionOpen || it.status == SimTradeStatus.CLOSED)
+        }
+        if (executedTrades.isEmpty()) return null
+
+        val contentLocale = defaultContentLocale()
+        val symbol = executedTrades.firstOrNull { it.coinSymbol.isNotBlank() }
+            ?.coinSymbol?.trim()?.uppercase()
+            ?: normalizedId.uppercase()
+
+        fun convertUsd(amount: Double): Double =
+            resolveConvertedAmount(
+                amount = amount,
+                storedVsCurrency = "usd",
+                targetVsCurrency = targetVsCurrency,
+                usdToBrlRate = usdToBrlRate
+            ).first
+
+        val openTrades = executedTrades.filter { it.status.isPositionOpen }
+        val closedTrades = executedTrades.filter { it.status == SimTradeStatus.CLOSED }
+
+        val totalOpenQty = openTrades.sumOf { it.remainingQuantity.coerceAtLeast(0.0) }
+        val hasOpenPosition = totalOpenQty > QUANTITY_EPSILON
+        val totalReservedMarginUsd = openTrades.sumOf { it.reservedMarginUsd.coerceAtLeast(0.0) }
+        val weightedAvgEntryUsd = if (hasOpenPosition) {
+            openTrades.sumOf { it.avgEntryPrice * it.remainingQuantity.coerceAtLeast(0.0) } / totalOpenQty
+        } else {
+            0.0
+        }
+
+        val effectiveLivePriceUsd = livePriceUsd?.takeIf { it.isFinite() && it > 0.0 }
+            ?: if (hasOpenPosition) weightedAvgEntryUsd else executedTrades.first().lastObservedPrice
+
+        val unrealizedPnlUsd = if (hasOpenPosition) {
+            openTrades.sumOf { it.unrealizedPnlUsd(effectiveLivePriceUsd) }
+        } else {
+            0.0
+        }
+        val realizedPnlUsd = executedTrades.sumOf { it.realizedPnlUsd }
+        val totalPnlUsd = unrealizedPnlUsd + realizedPnlUsd
+        val currentValueUsd = if (hasOpenPosition) {
+            (totalReservedMarginUsd + unrealizedPnlUsd).coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+        val totalClosedNotionalUsd = closedTrades.sumOf {
+            (it.initialQuantity * it.avgEntryPrice).coerceAtLeast(0.0)
+        }
+
+        val pnlPct = when {
+            hasOpenPosition && totalReservedMarginUsd > VALUE_EPSILON ->
+                (unrealizedPnlUsd / totalReservedMarginUsd) * 100.0
+            !hasOpenPosition && totalClosedNotionalUsd > VALUE_EPSILON ->
+                (realizedPnlUsd / totalClosedNotionalUsd) * 100.0
+            else -> 0.0
+        }
+
+        val markers = executedTrades
+            .sortedBy { it.enteredAtMillis ?: it.createdAtMillis }
+            .mapNotNull { trade ->
+                val ts = trade.enteredAtMillis ?: return@mapNotNull null
+                val convertedEntry = convertUsd(trade.avgEntryPrice)
+                ChartTradeMarkerVO(
+                    transactionId = trade.id,
+                    type = if (trade.direction == SimTradeDirection.LONG) {
+                        PortfolioTransactionType.BUY
+                    } else {
+                        PortfolioTransactionType.SELL
+                    },
+                    timestampMillis = ts,
+                    unitPrice = convertedEntry,
+                    quantityFormatted = "${trade.initialQuantity.formatCryptoQuantity(contentLocale)} $symbol",
+                    unitPriceFormatted = convertedEntry.formatAxisMoney(locale),
+                    dateFormatted = ts.toFormatDateTime()
+                )
+            }
+
+        val avgBuyConverted = convertUsd(weightedAvgEntryUsd)
+        val currentValueConverted = convertUsd(currentValueUsd)
+        val investedCostConverted = convertUsd(totalReservedMarginUsd)
+        val unrealizedConverted = convertUsd(unrealizedPnlUsd)
+        val realizedConverted = convertUsd(realizedPnlUsd)
+        val totalConverted = convertUsd(totalPnlUsd)
+
+        return CoinPortfolioInsightVO(
+            coinId = normalizedId,
+            symbol = symbol,
+            hasOpenPosition = hasOpenPosition,
+            quantityFormatted = "${totalOpenQty.formatCryptoQuantity(contentLocale)} $symbol",
+            averageBuyPriceFormatted = avgBuyConverted.formatAxisMoney(locale),
+            currentValueFormatted = currentValueConverted.formatMoney(locale),
+            investedCostFormatted = investedCostConverted.formatMoney(locale),
+            totalPnLFormatted = totalConverted.formatSignedMoney(locale),
+            totalPnLPercentageFormatted = pnlPct.formatPercentage(contentLocale),
+            totalPnLTrend = trendFor(totalConverted),
+            unrealizedPnLFormatted = unrealizedConverted.formatSignedMoney(locale),
+            realizedPnLFormatted = realizedConverted.formatSignedMoney(locale),
+            hasRealizedPnL = abs(realizedConverted) > VALUE_EPSILON,
+            tradeMarkers = markers,
+            rawTotalPnL = totalConverted,
+            rawTotalPnLPercentage = pnlPct,
+            rawQuantity = totalOpenQty
         )
     }
 

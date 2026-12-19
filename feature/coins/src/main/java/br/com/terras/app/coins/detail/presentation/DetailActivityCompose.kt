@@ -176,6 +176,13 @@ import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.navigation.Screen
+import br.com.terras.app.simbot.domain.SimBotAccount
+import br.com.terras.app.simbot.domain.SimBotChartOverlay
+import br.com.terras.app.simbot.domain.SimBotNotificationEvent
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.presentation.SimBotActivationSheet
+import br.com.terras.app.simbot.presentation.SimBotChartOverlay as SimBotChartOverlayView
+import br.com.terras.app.simbot.presentation.SimBotTopBarButton
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 
@@ -186,7 +193,9 @@ fun DetailActivityCompose(
     viewModel: DetailViewModel = hiltViewModel(),
     whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {},
-    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() }
+    onNavigateToSimBotPortfolio: () -> Unit = {},
+    onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
+    onOpenSimBotReport: () -> Unit = {}
 ) {
     val coinDetailState by viewModel.detail.collectAsStateWithLifecycle()
     val chartDetailState by viewModel.chart.collectAsStateWithLifecycle()
@@ -194,6 +203,7 @@ fun DetailActivityCompose(
     val insightsState by viewModel.insights.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val portfolioInsight by viewModel.portfolioInsight.collectAsStateWithLifecycle()
+    val simBotPortfolioInsight by viewModel.simBotPortfolioInsight.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val lastUpdatedAtMillis by viewModel.lastUpdatedAtMillis.collectAsStateWithLifecycle()
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
@@ -227,6 +237,9 @@ fun DetailActivityCompose(
     val coinConfluenceAlerts by viewModel.coinConfluenceAlerts.collectAsStateWithLifecycle()
     val usdToBrlRate by viewModel.usdToBrlRate.collectAsStateWithLifecycle()
     val tradingHorizon by viewModel.tradingHorizon.collectAsStateWithLifecycle()
+    val simBotAccount by viewModel.simBotAccount.collectAsStateWithLifecycle()
+    val isSimBotActive by viewModel.isSimBotActive.collectAsStateWithLifecycle()
+    val simBotOverlay by viewModel.simBotChartOverlay.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
@@ -292,6 +305,24 @@ fun DetailActivityCompose(
                 newsState = newsState,
                 insightsState = insightsState,
                 portfolioInsight = portfolioInsight,
+                simBotPortfolioInsight = simBotPortfolioInsight,
+                simBotAccount = simBotAccount,
+                isSimBotActive = isSimBotActive,
+                simBotOverlay = simBotOverlay,
+                simBotNotifications = viewModel.simBotNotifications,
+                onActivateSimBot = viewModel::activateSimBot,
+                onPauseSimBot = viewModel::pauseSimBot,
+                onFeedSimBotSignal = { confluenceResult ->
+                    viewModel.feedSimBotSignal(
+                        coinId = id,
+                        coinSymbol = state.coin.symbol,
+                        coinName = state.coin.name,
+                        coinImageUrl = state.coin.image,
+                        spotPriceUsd = state.coin.rawPrice,
+                        result = confluenceResult
+                    )
+                },
+                onOpenSimBotReport = onOpenSimBotReport,
                 orderBookStateFlow = viewModel.orderBookState,
                 isOrderBookAvailable = isOrderBookAvailable,
                 isOrderBookLoading = isOrderBookLoading,
@@ -597,6 +628,7 @@ fun DetailActivityCompose(
                     navHostController.navigate(Screen.PriceAlerts)
                 },
                 onNavigateToPortfolio = onNavigateToPortfolio,
+                onNavigateToSimBotPortfolio = onNavigateToSimBotPortfolio,
                 onSyncConfluenceSession = { snapshot ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.SyncConfluenceSession(
@@ -642,6 +674,7 @@ fun OnCoinDetailSuccess(
     newsState: DetailViewModel.DetailState,
     insightsState: DetailViewModel.DetailState,
     portfolioInsight: CoinPortfolioInsightVO? = null,
+    simBotPortfolioInsight: CoinPortfolioInsightVO? = null,
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
     orderBookStateFlow: StateFlow<OrderBookUiState>? = null,
     isOrderBookAvailable: Boolean = orderBookState !is OrderBookUiState.Hidden,
@@ -710,7 +743,16 @@ fun OnCoinDetailSuccess(
     onDeleteConfluenceAlert: (Long) -> Unit = {},
     onNavigateToAlerts: () -> Unit = {},
     onNavigateToPortfolio: () -> Unit = {},
+    onNavigateToSimBotPortfolio: () -> Unit = {},
     onSyncConfluenceSession: (ConfluenceSessionSnapshot) -> Unit = {},
+    simBotAccount: SimBotAccount? = null,
+    isSimBotActive: Boolean = false,
+    simBotOverlay: SimBotChartOverlay = SimBotChartOverlay(),
+    simBotNotifications: kotlinx.coroutines.flow.Flow<SimBotNotificationEvent> = kotlinx.coroutines.flow.emptyFlow(),
+    onActivateSimBot: (Double, SimBotRiskProfile) -> Unit = { _, _ -> },
+    onPauseSimBot: () -> Unit = {},
+    onFeedSimBotSignal: (br.com.terras.app.coins.detail.domain.TradingConfluenceResult) -> Unit = {},
+    onOpenSimBotReport: () -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -727,6 +769,7 @@ fun OnCoinDetailSuccess(
 
     var isBarChart by remember { mutableStateOf(false) }
     var showAiChartSheet by remember { mutableStateOf(false) }
+    var showSimBotSheet by remember { mutableStateOf(false) }
     var showPriceAlertSheet by remember { mutableStateOf(false) }
     var quickAlertInitialMode by remember { mutableStateOf(QuickAlertMode.PRICE) }
     var quickAlertPrefillPrice by remember { mutableStateOf<Double?>(null) }
@@ -830,6 +873,53 @@ fun OnCoinDetailSuccess(
 
     LaunchedEffect(state.coin.symbol, confluenceSession) {
         onSyncConfluenceSession(confluenceSession)
+    }
+
+    LaunchedEffect(isSimBotActive, state.coin.rawPrice, confluenceResult.score, confluenceResult.verdict, confluenceResult.entryPlan.setups) {
+        if (isSimBotActive && state.coin.rawPrice > 0.0 && !confluenceResult.isLoadingInitial) {
+            onFeedSimBotSignal(confluenceResult)
+        }
+    }
+
+    LaunchedEffect(simBotNotifications) {
+        simBotNotifications.collect { event ->
+            val msg = when (event) {
+                is SimBotNotificationEvent.TradeArmed -> context.getString(
+                    R.string.simbot_snackbar_trade_armed,
+                    event.symbol.uppercase(Locale.US),
+                    event.direction.name,
+                    event.entryPrice.formatLivePrice(moneyLocale)
+                )
+                is SimBotNotificationEvent.TradeReplaced -> context.getString(
+                    R.string.simbot_snackbar_trade_replaced,
+                    event.symbol.uppercase(Locale.US),
+                    event.direction.name,
+                    event.oldEntryPrice.formatLivePrice(moneyLocale),
+                    event.newEntryPrice.formatLivePrice(moneyLocale)
+                )
+                is SimBotNotificationEvent.TradeOpened -> context.getString(
+                    R.string.simbot_snackbar_trade_opened,
+                    event.symbol.uppercase(Locale.US),
+                    event.direction.name,
+                    event.entryPrice.formatLivePrice(moneyLocale)
+                )
+                is SimBotNotificationEvent.TradeTp1Hit -> context.getString(
+                    R.string.simbot_snackbar_trade_tp1,
+                    event.symbol.uppercase(Locale.US),
+                    event.price.formatLivePrice(moneyLocale)
+                )
+                is SimBotNotificationEvent.TradeClosed -> context.getString(
+                    R.string.simbot_snackbar_trade_closed,
+                    event.symbol.uppercase(Locale.US),
+                    event.reason.name,
+                    String.format(Locale.US, "%+.2f USD", event.pnlUsd)
+                )
+                SimBotNotificationEvent.BotPausedOnAppClose ->
+                    context.getString(R.string.simbot_snackbar_paused_app_closed)
+            }
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg)
+        }
     }
 
     LaunchedEffect(selectedDetailTab, isOrderBookAvailable) {
@@ -959,6 +1049,17 @@ fun OnCoinDetailSuccess(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    SimBotTopBarButton(
+                        isActive = isSimBotActive,
+                        onClick = {
+                            if (isSimBotActive) {
+                                onNavigateToSimBotPortfolio()
+                            } else {
+                                showSimBotSheet = true
+                            }
+                        }
+                    )
+
                     AnimatedAiButton(
                         onClick = {
                             onRequestAiAccess {
@@ -1507,57 +1608,100 @@ fun OnCoinDetailSuccess(
                                         label = "detailChartSubPanesHeight"
                                     )
                                     val liveModeActive = isRealTimeAvailable && isRealTimeActive
-                                    if (isBarChart) {
-                                        BarChartCompose(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(chartHeight),
-                                            data = chartData,
-                                            coinInfo = state.coin,
-                                            selectedDays = currentChartState.days,
-                                            showHighLowCallouts = true,
-                                            pointFillColor = MaterialTheme.colorScheme.background,
-                                            tradeMarkers = chartMarkers,
-                                            selectedMarkerId = selectedTradeMarker?.transactionId,
-                                            onMarkerClick = { selectedTradeMarker = it },
-                                            candlesOverride = candles,
-                                            indicatorOverlay = indicatorOverlay,
-                                            vwapOverlay = vwapOverlay,
-                                            volumeOverlay = volumeOverlay,
-                                            rsiOverlay = rsiOverlay,
-                                            wallsOverlay = wallsOverlay,
-                                            onSelectedCandleIndexChange = { selectedCandleIndex = it },
-                                            isLive = liveModeActive,
-                                            fxRate = effectiveFxRate,
-                                            priceLocale = moneyLocale,
-                                            vsCurrency = activeCurrency
-                                        )
-                                    } else {
-                                        LineChartCompose(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(chartHeight),
-                                            data = chartData,
-                                            graphColor = MaterialTheme.colorScheme.scrim,
-                                            showDashedLine = false,
-                                            showYLabels = true,
-                                            showHighLowCallouts = true,
-                                            pointFillColor = MaterialTheme.colorScheme.background,
-                                            tradeMarkers = chartMarkers,
-                                            selectedMarkerId = selectedTradeMarker?.transactionId,
-                                            onMarkerClick = { selectedTradeMarker = it },
-                                            indicatorOverlay = indicatorOverlay,
-                                            vwapOverlay = vwapOverlay,
-                                            volumeOverlay = volumeOverlay,
-                                            rsiOverlay = rsiOverlay,
-                                            wallsOverlay = wallsOverlay,
-                                            selectedDays = currentChartState.days,
-                                            coinSymbol = state.coin.symbol,
-                                            isLive = liveModeActive,
-                                            fxRate = effectiveFxRate,
-                                            priceLocale = moneyLocale,
-                                            vsCurrency = activeCurrency
-                                        )
+                                    val chartMinPriceUsd = remember(chartData, simBotOverlay.activeTrade) {
+                                        val dataMin = chartData.minOfOrNull { it.low ?: it.y } ?: 0.0
+                                        val planMin = simBotOverlay.activeTrade?.let {
+                                            if (it.status.isPositionOpen) {
+                                                val entryPrice = if (it.avgEntryPrice > 0.0) it.avgEntryPrice else it.entryTriggerPrice
+                                                if (it.tp1Hit) {
+                                                    minOf(it.currentStopLossPrice, entryPrice, it.target2Price)
+                                                } else {
+                                                    minOf(it.currentStopLossPrice, entryPrice, it.target1Price, it.target2Price)
+                                                }
+                                            } else {
+                                                it.entryTriggerPrice
+                                            }
+                                        }
+                                        if (planMin != null && planMin > 0.0) minOf(dataMin, planMin) else dataMin
+                                    }
+                                    val chartMaxPriceUsd = remember(chartData, simBotOverlay.activeTrade) {
+                                        val dataMax = chartData.maxOfOrNull { it.high ?: it.y } ?: 0.0
+                                        val planMax = simBotOverlay.activeTrade?.let {
+                                            if (it.status.isPositionOpen) {
+                                                val entryPrice = if (it.avgEntryPrice > 0.0) it.avgEntryPrice else it.entryTriggerPrice
+                                                if (it.tp1Hit) {
+                                                    maxOf(it.currentStopLossPrice, entryPrice, it.target2Price)
+                                                } else {
+                                                    maxOf(it.currentStopLossPrice, entryPrice, it.target1Price, it.target2Price)
+                                                }
+                                            } else {
+                                                it.entryTriggerPrice
+                                            }
+                                        }
+                                        if (planMax != null && planMax > 0.0) maxOf(dataMax, planMax) else dataMax
+                                    }
+                                    val hasSimBotVisuals = simBotOverlay.activeTrade != null || simBotOverlay.markers.isNotEmpty()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(chartHeight)
+                                    ) {
+                                        if (isBarChart) {
+                                            BarChartCompose(
+                                                modifier = Modifier.fillMaxSize(),
+                                                data = chartData,
+                                                coinInfo = state.coin,
+                                                selectedDays = currentChartState.days,
+                                                showHighLowCallouts = true,
+                                                pointFillColor = MaterialTheme.colorScheme.background,
+                                                tradeMarkers = chartMarkers,
+                                                selectedMarkerId = selectedTradeMarker?.transactionId,
+                                                onMarkerClick = { selectedTradeMarker = it },
+                                                candlesOverride = candles,
+                                                indicatorOverlay = indicatorOverlay,
+                                                vwapOverlay = vwapOverlay,
+                                                volumeOverlay = volumeOverlay,
+                                                rsiOverlay = rsiOverlay,
+                                                wallsOverlay = wallsOverlay,
+                                                onSelectedCandleIndexChange = { selectedCandleIndex = it },
+                                                isLive = liveModeActive,
+                                                fxRate = effectiveFxRate,
+                                                priceLocale = moneyLocale,
+                                                vsCurrency = activeCurrency
+                                            )
+                                        } else {
+                                            LineChartCompose(
+                                                modifier = Modifier.fillMaxSize(),
+                                                data = chartData,
+                                                graphColor = MaterialTheme.colorScheme.scrim,
+                                                showDashedLine = false,
+                                                showYLabels = true,
+                                                showHighLowCallouts = true,
+                                                pointFillColor = MaterialTheme.colorScheme.background,
+                                                tradeMarkers = chartMarkers,
+                                                selectedMarkerId = selectedTradeMarker?.transactionId,
+                                                onMarkerClick = { selectedTradeMarker = it },
+                                                indicatorOverlay = indicatorOverlay,
+                                                vwapOverlay = vwapOverlay,
+                                                volumeOverlay = volumeOverlay,
+                                                rsiOverlay = rsiOverlay,
+                                                wallsOverlay = wallsOverlay,
+                                                selectedDays = currentChartState.days,
+                                                coinSymbol = state.coin.symbol,
+                                                isLive = liveModeActive,
+                                                fxRate = effectiveFxRate,
+                                                priceLocale = moneyLocale,
+                                                vsCurrency = activeCurrency
+                                            )
+                                        }
+                                        if (hasSimBotVisuals) {
+                                            SimBotChartOverlayView(
+                                                overlay = simBotOverlay,
+                                                minChartPrice = chartMinPriceUsd,
+                                                maxChartPrice = chartMaxPriceUsd,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1590,17 +1734,39 @@ fun OnCoinDetailSuccess(
                 }
             }
 
-            if (portfolioInsight != null) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
+            val hasRealInsight = portfolioInsight != null
+            val hasBotInsight = simBotPortfolioInsight != null
+            if (hasRealInsight || hasBotInsight) {
+                var selectedSimPortfolio by rememberSaveable(state.coin.symbol, isSimBotActive) {
+                    mutableStateOf(isSimBotActive)
+                }
+                val showingSimulated = when {
+                    hasRealInsight && hasBotInsight -> selectedSimPortfolio
+                    hasBotInsight -> true
+                    else -> false
+                }
+                val activeInsight = if (showingSimulated) simBotPortfolioInsight else portfolioInsight
+                if (activeInsight != null) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
 
-                CoinPortfolioSummaryCard(
-                    insight = portfolioInsight,
-                    onNavigateToPortfolio = onNavigateToPortfolio
-                )
+                    CoinPortfolioSummaryCard(
+                        insight = activeInsight,
+                        isSimulated = showingSimulated,
+                        showModeToggle = hasRealInsight && hasBotInsight,
+                        onSelectSimulated = { selectedSimPortfolio = it },
+                        onNavigateToPortfolio = {
+                            if (showingSimulated) {
+                                onNavigateToSimBotPortfolio()
+                            } else {
+                                onNavigateToPortfolio()
+                            }
+                        }
+                    )
+                }
             }
 
             DetailContentTabBar(
@@ -2200,6 +2366,42 @@ fun OnCoinDetailSuccess(
                     quickAlertPrefillDirection = null
                     showPriceAlertSheet = false
                 }
+            )
+        }
+
+        if (showSimBotSheet) {
+            val realCoinBalanceUsd = portfolioInsight
+                ?.takeIf { it.hasOpenPosition && it.rawQuantity > 0.0 && state.coin.rawPrice > 0.0 }
+                ?.let { it.rawQuantity * state.coin.rawPrice }
+            SimBotActivationSheet(
+                coinSymbol = state.coin.symbol,
+                realCoinBalanceUsd = realCoinBalanceUsd,
+                account = simBotAccount,
+                onStartOrResume = { initialEquityUsd, profile ->
+                    onActivateSimBot(initialEquityUsd, profile)
+                    val profileName = context.getString(
+                        when (profile) {
+                            SimBotRiskProfile.CONSERVATIVE -> R.string.simbot_profile_conservative
+                            SimBotRiskProfile.MODERATE -> R.string.simbot_profile_moderate
+                            SimBotRiskProfile.ADVANCED -> R.string.simbot_profile_advanced
+                        }
+                    )
+                    val msg = context.getString(R.string.simbot_snackbar_activated, profileName)
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
+                onPause = {
+                    onPauseSimBot()
+                    val msg = context.getString(R.string.simbot_snackbar_paused)
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
+                onOpenReport = onOpenSimBotReport,
+                onDismiss = { showSimBotSheet = false }
             )
         }
     }

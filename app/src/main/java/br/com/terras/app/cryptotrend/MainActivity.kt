@@ -106,7 +106,9 @@ import br.com.terras.app.dsm.ui.component.MenuIconAnimationState
 import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
 import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import android.view.WindowManager
 import br.com.terras.app.navigation.Screen
+import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -125,6 +127,9 @@ class MainActivity : ComponentActivity() {
 
     @javax.inject.Inject
     lateinit var rewardedAdController: RewardedAdController
+
+    @javax.inject.Inject
+    lateinit var simBotSessionManager: SimBotSessionManager
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppSettingsRuntime.wrapContextWithSavedLocale(newBase))
@@ -154,6 +159,18 @@ class MainActivity : ComponentActivity() {
             val settingsState by settingsViewModel.settingsState.collectAsStateWithLifecycle()
             val activeAlertsCount by settingsViewModel.activeAlertsCount.collectAsStateWithLifecycle()
             val isLoadingRewardedAd by rewardedAdController.isLoadingAd.collectAsStateWithLifecycle()
+            val isSimBotActive by simBotSessionManager.isBotActive.collectAsStateWithLifecycle()
+
+            DisposableEffect(isSimBotActive) {
+                if (isSimBotActive) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = when (settingsState.themeMode) {
                 AppThemeMode.SYSTEM -> systemDark
@@ -206,6 +223,8 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             applySystemBarsStyle()
+                        } else if (event == Lifecycle.Event.ON_STOP) {
+                            simBotSessionManager.onAppStopped()
                         }
                     }
                     lifecycle.addObserver(observer)
@@ -321,7 +340,8 @@ class MainActivity : ComponentActivity() {
             it.hasRoute<Screen.CoinDetail>() ||
                 it.hasRoute<Screen.WebView>() ||
                 it.hasRoute<Screen.PriceAlerts>() ||
-                it.hasRoute<Screen.PortfolioComparison>()
+                it.hasRoute<Screen.PortfolioComparison>() ||
+                it.hasRoute<Screen.SimBotReport>()
         } == true
         val isOnHome = currentDestination?.hierarchy?.any {
             it.hasRoute<Screen.CoinsList>()
