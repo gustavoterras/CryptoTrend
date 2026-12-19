@@ -36,14 +36,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 
 /**
- * Foreground-only real-time session orchestrator for the simulation bot.
+ * Foreground real-time session orchestrator for the simulation bot.
  * - Exposes [isBotActive] so MainActivity automatically applies FLAG_KEEP_SCREEN_ON.
  * - Automatically pauses on [onAppStopped] (ON_STOP) and flags open trades with hadAppPause.
+ * - Automatically resumes on [onAppStarted] (ON_START) after any non-user pause (background,
+ *   app close, interruption), while respecting an explicit user stop ([SimBotPauseReason.USER]).
  * - Serializes all price/confluence evaluations with a Mutex to guarantee idempotency.
  */
 @Singleton
@@ -52,6 +55,7 @@ class SimBotSessionManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val evalMutex = Mutex()
+    private val isAppInForeground = AtomicBoolean(false)
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
     private val lastSkipReasonByCoin = MutableStateFlow<Map<String, br.com.terras.app.simbot.domain.SimSetupSkipReason?>>(emptyMap())
@@ -216,26 +220,69 @@ class SimBotSessionManager @Inject constructor(
 
     suspend fun pauseBot(reason: SimBotPauseReason = SimBotPauseReason.USER) {
         evalMutex.withLock {
-            val existing = repository.getAccount() ?: return@withLock
-            if (existing.status == SimBotAccountStatus.PAUSED) return@withLock
-            val now = System.currentTimeMillis()
-            repository.saveAccount(
-                existing.copy(
-                    status = SimBotAccountStatus.PAUSED,
-                    pauseReason = reason,
-                    updatedAtMillis = now
-                )
+            pauseBotLocked(reason)
+        }
+    }
+
+    private suspend fun pauseBotLocked(reason: SimBotPauseReason) {
+        val existing = repository.getAccount() ?: return
+        if (existing.status == SimBotAccountStatus.PAUSED) return
+        val now = System.currentTimeMillis()
+        repository.saveAccount(
+            existing.copy(
+                status = SimBotAccountStatus.PAUSED,
+                pauseReason = reason,
+                updatedAtMillis = now
             )
-            if (reason == SimBotPauseReason.APP_CLOSED) {
-                repository.markOpenTradesHadAppPause()
-                _notifications.tryEmit(SimBotNotificationEvent.BotPausedOnAppClose)
+        )
+        if (reason == SimBotPauseReason.APP_CLOSED) {
+            repository.markOpenTradesHadAppPause()
+        }
+    }
+
+    /**
+     * Automatically resumes the bot when it was paused due to backgrounding, app closure,
+     * or any non-user interruption. Respects explicit user stops ([SimBotPauseReason.USER]).
+     */
+    suspend fun resumeIfAutoPaused(): Boolean = evalMutex.withLock {
+        resumeIfAutoPausedLocked()
+    }
+
+    private suspend fun resumeIfAutoPausedLocked(): Boolean {
+        val existing = repository.getAccount() ?: return false
+        if (existing.status != SimBotAccountStatus.PAUSED) return false
+        if (existing.pauseReason == SimBotPauseReason.USER) return false
+        val now = System.currentTimeMillis()
+        repository.saveAccount(
+            existing.copy(
+                status = SimBotAccountStatus.ACTIVE,
+                pauseReason = SimBotPauseReason.NONE,
+                lastActiveAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+        return true
+    }
+
+    fun onAppStarted() {
+        isAppInForeground.set(true)
+        scope.launch {
+            evalMutex.withLock {
+                if (isAppInForeground.get()) {
+                    resumeIfAutoPausedLocked()
+                }
             }
         }
     }
 
     fun onAppStopped() {
+        isAppInForeground.set(false)
         scope.launch {
-            pauseBot(reason = SimBotPauseReason.APP_CLOSED)
+            evalMutex.withLock {
+                if (!isAppInForeground.get()) {
+                    pauseBotLocked(reason = SimBotPauseReason.APP_CLOSED)
+                }
+            }
         }
     }
 

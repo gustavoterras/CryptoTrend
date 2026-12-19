@@ -1108,6 +1108,7 @@
     <string name="simbot_profile_rules_title">Regras definidas pelo bot</string>
     <string name="simbot_profile_rules_summary">Risco %1$s · R:R mín %2$s · TP1 %3$d%% / TP2 %4$d%% · Máx %5$d abertas</string>
     <string name="simbot_action_start">Iniciar Bot</string>
+    <string name="simbot_action_stop">Parar Bot</string>
     <string name="simbot_action_pause">Pausar Bot</string>
     <string name="simbot_action_resume">Retomar Bot</string>
     <string name="simbot_action_report">Relatório</string>

@@ -223,8 +223,6 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             applySystemBarsStyle()
-                        } else if (event == Lifecycle.Event.ON_STOP) {
-                            simBotSessionManager.onAppStopped()
                         }
                     }
                     lifecycle.addObserver(observer)
@@ -285,9 +283,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        simBotSessionManager.onAppStarted()
+    }
+
     override fun onResume() {
         super.onResume()
         (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            simBotSessionManager.onAppStopped()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

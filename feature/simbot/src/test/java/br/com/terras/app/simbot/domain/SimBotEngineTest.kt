@@ -132,6 +132,54 @@ class SimBotEngineTest {
     }
 
     @Test
+    fun `sequential orders always cap at 50pct of remaining liquid cash under Advanced and never exhaust balance`() {
+        var account = sampleAccount(equity = 10_000.0, profile = SimBotRiskProfile.ADVANCED)
+
+        // Tight stop (1%) pushes raw risk sizing above 50% so every order hits the profile exposure cap
+        fun fillOrder(coinId: String, symbol: String, now: Long): Double {
+            val signal = longSignal(score = 72, price = 100.0).copy(
+                coinId = coinId,
+                coinSymbol = symbol,
+                setups = listOf(
+                    SimSetupCandidateInput(
+                        style = "CONSERVATIVE_PULLBACK",
+                        direction = SimTradeDirection.LONG,
+                        status = "READY",
+                        entryLow = 99.5,
+                        entryHigh = 100.5,
+                        entryTriggerPrice = 100.0,
+                        stopLossPrice = 99.0,
+                        target1Price = 102.0,
+                        target2Price = 104.0,
+                        riskRewardRatio = 2.0,
+                        anchor = "VWAP",
+                        isRecommended = true
+                    )
+                )
+            )
+            val armed = SimBotEngine.armTrade(account, signal, signal.setups.first(), now)!!
+            val filled = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 100.0, now + 1_000L)!!
+            account = filled.updatedAccount
+            return filled.updatedTrade.reservedMarginUsd
+        }
+
+        val cashBefore1 = account.cashAvailableUsd
+        val margin1 = fillOrder("bitcoin", "BTC", 1_000L)
+        assertEquals(cashBefore1 * 0.50, margin1, 0.01) // $5,000.00
+        assertTrue(account.cashAvailableUsd > 4_900.0)
+
+        val cashBefore2 = account.cashAvailableUsd
+        val margin2 = fillOrder("ethereum", "ETH", 5_000L)
+        assertEquals(cashBefore2 * 0.50, margin2, 0.01) // ~50% of remaining liquid (~$2,497.50)
+        assertTrue(account.cashAvailableUsd > 2_400.0)
+
+        val cashBefore3 = account.cashAvailableUsd
+        val margin3 = fillOrder("solana", "SOL", 9_000L)
+        assertEquals(cashBefore3 * 0.50, margin3, 0.01) // ~50% of remaining liquid (~$1,247.50)
+        assertTrue(account.cashAvailableUsd > 1_200.0)
+    }
+
+    @Test
     fun `calibrated profile thresholds accept real confluence BUY ranges`() {
         // Conservative rejects breakout even with high score, Moderate accepts it
         val breakout = longSignal(score = 52, style = "BREAKOUT_MOMENTUM")

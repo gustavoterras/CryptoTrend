@@ -210,7 +210,17 @@ fun SimBotPortfolioContent(
                 totalEquity = totalEquity,
                 unrealizedPnl = unrealizedPnl,
                 isActive = isActive,
-                onOpenSettings = { showLocalSettingsSheet = true }
+                onOpenSettings = { showLocalSettingsSheet = true },
+                onToggleActive = {
+                    if (isActive) {
+                        viewModel.pauseBot()
+                    } else {
+                        viewModel.activateBot(
+                            initialEquityUsd = safeAccount.initialEquityUsd,
+                            profile = safeAccount.profile
+                        )
+                    }
+                }
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -379,7 +389,8 @@ private fun SimAccountSummaryHeader(
     totalEquity: Double,
     unrealizedPnl: Double,
     isActive: Boolean,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onToggleActive: () -> Unit
 ) {
     val displayedBalance = formatUsd(totalEquity)
     val balanceFontSize = when {
@@ -514,6 +525,21 @@ private fun SimAccountSummaryHeader(
                 )
             }
         }
+
+        RippleButton(
+            text = if (isActive) {
+                stringResource(R.string.simbot_action_stop)
+            } else {
+                stringResource(R.string.simbot_action_resume)
+            },
+            size = RippleButtonSize.FILL,
+            variant = if (isActive) RippleButtonVariant.SECONDARY else RippleButtonVariant.PRIMARY,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .testTag("simbot_portfolio_stop_resume_button"),
+            onClick = onToggleActive
+        )
     }
 }
 
@@ -650,7 +676,7 @@ private fun SimBotSettingsSheet(
             ) {
                 RippleButton(
                     text = if (isActive) {
-                        stringResource(R.string.simbot_action_pause)
+                        stringResource(R.string.simbot_action_stop)
                     } else {
                         stringResource(R.string.simbot_action_resume)
                     },

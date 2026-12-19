@@ -1108,6 +1108,7 @@
     <string name="simbot_profile_rules_title">Auto-managed rules</string>
     <string name="simbot_profile_rules_summary">Risk %1$s · Min R:R %2$s · TP1 %3$d%% / TP2 %4$d%% · Max %5$d open</string>
     <string name="simbot_action_start">Start Bot</string>
+    <string name="simbot_action_stop">Stop Bot</string>
     <string name="simbot_action_pause">Pause Bot</string>
     <string name="simbot_action_resume">Resume Bot</string>
     <string name="simbot_action_report">Report</string>

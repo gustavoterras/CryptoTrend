@@ -219,9 +219,11 @@ object SimBotEngine {
     }
 
     /**
-     * Risk-based position sizing:
-     * qty = (equity * riskPerTradePct) / |entry - stopLoss|,
-     * capped by both profile maxExposurePct * equity and available cash.
+     * Risk-based position sizing anchored to current liquid cash ([availableCashUsd]):
+     * qty = (availableCash * riskPerTradePct) / |entry - stopLoss|,
+     * capped by profile maxExposurePct * availableCash (e.g., 50% of remaining liquid on each
+     * sequential order under Advanced, 35% Moderate, 25% Conservative) and fee-adjusted cash.
+     * This guarantees sequential orders never exhaust 100% of the user's liquid balance.
      */
     fun calculatePositionSizing(
         equityUsd: Double,
@@ -242,16 +244,17 @@ object SimBotEngine {
         if (riskPerUnit <= entryPrice * 1e-6) return null
 
         val spec = SimBotProfileMatrix.specFor(profile)
-        val targetRiskUsd = equityUsd * spec.riskPerTradePct
+        val liquidBaseUsd = min(equityUsd, availableCashUsd)
+        val targetRiskUsd = liquidBaseUsd * spec.riskPerTradePct
         val rawQty = targetRiskUsd / riskPerUnit
         val rawNotional = rawQty * entryPrice
 
-        // Reserve room for entry fee when capping by available cash
+        // Reserve room for entry fee and cap each order to profile maxExposurePct of current liquid cash
         val maxNotionalByCash = availableCashUsd / (1.0 + spec.feeRate)
-        val maxNotionalByExposure = equityUsd * spec.maxExposurePct
+        val maxNotionalByExposure = liquidBaseUsd * spec.maxExposurePct
         val cappedNotional = min(rawNotional, min(maxNotionalByCash, maxNotionalByExposure))
-        // Scale dust floor down for small real-balance accounts so orders still arm proportionally
-        val minOrderUsd = if (equityUsd < 100.0) 1.0 else 10.0
+        // Scale dust floor down for small balances so sequential orders still arm proportionally
+        val minOrderUsd = if (liquidBaseUsd < 100.0) 1.0 else 10.0
         if (cappedNotional < minOrderUsd) return null
 
         val finalQty = cappedNotional / entryPrice
