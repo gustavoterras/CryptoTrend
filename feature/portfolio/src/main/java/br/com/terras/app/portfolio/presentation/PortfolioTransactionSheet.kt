@@ -109,6 +109,11 @@ import br.com.terras.app.common.toChartHour
 import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.portfolio.PortfolioTransactionType
+import br.com.terras.app.dsm.ui.component.OptionChipGroup
+import br.com.terras.app.dsm.ui.component.OptionChipItem
+import br.com.terras.app.dsm.ui.component.OptionChipLayout
+import br.com.terras.app.dsm.ui.component.OptionChipSize
+import br.com.terras.app.dsm.ui.component.OptionChipStyle
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
@@ -781,25 +786,29 @@ private fun TransactionFormContent(
             enter = fadeIn(tween(180)) + expandVertically(tween(200)),
             exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
         ) {
-            val transferSubtypes = listOf(
-                PortfolioTransactionType.TRANSFER_IN,
-                PortfolioTransactionType.TRANSFER_OUT
-            )
-            SegmentedControl(
-                items = listOf(
-                    stringResource(R.string.tx_transfer_in),
-                    stringResource(R.string.tx_transfer_out)
+            val transferSubItems = listOf(
+                OptionChipItem(
+                    value = PortfolioTransactionType.TRANSFER_IN,
+                    label = stringResource(R.string.tx_transfer_in),
+                    testTag = "tx_transfer_in"
                 ),
-                defaultSelectedItemIndex = transferSubtypes.indexOf(editorState.type).coerceAtLeast(0),
-                size = SegmentedControlSize.SMALL,
-                equalWidth = true,
-                itemTestTags = listOf("tx_transfer_in", "tx_transfer_out"),
-                modifier = Modifier.fillMaxWidth(),
-                onItemSelection = { index ->
-                    transferSubtypes.getOrNull(index)?.let { subtype ->
-                        onIntent(PortfolioIntent.UpdateEditorType(subtype))
-                    }
-                }
+                OptionChipItem(
+                    value = PortfolioTransactionType.TRANSFER_OUT,
+                    label = stringResource(R.string.tx_transfer_out),
+                    testTag = "tx_transfer_out"
+                )
+            )
+            OptionChipGroup(
+                items = transferSubItems,
+                selectedValue = editorState.type,
+                onSelect = { subtype ->
+                    onIntent(PortfolioIntent.UpdateEditorType(subtype))
+                },
+                style = OptionChipStyle.SUBTLE,
+                layout = OptionChipLayout.EQUAL_WIDTH,
+                size = OptionChipSize.SMALL,
+                showSelectionDot = true,
+                modifier = Modifier.fillMaxWidth()
             )
         }
 

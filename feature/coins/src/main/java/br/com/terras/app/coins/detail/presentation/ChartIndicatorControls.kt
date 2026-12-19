@@ -1683,9 +1683,6 @@ fun ChartIndicatorSettingsSheet(
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bodyScrollState = rememberScrollState()
-    LaunchedEffect(Unit) {
-        runCatching { sheetState.expand() }
-    }
     LaunchedEffect(selectedIndicator) {
         bodyScrollState.scrollTo(0)
     }
@@ -1693,7 +1690,7 @@ fun ChartIndicatorSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -1707,7 +1704,6 @@ fun ChartIndicatorSettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
-                .fillMaxHeight()
                 .align(Alignment.CenterHorizontally)
                 .navigationBarsPadding()
                 .imePadding()
@@ -1720,7 +1716,7 @@ fun ChartIndicatorSettingsSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = stringResource(R.string.chart_indicator_settings_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface
                     )
@@ -1804,7 +1800,7 @@ fun ChartIndicatorSettingsSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(1f, fill = false)
                     .verticalScroll(bodyScrollState)
             ) {
                 if (currentStepIndicator == null) {
@@ -2552,7 +2548,7 @@ private fun IndicatorProfilesSection(
                 shape = RoundedCornerShape(8.dp),
                 color = Color.Transparent,
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("chart_indicator_profile_save_button")
             ) {
                 Box(
@@ -2594,7 +2590,7 @@ private fun IndicatorProfilesSection(
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.scrim.copy(alpha = 0.14f)
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.background
                         },
                         border = BorderStroke(
                             width = 1.dp,
@@ -2771,9 +2767,9 @@ private fun SaveIndicatorProfileDialog(
                         Surface(
                             onClick = { nameText = suggestion },
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.background,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.heightIn(min = 36.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -3007,15 +3003,21 @@ private fun IndicatorFlatLineListSection(
                     onClick = onAddLine,
                     shape = RoundedCornerShape(8.dp),
                     color = Color.Transparent,
-                    modifier = Modifier.testTag("${sectionPrefixTag}_add_line_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${sectionPrefixTag}_add_line_button")
                 ) {
-                    Text(
-                        text = stringResource(R.string.chart_indicator_add_line),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.scrim,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_add_line),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.scrim
+                        )
+                    }
                 }
             }
         }
@@ -3057,8 +3059,7 @@ private fun IndicatorFlatLineListSection(
                     IconButton(
                         onClick = { onRemoveLine(index) },
                         modifier = Modifier
-                            .padding(top = 12.dp)
-                            .size(36.dp)
+                            .padding(top = 6.dp)
                             .testTag("${sectionPrefixTag}_remove_line_${index + 1}")
                     ) {
                         Icon(
@@ -3115,15 +3116,21 @@ private fun WallsZoneListSection(
                     onClick = onAddZone,
                     shape = RoundedCornerShape(8.dp),
                     color = Color.Transparent,
-                    modifier = Modifier.testTag("indicator_walls_add_zone_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("indicator_walls_add_zone_button")
                 ) {
-                    Text(
-                        text = stringResource(R.string.chart_indicator_walls_add_zone),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.scrim,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chart_indicator_walls_add_zone),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.scrim
+                        )
+                    }
                 }
             }
         }
@@ -3150,8 +3157,7 @@ private fun WallsZoneListSection(
                     IconButton(
                         onClick = { onRemoveZone(index) },
                         modifier = Modifier
-                            .padding(top = 12.dp)
-                            .size(36.dp)
+                            .padding(top = 6.dp)
                             .testTag("indicator_walls_remove_zone_${index + 1}")
                     ) {
                         Icon(

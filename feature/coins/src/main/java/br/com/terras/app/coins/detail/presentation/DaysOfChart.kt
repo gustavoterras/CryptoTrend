@@ -45,11 +45,11 @@ enum class DaysOfChart(
     DAY(
         text = "1d",
         value = 1,
-        apiDays = 1,
+        apiDays = 30,
         isPrimary = true,
         windowDurationMs = null,
-        targetCandleCount = 48,
-        candleIntervalMs = 30L * 60_000L
+        targetCandleCount = 30,
+        candleIntervalMs = 24L * 3_600_000L
     ),
     MINUTES_30(
         text = "30m",

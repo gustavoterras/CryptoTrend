@@ -1040,8 +1040,10 @@
     <string name="drawer_language_en">EN</string>
     <string name="drawer_language_en_full">English</string>
     <string name="drawer_section_currency">Moeda</string>
-    <string name="drawer_currency_usd">USD ($)</string>
-    <string name="drawer_currency_brl">BRL (R$)</string>
+    <string name="drawer_currency_usd">USD</string>
+    <string name="drawer_currency_usd_symbol">$</string>
+    <string name="drawer_currency_brl">BRL</string>
+    <string name="drawer_currency_brl_symbol">R$</string>
     <string name="drawer_footer_independent_hint">Idioma e moeda funcionam de forma independente em Mercado, Gráficos, Alertas e Portfólio.</string>
 
     <!-- Fluxo Executado (CVD) -->
@@ -1080,4 +1082,6 @@
     <string name="whale_tape_show_more">Mostrar mais (%1$d)</string>
     <string name="whale_tape_show_less">Mostrar menos</string>
     <string name="admob_rewarded_incomplete_toast">Assista ao vídeo completo para liberar a análise com IA.</string>
+    <string name="admob_rewarded_loading_title">Carregando anúncio…</string>
+    <string name="admob_rewarded_loading_subtitle">Preparando sua análise com IA</string>
 </resources>

@@ -23,11 +23,26 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,7 +64,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.animation.doOnEnd
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -69,6 +86,7 @@ import br.com.terras.app.common.settings.AppLanguage
 import br.com.terras.app.common.settings.AppSettingsRuntime
 import br.com.terras.app.common.settings.AppSettingsState
 import br.com.terras.app.common.settings.AppThemeMode
+import br.com.terras.app.cryptotrend.ads.AdMobRewardedAdController
 import br.com.terras.app.cryptotrend.ai.configureAppCheck
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.cryptotrend.settings.AppSettingsViewModel
@@ -125,6 +143,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.onCreate(savedInstanceState)
+        (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
         configureAppCheck(this, intent)
         pendingAlertCoinId = extractAlertCoinId(intent)
         enableEdgeToEdge(
@@ -134,6 +153,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settingsState by settingsViewModel.settingsState.collectAsStateWithLifecycle()
             val activeAlertsCount by settingsViewModel.activeAlertsCount.collectAsStateWithLifecycle()
+            val isLoadingRewardedAd by rewardedAdController.isLoadingAd.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = when (settingsState.themeMode) {
                 AppThemeMode.SYSTEM -> systemDark
@@ -218,6 +238,14 @@ class MainActivity : ComponentActivity() {
                         fullScreenOverlayHost.content?.invoke()
 
                         AnimatedVisibility(
+                            visible = isLoadingRewardedAd && !showSplash,
+                            enter = fadeIn(animationSpec = tween(durationMillis = 160)),
+                            exit = fadeOut(animationSpec = tween(durationMillis = 160))
+                        ) {
+                            RewardedAdLoadingOverlay()
+                        }
+
+                        AnimatedVisibility(
                             visible = showSplash,
                             enter = EnterTransition.None,
                             exit = fadeOut(
@@ -236,6 +264,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -439,6 +472,61 @@ class MainActivity : ComponentActivity() {
                                 isBottomBarCollapsed = false
                             },
                             backdropState = liquidGlassBackdrop
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun RewardedAdLoadingOverlay() {
+        val blockerInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.68f))
+                .clickable(
+                    interactionSource = blockerInteraction,
+                    indication = null,
+                    onClick = {}
+                )
+                .testTag("rewarded_ad_loading_overlay"),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                ),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(min = 220.dp, max = 320.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.scrim
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.admob_rewarded_loading_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.surface
+                        )
+                        Text(
+                            text = stringResource(R.string.admob_rewarded_loading_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

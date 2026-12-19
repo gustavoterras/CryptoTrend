@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -62,9 +63,12 @@ import kotlinx.coroutines.launch
 
 /**
  * Canonical size tiers for [SegmentedControl]:
- * - [SMALL]: Compact pills for chart timeframes and nested sub-options opened directly beneath a primary control.
- * - [MEDIUM]: Secondary selectors for sub-forms, conditional options, and compact section tabs.
+ * - [SMALL]: Compact pills for chart timeframes and standalone secondary switches.
+ * - [MEDIUM]: Secondary selectors for standalone section tabs or compact single-level toggles.
  * - [LARGE]: Primary top-level selectors in sheets, drawers, filters, and main mode switches.
+ *
+ * Design rule: Never stack a nested [SegmentedControl] as a sub-group directly beneath another
+ * [SegmentedControl] (e.g., Transfer → Transfer In / Out). Use [OptionChipGroup] for sub-options.
  */
 enum class SegmentedControlSize(
     val height: Dp,
@@ -92,15 +96,26 @@ enum class SegmentedControlSize(
     )
 }
 
+/**
+ * Visual container style for [SegmentedControl]:
+ * - [SEPARATED]: Individual pill segments without an enclosing track background.
+ * - [CONTAINED]: All segments sit inside a single rounded track background to visually unify the group.
+ */
+enum class SegmentedControlStyle {
+    SEPARATED,
+    CONTAINED
+}
+
 @Composable
 fun SegmentedControl(
     items: List<String>,
     defaultSelectedItemIndex: Int = 0,
     size: SegmentedControlSize = SegmentedControlSize.LARGE,
+    style: SegmentedControlStyle = SegmentedControlStyle.SEPARATED,
     useFixedWidth: Boolean = false,
     equalWidth: Boolean = false,
     itemWidth: Dp = 60.dp,
-    itemSpacing: Dp = size.itemSpacing,
+    itemSpacing: Dp = if (style == SegmentedControlStyle.CONTAINED) 2.dp else size.itemSpacing,
     chipHorizontalPadding: Dp = size.horizontalPadding,
     modifier: Modifier = Modifier,
     itemTestTags: List<String> = emptyList(),
@@ -110,6 +125,12 @@ fun SegmentedControl(
 ) {
     val activeIndicatorColor = MaterialTheme.colorScheme.scrim
     val unselectedPillColor = MaterialTheme.colorScheme.tertiary
+    val trackBorderColor = MaterialTheme.colorScheme.outlineVariant
+    val trackPadding = when (size) {
+        SegmentedControlSize.SMALL -> 3.dp
+        SegmentedControlSize.MEDIUM -> 3.dp
+        SegmentedControlSize.LARGE -> 4.dp
+    }
     val selectedTextColor = if (activeIndicatorColor.luminance() > 0.4f) {
         Color(0xFF052E16)
     } else {
@@ -183,19 +204,63 @@ fun SegmentedControl(
         }
     }
 
+    val outerHorizontalPadding = if (style == SegmentedControlStyle.CONTAINED) trackPadding else 0.dp
+    val outerVerticalPadding = if (style == SegmentedControlStyle.CONTAINED) {
+        ((size.height + trackPadding * 2) - 48.dp).coerceAtLeast(0.dp) / 2f
+    } else {
+        0.dp
+    }
+
     Row(
         modifier = modifier
             .then(if (!enabled) Modifier.alpha(0.55f) else Modifier)
             .drawBehind {
-                for (index in items.indices) {
-                    val rect = itemBounds[index] ?: continue
-                    val radiusPx = rect.height / 2f
-                    drawRoundRect(
-                        color = unselectedPillColor,
-                        topLeft = rect.topLeft,
-                        size = rect.size,
-                        cornerRadius = CornerRadius(radiusPx, radiusPx)
-                    )
+                val offsetX = outerHorizontalPadding.toPx()
+                val offsetY = outerVerticalPadding.toPx()
+
+                if (style == SegmentedControlStyle.CONTAINED) {
+                    val rects = items.indices.mapNotNull { itemBounds[it] }
+                    if (rects.isNotEmpty()) {
+                        val padPx = trackPadding.toPx()
+                        val minLeft = rects.minOf { it.left } + offsetX - padPx
+                        val minTop = rects.minOf { it.top } + offsetY - padPx
+                        val maxRight = rects.maxOf { it.right } + offsetX + padPx
+                        val maxBottom = rects.maxOf { it.bottom } + offsetY + padPx
+                        val trackSize = Size(
+                            width = (maxRight - minLeft).coerceAtLeast(0f),
+                            height = (maxBottom - minTop).coerceAtLeast(0f)
+                        )
+                        val trackRadius = trackSize.height / 2f
+                        drawRoundRect(
+                            color = unselectedPillColor,
+                            topLeft = Offset(minLeft, minTop),
+                            size = trackSize,
+                            cornerRadius = CornerRadius(trackRadius, trackRadius)
+                        )
+                        val borderStrokePx = 1.dp.toPx()
+                        val halfStroke = borderStrokePx / 2f
+                        drawRoundRect(
+                            color = trackBorderColor,
+                            topLeft = Offset(minLeft + halfStroke, minTop + halfStroke),
+                            size = Size(
+                                width = (trackSize.width - borderStrokePx).coerceAtLeast(0f),
+                                height = (trackSize.height - borderStrokePx).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(trackRadius, trackRadius),
+                            style = Stroke(width = borderStrokePx)
+                        )
+                    }
+                } else {
+                    for (index in items.indices) {
+                        val rect = itemBounds[index] ?: continue
+                        val radiusPx = rect.height / 2f
+                        drawRoundRect(
+                            color = unselectedPillColor,
+                            topLeft = Offset(rect.left + offsetX, rect.top + offsetY),
+                            size = rect.size,
+                            cornerRadius = CornerRadius(radiusPx, radiusPx)
+                        )
+                    }
                 }
 
                 val useAnimatedBounds = hasInitializedIndicator && (hadValidSelection || !hasValidSelection)
@@ -216,12 +281,13 @@ fun SegmentedControl(
                     val radiusPx = drawHeight / 2f
                     drawRoundRect(
                         color = activeIndicatorColor.copy(alpha = activeIndicatorColor.alpha * indicatorAlpha),
-                        topLeft = Offset(drawLeft, drawTop),
+                        topLeft = Offset(drawLeft + offsetX, drawTop + offsetY),
                         size = Size(drawWidth, drawHeight),
                         cornerRadius = CornerRadius(radiusPx, radiusPx)
                     )
                 }
-            },
+            }
+            .padding(horizontal = outerHorizontalPadding, vertical = outerVerticalPadding),
         horizontalArrangement = Arrangement.spacedBy(itemSpacing),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -359,13 +425,7 @@ private fun SegmentedControlPreview() {
                     items = listOf("Buy", "Sell", "Transfer"),
                     defaultSelectedItemIndex = 2,
                     size = SegmentedControlSize.LARGE,
-                    equalWidth = true,
-                    modifier = Modifier.fillMaxWidth()
-                ) {}
-                SegmentedControl(
-                    items = listOf("Transfer In", "Transfer Out"),
-                    defaultSelectedItemIndex = 0,
-                    size = SegmentedControlSize.MEDIUM,
+                    style = SegmentedControlStyle.CONTAINED,
                     equalWidth = true,
                     modifier = Modifier.fillMaxWidth()
                 ) {}
@@ -373,6 +433,15 @@ private fun SegmentedControlPreview() {
                     items = periods,
                     defaultSelectedItemIndex = 0,
                     size = SegmentedControlSize.SMALL,
+                    style = SegmentedControlStyle.CONTAINED,
+                    equalWidth = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {}
+                SegmentedControl(
+                    items = listOf("Transfer In", "Transfer Out"),
+                    defaultSelectedItemIndex = 0,
+                    size = SegmentedControlSize.MEDIUM,
+                    style = SegmentedControlStyle.SEPARATED,
                     equalWidth = true,
                     modifier = Modifier.fillMaxWidth()
                 ) {}

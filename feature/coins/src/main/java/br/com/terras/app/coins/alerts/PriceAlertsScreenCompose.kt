@@ -106,6 +106,7 @@ import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.SegmentedControlSize
+import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -348,6 +349,7 @@ internal fun PriceAlertsScreenContent(
                         ),
                         defaultSelectedItemIndex = filterTabs.indexOf(selectedFilter).coerceAtLeast(0),
                         size = SegmentedControlSize.LARGE,
+                        style = SegmentedControlStyle.CONTAINED,
                         equalWidth = true,
                         chipHorizontalPadding = 8.dp,
                         itemTestTags = filterTabs.map { "alerts_filter_${it.name.lowercase(Locale.US)}" },
@@ -1073,6 +1075,7 @@ private fun EditPriceAlertSheet(
                     ),
                     defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
                     size = SegmentedControlSize.LARGE,
+                    style = SegmentedControlStyle.CONTAINED,
                     equalWidth = true,
                     itemTestTags = listOf(
                         "edit_alert_direction_above_chip",

@@ -51,6 +51,7 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.SegmentedControlSize
+import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
@@ -165,11 +166,13 @@ fun SettingsDrawerSheet(
                         DrawerOption(
                             value = AppCurrency.BRL,
                             label = stringResource(R.string.drawer_currency_brl),
+                            badge = stringResource(R.string.drawer_currency_brl_symbol),
                             testTag = "settings_currency_brl"
                         ),
                         DrawerOption(
                             value = AppCurrency.USD,
                             label = stringResource(R.string.drawer_currency_usd),
+                            badge = stringResource(R.string.drawer_currency_usd_symbol),
                             testTag = "settings_currency_usd"
                         )
                     ),
@@ -321,6 +324,7 @@ private fun <T> DrawerSegmentedOptionsRow(
         items = options.map { it.label },
         defaultSelectedItemIndex = selectedIndex,
         size = SegmentedControlSize.LARGE,
+        style = SegmentedControlStyle.CONTAINED,
         equalWidth = true,
         chipHorizontalPadding = 8.dp,
         itemTestTags = options.map { it.testTag },

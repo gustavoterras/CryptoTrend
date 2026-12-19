@@ -1331,7 +1331,7 @@ class DetailViewModel @Inject constructor(
 
         val existing = successChart.chart.chartData
         val effectiveAnchorVolume = knownAnchorVolume ?: resolveCoinGeckoAnchorVolume(existing)
-        val mergedPoints = if (DaysOfChart.resolveApiDays(successChart.days) > DaysOfChart.DAY.value) {
+        val mergedPoints = if (DaysOfChart.resolveApiDays(successChart.days) > 1) {
             mergeLiveCandleBatchIntoMultiDayChartPoints(
                 existing = existing,
                 candles = candles,
@@ -1420,7 +1420,7 @@ class DetailViewModel @Inject constructor(
         val successChart = chartState as? DetailState.SuccessChart ?: return chartState
         val existing = successChart.chart.chartData
         val last = existing.lastOrNull()
-        val isMultiDay = DaysOfChart.resolveApiDays(successChart.days) > DaysOfChart.DAY.value &&
+        val isMultiDay = DaysOfChart.resolveApiDays(successChart.days) > 1 &&
             existing.size >= 2
         val maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size)
         val updatedPoints = when {

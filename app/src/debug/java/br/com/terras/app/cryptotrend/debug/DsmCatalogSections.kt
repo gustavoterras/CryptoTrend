@@ -55,10 +55,22 @@ import br.com.terras.app.dsm.ui.component.MarketSortState
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleDropdown
+import br.com.terras.app.dsm.ui.component.RippleDropdownOption
+import br.com.terras.app.dsm.ui.component.SelectionTileGroup
+import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import androidx.compose.animation.AnimatedVisibility
+import br.com.terras.app.dsm.ui.component.FilterChipGroup
+import br.com.terras.app.dsm.ui.component.OptionChipGroup
+import br.com.terras.app.dsm.ui.component.OptionChipItem
+import br.com.terras.app.dsm.ui.component.OptionChipLayout
+import br.com.terras.app.dsm.ui.component.OptionChipSize
+import br.com.terras.app.dsm.ui.component.OptionChipStyle
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.SegmentedControlSize
+import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
+import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.theme.typography
 import br.com.terras.app.navigation.Screen
@@ -345,13 +357,27 @@ internal fun SegmentedControlCatalogSection() {
     var selectedTransferSubIndex by remember { mutableIntStateOf(0) }
     var selectedMediumIndex by remember { mutableIntStateOf(1) }
     var selectedSmallIndex by remember { mutableIntStateOf(0) }
+    var selectedStyle by remember { mutableStateOf(SegmentedControlStyle.CONTAINED) }
 
     CatalogSectionBlock(
         title = stringResource(R.string.dsm_sec_segmented),
-        subtitle = "Sizes (LARGE, MEDIUM, SMALL) · ${stringResource(R.string.dsm_label_selected, operations[selectedOperationIndex])}"
+        subtitle = "Style (${selectedStyle.name}) · Sizes (LARGE, MEDIUM, SMALL) · ${stringResource(R.string.dsm_label_selected, operations[selectedOperationIndex])}"
     ) {
+        OptionChipGroup(
+            items = listOf(
+                OptionChipItem(SegmentedControlStyle.SEPARATED, "SEPARATED", testTag = "dsm_seg_style_separated"),
+                OptionChipItem(SegmentedControlStyle.CONTAINED, "CONTAINED", testTag = "dsm_seg_style_contained")
+            ),
+            selectedValue = selectedStyle,
+            onSelect = { selectedStyle = it },
+            style = OptionChipStyle.SUBTLE,
+            layout = OptionChipLayout.EQUAL_WIDTH,
+            size = OptionChipSize.SMALL,
+            showSelectionDot = true
+        )
+
         Text(
-            text = "LARGE (Primary) → SMALL (Sub-option)",
+            text = "LARGE (Primary) → OptionChipGroup (Sub-group)",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -359,19 +385,23 @@ internal fun SegmentedControlCatalogSection() {
             items = operations,
             defaultSelectedItemIndex = selectedOperationIndex,
             size = SegmentedControlSize.LARGE,
+            style = selectedStyle,
             equalWidth = true,
             modifier = Modifier.fillMaxWidth(),
             onItemSelection = { selectedOperationIndex = it }
         )
 
         AnimatedVisibility(visible = selectedOperationIndex == 2) {
-            SegmentedControl(
-                items = transferSubOptions,
-                defaultSelectedItemIndex = selectedTransferSubIndex,
-                size = SegmentedControlSize.SMALL,
-                equalWidth = true,
-                modifier = Modifier.fillMaxWidth(),
-                onItemSelection = { selectedTransferSubIndex = it }
+            OptionChipGroup(
+                items = transferSubOptions.mapIndexed { idx, label ->
+                    OptionChipItem(value = idx, label = label)
+                },
+                selectedValue = selectedTransferSubIndex,
+                onSelect = { selectedTransferSubIndex = it },
+                style = OptionChipStyle.SUBTLE,
+                layout = OptionChipLayout.EQUAL_WIDTH,
+                size = OptionChipSize.SMALL,
+                showSelectionDot = true
             )
         }
 
@@ -384,6 +414,7 @@ internal fun SegmentedControlCatalogSection() {
             items = listOf("BRL", "USD", "BTC"),
             defaultSelectedItemIndex = selectedMediumIndex,
             size = SegmentedControlSize.MEDIUM,
+            style = selectedStyle,
             useFixedWidth = true,
             itemWidth = 68.dp,
             onItemSelection = { selectedMediumIndex = it }
@@ -398,9 +429,186 @@ internal fun SegmentedControlCatalogSection() {
             items = periods,
             defaultSelectedItemIndex = selectedSmallIndex,
             size = SegmentedControlSize.SMALL,
+            style = selectedStyle,
             equalWidth = true,
             modifier = Modifier.fillMaxWidth(),
             onItemSelection = { selectedSmallIndex = it }
+        )
+    }
+}
+
+@Composable
+internal fun OptionChipGroupCatalogSection() {
+    val operations = listOf("Buy", "Sell", "Transfer")
+    val transferDirections = listOf(
+        OptionChipItem("in", "Transfer In", testTag = "dsm_chip_transfer_in"),
+        OptionChipItem("out", "Transfer Out", testTag = "dsm_chip_transfer_out")
+    )
+    val alertModes = listOf("Price", "Confluence")
+    val upColor = MaterialTheme.colorScheme.scrim
+    val downColor = MaterialTheme.colorScheme.error
+    val quickPercentPresets = listOf(-10, -5, 5, 10).map { pct ->
+        val label = if (pct > 0) "+$pct%" else "$pct%"
+        OptionChipItem(
+            value = label,
+            label = label,
+            contentColor = if (pct >= 0) upColor else downColor,
+            testTag = "dsm_chip_preset_$label"
+        )
+    }
+    val networks = listOf(
+        OptionChipItem("all", "All", badge = "8"),
+        OptionChipItem("eth", "Ethereum", badge = "4"),
+        OptionChipItem("arb", "Arbitrum", badge = "2"),
+        OptionChipItem("sol", "Solana", badge = "1"),
+        OptionChipItem("btc", "Bitcoin", badge = "1")
+    )
+    val tagItems = listOf("Stablecoins", "Layer 1", "Layer 2", "DeFi", "RWA").map {
+        OptionChipItem(it, it, testTag = "dsm_chip_tag_$it")
+    }
+
+    var selectedOpIndex by remember { mutableIntStateOf(2) }
+    var selectedTransferDir by remember { mutableStateOf("in") }
+    var selectedAlertMode by remember { mutableIntStateOf(0) }
+    var selectedPreset by remember { mutableStateOf("+5%") }
+    var selectedNetwork by remember { mutableStateOf("all") }
+    var selectedTags by remember { mutableStateOf(setOf("Layer 1", "Stablecoins")) }
+
+    CatalogSectionBlock(
+        title = stringResource(R.string.dsm_sec_option_chips),
+        subtitle = "Companion for SegmentedControl · ${selectedTransferDir.uppercase()} · $selectedPreset · ${selectedTags.size} tags"
+    ) {
+        Text(
+            text = "SegmentedControl (Primary) → OptionChipGroup SUBTLE (EQUAL_WIDTH + dot)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SegmentedControl(
+            items = operations,
+            defaultSelectedItemIndex = selectedOpIndex,
+            size = SegmentedControlSize.LARGE,
+            style = SegmentedControlStyle.CONTAINED,
+            equalWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+            onItemSelection = { selectedOpIndex = it }
+        )
+        AnimatedVisibility(visible = selectedOpIndex == 2) {
+            OptionChipGroup(
+                items = transferDirections,
+                selectedValue = selectedTransferDir,
+                onSelect = { selectedTransferDir = it },
+                style = OptionChipStyle.SUBTLE,
+                layout = OptionChipLayout.EQUAL_WIDTH,
+                size = OptionChipSize.MEDIUM,
+                showSelectionDot = true
+            )
+        }
+
+        Text(
+            text = "SegmentedControl → OptionChipGroup OUTLINED (SMALL presets)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SegmentedControl(
+            items = alertModes,
+            defaultSelectedItemIndex = selectedAlertMode,
+            size = SegmentedControlSize.MEDIUM,
+            equalWidth = true,
+            modifier = Modifier.fillMaxWidth(),
+            onItemSelection = { selectedAlertMode = it }
+        )
+        OptionChipGroup(
+            items = quickPercentPresets,
+            selectedValue = selectedPreset,
+            onSelect = { selectedPreset = it },
+            style = OptionChipStyle.OUTLINED,
+            layout = OptionChipLayout.EQUAL_WIDTH,
+            size = OptionChipSize.SMALL,
+            useMoneyStyle = true
+        )
+
+        Text(
+            text = "TONAL (SCROLLABLE + badges)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OptionChipGroup(
+            items = networks,
+            selectedValue = selectedNetwork,
+            onSelect = { selectedNetwork = it },
+            style = OptionChipStyle.TONAL,
+            layout = OptionChipLayout.SCROLLABLE,
+            size = OptionChipSize.MEDIUM
+        )
+
+        Text(
+            text = "FilterChipGroup (Multi-select · WRAP + checkmark)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FilterChipGroup(
+            items = tagItems,
+            selectedValues = selectedTags,
+            onToggle = { tag ->
+                selectedTags = if (tag in selectedTags) selectedTags - tag else selectedTags + tag
+            },
+            style = OptionChipStyle.SUBTLE,
+            layout = OptionChipLayout.WRAP,
+            size = OptionChipSize.MEDIUM
+        )
+    }
+}
+
+@Composable
+internal fun SelectionTileCatalogSection() {
+    var selectedSignal by remember { mutableStateOf("BUY") }
+    val buyColor = TrendColor.UP.textColor
+    val sellColor = TrendColor.DOWN.textColor
+    val signalItems = listOf(
+        SelectionTileItem("BUY", "Buy", "≥ +22", buyColor, useMoneySubtitle = true, testTag = "dsm_tile_buy"),
+        SelectionTileItem("STRONG_BUY", "Strong Buy", "≥ +55", buyColor, useMoneySubtitle = true, testTag = "dsm_tile_strong_buy"),
+        SelectionTileItem("SELL", "Sell", "≤ -22", sellColor, useMoneySubtitle = true, testTag = "dsm_tile_sell"),
+        SelectionTileItem("STRONG_SELL", "Strong Sell", "≤ -55", sellColor, useMoneySubtitle = true, testTag = "dsm_tile_strong_sell")
+    )
+
+    CatalogSectionBlock(
+        title = stringResource(R.string.dsm_sec_selection_tiles),
+        subtitle = "2-column grid · semantic accents · ${stringResource(R.string.dsm_label_selected, selectedSignal)}"
+    ) {
+        SelectionTileGroup(
+            items = signalItems,
+            selectedValue = selectedSignal,
+            onSelect = { selectedSignal = it },
+            columns = 2
+        )
+    }
+}
+
+@Composable
+internal fun RippleDropdownCatalogSection() {
+    var selectedFrequency by remember { mutableStateOf("ONCE") }
+    val options = listOf(
+        RippleDropdownOption("ONCE", "Only once", "Triggers once and pauses automatically", testTag = "dsm_dd_once"),
+        RippleDropdownOption("DAILY", "Once a day", "Maximum one notification every 24h", testTag = "dsm_dd_daily"),
+        RippleDropdownOption("ALWAYS", "Always", "Repeats whenever condition is met", testTag = "dsm_dd_always")
+    )
+
+    CatalogSectionBlock(
+        title = stringResource(R.string.dsm_sec_dropdown),
+        subtitle = "Title + subtitle · checkmark · ${stringResource(R.string.dsm_label_selected, selectedFrequency)}"
+    ) {
+        RippleDropdown(
+            label = "Alert frequency",
+            options = options,
+            selectedValue = selectedFrequency,
+            onSelect = { selectedFrequency = it },
+            helperText = if (selectedFrequency == "ALWAYS") {
+                "Background checks respect system battery optimizations."
+            } else {
+                null
+            },
+            triggerTestTag = "dsm_dropdown_trigger",
+            menuTestTag = "dsm_dropdown_menu"
         )
     }
 }

@@ -2,8 +2,6 @@
 
 package br.com.terras.app.coins.alerts
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,17 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -51,10 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +57,10 @@ import br.com.terras.app.database.alerts.ConfluenceTradeType
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleDropdown
+import br.com.terras.app.dsm.ui.component.RippleDropdownOption
+import br.com.terras.app.dsm.ui.component.SelectionTileGroup
+import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -198,45 +190,29 @@ internal fun ConfluenceAlertFormFields(
                 color = MaterialTheme.colorScheme.surface
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ConfluenceSignalOptionTile(
-                    preset = ConfluenceAlertSignalPreset.BUY,
-                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.BUY,
-                    accentColor = buyColor,
-                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.BUY) },
-                    modifier = Modifier.weight(1f)
-                )
-                ConfluenceSignalOptionTile(
-                    preset = ConfluenceAlertSignalPreset.STRONG_BUY,
-                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.STRONG_BUY,
-                    accentColor = buyColor,
-                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.STRONG_BUY) },
-                    modifier = Modifier.weight(1f)
+            val signalTiles = listOf(
+                ConfluenceAlertSignalPreset.BUY,
+                ConfluenceAlertSignalPreset.STRONG_BUY,
+                ConfluenceAlertSignalPreset.SELL,
+                ConfluenceAlertSignalPreset.STRONG_SELL
+            ).map { preset ->
+                val operator = if (preset.isBullish) "≥" else "≤"
+                SelectionTileItem(
+                    value = preset,
+                    title = confluenceSignalLabel(preset.condition, preset.targetScore),
+                    subtitle = "$operator ${formatConfluenceSignedScore(preset.targetScore)}",
+                    accentColor = if (preset.isBullish) buyColor else sellColor,
+                    useMoneySubtitle = true,
+                    testTag = "confluence_alert_signal_${preset.name.lowercase(Locale.US)}"
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ConfluenceSignalOptionTile(
-                    preset = ConfluenceAlertSignalPreset.SELL,
-                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.SELL,
-                    accentColor = sellColor,
-                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.SELL) },
-                    modifier = Modifier.weight(1f)
-                )
-                ConfluenceSignalOptionTile(
-                    preset = ConfluenceAlertSignalPreset.STRONG_SELL,
-                    isSelected = selectedSignal == ConfluenceAlertSignalPreset.STRONG_SELL,
-                    accentColor = sellColor,
-                    onClick = { onSelectSignal(ConfluenceAlertSignalPreset.STRONG_SELL) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            SelectionTileGroup(
+                items = signalTiles,
+                selectedValue = selectedSignal,
+                onSelect = onSelectSignal,
+                columns = 2
+            )
 
             Text(
                 text = stringResource(R.string.alert_confluence_conflict_guard_note),
@@ -256,192 +232,37 @@ internal fun ConfluenceAlertFormFields(
 }
 
 @Composable
-private fun ConfluenceSignalOptionTile(
-    preset: ConfluenceAlertSignalPreset,
-    isSelected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val label = confluenceSignalLabel(preset.condition, preset.targetScore)
-    val operator = if (preset.isBullish) "≥" else "≤"
-    val thresholdText = "$operator ${formatConfluenceSignedScore(preset.targetScore)}"
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (isSelected) accentColor.copy(alpha = 0.14f) else Color.Transparent,
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) accentColor else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .heightIn(min = 58.dp)
-            .semantics {
-                role = Role.RadioButton
-                selected = isSelected
-            }
-            .testTag("confluence_alert_signal_${preset.name.lowercase(Locale.US)}")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected) accentColor else MaterialTheme.colorScheme.surface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = thresholdText,
-                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                fontWeight = FontWeight.Medium,
-                color = if (isSelected) accentColor.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
 internal fun AlertFrequencyDropdown(
     selectedFrequency: ConfluenceAlertFrequency,
     onSelectFrequency: (ConfluenceAlertFrequency) -> Unit,
     modifier: Modifier = Modifier,
     testTagPrefix: String = "confluence"
 ) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.alert_confluence_frequency_label),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.surface
+    val dropdownOptions = ConfluenceAlertFrequency.entries.map { option ->
+        RippleDropdownOption(
+            value = option,
+            title = confluenceFrequencyLabel(option),
+            subtitle = confluenceFrequencyDescription(option),
+            testTag = "${testTagPrefix}_frequency_option_${option.name.lowercase(Locale.US)}"
         )
-
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Surface(
-                onClick = { expanded = true },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics { role = Role.DropdownList }
-                    .testTag("${testTagPrefix}_frequency_dropdown")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = confluenceFrequencyLabel(selectedFrequency),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.surface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = confluenceFrequencyDescription(selectedFrequency),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.alert_confluence_frequency_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.background)
-                    .testTag("${testTagPrefix}_frequency_menu")
-            ) {
-                ConfluenceAlertFrequency.entries.forEach { option ->
-                    val isSelected = option == selectedFrequency
-                    DropdownMenuItem(
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = confluenceFrequencyLabel(option),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.scrim
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    }
-                                )
-                                Text(
-                                    text = confluenceFrequencyDescription(option),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.scrim,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            expanded = false
-                            onSelectFrequency(option)
-                        },
-                        modifier = Modifier.testTag(
-                            "${testTagPrefix}_frequency_option_${option.name.lowercase(Locale.US)}"
-                        )
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = selectedFrequency == ConfluenceAlertFrequency.ALWAYS) {
-            Text(
-                text = stringResource(R.string.alert_confluence_repeat_system_note),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                lineHeight = 15.sp,
-                modifier = Modifier.testTag("${testTagPrefix}_repeat_system_note")
-            )
-        }
     }
+
+    RippleDropdown(
+        options = dropdownOptions,
+        selectedValue = selectedFrequency,
+        onSelect = onSelectFrequency,
+        label = stringResource(R.string.alert_confluence_frequency_label),
+        helperText = if (selectedFrequency == ConfluenceAlertFrequency.ALWAYS) {
+            stringResource(R.string.alert_confluence_repeat_system_note)
+        } else {
+            null
+        },
+        helperTestTag = "${testTagPrefix}_repeat_system_note",
+        dropdownContentDescription = stringResource(R.string.alert_confluence_frequency_cd),
+        triggerTestTag = "${testTagPrefix}_frequency_dropdown",
+        menuTestTag = "${testTagPrefix}_frequency_menu",
+        modifier = modifier
+    )
 }
 
 @Composable

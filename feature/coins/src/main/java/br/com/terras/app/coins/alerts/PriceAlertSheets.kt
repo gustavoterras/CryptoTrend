@@ -102,6 +102,11 @@ import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
 import br.com.terras.app.database.alerts.PriceAlertDirection
 import br.com.terras.app.database.alerts.PriceAlertRecord
+import br.com.terras.app.dsm.ui.component.OptionChipGroup
+import br.com.terras.app.dsm.ui.component.OptionChipItem
+import br.com.terras.app.dsm.ui.component.OptionChipLayout
+import br.com.terras.app.dsm.ui.component.OptionChipSize
+import br.com.terras.app.dsm.ui.component.OptionChipStyle
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
@@ -109,6 +114,7 @@ import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SegmentedControl
 import br.com.terras.app.dsm.ui.component.SegmentedControlSize
+import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
@@ -467,6 +473,7 @@ fun PriceAlertQuickSheet(
                 ),
                 defaultSelectedItemIndex = modes.indexOf(activeMode).coerceAtLeast(0),
                 size = SegmentedControlSize.LARGE,
+                style = SegmentedControlStyle.CONTAINED,
                 equalWidth = true,
                 itemTestTags = modes.map { "quick_alert_mode_${it.name.lowercase(Locale.US)}" },
                 modifier = Modifier
@@ -492,67 +499,62 @@ fun PriceAlertQuickSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.surface
                     )
-                    val directions = listOf(PriceAlertDirection.ABOVE, PriceAlertDirection.BELOW)
-                    SegmentedControl(
-                        items = listOf(
-                            "▲ ${stringResource(R.string.alert_direction_above)}",
-                            "▼ ${stringResource(R.string.alert_direction_below)}"
+                    val directionItems = listOf(
+                        OptionChipItem(
+                            value = PriceAlertDirection.ABOVE,
+                            label = "▲ ${stringResource(R.string.alert_direction_above)}",
+                            testTag = "alert_direction_above_chip"
                         ),
-                        defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
-                        size = SegmentedControlSize.MEDIUM,
-                        equalWidth = true,
-                        itemTestTags = listOf(
-                            "alert_direction_above_chip",
-                            "alert_direction_below_chip"
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        onItemSelection = { index ->
-                            directions.getOrNull(index)?.let { selectedDirection = it }
-                        }
+                        OptionChipItem(
+                            value = PriceAlertDirection.BELOW,
+                            label = "▼ ${stringResource(R.string.alert_direction_below)}",
+                            testTag = "alert_direction_below_chip"
+                        )
+                    )
+                    OptionChipGroup(
+                        items = directionItems,
+                        selectedValue = selectedDirection,
+                        onSelect = { selectedDirection = it },
+                        style = OptionChipStyle.SUBTLE,
+                        layout = OptionChipLayout.EQUAL_WIDTH,
+                        size = OptionChipSize.MEDIUM,
+                        showSelectionDot = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
                 // Quick percentage chips when currentPrice > 0
                 if (currentPrice > 0.0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(-10, -5, 5, 10).forEach { pct ->
-                            val label = if (pct > 0) "+$pct%" else "$pct%"
-                            Surface(
-                                onClick = {
-                                    val computed = currentPrice * (1.0 + pct / 100.0)
-                                    selectedDirection = if (pct >= 0) PriceAlertDirection.ABOVE else PriceAlertDirection.BELOW
-                                    targetPriceInput = formatEditableTargetPrice(computed)
-                                    showValidationError = false
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("alert_preset_${pct}_chip")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (pct >= 0) {
-                                            MaterialTheme.colorScheme.scrim
-                                        } else {
-                                            MaterialTheme.colorScheme.error
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                    val presetOptions = listOf(-10, -5, 5, 10)
+                    val matchedPreset = presetOptions.firstOrNull { pct ->
+                        val expected = formatEditableTargetPrice(currentPrice * (1.0 + pct / 100.0))
+                        targetPriceInput == expected
                     }
+                    val upColor = MaterialTheme.colorScheme.scrim
+                    val downColor = MaterialTheme.colorScheme.error
+                    val presetItems = presetOptions.map { pct ->
+                        OptionChipItem(
+                            value = pct,
+                            label = if (pct > 0) "+$pct%" else "$pct%",
+                            contentColor = if (pct >= 0) upColor else downColor,
+                            testTag = "alert_preset_${pct}_chip"
+                        )
+                    }
+                    OptionChipGroup(
+                        items = presetItems,
+                        selectedValue = matchedPreset,
+                        onSelect = { pct ->
+                            val computed = currentPrice * (1.0 + pct / 100.0)
+                            selectedDirection = if (pct >= 0) PriceAlertDirection.ABOVE else PriceAlertDirection.BELOW
+                            targetPriceInput = formatEditableTargetPrice(computed)
+                            showValidationError = false
+                        },
+                        style = OptionChipStyle.OUTLINED,
+                        layout = OptionChipLayout.EQUAL_WIDTH,
+                        size = OptionChipSize.MEDIUM,
+                        useMoneyStyle = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // Target price input

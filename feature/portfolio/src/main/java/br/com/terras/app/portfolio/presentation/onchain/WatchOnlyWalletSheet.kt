@@ -430,6 +430,7 @@ internal fun WalletValidationFeedbackBanner(validation: WalletValidationResult) 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.error.copy(alpha = 0.08f))
                     .padding(12.dp)
                     .testTag("watchonly_security_blocked_banner"),

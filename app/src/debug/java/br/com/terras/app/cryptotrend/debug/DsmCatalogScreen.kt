@@ -3,7 +3,6 @@ package br.com.terras.app.cryptotrend.debug
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +50,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.R
+import br.com.terras.app.dsm.ui.component.OptionChipGroup
+import br.com.terras.app.dsm.ui.component.OptionChipItem
+import br.com.terras.app.dsm.ui.component.OptionChipLayout
+import br.com.terras.app.dsm.ui.component.OptionChipStyle
 import br.com.terras.app.dsm.ui.component.WebViewScreen
 import kotlinx.coroutines.launch
 
@@ -192,51 +194,21 @@ fun DsmCatalogScreen(
                     }
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CatalogCategory.entries.forEach { category ->
-                        val selected = selectedCategory == category
-                        Surface(
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.scrim
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(role = Role.Tab) { selectedCategory = category }
-                                .testTag("dsm_filter_chip_${category.name.lowercase()}")
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = stringResource(category.labelResId),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                    }
+                val categoryItems = CatalogCategory.entries.map { category ->
+                    OptionChipItem(
+                        value = category,
+                        label = stringResource(category.labelResId),
+                        testTag = "dsm_filter_chip_${category.name.lowercase()}"
+                    )
                 }
+                OptionChipGroup(
+                    items = categoryItems,
+                    selectedValue = selectedCategory,
+                    onSelect = { selectedCategory = it },
+                    style = OptionChipStyle.SUBTLE,
+                    layout = OptionChipLayout.SCROLLABLE,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                )
 
                 HorizontalDivider(
                     thickness = 1.dp,
@@ -283,6 +255,12 @@ fun DsmCatalogScreen(
                 item(key = "div_text_fields") { CatalogDivider() }
                 item(key = "segmented_control") { SegmentedControlCatalogSection() }
                 item(key = "div_segmented") { CatalogDivider() }
+                item(key = "option_chip_group") { OptionChipGroupCatalogSection() }
+                item(key = "div_option_chips") { CatalogDivider() }
+                item(key = "selection_tile_group") { SelectionTileCatalogSection() }
+                item(key = "div_selection_tiles") { CatalogDivider() }
+                item(key = "ripple_dropdown") { RippleDropdownCatalogSection() }
+                item(key = "div_dropdown") { CatalogDivider() }
                 item(key = "animated_actions") { AnimatedActionsCatalogSection() }
                 item(key = "div_actions") { CatalogDivider() }
                 item(key = "sort_bar") { MarketSortBarCatalogSection() }

@@ -247,17 +247,14 @@ private fun OrderBookContent(
     }
     val selectedStepDisplay = remember(
         selectedOptionStep,
-        snapshot.selectedStepFormatted,
-        safeFxRate,
-        priceLocale,
-        useCanonicalUsd
+        snapshot.selectedStepFormatted
     ) {
-        if (useCanonicalUsd && snapshot.selectedStepFormatted.isNotBlank()) {
-            snapshot.selectedStepFormatted
-        } else if (selectedOptionStep > 0.0) {
-            formatDisplayOrderBookStep(selectedOptionStep * safeFxRate, priceLocale)
-        } else {
-            snapshot.selectedStepFormatted
+        snapshot.selectedStepFormatted.ifBlank {
+            if (selectedOptionStep > 0.0) {
+                formatDisplayOrderBookStep(selectedOptionStep, Locale.US)
+            } else {
+                ""
+            }
         }
     }
 
@@ -376,13 +373,13 @@ private fun OrderBookContent(
                     ) {
                         snapshot.availableMultipliers.forEach { option ->
                             val isSelected = option.multiplier == snapshot.selectedMultiplier
-                            val optionStepDisplay = remember(option, safeFxRate, priceLocale, useCanonicalUsd) {
-                                if (useCanonicalUsd && option.stepFormatted.isNotBlank()) {
-                                    option.stepFormatted
-                                } else if (option.step > 0.0) {
-                                    formatDisplayOrderBookStep(option.step * safeFxRate, priceLocale)
-                                } else {
-                                    option.stepFormatted
+                            val optionStepDisplay = remember(option) {
+                                option.stepFormatted.ifBlank {
+                                    if (option.step > 0.0) {
+                                        formatDisplayOrderBookStep(option.step, Locale.US)
+                                    } else {
+                                        ""
+                                    }
                                 }
                             }
                             val optionLabel = remember(option, optionStepDisplay) {
@@ -1042,6 +1039,16 @@ private fun formatDisplayOrderBookStep(step: Double, locale: Locale): String {
     return formatter.format(safe)
 }
 
+private fun formatDisplayOrderBookPrice(value: Double, step: Double, locale: Locale): String {
+    val safeValue = if (value.isFinite() && value >= 0.0) value else 0.0
+    val decimals = orderBookStepDecimals(step)
+    val formatter = DecimalFormat.getCurrencyInstance(locale).apply {
+        maximumFractionDigits = decimals
+        minimumFractionDigits = decimals
+    }
+    return formatter.format(safeValue)
+}
+
 private fun formatDisplayBookRowPrice(
     entry: OrderBookEntryVO,
     stepUsd: Double,
@@ -1052,7 +1059,7 @@ private fun formatDisplayBookRowPrice(
     if (useCanonicalUsd && entry.priceFormatted.isNotBlank()) return entry.priceFormatted
     val converted = entry.price * fxRate
     return if (stepUsd > 0.0) {
-        formatDisplayOrderBookStep(converted, priceLocale)
+        formatDisplayOrderBookPrice(value = converted, step = stepUsd, locale = priceLocale)
     } else {
         converted.formatLivePrice(priceLocale)
     }

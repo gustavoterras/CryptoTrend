@@ -47,8 +47,10 @@ class CryptoTrendApplication : Application() {
         notificationHelper.ensureChannel()
         rewardedAdController.registerLifecycleCallbacks()
         applicationScope.launch {
-            AdMobInitializer.initialize(this@CryptoTrendApplication) {
-                rewardedAdController.preload()
+            AdMobInitializer.initialize(this@CryptoTrendApplication) { initialized ->
+                if (initialized) {
+                    rewardedAdController.preload()
+                }
             }
             runCatching {
                 alertScheduler.syncSchedule(alertRepository.hasActiveAlerts())

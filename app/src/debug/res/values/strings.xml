@@ -23,6 +23,9 @@
     <string name="dsm_sec_buttons">RippleButton</string>
     <string name="dsm_sec_text_fields">RippleTextField (Edit Text)</string>
     <string name="dsm_sec_segmented">SegmentedControl</string>
+    <string name="dsm_sec_option_chips">OptionChipGroup &amp; FilterChipGroup</string>
+    <string name="dsm_sec_selection_tiles">SelectionTileGroup</string>
+    <string name="dsm_sec_dropdown">RippleDropdown</string>
     <string name="dsm_sec_animated_actions">Animated Action Buttons</string>
     <string name="dsm_sec_sort_bar">MarketSortBar</string>
     <string name="dsm_sec_donut">AllocationDonutChart</string>

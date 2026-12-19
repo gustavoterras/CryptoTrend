@@ -1663,11 +1663,11 @@ class DetailViewModelTest {
             )
         )
         coEvery { userCase.getDetailById("bitcoin") } returns Result.success(restDetail)
-        coEvery { userCase.getChartDetailById("bitcoin", 1) } returns Result.success(restChart)
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.MINUTES_15.value) } returns Result.success(restChart)
         coEvery { userCase.getInsightsByCoinId("bitcoin") } returns Result.success(listOf(mockCoinInsightVOStub))
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
-        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.MINUTES_15.value))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
         val liveTimestamp = 1_764_150_600_000L
@@ -1687,7 +1687,7 @@ class DetailViewModelTest {
             )
         )
 
-        viewModel.handleIntent(DetailViewModel.DetailIntent.Refresh("bitcoin", days = 1))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.Refresh("bitcoin", days = DaysOfChart.MINUTES_15.value))
 
         val detailAfter = (viewModel.detail.value as SuccessDetail).coin
         Assert.assertEquals(622.5, detailAfter.rawPrice, 0.0001)
@@ -1713,10 +1713,10 @@ class DetailViewModelTest {
         coEvery { userCase.getDetailById("bitcoin") } returns Result.success(
             mockCoinDetailVOStub.copy(name = "Bitcoin", symbol = "BTC", rawPrice = 60_100.0)
         )
-        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.DAY.value) } returns Result.success(restChart)
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.MINUTES_15.value) } returns Result.success(restChart)
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail("bitcoin"))
-        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.DAY.value))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.MINUTES_15.value))
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
 
         webSocketService.candleBatchesFlow.tryEmit(

@@ -81,8 +81,9 @@ class DetailRepositoryImpl @Inject constructor(
 
     override suspend fun getChartDetailById(id: String, days: Int): Result<CoinDetailMarketChartResponse> {
         val cleanId = id.trim().lowercase(Locale.US)
-        val key = "coin_chart:$cleanId:$days:$CANONICAL_CURRENCY"
-        val ttlMillis = chartTtlMillis(days)
+        val resolvedApiDays = br.com.terras.app.coins.detail.presentation.DaysOfChart.resolveApiDays(days)
+        val key = "coin_chart:$cleanId:$resolvedApiDays:$CANONICAL_CURRENCY"
+        val ttlMillis = chartTtlMillis(resolvedApiDays)
 
         val snapshot = cacheStore.getSnapshot(key)
         val cached = snapshot?.let { cacheStore.decodeOrNull<CoinDetailMarketChartResponse>(it.payloadJson) }

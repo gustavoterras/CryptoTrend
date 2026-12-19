@@ -129,4 +129,35 @@ class TimeBucketedCandlePointsTest {
         assertEquals(fourHourMs, candles[1].endTimestampMillis - candles[1].startTimestampMillis)
         assertEquals(fourHourMs, candles[2].endTimestampMillis - candles[2].startTimestampMillis)
     }
+
+    @Test
+    fun `1d timeframe uses 24-hour daily candles backed by multi-day API history`() {
+        val dayMs = 24L * 3_600_000L
+        assertEquals("1d", DaysOfChart.DAY.text)
+        assertEquals(dayMs, DaysOfChart.DAY.candleIntervalMs)
+        assertEquals(30, DaysOfChart.DAY.apiDays)
+
+        val points = listOf(
+            pointAt("2026-12-16T02:00:00Z", 90_000.0),
+            pointAt("2026-12-16T22:00:00Z", 91_500.0),
+            pointAt("2026-12-17T01:00:00Z", 91_200.0),
+            pointAt("2026-12-17T18:00:00Z", 92_400.0),
+            pointAt("2026-12-18T00:30:00Z", 92_900.0)
+        )
+
+        val candles = points.toCandlePoints(
+            targetCount = DaysOfChart.DAY.targetCandleCount,
+            candleIntervalMs = DaysOfChart.DAY.candleIntervalMs,
+            zoneId = utc
+        )
+
+        assertEquals(3, candles.size)
+        assertEquals(Instant.parse("2026-12-16T00:00:00Z").toEpochMilli(), candles[0].startTimestampMillis)
+        assertEquals(Instant.parse("2026-12-17T00:00:00Z").toEpochMilli(), candles[0].endTimestampMillis)
+        assertEquals(Instant.parse("2026-12-17T00:00:00Z").toEpochMilli(), candles[1].startTimestampMillis)
+        assertEquals(Instant.parse("2026-12-18T00:00:00Z").toEpochMilli(), candles[2].startTimestampMillis)
+        assertEquals(dayMs, candles[0].endTimestampMillis - candles[0].startTimestampMillis)
+        assertEquals(dayMs, candles[1].endTimestampMillis - candles[1].startTimestampMillis)
+        assertEquals(dayMs, candles[2].endTimestampMillis - candles[2].startTimestampMillis)
+    }
 }
