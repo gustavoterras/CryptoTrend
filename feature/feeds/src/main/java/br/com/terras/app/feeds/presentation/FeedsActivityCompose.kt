@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -16,8 +17,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,8 +61,8 @@ fun FeedsActivityCompose(
             StickyHeaderView(title = stringResource(R.string.nav_news))
         }
     ) { innerPadding ->
-        val feedsState by viewModel.feeds.collectAsState()
-        val isRefreshing by viewModel.isRefreshing.collectAsState()
+        val feedsState by viewModel.feeds.collectAsStateWithLifecycle()
+        val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
         PullToRefreshWrapper(
             isRefreshing = isRefreshing,
@@ -92,6 +94,18 @@ private fun OnFeedsSuccess(
     topPadding: Dp,
     onItemClick: (String) -> Unit
 ) {
+    val seeMoreLabel = stringResource(R.string.action_see_more)
+    val keyedFeeds = remember(feeds) {
+        val seen = HashMap<String, Int>(feeds.size)
+        feeds.map { article ->
+            val base = article.url.ifBlank { "${article.title}_${article.urlToImage}" }
+            val count = seen.getOrDefault(base, 0)
+            seen[base] = count + 1
+            val key = if (count == 0) base else "$base#$count"
+            key to article
+        }
+    }
+
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(
@@ -99,17 +113,21 @@ private fun OnFeedsSuccess(
             bottom = 112.dp
         )
     ) {
-        items(feeds.size) {
-            feeds[it].run {
-                FeedsItemCompose(
-                    title,
-                    description,
-                    urlToImage,
-                    stringResource(R.string.action_see_more),
-                ) {
-                    onItemClick(url)
-                }
+        items(
+            items = keyedFeeds,
+            key = { (key, _) -> key },
+            contentType = { "feed_article" }
+        ) { (_, article) ->
+            val handleItemClick = remember(onItemClick, article.url) {
+                { onItemClick(article.url) }
             }
+            FeedsItemCompose(
+                articleTitle = article.title,
+                articleDescription = article.description,
+                articleImage = article.urlToImage,
+                articleSeeMore = seeMoreLabel,
+                navigationClick = handleItemClick
+            )
         }
     }
 }

@@ -306,6 +306,8 @@ fun CoinListItemView(
     }
 }
 
+private val TrendBadgeShape = RoundedCornerShape(6.dp)
+
 @Composable
 private fun TrendChangeBadge(
     coinId: String,
@@ -316,11 +318,10 @@ private fun TrendChangeBadge(
 ) {
     val hasBadgeBackground = trendColor != TrendColor.NONE
     val contentColor = if (hasBadgeBackground) trendColor.onColor else trendColor.textColor
-    val badgeShape = RoundedCornerShape(6.dp)
 
     Surface(
         color = trendColor.color,
-        shape = badgeShape,
+        shape = TrendBadgeShape,
         modifier = Modifier.testTag("coin_trend_badge_$coinId")
     ) {
         Row(

@@ -192,7 +192,7 @@ fun FloatBottomNavigation(
     val stretchDistancePx = with(density) { 88.dp.toPx() }
 
     val targetCenterX = itemCenterXMap[selectedIndex] ?: (buttonSizePx / 2f)
-    val animatedCenterX by animateFloatAsState(
+    val animatedCenterXState = animateFloatAsState(
         targetValue = if (isScrubbing) scrubFingerX else targetCenterX,
         animationSpec = if (isScrubbing) {
             spring(
@@ -208,7 +208,7 @@ fun FloatBottomNavigation(
         label = "liquidGlassDropletX"
     )
 
-    val scrubMagnify by animateFloatAsState(
+    val scrubMagnifyState = animateFloatAsState(
         targetValue = if (isScrubbing) 1.13f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -217,10 +217,9 @@ fun FloatBottomNavigation(
         label = "liquidGlassDropletScrubScale"
     )
 
-    val dropletTravelDelta = abs(animatedCenterX - (if (isScrubbing) scrubFingerX else targetCenterX))
-    val liquidStretch = (dropletTravelDelta / stretchDistancePx).coerceIn(0f, 1f)
-    val dropletScaleX = scrubMagnify * (1f + liquidStretch * 0.22f)
-    val dropletScaleY = scrubMagnify * (1f - liquidStretch * 0.08f)
+    val currentScrubbing by rememberUpdatedState(isScrubbing)
+    val currentScrubFingerX by rememberUpdatedState(scrubFingerX)
+    val currentTargetCenterX by rememberUpdatedState(targetCenterX)
 
     val glassBaseTint = if (isDark) {
         MaterialTheme.colorScheme.primary
@@ -280,9 +279,17 @@ fun FloatBottomNavigation(
                     baseTint = glassBaseTint,
                     accentTint = accentEmerald,
                     blurRadius = 20.dp,
-                    lensCenterXProvider = { paddingPx + animatedCenterX },
-                    lensRadiusProvider = { (dropletWidthPx * 0.62f) * scrubMagnify },
-                    lensZoomProvider = { if (isScrubbing) 1.38f else 1.05f + liquidStretch * 0.2f }
+                    lensCenterXProvider = { paddingPx + animatedCenterXState.value },
+                    lensRadiusProvider = { (dropletWidthPx * 0.62f) * scrubMagnifyState.value },
+                    lensZoomProvider = {
+                        if (currentScrubbing) {
+                            1.38f
+                        } else {
+                            val delta = abs(animatedCenterXState.value - currentTargetCenterX)
+                            val stretch = (delta / stretchDistancePx).coerceIn(0f, 1f)
+                            1.05f + stretch * 0.2f
+                        }
+                    }
                 )
                 .testTag("floating_bottom_navigation")
         ) {
@@ -294,27 +301,29 @@ fun FloatBottomNavigation(
                     }
                     .pointerInput(isCollapsed, items.size) {
                         if (isCollapsed || items.size <= 1) return@pointerInput
+                        var cachedCenters: List<Pair<Int, Float>> = emptyList()
+                        var minX = 0f
+                        var maxX = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { startOffset ->
-                                val centers = itemCenterXMap.entries.sortedBy { it.key }
-                                if (centers.isEmpty()) return@detectHorizontalDragGestures
-                                val minX = centers.first().value
-                                val maxX = centers.last().value
+                                cachedCenters = itemCenterXMap.entries
+                                    .sortedBy { it.key }
+                                    .map { it.key to it.value }
+                                if (cachedCenters.isEmpty()) return@detectHorizontalDragGestures
+                                minX = cachedCenters.first().second
+                                maxX = cachedCenters.last().second
                                 isScrubbing = true
                                 scrubFingerX = startOffset.x.coerceIn(minX, maxX)
-                                val nearest = centers.minByOrNull { abs(it.value - scrubFingerX) }?.key
+                                val nearest = cachedCenters.minByOrNull { abs(it.second - scrubFingerX) }?.first
                                     ?: currentSelectedIndex
                                 scrubHoveredIndex = nearest
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
-                                val centers = itemCenterXMap.entries.sortedBy { it.key }
-                                if (centers.isEmpty()) return@detectHorizontalDragGestures
-                                val minX = centers.first().value
-                                val maxX = centers.last().value
+                                if (cachedCenters.isEmpty()) return@detectHorizontalDragGestures
                                 scrubFingerX = (scrubFingerX + dragAmount).coerceIn(minX, maxX)
-                                val nearest = centers.minByOrNull { abs(it.value - scrubFingerX) }?.key
+                                val nearest = cachedCenters.minByOrNull { abs(it.second - scrubFingerX) }?.first
                                     ?: scrubHoveredIndex
                                 if (nearest != scrubHoveredIndex) {
                                     scrubHoveredIndex = nearest
@@ -324,12 +333,14 @@ fun FloatBottomNavigation(
                             onDragEnd = {
                                 val chosen = scrubHoveredIndex
                                 isScrubbing = false
+                                cachedCenters = emptyList()
                                 if (chosen != currentSelectedIndex) {
                                     currentNavigateToIndex(chosen)
                                 }
                             },
                             onDragCancel = {
                                 isScrubbing = false
+                                cachedCenters = emptyList()
                                 scrubHoveredIndex = currentSelectedIndex
                             }
                         )
@@ -346,14 +357,18 @@ fun FloatBottomNavigation(
                             .align(Alignment.CenterStart)
                             .offset {
                                 IntOffset(
-                                    x = (animatedCenterX - dropletWidthPx / 2f).roundToInt(),
+                                    x = (animatedCenterXState.value - dropletWidthPx / 2f).roundToInt(),
                                     y = 0
                                 )
                             }
                             .size(width = dropletWidthDp, height = dropletHeightDp)
                             .graphicsLayer {
-                                scaleX = dropletScaleX
-                                scaleY = dropletScaleY
+                                val refX = if (currentScrubbing) currentScrubFingerX else currentTargetCenterX
+                                val delta = abs(animatedCenterXState.value - refX)
+                                val stretch = (delta / stretchDistancePx).coerceIn(0f, 1f)
+                                val magnify = scrubMagnifyState.value
+                                scaleX = magnify * (1f + stretch * 0.22f)
+                                scaleY = magnify * (1f - stretch * 0.08f)
                             }
                     )
                 }
@@ -414,7 +429,11 @@ fun FloatBottomNavigation(
                                         val parentCoords = innerContainerCoords
                                         if (parentCoords != null && parentCoords.isAttached && itemCoords.isAttached) {
                                             val localX = parentCoords.localPositionOf(itemCoords, Offset.Zero).x
-                                            itemCenterXMap[index] = localX + itemCoords.size.width / 2f
+                                            val centerX = localX + itemCoords.size.width / 2f
+                                            val prev = itemCenterXMap[index]
+                                            if (prev == null || abs(prev - centerX) > 0.5f) {
+                                                itemCenterXMap[index] = centerX
+                                            }
                                         }
                                     },
                                     onClick = {

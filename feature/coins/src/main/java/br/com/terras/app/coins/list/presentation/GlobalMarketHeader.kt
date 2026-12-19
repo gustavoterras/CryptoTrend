@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -329,8 +330,11 @@ private fun GlobalMarketSideBySideHeader(
                 modifier = Modifier
                     .weight(0.91f)
                     .onGloballyPositioned { coords ->
-                        sectionCenters[GlobalHeaderSection.FEAR_GREED] =
-                            coords.positionInParent().x + coords.size.width / 2f
+                        val center = coords.positionInParent().x + coords.size.width / 2f
+                        val prev = sectionCenters[GlobalHeaderSection.FEAR_GREED]
+                        if (prev == null || abs(prev - center) > 0.5f) {
+                            sectionCenters[GlobalHeaderSection.FEAR_GREED] = center
+                        }
                     }
             )
             SectionVerticalDivider(dividerColor)
@@ -341,8 +345,11 @@ private fun GlobalMarketSideBySideHeader(
                 modifier = Modifier
                     .weight(0.91f)
                     .onGloballyPositioned { coords ->
-                        sectionCenters[GlobalHeaderSection.ALTCOIN_SEASON] =
-                            coords.positionInParent().x + coords.size.width / 2f
+                        val center = coords.positionInParent().x + coords.size.width / 2f
+                        val prev = sectionCenters[GlobalHeaderSection.ALTCOIN_SEASON]
+                        if (prev == null || abs(prev - center) > 0.5f) {
+                            sectionCenters[GlobalHeaderSection.ALTCOIN_SEASON] = center
+                        }
                     }
             )
             SectionVerticalDivider(dividerColor)
@@ -354,8 +361,11 @@ private fun GlobalMarketSideBySideHeader(
                 modifier = Modifier
                     .weight(1.22f)
                     .onGloballyPositioned { coords ->
-                        sectionCenters[GlobalHeaderSection.MARKET_CAP] =
-                            coords.positionInParent().x + coords.size.width / 2f
+                        val center = coords.positionInParent().x + coords.size.width / 2f
+                        val prev = sectionCenters[GlobalHeaderSection.MARKET_CAP]
+                        if (prev == null || abs(prev - center) > 0.5f) {
+                            sectionCenters[GlobalHeaderSection.MARKET_CAP] = center
+                        }
                     }
             )
             SectionVerticalDivider(dividerColor)
@@ -367,8 +377,11 @@ private fun GlobalMarketSideBySideHeader(
                 modifier = Modifier
                     .weight(0.96f)
                     .onGloballyPositioned { coords ->
-                        sectionCenters[GlobalHeaderSection.VOLUME] =
-                            coords.positionInParent().x + coords.size.width / 2f
+                        val center = coords.positionInParent().x + coords.size.width / 2f
+                        val prev = sectionCenters[GlobalHeaderSection.VOLUME]
+                        if (prev == null || abs(prev - center) > 0.5f) {
+                            sectionCenters[GlobalHeaderSection.VOLUME] = center
+                        }
                     }
             )
         }

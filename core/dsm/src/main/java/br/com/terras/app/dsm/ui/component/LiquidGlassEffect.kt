@@ -7,8 +7,9 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -45,6 +46,8 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+private const val PASSIVE_BACKDROP_SYNC_INTERVAL_MS = 80L
+
 /**
  * Shared live backdrop state used to render real-time frosted blur and optical
  * Liquid Glass refraction behind floating surfaces without extra dependencies.
@@ -63,23 +66,57 @@ class LiquidGlassBackdropState internal constructor() {
     internal var backdropTick by mutableLongStateOf(0L)
     internal var isRecordingSource: Boolean = false
 
+    @Volatile
+    internal var sourceDrawVersion: Long = 0L
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var syncScheduled = false
+    private var immediateSyncScheduled = false
+    private var passiveSyncScheduled = false
+    private var lastBackdropSyncUptimeMs = 0L
+
+    private val immediateSyncRunnable = Runnable {
+        immediateSyncScheduled = false
+        lastBackdropSyncUptimeMs = SystemClock.uptimeMillis()
+        backdropTick += 1L
+    }
+
+    private val passiveSyncRunnable = Runnable {
+        passiveSyncScheduled = false
+        lastBackdropSyncUptimeMs = SystemClock.uptimeMillis()
+        backdropTick += 1L
+    }
 
     /**
      * Signals floating Liquid Glass overlays to re-composite the latest backdrop pixels
      * during scroll or route transitions without causing Compose recomposition.
+     * Coalesces multiple events within the same frame into a single tick.
      */
     fun notifyBackdropChanged() {
-        backdropTick += 1L
+        if (immediateSyncScheduled) return
+        immediateSyncScheduled = true
+        if (passiveSyncScheduled) {
+            mainHandler.removeCallbacks(passiveSyncRunnable)
+            passiveSyncScheduled = false
+        }
+        mainHandler.post(immediateSyncRunnable)
     }
 
+    /**
+     * Throttled sync for passive background redraws (e.g. ambient animations, shimmer, or
+     * live tickers) so floating glass orbs stay fresh without driving continuous 120fps
+     * full-screen blur + shader passes.
+     */
     internal fun scheduleBackdropSync() {
-        if (syncScheduled) return
-        syncScheduled = true
-        mainHandler.post {
-            syncScheduled = false
-            backdropTick += 1L
+        if (immediateSyncScheduled || passiveSyncScheduled) return
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - lastBackdropSyncUptimeMs
+        if (elapsed >= PASSIVE_BACKDROP_SYNC_INTERVAL_MS) {
+            immediateSyncScheduled = true
+            mainHandler.post(immediateSyncRunnable)
+        } else {
+            passiveSyncScheduled = true
+            val delay = (PASSIVE_BACKDROP_SYNC_INTERVAL_MS - elapsed).coerceAtLeast(16L)
+            mainHandler.postDelayed(passiveSyncRunnable, delay)
         }
     }
 }
@@ -101,7 +138,11 @@ fun Modifier.liquidGlassBackdropSource(
 ): Modifier =
     this
         .onGloballyPositioned { coordinates ->
-            state.sourceWindowOffset = coordinates.positionInWindow()
+            val newOffset = coordinates.positionInWindow()
+            val prev = state.sourceWindowOffset
+            if (abs(newOffset.x - prev.x) > 0.5f || abs(newOffset.y - prev.y) > 0.5f) {
+                state.sourceWindowOffset = newOffset
+            }
         }
         .drawWithContent {
             val node = state.sourceRenderNode
@@ -129,10 +170,14 @@ fun Modifier.liquidGlassBackdropSource(
                     node.endRecording()
                 }
                 nativeCanvas.drawRenderNode(node)
-                if (!state.hasRecordedBackdrop) {
+                state.sourceDrawVersion += 1L
+                val isFirstRecord = !state.hasRecordedBackdrop
+                if (isFirstRecord) {
                     state.hasRecordedBackdrop = true
+                    state.notifyBackdropChanged()
+                } else {
+                    state.scheduleBackdropSync()
                 }
-                state.scheduleBackdropSync()
             } else {
                 drawContent()
             }
@@ -176,13 +221,12 @@ fun LiquidGlassDroplet(
     isEmphasized: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        val radius = size.height / 2f
-        val cornerRadius = CornerRadius(radius, radius)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val radius = size.height / 2f
+            val cornerRadius = CornerRadius(radius, radius)
 
-        // 1. Ambient emerald caustic glow inside the droplet
-        drawRoundRect(
-            brush = Brush.radialGradient(
+            val ambientBrush = Brush.radialGradient(
                 colors = if (isDark) {
                     listOf(
                         accentColor.copy(alpha = if (isEmphasized) 0.36f else 0.26f),
@@ -198,48 +242,75 @@ fun LiquidGlassDroplet(
                 },
                 center = Offset(size.width * 0.5f, size.height * 0.38f),
                 radius = size.maxDimension * 0.72f
-            ),
-            cornerRadius = cornerRadius
-        )
+            )
 
-        // 2. Top curved liquid specular highlight crescent
-        val highlightInsetX = size.width * 0.14f
-        val highlightInsetY = size.height * 0.08f
-        drawRoundRect(
-            brush = Brush.verticalGradient(
+            val highlightInsetX = size.width * 0.14f
+            val highlightInsetY = size.height * 0.08f
+            val highlightTopLeft = Offset(highlightInsetX, highlightInsetY)
+            val highlightSize = Size(
+                width = (size.width - highlightInsetX * 2f).coerceAtLeast(0f),
+                height = size.height * 0.44f
+            )
+            val highlightCorner = CornerRadius(radius * 0.85f, radius * 0.85f)
+            val highlightBrush = Brush.verticalGradient(
                 0.0f to Color.White.copy(alpha = if (isDark) 0.34f else 0.90f),
                 0.48f to Color.White.copy(alpha = if (isDark) 0.06f else 0.24f),
                 1.0f to Color.Transparent
-            ),
-            topLeft = Offset(highlightInsetX, highlightInsetY),
-            size = Size(
-                width = (size.width - highlightInsetX * 2f).coerceAtLeast(0f),
-                height = size.height * 0.44f
-            ),
-            cornerRadius = CornerRadius(radius * 0.85f, radius * 0.85f)
-        )
+            )
 
-        // 3. Liquid droplet glass bevel border (bright white top arc -> emerald bottom glint)
-        val strokePx = 1.dp.toPx()
-        val halfStroke = strokePx / 2f
-        drawRoundRect(
-            brush = Brush.verticalGradient(
+            val strokePx = 1.dp.toPx()
+            val halfStroke = strokePx / 2f
+            val borderTopLeft = Offset(halfStroke, halfStroke)
+            val borderSize = Size(
+                width = (size.width - strokePx).coerceAtLeast(0f),
+                height = (size.height - strokePx).coerceAtLeast(0f)
+            )
+            val borderCorner = CornerRadius(
+                (radius - halfStroke).coerceAtLeast(0f),
+                (radius - halfStroke).coerceAtLeast(0f)
+            )
+            val borderBrush = Brush.verticalGradient(
                 0.0f to Color.White.copy(alpha = if (isDark) 0.46f else 0.95f),
                 0.55f to accentColor.copy(alpha = if (isDark) 0.20f else 0.18f),
                 1.0f to accentColor.copy(alpha = if (isDark) 0.48f else 0.34f)
-            ),
-            topLeft = Offset(halfStroke, halfStroke),
-            size = Size(
-                width = (size.width - strokePx).coerceAtLeast(0f),
-                height = (size.height - strokePx).coerceAtLeast(0f)
-            ),
-            cornerRadius = CornerRadius(
-                (radius - halfStroke).coerceAtLeast(0f),
-                (radius - halfStroke).coerceAtLeast(0f)
-            ),
-            style = Stroke(width = strokePx)
-        )
-    }
+            )
+            val borderStroke = Stroke(width = strokePx)
+
+            onDrawBehind {
+                drawRoundRect(brush = ambientBrush, cornerRadius = cornerRadius)
+                drawRoundRect(
+                    brush = highlightBrush,
+                    topLeft = highlightTopLeft,
+                    size = highlightSize,
+                    cornerRadius = highlightCorner
+                )
+                drawRoundRect(
+                    brush = borderBrush,
+                    topLeft = borderTopLeft,
+                    size = borderSize,
+                    cornerRadius = borderCorner,
+                    style = borderStroke
+                )
+            }
+        }
+    )
+}
+
+private class LiquidGlassEffectCache {
+    var lastSourceVersion: Long = -1L
+    var lastDx: Float = Float.NaN
+    var lastDy: Float = Float.NaN
+    var lastPillW: Int = -1
+    var lastPillH: Int = -1
+    var lastFallbackArgb: Int = 0
+    var lastBlurPx: Float = -1f
+    var lastLensCenterX: Float = Float.NaN
+    var lastLensRadius: Float = Float.NaN
+    var lastLensZoom: Float = Float.NaN
+    var lastIsDark: Boolean? = null
+
+    var cachedBlurEffect: RenderEffect? = null
+    var cachedFinalEffect: RenderEffect? = null
 }
 
 /**
@@ -276,10 +347,15 @@ fun Modifier.liquidGlassSurface(
             null
         }
     }
+    val effectCache = remember { LiquidGlassEffectCache() }
 
     this
         .onGloballyPositioned { coordinates ->
-            targetWindowOffset = coordinates.positionInWindow()
+            val newOffset = coordinates.positionInWindow()
+            val prev = targetWindowOffset
+            if (abs(newOffset.x - prev.x) > 0.5f || abs(newOffset.y - prev.y) > 0.5f) {
+                targetWindowOffset = newOffset
+            }
         }
         .clip(shape)
         .drawWithCache {
@@ -288,6 +364,9 @@ fun Modifier.liquidGlassSurface(
             val cornerRadiusPx = size.height / 2f
             val borderWidthPx = 1.25.dp.toPx()
             val innerHairlinePx = 0.75.dp.toPx()
+            val innerHairlineStroke = Stroke(width = innerHairlinePx)
+            val outerBorderStroke = Stroke(width = borderWidthPx)
+            val backdropFallbackArgb = backdropFallbackColor.toArgb()
 
             val specularSheenBrush = if (isDark) {
                 Brush.verticalGradient(
@@ -357,15 +436,17 @@ fun Modifier.liquidGlassSurface(
                     drawLiveRefractedBackdrop(
                         nativeCanvas = nativeCanvas,
                         sourceNode = sourceNode!!,
+                        sourceVersion = backdropState!!.sourceDrawVersion,
                         effectNode = effectRenderNode!!,
                         runtimeShader = runtimeShader,
-                        sourceWindowOffset = backdropState!!.sourceWindowOffset,
+                        cache = effectCache,
+                        sourceWindowOffset = backdropState.sourceWindowOffset,
                         targetWindowOffset = targetWindowOffset,
                         pillSize = size,
                         blurPx = blurPx,
                         padPx = padPx,
                         isDark = isDark,
-                        backdropFallbackColor = backdropFallbackColor,
+                        backdropFallbackArgb = backdropFallbackArgb,
                         lensCenterX = lensCenterXProvider(),
                         lensRadius = lensRadiusProvider(),
                         lensZoom = lensZoomProvider()
@@ -401,7 +482,7 @@ fun Modifier.liquidGlassSurface(
                             (cornerRadiusPx - innerInset).coerceAtLeast(0f),
                             (cornerRadiusPx - innerInset).coerceAtLeast(0f)
                         ),
-                        style = Stroke(width = innerHairlinePx)
+                        style = innerHairlineStroke
                     )
                 }
 
@@ -418,7 +499,7 @@ fun Modifier.liquidGlassSurface(
                         (cornerRadiusPx - halfStroke).coerceAtLeast(0f),
                         (cornerRadiusPx - halfStroke).coerceAtLeast(0f)
                     ),
-                    style = Stroke(width = borderWidthPx)
+                    style = outerBorderStroke
                 )
             }
         }
@@ -428,15 +509,17 @@ fun Modifier.liquidGlassSurface(
 private fun drawLiveRefractedBackdrop(
     nativeCanvas: android.graphics.Canvas,
     sourceNode: RenderNode,
+    sourceVersion: Long,
     effectNode: RenderNode,
     runtimeShader: RuntimeShader?,
+    cache: LiquidGlassEffectCache,
     sourceWindowOffset: Offset,
     targetWindowOffset: Offset,
     pillSize: Size,
     blurPx: Float,
     padPx: Int,
     isDark: Boolean,
-    backdropFallbackColor: Color,
+    backdropFallbackArgb: Int,
     lensCenterX: Float,
     lensRadius: Float,
     lensZoom: Float
@@ -449,45 +532,82 @@ private fun drawLiveRefractedBackdrop(
     val dx = targetWindowOffset.x - sourceWindowOffset.x
     val dy = targetWindowOffset.y - sourceWindowOffset.y
 
-    effectNode.setPosition(0, 0, effectW, effectH)
-    val recordingCanvas = effectNode.beginRecording()
-    try {
-        recordingCanvas.drawColor(backdropFallbackColor.toArgb())
-        recordingCanvas.translate(-(dx - padPx), -(dy - padPx))
-        recordingCanvas.drawRenderNode(sourceNode)
-    } finally {
-        effectNode.endRecording()
+    val needsRecord = !effectNode.hasDisplayList() ||
+        cache.lastSourceVersion != sourceVersion ||
+        cache.lastDx != dx ||
+        cache.lastDy != dy ||
+        cache.lastPillW != pillW ||
+        cache.lastPillH != pillH ||
+        cache.lastFallbackArgb != backdropFallbackArgb
+
+    if (needsRecord) {
+        effectNode.setPosition(0, 0, effectW, effectH)
+        val recordingCanvas = effectNode.beginRecording()
+        try {
+            recordingCanvas.drawColor(backdropFallbackArgb)
+            recordingCanvas.translate(-(dx - padPx), -(dy - padPx))
+            recordingCanvas.drawRenderNode(sourceNode)
+        } finally {
+            effectNode.endRecording()
+        }
+        cache.lastSourceVersion = sourceVersion
+        cache.lastDx = dx
+        cache.lastDy = dy
+        cache.lastPillW = pillW
+        cache.lastPillH = pillH
+        cache.lastFallbackArgb = backdropFallbackArgb
     }
 
-    val blurEffect = RenderEffect.createBlurEffect(
-        blurPx,
-        blurPx,
-        Shader.TileMode.CLAMP
-    )
-
-    val renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
-        runCatching {
-            runtimeShader.setFloatUniform("pillOrigin", padPx.toFloat(), padPx.toFloat())
-            runtimeShader.setFloatUniform("pillSize", pillSize.width, pillSize.height)
-            runtimeShader.setFloatUniform("cornerRadius", pillSize.height * 0.5f)
-            runtimeShader.setFloatUniform(
-                "lensCenter",
-                if (lensCenterX >= 0f) padPx + lensCenterX else -1000f,
-                padPx + pillSize.height * 0.5f
-            )
-            runtimeShader.setFloatUniform("lensRadius", lensRadius)
-            runtimeShader.setFloatUniform("lensZoom", lensZoom)
-            runtimeShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-            RenderEffect.createChainEffect(
-                RenderEffect.createRuntimeShaderEffect(runtimeShader, "content"),
-                blurEffect
-            )
-        }.getOrElse { blurEffect }
+    val blurChanged = cache.cachedBlurEffect == null || abs(cache.lastBlurPx - blurPx) > 0.25f
+    val blurEffect = if (blurChanged) {
+        RenderEffect.createBlurEffect(
+            blurPx,
+            blurPx,
+            Shader.TileMode.CLAMP
+        ).also {
+            cache.cachedBlurEffect = it
+            cache.lastBlurPx = blurPx
+        }
     } else {
-        blurEffect
+        cache.cachedBlurEffect!!
     }
 
-    effectNode.setRenderEffect(renderEffect)
+    val lensChanged = blurChanged ||
+        cache.cachedFinalEffect == null ||
+        cache.lastIsDark != isDark ||
+        abs(cache.lastLensCenterX - lensCenterX) > 0.5f ||
+        abs(cache.lastLensRadius - lensRadius) > 0.5f ||
+        abs(cache.lastLensZoom - lensZoom) > 0.01f
+
+    if (lensChanged) {
+        val renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
+            runCatching {
+                runtimeShader.setFloatUniform("pillOrigin", padPx.toFloat(), padPx.toFloat())
+                runtimeShader.setFloatUniform("pillSize", pillSize.width, pillSize.height)
+                runtimeShader.setFloatUniform("cornerRadius", pillSize.height * 0.5f)
+                runtimeShader.setFloatUniform(
+                    "lensCenter",
+                    if (lensCenterX >= 0f) padPx + lensCenterX else -1000f,
+                    padPx + pillSize.height * 0.5f
+                )
+                runtimeShader.setFloatUniform("lensRadius", lensRadius)
+                runtimeShader.setFloatUniform("lensZoom", lensZoom)
+                runtimeShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
+                RenderEffect.createChainEffect(
+                    RenderEffect.createRuntimeShaderEffect(runtimeShader, "content"),
+                    blurEffect
+                )
+            }.getOrElse { blurEffect }
+        } else {
+            blurEffect
+        }
+        effectNode.setRenderEffect(renderEffect)
+        cache.cachedFinalEffect = renderEffect
+        cache.lastIsDark = isDark
+        cache.lastLensCenterX = lensCenterX
+        cache.lastLensRadius = lensRadius
+        cache.lastLensZoom = lensZoom
+    }
 
     val saveCount = nativeCanvas.save()
     try {

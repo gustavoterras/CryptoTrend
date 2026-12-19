@@ -1036,60 +1036,13 @@ fun OnCoinDetailSuccess(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val isDark = LocalIsDarkTheme.current
-                        val upFlashColor = MaterialTheme.colorScheme.scrim
-                        val downFlashColor = if (isDark) Color(0xFFFF6B63) else Color(0xFFE04838)
-                        val defaultPriceColor = MaterialTheme.colorScheme.surface
-                        var priceFlashColor by remember(state.coin.symbol, state.coin.name) {
-                            mutableStateOf<Color?>(null)
-                        }
-                        var lastObservedPrice by remember(state.coin.symbol, state.coin.name) {
-                            mutableStateOf<Double?>(null)
-                        }
-
-                        LaunchedEffect(state.coin.rawPrice) {
-                            val current = state.coin.rawPrice
-                            val previous = lastObservedPrice
-                            if (current.isFinite() && current > 0.0) {
-                                if (previous != null && current != previous) {
-                                    priceFlashColor = if (current > previous) upFlashColor else downFlashColor
-                                    lastObservedPrice = current
-                                    delay(750L)
-                                    priceFlashColor = null
-                                } else {
-                                    lastObservedPrice = current
-                                }
-                            }
-                        }
-
-                        val animatedPriceColor by animateColorAsState(
-                            targetValue = priceFlashColor ?: defaultPriceColor,
-                            animationSpec = tween(durationMillis = if (priceFlashColor != null) 140 else 550),
-                            label = "detailPriceFlashColor"
+                        HeroPriceDisplay(
+                            symbol = state.coin.symbol,
+                            name = state.coin.name,
+                            rawPrice = state.coin.rawPrice,
+                            effectiveFxRate = effectiveFxRate,
+                            displayedHeroPrice = displayedHeroPrice
                         )
-                        val detailPriceFontSize = when {
-                            displayedHeroPrice.length >= 18 -> 28.sp
-                            displayedHeroPrice.length >= 15 -> 31.sp
-                            displayedHeroPrice.length >= 12 -> 34.sp
-                            else -> 36.sp
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            OdometerText(
-                                text = displayedHeroPrice,
-                                rawValue = state.coin.rawPrice * effectiveFxRate,
-                                animateChanges = true,
-                                style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
-                                fontSize = detailPriceFontSize,
-                                fontWeight = FontWeight.Bold,
-                                color = animatedPriceColor
-                            )
-                        }
 
                         Row(
                             modifier = Modifier
@@ -2734,5 +2687,68 @@ private fun CoinsActivityComposePreview() {
             selectedDaysOfChart = {}
             )
         }
+    }
+}
+
+@Composable
+private fun HeroPriceDisplay(
+    symbol: String,
+    name: String,
+    rawPrice: Double,
+    effectiveFxRate: Double,
+    displayedHeroPrice: String
+) {
+    val isDark = LocalIsDarkTheme.current
+    val upFlashColor = MaterialTheme.colorScheme.scrim
+    val downFlashColor = if (isDark) Color(0xFFFF6B63) else Color(0xFFE04838)
+    val defaultPriceColor = MaterialTheme.colorScheme.surface
+    var priceFlashColor by remember(symbol, name) {
+        mutableStateOf<Color?>(null)
+    }
+    var lastObservedPrice by remember(symbol, name) {
+        mutableStateOf<Double?>(null)
+    }
+
+    LaunchedEffect(rawPrice) {
+        val previous = lastObservedPrice
+        if (rawPrice.isFinite() && rawPrice > 0.0) {
+            if (previous != null && rawPrice != previous) {
+                priceFlashColor = if (rawPrice > previous) upFlashColor else downFlashColor
+                lastObservedPrice = rawPrice
+                delay(750L)
+                priceFlashColor = null
+            } else {
+                lastObservedPrice = rawPrice
+            }
+        }
+    }
+
+    val animatedPriceColor by animateColorAsState(
+        targetValue = priceFlashColor ?: defaultPriceColor,
+        animationSpec = tween(durationMillis = if (priceFlashColor != null) 140 else 550),
+        label = "detailPriceFlashColor"
+    )
+    val detailPriceFontSize = when {
+        displayedHeroPrice.length >= 18 -> 28.sp
+        displayedHeroPrice.length >= 15 -> 31.sp
+        displayedHeroPrice.length >= 12 -> 34.sp
+        else -> 36.sp
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        OdometerText(
+            text = displayedHeroPrice,
+            rawValue = rawPrice * effectiveFxRate,
+            animateChanges = true,
+            style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
+            fontSize = detailPriceFontSize,
+            fontWeight = FontWeight.Bold,
+            color = animatedPriceColor
+        )
     }
 }

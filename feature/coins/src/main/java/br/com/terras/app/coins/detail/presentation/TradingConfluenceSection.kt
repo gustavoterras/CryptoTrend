@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -224,13 +226,13 @@ private fun ConfluenceScoreHistoryChart(
     sellColor: Color,
     markerColor: Color
 ) {
-    val animatedLatestScore by animateFloatAsState(
+    val animatedLatestScoreState = animateFloatAsState(
         targetValue = currentScore.coerceIn(-100, 100).toFloat(),
         animationSpec = tween(durationMillis = 240),
         label = "confluenceLatestScoreY"
     )
     val pulseTransition = rememberInfiniteTransition(label = "confluenceLatestPointPulse")
-    val pulseProgress by pulseTransition.animateFloat(
+    val pulseProgressState = pulseTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -239,7 +241,7 @@ private fun ConfluenceScoreHistoryChart(
         ),
         label = "confluencePulseRipple"
     )
-    val pulseCoreAlpha by pulseTransition.animateFloat(
+    val pulseCoreAlphaState = pulseTransition.animateFloat(
         initialValue = 0.55f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -253,6 +255,15 @@ private fun ConfluenceScoreHistoryChart(
     val locale = defaultContentLocale()
     val timeFormatter = remember(locale) {
         DateTimeFormatter.ofPattern("HH:mm:ss", locale)
+    }
+    val prefixScores = remember(scoreHistory) {
+        if (scoreHistory.size >= 2) {
+            FloatArray(scoreHistory.size - 1) { idx ->
+                scoreHistory[idx].score.coerceIn(-100, 100).toFloat()
+            }
+        } else {
+            FloatArray(0)
+        }
     }
     val startLabel = remember(scoreHistory.firstOrNull()?.timestampMillis, scoreHistory.size, timeFormatter) {
         val firstTs = scoreHistory.firstOrNull()?.timestampMillis
@@ -279,202 +290,223 @@ private fun ConfluenceScoreHistoryChart(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .testTag("confluence_score_history_chart")
-            ) {
-                val leftPad = 5.dp.toPx()
-                val topPad = 10.dp.toPx()
-                val bottomPad = 10.dp.toPx()
-                val rightPad = 10.dp.toPx()
-                val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-                val usableWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                val plotEndX = leftPad + usableWidth
+                    .drawWithCache {
+                        val leftPad = 5.dp.toPx()
+                        val topPad = 10.dp.toPx()
+                        val bottomPad = 10.dp.toPx()
+                        val rightPad = 10.dp.toPx()
+                        val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                        val usableWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                        val plotEndX = leftPad + usableWidth
 
-                fun yForScore(score: Float): Float {
-                    val norm = ((score.coerceIn(-100f, 100f) + 100f) / 200f)
-                    return topPad + usableHeight * (1f - norm)
-                }
-
-                val zeroY = yForScore(0f)
-                val strongBuyY = yForScore(55f)
-                val strongSellY = yForScore(-55f)
-
-                // Subtle Strong Buy (+55..+100) and Strong Sell (-55..-100) reference zones
-                drawRect(
-                    color = buyColor.copy(alpha = 0.06f),
-                    topLeft = Offset(leftPad, topPad),
-                    size = Size(usableWidth, (strongBuyY - topPad).coerceAtLeast(0f))
-                )
-                drawRect(
-                    color = sellColor.copy(alpha = 0.06f),
-                    topLeft = Offset(leftPad, strongSellY),
-                    size = Size(usableWidth, (topPad + usableHeight - strongSellY).coerceAtLeast(0f))
-                )
-
-                val fineDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
-                drawLine(
-                    color = buyColor.copy(alpha = 0.30f),
-                    start = Offset(leftPad, strongBuyY),
-                    end = Offset(plotEndX, strongBuyY),
-                    strokeWidth = 0.9.dp.toPx(),
-                    pathEffect = fineDash
-                )
-                drawLine(
-                    color = sellColor.copy(alpha = 0.30f),
-                    start = Offset(leftPad, strongSellY),
-                    end = Offset(plotEndX, strongSellY),
-                    strokeWidth = 0.9.dp.toPx(),
-                    pathEffect = fineDash
-                )
-
-                // Centerline at 0
-                drawLine(
-                    color = zeroLineColor,
-                    start = Offset(leftPad, zeroY),
-                    end = Offset(plotEndX, zeroY),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-                )
-
-                val seriesScores: List<Float> = when {
-                    scoreHistory.size >= 2 -> scoreHistory.dropLast(1).map { it.score.coerceIn(-100, 100).toFloat() } + animatedLatestScore
-                    else -> listOf(animatedLatestScore, animatedLatestScore)
-                }
-
-                val count = seriesScores.size
-                val firstTs = scoreHistory.firstOrNull()?.timestampMillis
-                val lastTs = scoreHistory.lastOrNull()?.timestampMillis
-                val hasTimeSpan = scoreHistory.size >= 2 &&
-                    firstTs != null &&
-                    lastTs != null &&
-                    lastTs > firstTs
-                val timeSpan = if (hasTimeSpan) (lastTs!! - firstTs!!).toFloat() else 1f
-                fun xForIndex(index: Int): Float {
-                    return if (hasTimeSpan && index in scoreHistory.indices) {
-                        val fraction = ((scoreHistory[index].timestampMillis - firstTs!!) / timeSpan)
-                            .coerceIn(0f, 1f)
-                        leftPad + fraction * usableWidth
-                    } else if (count > 1) {
-                        leftPad + index * (usableWidth / (count - 1).toFloat())
-                    } else {
-                        leftPad + usableWidth
-                    }
-                }
-                val strokeWidthPx = 2.dp.toPx()
-
-                // Draw bipolar segments split cleanly at zero crossings
-                for (i in 0 until count - 1) {
-                    val s1 = seriesScores[i]
-                    val s2 = seriesScores[i + 1]
-                    val x1 = xForIndex(i)
-                    val x2 = xForIndex(i + 1)
-                    val y1 = yForScore(s1)
-                    val y2 = yForScore(s2)
-
-                    val crossesZero = (s1 > 0f && s2 < 0f) || (s1 < 0f && s2 > 0f)
-                    if (crossesZero) {
-                        val t = (s1 / (s1 - s2)).coerceIn(0f, 1f)
-                        val crossX = x1 + (x2 - x1) * t
-                        drawBipolarSegment(
-                            xStart = x1,
-                            yStart = y1,
-                            xEnd = crossX,
-                            yEnd = zeroY,
-                            zeroY = zeroY,
-                            isBullish = s1 >= 0f,
-                            buyColor = buyColor,
-                            sellColor = sellColor,
-                            strokeWidthPx = strokeWidthPx
-                        )
-                        drawBipolarSegment(
-                            xStart = crossX,
-                            yStart = zeroY,
-                            xEnd = x2,
-                            yEnd = y2,
-                            zeroY = zeroY,
-                            isBullish = s2 >= 0f,
-                            buyColor = buyColor,
-                            sellColor = sellColor,
-                            strokeWidthPx = strokeWidthPx
-                        )
-                    } else {
-                        val isBullish = if (s1 == 0f && s2 == 0f) {
-                            currentScore >= 0
-                        } else {
-                            (s1 + s2) >= 0f
+                        fun yForScore(score: Float): Float {
+                            val norm = ((score.coerceIn(-100f, 100f) + 100f) / 200f)
+                            return topPad + usableHeight * (1f - norm)
                         }
-                        drawBipolarSegment(
-                            xStart = x1,
-                            yStart = y1,
-                            xEnd = x2,
-                            yEnd = y2,
-                            zeroY = zeroY,
-                            isBullish = isBullish,
-                            buyColor = buyColor,
-                            sellColor = sellColor,
-                            strokeWidthPx = strokeWidthPx
-                        )
-                    }
-                }
 
-                // Standardized hollow-ring event markers matching LineChartCompose & BarChartCompose
-                val eventDotRadiusPx = 3.5.dp.toPx()
-                val eventDotStrokePx = 2.dp.toPx()
-                if (scoreHistory.size >= 2) {
-                    scoreHistory.forEachIndexed { idx, point ->
-                        if (idx < count - 1 && point.isKeyEvent) {
-                            val px = xForIndex(idx)
-                            val py = yForScore(point.score.coerceIn(-100, 100).toFloat())
-                            val ptColor = when (point.verdict) {
-                                TradingVerdict.STRONG_BUY, TradingVerdict.BUY -> buyColor
-                                TradingVerdict.STRONG_SELL, TradingVerdict.SELL -> sellColor
-                                TradingVerdict.NEUTRAL -> zeroLineColor
+                        val zeroY = yForScore(0f)
+                        val strongBuyY = yForScore(55f)
+                        val strongSellY = yForScore(-55f)
+                        val fineDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                        val zeroDash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                        val fineStrokePx = 0.9.dp.toPx()
+                        val zeroStrokePx = 1.dp.toPx()
+                        val strokeWidthPx = 2.dp.toPx()
+                        val eventDotRadiusPx = 3.5.dp.toPx()
+                        val eventDotStrokePx = 2.dp.toPx()
+                        val haloMinRadius = 3.5.dp.toPx()
+                        val haloMaxRadius = 9.5.dp.toPx()
+                        val endpointBorderRadius = 4.2.dp.toPx()
+                        val endpointCoreRadius = 3.0.dp.toPx()
+                        val buyZoneColor = buyColor.copy(alpha = 0.06f)
+                        val sellZoneColor = sellColor.copy(alpha = 0.06f)
+                        val buyDashColor = buyColor.copy(alpha = 0.30f)
+                        val sellDashColor = sellColor.copy(alpha = 0.30f)
+                        val buyZoneHeight = (strongBuyY - topPad).coerceAtLeast(0f)
+                        val sellZoneHeight = (topPad + usableHeight - strongSellY).coerceAtLeast(0f)
+
+                        val count = if (scoreHistory.size >= 2) prefixScores.size + 1 else 2
+                        val firstTs = scoreHistory.firstOrNull()?.timestampMillis
+                        val lastTs = scoreHistory.lastOrNull()?.timestampMillis
+                        val hasTimeSpan = scoreHistory.size >= 2 &&
+                            firstTs != null &&
+                            lastTs != null &&
+                            lastTs > firstTs
+                        val timeSpan = if (hasTimeSpan) (lastTs!! - firstTs!!).toFloat() else 1f
+                        fun xForIndex(index: Int): Float {
+                            return if (hasTimeSpan && index in scoreHistory.indices) {
+                                val fraction = ((scoreHistory[index].timestampMillis - firstTs!!) / timeSpan)
+                                    .coerceIn(0f, 1f)
+                                leftPad + fraction * usableWidth
+                            } else if (count > 1) {
+                                leftPad + index * (usableWidth / (count - 1).toFloat())
+                            } else {
+                                leftPad + usableWidth
                             }
+                        }
+
+                        onDrawBehind {
+                            val animatedLatestScore = animatedLatestScoreState.value
+                            val pulseProgress = pulseProgressState.value
+                            val pulseCoreAlpha = pulseCoreAlphaState.value
+
+                            // Subtle Strong Buy (+55..+100) and Strong Sell (-55..-100) reference zones
+                            drawRect(
+                                color = buyZoneColor,
+                                topLeft = Offset(leftPad, topPad),
+                                size = Size(usableWidth, buyZoneHeight)
+                            )
+                            drawRect(
+                                color = sellZoneColor,
+                                topLeft = Offset(leftPad, strongSellY),
+                                size = Size(usableWidth, sellZoneHeight)
+                            )
+
+                            drawLine(
+                                color = buyDashColor,
+                                start = Offset(leftPad, strongBuyY),
+                                end = Offset(plotEndX, strongBuyY),
+                                strokeWidth = fineStrokePx,
+                                pathEffect = fineDash
+                            )
+                            drawLine(
+                                color = sellDashColor,
+                                start = Offset(leftPad, strongSellY),
+                                end = Offset(plotEndX, strongSellY),
+                                strokeWidth = fineStrokePx,
+                                pathEffect = fineDash
+                            )
+
+                            // Centerline at 0
+                            drawLine(
+                                color = zeroLineColor,
+                                start = Offset(leftPad, zeroY),
+                                end = Offset(plotEndX, zeroY),
+                                strokeWidth = zeroStrokePx,
+                                pathEffect = zeroDash
+                            )
+
+                            fun scoreAt(index: Int): Float {
+                                return if (scoreHistory.size >= 2) {
+                                    if (index < prefixScores.size) prefixScores[index] else animatedLatestScore
+                                } else {
+                                    animatedLatestScore
+                                }
+                            }
+
+                            // Draw bipolar segments split cleanly at zero crossings
+                            for (i in 0 until count - 1) {
+                                val s1 = scoreAt(i)
+                                val s2 = scoreAt(i + 1)
+                                val x1 = xForIndex(i)
+                                val x2 = xForIndex(i + 1)
+                                val y1 = yForScore(s1)
+                                val y2 = yForScore(s2)
+
+                                val crossesZero = (s1 > 0f && s2 < 0f) || (s1 < 0f && s2 > 0f)
+                                if (crossesZero) {
+                                    val t = (s1 / (s1 - s2)).coerceIn(0f, 1f)
+                                    val crossX = x1 + (x2 - x1) * t
+                                    drawBipolarSegment(
+                                        xStart = x1,
+                                        yStart = y1,
+                                        xEnd = crossX,
+                                        yEnd = zeroY,
+                                        zeroY = zeroY,
+                                        isBullish = s1 >= 0f,
+                                        buyColor = buyColor,
+                                        sellColor = sellColor,
+                                        strokeWidthPx = strokeWidthPx
+                                    )
+                                    drawBipolarSegment(
+                                        xStart = crossX,
+                                        yStart = zeroY,
+                                        xEnd = x2,
+                                        yEnd = y2,
+                                        zeroY = zeroY,
+                                        isBullish = s2 >= 0f,
+                                        buyColor = buyColor,
+                                        sellColor = sellColor,
+                                        strokeWidthPx = strokeWidthPx
+                                    )
+                                } else {
+                                    val isBullish = if (s1 == 0f && s2 == 0f) {
+                                        currentScore >= 0
+                                    } else {
+                                        (s1 + s2) >= 0f
+                                    }
+                                    drawBipolarSegment(
+                                        xStart = x1,
+                                        yStart = y1,
+                                        xEnd = x2,
+                                        yEnd = y2,
+                                        zeroY = zeroY,
+                                        isBullish = isBullish,
+                                        buyColor = buyColor,
+                                        sellColor = sellColor,
+                                        strokeWidthPx = strokeWidthPx
+                                    )
+                                }
+                            }
+
+                            // Standardized hollow-ring event markers matching LineChartCompose & BarChartCompose
+                            if (scoreHistory.size >= 2) {
+                                scoreHistory.forEachIndexed { idx, point ->
+                                    if (idx < count - 1 && point.isKeyEvent) {
+                                        val px = xForIndex(idx)
+                                        val py = yForScore(point.score.coerceIn(-100, 100).toFloat())
+                                        val ptColor = when (point.verdict) {
+                                            TradingVerdict.STRONG_BUY, TradingVerdict.BUY -> buyColor
+                                            TradingVerdict.STRONG_SELL, TradingVerdict.SELL -> sellColor
+                                            TradingVerdict.NEUTRAL -> zeroLineColor
+                                        }
+                                        drawCircle(
+                                            color = surfaceBackgroundColor,
+                                            radius = eventDotRadiusPx,
+                                            center = Offset(px, py),
+                                            style = Fill
+                                        )
+                                        drawCircle(
+                                            color = ptColor,
+                                            radius = eventDotRadiusPx,
+                                            center = Offset(px, py),
+                                            style = Stroke(width = eventDotStrokePx)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Standardized live pulsing endpoint matching LineChartCompose & BarChartCompose
+                            val lastX = plotEndX
+                            val lastY = yForScore(animatedLatestScore)
+                            val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
+                            val currentHaloAlpha = (1f - pulseProgress) * 0.36f
                             drawCircle(
-                                color = surfaceBackgroundColor,
-                                radius = eventDotRadiusPx,
-                                center = Offset(px, py),
+                                color = markerColor.copy(alpha = currentHaloAlpha),
+                                radius = currentHaloRadius,
+                                center = Offset(lastX, lastY),
                                 style = Fill
                             )
                             drawCircle(
-                                color = ptColor,
-                                radius = eventDotRadiusPx,
-                                center = Offset(px, py),
-                                style = Stroke(width = eventDotStrokePx)
+                                color = surfaceBackgroundColor,
+                                radius = endpointBorderRadius,
+                                center = Offset(lastX, lastY),
+                                style = Fill
+                            )
+                            drawCircle(
+                                color = markerColor.copy(alpha = pulseCoreAlpha),
+                                radius = endpointCoreRadius,
+                                center = Offset(lastX, lastY),
+                                style = Fill
                             )
                         }
                     }
-                }
-
-                // Standardized live pulsing endpoint matching LineChartCompose & BarChartCompose
-                val lastX = plotEndX
-                val lastY = yForScore(animatedLatestScore)
-                val haloMinRadius = 3.5.dp.toPx()
-                val haloMaxRadius = 9.5.dp.toPx()
-                val currentHaloRadius = haloMinRadius + (haloMaxRadius - haloMinRadius) * pulseProgress
-                val currentHaloAlpha = (1f - pulseProgress) * 0.36f
-                drawCircle(
-                    color = markerColor.copy(alpha = currentHaloAlpha),
-                    radius = currentHaloRadius,
-                    center = Offset(lastX, lastY),
-                    style = Fill
-                )
-                drawCircle(
-                    color = surfaceBackgroundColor,
-                    radius = 4.2.dp.toPx(),
-                    center = Offset(lastX, lastY),
-                    style = Fill
-                )
-                drawCircle(
-                    color = markerColor.copy(alpha = pulseCoreAlpha),
-                    radius = 3.0.dp.toPx(),
-                    center = Offset(lastX, lastY),
-                    style = Fill
-                )
-            }
+            )
 
             // Compact vertical scale labels (+100 / +55 / 0 / -55 / -100)
             Column(

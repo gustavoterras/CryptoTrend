@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +88,7 @@ fun AnimatedAiButton(
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val infiniteTransition = rememberInfiniteTransition(label = "ai_wave_button")
-    val progress by infiniteTransition.animateFloat(
+    val progressState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -98,7 +97,7 @@ fun AnimatedAiButton(
         ),
         label = "ai_wave_progress"
     )
-    val cycle by infiniteTransition.animateFloat(
+    val cycleState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -199,6 +198,38 @@ fun AnimatedAiButton(
     val questionHookPath = remember { Path() }
     val questionSegmentPath = remember { Path() }
     val questionPathMeasure = remember { PathMeasure() }
+    val wavePaths = remember { Array(3) { Path() } }
+    val baseWaveConfigs = remember(skyCyanColors, royalBlueToGoldColors, goldAccentColors) {
+        listOf(
+            AiButtonWaveLayer(
+                freqCycles = 2.0f,
+                speedMultiplier = 3,
+                phaseOffset = 0.0f,
+                amplitudeFraction = 0.31f,
+                colors = skyCyanColors,
+                strokeDp = 2.15f,
+                strokeAlpha = 0.98f
+            ),
+            AiButtonWaveLayer(
+                freqCycles = 2.65f,
+                speedMultiplier = -2,
+                phaseOffset = 1.4f,
+                amplitudeFraction = 0.23f,
+                colors = royalBlueToGoldColors,
+                strokeDp = 1.65f,
+                strokeAlpha = 0.86f
+            ),
+            AiButtonWaveLayer(
+                freqCycles = 3.25f,
+                speedMultiplier = 4,
+                phaseOffset = 2.7f,
+                amplitudeFraction = 0.16f,
+                colors = goldAccentColors,
+                strokeDp = 1.25f,
+                strokeAlpha = 0.68f
+            )
+        )
+    }
 
     Box(
         modifier = modifier
@@ -217,6 +248,8 @@ fun AnimatedAiButton(
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
+            val progress = progressState.value
+            val cycle = cycleState.value
             val twoPi = (2.0 * PI).toFloat()
             val tauProgress = progress * twoPi
             val speechMod = 0.72f + 0.28f * abs(
@@ -427,41 +460,20 @@ fun AnimatedAiButton(
                     primaryStrokeFactor
                 )
 
-                val layers = listOf(
-                    AiButtonWaveLayer(
-                        freqCycles = 2.0f,
-                        speedMultiplier = 3,
-                        phaseOffset = 0.0f,
-                        amplitudeFraction = 0.31f * speechMod * waveSpread,
-                        colors = skyCyanColors,
-                        strokeDp = primaryStrokeDp,
-                        strokeAlpha = 0.98f * primaryWaveAlpha
-                    ),
-                    AiButtonWaveLayer(
-                        freqCycles = 2.65f,
-                        speedMultiplier = -2,
-                        phaseOffset = 1.4f,
-                        amplitudeFraction = 0.23f * (1.15f - speechMod * 0.30f) * waveSpread,
-                        colors = royalBlueToGoldColors,
-                        strokeDp = 1.65f,
-                        strokeAlpha = 0.86f * secondaryWaveAlpha
-                    ),
-                    AiButtonWaveLayer(
-                        freqCycles = 3.25f,
-                        speedMultiplier = 4,
-                        phaseOffset = 2.7f,
-                        amplitudeFraction = 0.16f * speechMod * waveSpread,
-                        colors = goldAccentColors,
-                        strokeDp = 1.25f,
-                        strokeAlpha = 0.68f * secondaryWaveAlpha
-                    )
-                )
-
                 val steps = 44
-                layers.forEach { layer ->
-                    if (layer.strokeAlpha > 0.01f) {
-                        val strokePath = Path()
-                        val maxAmp = h * layer.amplitudeFraction
+                for (layerIndex in baseWaveConfigs.indices) {
+                    val layer = baseWaveConfigs[layerIndex]
+                    val layerAlpha = layer.strokeAlpha * if (layerIndex == 0) primaryWaveAlpha else secondaryWaveAlpha
+                    if (layerAlpha > 0.01f) {
+                        val strokePath = wavePaths[layerIndex]
+                        strokePath.reset()
+                        val ampFactor = when (layerIndex) {
+                            0 -> layer.amplitudeFraction * speechMod * waveSpread
+                            1 -> layer.amplitudeFraction * (1.15f - speechMod * 0.30f) * waveSpread
+                            else -> layer.amplitudeFraction * speechMod * waveSpread
+                        }
+                        val maxAmp = h * ampFactor
+                        val strokeDp = if (layerIndex == 0) primaryStrokeDp else layer.strokeDp
 
                         for (i in 0..steps) {
                             val xNorm = i.toFloat() / steps.toFloat()
@@ -488,12 +500,13 @@ fun AnimatedAiButton(
                         drawPath(
                             path = strokePath,
                             brush = Brush.horizontalGradient(
-                                colors = layer.colors.map { it.copy(alpha = layer.strokeAlpha) },
+                                colors = layer.colors,
                                 startX = (waveStartX - 1f),
                                 endX = (waveEndX + 1f)
                             ),
+                            alpha = layerAlpha,
                             style = Stroke(
-                                width = layer.strokeDp.dp.toPx(),
+                                width = strokeDp.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round
                             )
@@ -595,10 +608,11 @@ fun AnimatedAiButton(
                     drawPath(
                         path = questionSegmentPath,
                         brush = Brush.linearGradient(
-                            colors = accentGradientColors.map { it.copy(alpha = questionHookAlpha) },
+                            colors = accentGradientColors,
                             start = Offset(qCenterX - w * 0.20f - gradientShift, qTopY),
                             end = Offset(qCenterX + w * 0.20f + gradientShift, qDotY)
                         ),
+                        alpha = questionHookAlpha,
                         style = Stroke(
                             width = qStrokeWidth,
                             cap = StrokeCap.Round,
