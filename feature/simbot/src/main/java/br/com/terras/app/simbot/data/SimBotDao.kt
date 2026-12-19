@@ -101,13 +101,8 @@ interface SimBotDao {
         resetLedgerEntry: SimulatedLedgerEntryEntity,
         keepReportHistory: Boolean
     ) {
-        if (keepReportHistory) {
-            archiveCurrentSessionTrades()
-        } else {
-            deleteAllEvents()
-            deleteAllLedgerEntries()
-            deleteAllTrades()
-        }
+        // Always archive orders so historical opening/closing dates remain intact for reports
+        archiveCurrentSessionTrades()
         upsertAccount(newAccount)
         insertLedgerEntry(resetLedgerEntry)
     }

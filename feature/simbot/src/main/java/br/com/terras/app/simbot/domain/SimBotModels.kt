@@ -231,6 +231,7 @@ enum class SimLedgerEntryType {
 enum class SimTradeEventType {
     ARMED,
     ENTRY_FILLED,
+    STOP_ORDER_CREATED,
     TP1_HIT_BE_MOVED,
     TP2_HIT,
     STOP_LOSS_HIT,

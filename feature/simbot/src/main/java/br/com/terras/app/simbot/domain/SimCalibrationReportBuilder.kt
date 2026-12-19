@@ -1,5 +1,6 @@
 package br.com.terras.app.simbot.domain
 
+import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
 
@@ -236,7 +237,7 @@ object SimCalibrationReportBuilder {
     fun exportCsv(trades: List<SimulatedTrade>): String {
         val sb = StringBuilder()
         sb.appendLine(
-            "id,coin,profile,direction,status,style,anchor,horizon,entry_score,verdict,agreement_pct,regime,atr_pct," +
+            "id,coin,profile,direction,status,opened_at,executed_at,closed_at,style,anchor,horizon,entry_score,verdict,agreement_pct,regime,atr_pct," +
                 "avg_entry,initial_sl,current_sl,tp1,tp2,planned_rr,risk_usd,qty,fees_usd,pnl_usd,close_reason," +
                 "tp1_hit,mfe_pct,mae_pct,duration_min,had_app_pause,smart_alerts,pillars"
         )
@@ -249,7 +250,10 @@ object SimCalibrationReportBuilder {
                     t.coinSymbol,
                     t.profile.storageKey,
                     t.direction.name,
-                    t.status.name,
+                    exportStatusLabel(t.status),
+                    formatIsoTimestamp(t.createdAtMillis),
+                    formatIsoTimestamp(t.enteredAtMillis),
+                    formatIsoTimestamp(t.closedAtMillis),
                     t.setupStyle,
                     t.setupAnchor,
                     t.horizon,
@@ -297,9 +301,15 @@ object SimCalibrationReportBuilder {
         sb.append("  \"trades\": [\n")
         report.filteredTrades.forEachIndexed { idx, t ->
             val comma = if (idx < report.filteredTrades.lastIndex) "," else ""
+            val openedIso = formatIsoTimestamp(t.createdAtMillis)
+            val executedJson = t.enteredAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
+            val closedJson = t.closedAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
             sb.append(
                 "    {\"id\":${t.id},\"coin\":\"${t.coinSymbol}\",\"profile\":\"${t.profile.storageKey}\"," +
-                    "\"direction\":\"${t.direction.name}\",\"status\":\"${t.status.name}\"," +
+                    "\"direction\":\"${t.direction.name}\",\"status\":\"${exportStatusLabel(t.status)}\"," +
+                    "\"openedAt\":\"$openedIso\",\"openedAtMillis\":${t.createdAtMillis}," +
+                    "\"executedAt\":$executedJson,\"executedAtMillis\":${t.enteredAtMillis ?: "null"}," +
+                    "\"closedAt\":$closedJson,\"closedAtMillis\":${t.closedAtMillis ?: "null"}," +
                     "\"score\":${t.entryScore},\"pnlUsd\":${fmt(t.realizedPnlUsd)}," +
                     "\"mfePct\":${fmt(t.mfePct)},\"maePct\":${fmt(t.maePct)}," +
                     "\"reason\":\"${t.closeReason.name}\",\"hadAppPause\":${t.hadAppPause}}$comma\n"
@@ -308,6 +318,17 @@ object SimCalibrationReportBuilder {
         sb.append("  ]\n")
         sb.append("}\n")
         return sb.toString()
+    }
+
+    private fun exportStatusLabel(status: SimTradeStatus): String = when (status) {
+        SimTradeStatus.ARMED -> "OPEN"
+        SimTradeStatus.OPEN -> "EXECUTED"
+        else -> status.name
+    }
+
+    private fun formatIsoTimestamp(millis: Long?): String {
+        if (millis == null || millis <= 0L) return ""
+        return Instant.ofEpochMilli(millis).toString()
     }
 
     private fun fmt(value: Double, decimals: Int = 2): String =

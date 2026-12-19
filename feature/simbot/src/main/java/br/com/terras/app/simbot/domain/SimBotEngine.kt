@@ -666,12 +666,20 @@ object SimBotEngine {
             detail = "Executado ${trade.direction.name} qty=${sizing.quantity}",
             timestampMillis = nowMillis
         )
+        val stopSide = if (trade.direction == SimTradeDirection.LONG) "SELL STOP" else "BUY STOP"
+        val stopOrderEvent = SimulatedTradeEvent(
+            tradeId = trade.id,
+            type = SimTradeEventType.STOP_ORDER_CREATED,
+            price = trade.initialStopLossPrice,
+            detail = "Ordem $stopSide criada em $${formatTinyUsd(trade.initialStopLossPrice)} (qty=${sizing.quantity})",
+            timestampMillis = nowMillis
+        )
 
         return SimEngineTransitionResult(
             updatedAccount = updatedAccount,
             updatedTrade = updatedTrade,
             ledgerEntries = listOf(ledger),
-            events = listOf(event),
+            events = listOf(event, stopOrderEvent),
             notification = SimBotNotificationEvent.TradeOpened(
                 symbol = trade.coinSymbol,
                 direction = trade.direction,
@@ -867,6 +875,11 @@ object SimBotEngine {
         }
     }
 
+    /**
+     * Only pending OPEN ([SimTradeStatus.ARMED]) orders may be closed/cancelled manually.
+     * Already EXECUTED positions ([SimTradeStatus.OPEN] / [SimTradeStatus.PARTIAL_TP1])
+     * cannot be manually closed and must finish via SL/TP rules.
+     */
     fun closeTradeManually(
         account: SimBotAccount,
         trade: SimulatedTrade,
@@ -874,37 +887,25 @@ object SimBotEngine {
         nowMillis: Long,
         feeRate: Double = SimBotProfileMatrix.specFor(trade.profile).feeRate
     ): SimEngineTransitionResult? {
-        if (trade.status == SimTradeStatus.ARMED) {
-            return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
-                updatedTrade = trade.copy(
-                    status = SimTradeStatus.CANCELLED,
-                    closeReason = SimTradeCloseReason.MANUAL,
-                    closePrice = exitPrice,
-                    closedAtMillis = nowMillis,
-                    lastObservedPrice = exitPrice
-                ),
-                events = listOf(
-                    SimulatedTradeEvent(
-                        tradeId = trade.id,
-                        type = SimTradeEventType.CANCELLED,
-                        price = exitPrice,
-                        detail = "Ordem armada cancelada manualmente",
-                        timestampMillis = nowMillis
-                    )
+        if (trade.status != SimTradeStatus.ARMED) return null
+        return SimEngineTransitionResult(
+            updatedAccount = account.copy(updatedAtMillis = nowMillis),
+            updatedTrade = trade.copy(
+                status = SimTradeStatus.CANCELLED,
+                closeReason = SimTradeCloseReason.MANUAL,
+                closePrice = exitPrice,
+                closedAtMillis = nowMillis,
+                lastObservedPrice = exitPrice
+            ),
+            events = listOf(
+                SimulatedTradeEvent(
+                    tradeId = trade.id,
+                    type = SimTradeEventType.CANCELLED,
+                    price = exitPrice,
+                    detail = "Ordem aberta fechada manualmente",
+                    timestampMillis = nowMillis
                 )
             )
-        }
-        if (!trade.status.isPositionOpen) return null
-        return closeRemaining(
-            account = account,
-            trade = trade,
-            exitPrice = exitPrice,
-            nowMillis = nowMillis,
-            feeRate = feeRate,
-            reason = SimTradeCloseReason.MANUAL,
-            eventType = SimTradeEventType.MANUAL_CLOSE,
-            eventDetail = "Posição encerrada manualmente"
         )
     }
 

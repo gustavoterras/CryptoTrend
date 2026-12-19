@@ -748,4 +748,49 @@ class SimBotEngineTest {
             SimBotEngine.evaluateSetupWithReason(signal4, SimBotRiskProfile.ADVANCED, listOf(open1, open2, open3), null, 5_000L).skipReason
         )
     }
+
+    @Test
+    fun `executing an open order automatically creates a protective stop order event`() {
+        val account0 = sampleAccount(profile = SimBotRiskProfile.MODERATE)
+        val signal = longSignal(score = 72, price = 100.0)
+        val setup = SimBotEngine.selectEligibleSetup(signal, account0.profile, emptyList(), null, 1_000L)!!
+        val armed = SimBotEngine.armTrade(account0, signal, setup, 1_000L)!!
+
+        val executed = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 99.0, 2_000L)!!
+        assertEquals(SimTradeStatus.OPEN, executed.updatedTrade.status)
+        assertEquals(2_000L, executed.updatedTrade.enteredAtMillis)
+
+        val stopEvent = executed.events.firstOrNull { it.type == SimTradeEventType.STOP_ORDER_CREATED }
+        assertNotNull(stopEvent)
+        assertEquals(executed.updatedTrade.initialStopLossPrice, stopEvent!!.price, 0.0001)
+        assertEquals(2_000L, stopEvent.timestampMillis)
+    }
+
+    @Test
+    fun `only open (ARMED) orders can be closed manually while executed orders cannot`() {
+        val account0 = sampleAccount(profile = SimBotRiskProfile.MODERATE)
+        val signal = longSignal(score = 72, price = 100.0)
+        val setup = SimBotEngine.selectEligibleSetup(signal, account0.profile, emptyList(), null, 1_000L)!!
+        val armed = SimBotEngine.armTrade(account0, signal, setup, 1_000L)!!
+
+        // Pending (ARMED / UI: OPEN) order CAN be closed manually and records closedAtMillis
+        val cancelled = SimBotEngine.closeTradeManually(armed.updatedAccount, armed.updatedTrade, 99.5, 1_500L)
+        assertNotNull(cancelled)
+        assertEquals(SimTradeStatus.CANCELLED, cancelled!!.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.MANUAL, cancelled.updatedTrade.closeReason)
+        assertEquals(1_500L, cancelled.updatedTrade.closedAtMillis)
+
+        // Executed (OPEN / UI: EXECUTED) order CANNOT be closed manually
+        val executed = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 99.0, 2_000L)!!
+        assertNull(
+            SimBotEngine.closeTradeManually(executed.updatedAccount, executed.updatedTrade, 100.0, 2_500L)
+        )
+
+        // Partially executed (PARTIAL_TP1) order CANNOT be closed manually
+        val partial = SimBotEngine.onPriceTick(executed.updatedAccount, executed.updatedTrade, 104.0, 3_000L)!!
+        assertEquals(SimTradeStatus.PARTIAL_TP1, partial.updatedTrade.status)
+        assertNull(
+            SimBotEngine.closeTradeManually(partial.updatedAccount, partial.updatedTrade, 105.0, 3_500L)
+        )
+    }
 }

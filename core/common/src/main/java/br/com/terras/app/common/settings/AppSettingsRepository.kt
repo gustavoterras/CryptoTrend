@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.Binds
@@ -33,11 +34,14 @@ interface AppSettingsRepository {
         get() = settings.map { it.language }
     val currencyFlow: Flow<AppCurrency>
         get() = settings.map { it.currency }
+    val chartDaysFlow: Flow<Int>
+        get() = settings.map { it.selectedChartDays }
 
     fun currentSettings(): AppSettingsState = settings.value
     suspend fun setThemeMode(mode: AppThemeMode)
     suspend fun setLanguage(language: AppLanguage)
     suspend fun setCurrency(currency: AppCurrency)
+    suspend fun setSelectedChartDays(days: Int)
 }
 
 class NoOpAppSettingsRepository(
@@ -56,6 +60,10 @@ class NoOpAppSettingsRepository(
 
     override suspend fun setCurrency(currency: AppCurrency) {
         mutableSettings.value = mutableSettings.value.copy(currency = currency)
+    }
+
+    override suspend fun setSelectedChartDays(days: Int) {
+        mutableSettings.value = mutableSettings.value.copy(selectedChartDays = days)
     }
 }
 
@@ -79,10 +87,12 @@ class DataStoreAppSettingsRepository @Inject constructor(
                 val theme = prefs[KEY_THEME]?.let { AppThemeMode.fromStorage(it) } ?: current.themeMode
                 val lang = prefs[KEY_LANGUAGE]?.let { AppLanguage.fromStorage(it) } ?: current.language
                 val currency = prefs[KEY_CURRENCY]?.let { AppCurrency.fromStorage(it) } ?: current.currency
+                val chartDays = prefs[KEY_CHART_DAYS]?.takeIf { it != 0 } ?: current.selectedChartDays
                 val updated = AppSettingsState(
                     themeMode = theme,
                     language = lang,
-                    currency = currency
+                    currency = currency,
+                    selectedChartDays = chartDays
                 )
                 if (updated != current) {
                     _settings.value = updated
@@ -91,7 +101,8 @@ class DataStoreAppSettingsRepository @Inject constructor(
                 } else if (
                     prefs[KEY_THEME] == null ||
                     prefs[KEY_LANGUAGE] == null ||
-                    prefs[KEY_CURRENCY] == null
+                    prefs[KEY_CURRENCY] == null ||
+                    prefs[KEY_CHART_DAYS] == null
                 ) {
                     persistToDataStore(updated)
                 }
@@ -122,11 +133,20 @@ class DataStoreAppSettingsRepository @Inject constructor(
         persistToDataStore(next)
     }
 
+    override suspend fun setSelectedChartDays(days: Int) {
+        if (days == 0 || _settings.value.selectedChartDays == days) return
+        val next = _settings.value.copy(selectedChartDays = days)
+        _settings.value = next
+        AppSettingsBootCache.write(context, next)
+        persistToDataStore(next)
+    }
+
     private suspend fun persistToDataStore(state: AppSettingsState) {
         context.appSettingsDataStore.edit { prefs ->
             prefs[KEY_THEME] = state.themeMode.storageKey
             prefs[KEY_LANGUAGE] = state.language.storageKey
             prefs[KEY_CURRENCY] = state.currency.storageKey
+            prefs[KEY_CHART_DAYS] = state.selectedChartDays
         }
     }
 
@@ -134,6 +154,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
         val KEY_THEME = stringPreferencesKey("theme_mode")
         val KEY_LANGUAGE = stringPreferencesKey("app_language")
         val KEY_CURRENCY = stringPreferencesKey("app_currency")
+        val KEY_CHART_DAYS = intPreferencesKey("selected_chart_days")
     }
 }
 

@@ -168,11 +168,11 @@ class DetailViewModel @Inject constructor(
 
     sealed interface DetailIntent {
         data class LoadDetail(val id: String) : DetailIntent
-        data class LoadChart(val id: String, val days: Int = 1) : DetailIntent
+        data class LoadChart(val id: String, val days: Int? = null) : DetailIntent
         data class LoadInsights(val coinId: String) : DetailIntent
         data class LoadNews(val query: String) : DetailIntent
         data class ToggleFavorite(val coinId: String) : DetailIntent
-        data class Refresh(val id: String, val days: Int = DaysOfChart.DAY.value) : DetailIntent
+        data class Refresh(val id: String, val days: Int? = null) : DetailIntent
         data class ToggleRealTime(
             val enabled: Boolean,
             val coinId: String,
@@ -850,11 +850,19 @@ class DetailViewModel @Inject constructor(
             ?.let { _usdToBrlRate.value = it }
     }
 
+    private fun resolveStoredChartDays(days: Int): Int =
+        DaysOfChart.fromValue(days)?.value ?: DaysOfChart.DAY.value
+
+    private val _selectedChartDays: MutableStateFlow<Int> = MutableStateFlow(
+        resolveStoredChartDays(settingsRepository.currentSettings().selectedChartDays)
+    )
+    val selectedChartDays: StateFlow<Int> = _selectedChartDays.asStateFlow()
+
     private var webSocketJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
     private var lastChartIsBar: Boolean = false
-    private var lastLoadedChartDays: Int = DaysOfChart.DAY.value
+    private var lastLoadedChartDays: Int = _selectedChartDays.value
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
     private var isScreenForeground: Boolean = true
@@ -873,12 +881,22 @@ class DetailViewModel @Inject constructor(
             is DetailIntent.LoadDetail -> getDetailById(intent.id)
             is DetailIntent.LoadChart -> {
                 resetChartAiState()
-                getChartById(intent.id, intent.days)
+                val targetDays = intent.days ?: _selectedChartDays.value
+                if (intent.days != null && DaysOfChart.fromValue(intent.days) != null) {
+                    _selectedChartDays.value = intent.days
+                    viewModelScope.launch {
+                        settingsRepository.setSelectedChartDays(intent.days)
+                    }
+                }
+                getChartById(intent.id, targetDays)
             }
             is DetailIntent.LoadInsights -> getInsightsByCoinId(intent.coinId)
             is DetailIntent.LoadNews -> getNewsByQuery(intent.query)
             is DetailIntent.ToggleFavorite -> toggleFavorite(intent.coinId)
-            is DetailIntent.Refresh -> refreshAll(intent.id, intent.days)
+            is DetailIntent.Refresh -> {
+                val targetDays = intent.days ?: _selectedChartDays.value
+                refreshAll(intent.id, targetDays)
+            }
             is DetailIntent.ToggleRealTime -> toggleRealTime(intent.enabled, intent.coinId, intent.coinSymbol)
             is DetailIntent.ToggleOrderBookExpanded -> {
                 _isOrderBookExpanded.value = intent.expanded
@@ -3261,7 +3279,7 @@ class DetailViewModel @Inject constructor(
         )
     }
 
-    fun getChartById(id: String, days: Int = 1) {
+    fun getChartById(id: String, days: Int = _selectedChartDays.value) {
         lastLoadedChartDays = days
         viewModelScope.launch {
             _chart.update { DetailState.Loading }

@@ -244,7 +244,8 @@ fun DetailActivityCompose(
     val simBotAccount by viewModel.simBotAccount.collectAsStateWithLifecycle()
     val isSimBotActive by viewModel.isSimBotActive.collectAsStateWithLifecycle()
     val simBotOverlay by viewModel.simBotChartOverlay.collectAsStateWithLifecycle()
-    val activeDays = (chartDetailState as? SuccessChart)?.days ?: DaysOfChart.DAY.value
+    val persistedSelectedDays by viewModel.selectedChartDays.collectAsStateWithLifecycle()
+    val activeDays = (chartDetailState as? SuccessChart)?.days ?: persistedSelectedDays
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
 
@@ -414,6 +415,7 @@ fun DetailActivityCompose(
                 onSelectTradingHorizon = { horizon ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectTradingHorizon(horizon))
                 },
+                selectedChartDays = persistedSelectedDays,
                 activeChartIndicator = activeChartIndicator,
                 isVwapIndicatorEnabled = isVwapIndicatorEnabled,
                 isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
@@ -738,6 +740,7 @@ fun OnCoinDetailSuccess(
     onSelectOrderBookMultiplier: (OrderBookMultiplier) -> Unit = {},
     selectedTradingHorizon: TradingHorizon = TradingHorizon.SHORT_TERM,
     onSelectTradingHorizon: (TradingHorizon) -> Unit = {},
+    selectedChartDays: Int = DaysOfChart.DAY.value,
     activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
     isVwapIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
@@ -805,7 +808,9 @@ fun OnCoinDetailSuccess(
     var quickAlertPrefillPrice by remember { mutableStateOf<Double?>(null) }
     var quickAlertPrefillDirection by remember { mutableStateOf<PriceAlertDirection?>(null) }
     var activeHelpTopic by remember { mutableStateOf<AnalysisHelpTopic?>(null) }
-    var currentSelectedDays by rememberSaveable { mutableIntStateOf(DaysOfChart.DAY.value) }
+    var currentSelectedDays by rememberSaveable(selectedChartDays) {
+        mutableIntStateOf(selectedChartDays)
+    }
     var selectedDetailTab by rememberSaveable(state.coin.symbol) {
         mutableStateOf(DetailContentTab.NEWS)
     }

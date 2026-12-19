@@ -95,9 +95,14 @@ class SimCalibrationReportBuilderTest {
 
         val csv = SimCalibrationReportBuilder.exportCsv(report.filteredTrades)
         assertTrue(csv.contains("entry_score"))
+        assertTrue(csv.contains("opened_at,executed_at,closed_at"))
+        assertTrue(csv.contains("1970-01-01T00:00:01Z"))
         assertTrue(csv.contains("BTC"))
 
         val json = SimCalibrationReportBuilder.exportJson(report)
         assertTrue(json.contains("\"totalClosedTrades\": 3"))
+        assertTrue(json.contains("\"openedAt\":\"1970-01-01T00:00:01Z\""))
+        assertTrue(json.contains("\"executedAt\":\"1970-01-01T00:00:01Z\""))
+        assertTrue(json.contains("\"closedAt\":\"1970-01-01T00:10:01Z\""))
     }
 }

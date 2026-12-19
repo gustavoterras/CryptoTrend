@@ -55,10 +55,13 @@ enum class AppCurrency(
     }
 }
 
+const val DEFAULT_CHART_DAYS: Int = 1
+
 data class AppSettingsState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.fromLocale(Locale.getDefault()),
-    val currency: AppCurrency = AppCurrency.fromLocale(Locale.getDefault())
+    val currency: AppCurrency = AppCurrency.fromLocale(Locale.getDefault()),
+    val selectedChartDays: Int = DEFAULT_CHART_DAYS
 )
 
 object AppSettingsRuntime {
@@ -95,6 +98,7 @@ object AppSettingsBootCache {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_CURRENCY = "app_currency"
+    private const val KEY_CHART_DAYS = "selected_chart_days"
 
     fun readOrSeed(context: Context): AppSettingsState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -104,18 +108,26 @@ object AppSettingsBootCache {
         val storedTheme = prefs.getString(KEY_THEME, null)
         val storedLang = prefs.getString(KEY_LANGUAGE, null)
         val storedCurrency = prefs.getString(KEY_CURRENCY, null)
+        val hasStoredChartDays = prefs.contains(KEY_CHART_DAYS)
+        val storedChartDays = if (hasStoredChartDays) {
+            prefs.getInt(KEY_CHART_DAYS, DEFAULT_CHART_DAYS).takeIf { it != 0 } ?: DEFAULT_CHART_DAYS
+        } else {
+            DEFAULT_CHART_DAYS
+        }
 
         val resolved = AppSettingsState(
             themeMode = AppThemeMode.fromStorage(storedTheme),
             language = AppLanguage.fromStorage(storedLang, systemLocale),
-            currency = AppCurrency.fromStorage(storedCurrency, systemLocale)
+            currency = AppCurrency.fromStorage(storedCurrency, systemLocale),
+            selectedChartDays = storedChartDays
         )
 
-        if (storedTheme == null || storedLang == null || storedCurrency == null) {
+        if (storedTheme == null || storedLang == null || storedCurrency == null || !hasStoredChartDays) {
             prefs.edit()
                 .putString(KEY_THEME, resolved.themeMode.storageKey)
                 .putString(KEY_LANGUAGE, resolved.language.storageKey)
                 .putString(KEY_CURRENCY, resolved.currency.storageKey)
+                .putInt(KEY_CHART_DAYS, resolved.selectedChartDays)
                 .apply()
         }
 
@@ -128,6 +140,7 @@ object AppSettingsBootCache {
             .putString(KEY_THEME, state.themeMode.storageKey)
             .putString(KEY_LANGUAGE, state.language.storageKey)
             .putString(KEY_CURRENCY, state.currency.storageKey)
+            .putInt(KEY_CHART_DAYS, state.selectedChartDays)
             .apply()
     }
 }

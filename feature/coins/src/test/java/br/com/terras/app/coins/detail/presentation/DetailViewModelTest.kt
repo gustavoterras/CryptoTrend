@@ -1769,4 +1769,52 @@ class DetailViewModelTest {
 
         viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
     }
+
+    @Test
+    fun `WHEN chart timeframe is selected THEN it persists and restores automatically on next screen entry`() = runBlocking {
+        val sharedSettings = br.com.terras.app.common.settings.NoOpAppSettingsRepository()
+        val chart15m = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("Rest", 60_000.0, "10:00", "$60,000.00", timestampMillis = 1_764_150_000_000L)
+            )
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.MINUTES_15.value) } returns Result.success(chart15m)
+        coEvery { userCase.getChartDetailById("ethereum", DaysOfChart.MINUTES_15.value) } returns Result.success(chart15m)
+
+        val firstVm = DetailViewModel(
+            useCase = userCase,
+            feedsUseCase = feedsUseCase,
+            favoriteLocalRepository = favoriteLocalRepository,
+            portfolioLocalRepository = portfolioLocalRepository,
+            webSocketService = webSocketService,
+            orderBookService = orderBookService,
+            aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository,
+            chartIndicatorRepository = chartIndicatorRepository,
+            settingsRepository = sharedSettings
+        )
+        Assert.assertEquals(DaysOfChart.DAY.value, firstVm.selectedChartDays.value)
+
+        firstVm.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.MINUTES_15.value))
+        Assert.assertEquals(DaysOfChart.MINUTES_15.value, firstVm.selectedChartDays.value)
+        Assert.assertEquals(DaysOfChart.MINUTES_15.value, sharedSettings.currentSettings().selectedChartDays)
+
+        val secondVm = DetailViewModel(
+            useCase = userCase,
+            feedsUseCase = feedsUseCase,
+            favoriteLocalRepository = favoriteLocalRepository,
+            portfolioLocalRepository = portfolioLocalRepository,
+            webSocketService = webSocketService,
+            orderBookService = orderBookService,
+            aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository,
+            chartIndicatorRepository = chartIndicatorRepository,
+            settingsRepository = sharedSettings
+        )
+        Assert.assertEquals(DaysOfChart.MINUTES_15.value, secondVm.selectedChartDays.value)
+
+        secondVm.handleIntent(DetailViewModel.DetailIntent.LoadChart("ethereum"))
+        val restoredChart = secondVm.chart.value as SuccessChart
+        Assert.assertEquals(DaysOfChart.MINUTES_15.value, restoredChart.days)
+    }
 }

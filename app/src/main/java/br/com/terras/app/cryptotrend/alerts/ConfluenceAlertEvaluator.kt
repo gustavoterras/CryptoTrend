@@ -15,6 +15,8 @@ import br.com.terras.app.common.onchain.CoinPlatformContract
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
@@ -39,7 +41,8 @@ class ConfluenceAlertEvaluator @Inject constructor(
     private val orderBookService: CoinbaseOrderBookService,
     private val whaleActivityRepository: WhaleActivityRepository,
     private val scheduler: PriceAlertScheduler,
-    private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository
+    private val priceAlertRepository: PriceAlertLocalRepository = NoOpPriceAlertLocalRepository,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) {
     suspend fun evaluateActiveAlerts(
         nowMillis: Long = System.currentTimeMillis(),
@@ -128,9 +131,12 @@ class ConfluenceAlertEvaluator @Inject constructor(
                 Result.failure(t)
             }
         }
+        val chartDays = DaysOfChart.fromValue(
+            settingsRepository.currentSettings().selectedChartDays
+        )?.value ?: DaysOfChart.DAY.value
         val chartDeferred = async {
             try {
-                detailUseCase.getChartDetailById(coinId, DaysOfChart.DAY.value)
+                detailUseCase.getChartDetailById(coinId, chartDays)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {

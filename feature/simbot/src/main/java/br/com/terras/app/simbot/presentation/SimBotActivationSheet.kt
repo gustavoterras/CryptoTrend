@@ -6,11 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -72,7 +70,7 @@ fun SimBotActivationSheet(
     account: SimBotAccount?,
     onStartOrResume: (initialEquityUsd: Double, profile: SimBotRiskProfile) -> Unit,
     onPause: () -> Unit,
-    onOpenReport: () -> Unit,
+    onOpenReport: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -87,6 +85,8 @@ fun SimBotActivationSheet(
 
     val parsedEquity = remember(equityInput) { parseEquityInput(equityInput) }
     val showEquityError = equityInput.isNotBlank() && parsedEquity == null
+    val existingEquity = account?.initialEquityUsd?.takeIf { it.isFinite() && it > 0.0 }
+    val effectiveEquity = if (equityInput.isBlank()) existingEquity else parsedEquity
     val selectedSpec = remember(selectedProfile) { SimBotProfileMatrix.specFor(selectedProfile) }
 
     val profileItems = listOf(
@@ -207,7 +207,8 @@ fun SimBotActivationSheet(
                 value = equityInput,
                 onValueChange = { equityInput = it },
                 label = stringResource(R.string.simbot_field_initial_equity),
-                placeholder = stringResource(R.string.simbot_field_initial_equity_hint),
+                placeholder = existingEquity?.let { formatEquityForInput(it) }
+                    ?: stringResource(R.string.simbot_field_initial_equity_hint),
                 prefix = {
                     Text(
                         text = "$",
@@ -274,35 +275,18 @@ fun SimBotActivationSheet(
 
             // Actions
             if (isCurrentlyActive) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    RippleButton(
-                        text = stringResource(R.string.simbot_action_pause),
-                        size = RippleButtonSize.FILL,
-                        variant = RippleButtonVariant.SECONDARY,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("simbot_pause_button"),
-                        onClick = {
-                            onPause()
-                            onDismiss()
-                        }
-                    )
-                    RippleButton(
-                        text = stringResource(R.string.simbot_action_report),
-                        size = RippleButtonSize.FILL,
-                        variant = RippleButtonVariant.PRIMARY,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("simbot_open_report_button"),
-                        onClick = {
-                            onDismiss()
-                            onOpenReport()
-                        }
-                    )
-                }
+                RippleButton(
+                    text = stringResource(R.string.simbot_action_pause),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("simbot_pause_button"),
+                    onClick = {
+                        onPause()
+                        onDismiss()
+                    }
+                )
             } else {
                 RippleButton(
                     text = if (account != null && (account.realizedPnlUsd != 0.0 || account.reservedMarginUsd > 0.0)) {
@@ -312,31 +296,16 @@ fun SimBotActivationSheet(
                     },
                     size = RippleButtonSize.FILL,
                     variant = RippleButtonVariant.PRIMARY,
-                    enabled = parsedEquity != null,
+                    enabled = effectiveEquity != null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("simbot_start_button"),
                     onClick = {
-                        val validEquity = parsedEquity ?: return@RippleButton
+                        val validEquity = effectiveEquity ?: return@RippleButton
                         onStartOrResume(validEquity, selectedProfile)
                         onDismiss()
                     }
                 )
-                if (account != null) {
-                    Spacer(modifier = Modifier.height(0.dp))
-                    RippleButton(
-                        text = stringResource(R.string.simbot_action_view_report),
-                        size = RippleButtonSize.FILL,
-                        variant = RippleButtonVariant.SECONDARY,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("simbot_open_report_button"),
-                        onClick = {
-                            onDismiss()
-                            onOpenReport()
-                        }
-                    )
-                }
             }
         }
     }

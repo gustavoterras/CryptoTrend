@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -93,10 +92,9 @@ import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotPauseReason
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
-import br.com.terras.app.simbot.domain.SimLedgerEntryType
+import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeDirection
 import br.com.terras.app.simbot.domain.SimTradeStatus
-import br.com.terras.app.simbot.domain.SimulatedLedgerEntry
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import java.util.Locale
 
@@ -114,7 +112,6 @@ fun SimBotPortfolioContent(
     val account by viewModel.account.collectAsStateWithLifecycle()
     val activeTrades by viewModel.activeTrades.collectAsStateWithLifecycle()
     val allTrades by viewModel.allTrades.collectAsStateWithLifecycle()
-    val ledgerEntries by viewModel.ledgerEntries.collectAsStateWithLifecycle()
     val unrealizedPnl by viewModel.unrealizedPnlUsd.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
 
@@ -125,7 +122,7 @@ fun SimBotPortfolioContent(
     var selectedSliceId by remember { mutableStateOf<String?>(null) }
 
     val currentAccount = account
-    if (currentAccount == null && activeTrades.isEmpty() && ledgerEntries.isEmpty()) {
+    if (currentAccount == null && activeTrades.isEmpty() && allTrades.isEmpty()) {
         SimBotPortfolioEmptyState(
             topPadding = topPadding,
             onStart = { showStartSheet = true },
@@ -155,6 +152,11 @@ fun SimBotPortfolioContent(
     val isActive = safeAccount.status == SimBotAccountStatus.ACTIVE
     val openPositions = remember(activeTrades) {
         activeTrades.filter { it.status.isPositionOpen }
+    }
+    val historyTrades = remember(allTrades) {
+        allTrades
+            .sortedByDescending { it.closedAtMillis ?: it.enteredAtMillis ?: it.createdAtMillis }
+            .take(120)
     }
     val coinImagesById = remember(allTrades, activeTrades) {
         (allTrades + activeTrades)
@@ -210,17 +212,7 @@ fun SimBotPortfolioContent(
                 totalEquity = totalEquity,
                 unrealizedPnl = unrealizedPnl,
                 isActive = isActive,
-                onOpenSettings = { showLocalSettingsSheet = true },
-                onToggleActive = {
-                    if (isActive) {
-                        viewModel.pauseBot()
-                    } else {
-                        viewModel.activateBot(
-                            initialEquityUsd = safeAccount.initialEquityUsd,
-                            profile = safeAccount.profile
-                        )
-                    }
-                }
+                onOpenSettings = { showLocalSettingsSheet = true }
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -276,6 +268,17 @@ fun SimBotPortfolioContent(
                             onClick = { onCoinClick(trade.coinId) },
                             onClose = { viewModel.closeTradeManually(trade.id) }
                         )
+                        if (trade.status.isPositionOpen) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 32.dp, end = 18.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            SimProtectiveStopOrderRow(
+                                trade = trade,
+                                onClick = { onCoinClick(trade.coinId) }
+                            )
+                        }
                         if (index != activeTrades.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 18.dp),
@@ -296,7 +299,7 @@ fun SimBotPortfolioContent(
                 }
             }
             else -> {
-                if (ledgerEntries.isEmpty()) {
+                if (historyTrades.isEmpty()) {
                     item(key = "simbot_ledger_empty") {
                         Column(
                             modifier = Modifier
@@ -313,14 +316,14 @@ fun SimBotPortfolioContent(
                         }
                     }
                 } else {
-                    val displayedLedger = ledgerEntries.take(80)
-                    itemsIndexed(displayedLedger, key = { _, it -> "ledger_${it.id}" }) { index, entry ->
-                        SimLedgerRow(
-                            entry = entry,
-                            coinImageUrl = coinImagesById[entry.coinId].orEmpty(),
-                            coinAvatar = coinAvatar
+                    itemsIndexed(historyTrades, key = { _, it -> "history_trade_${it.id}" }) { index, trade ->
+                        SimOrderHistoryRow(
+                            trade = trade,
+                            coinImageUrl = trade.coinImageUrl.ifBlank { coinImagesById[trade.coinId].orEmpty() },
+                            coinAvatar = coinAvatar,
+                            onClick = { onCoinClick(trade.coinId) }
                         )
-                        if (index != displayedLedger.lastIndex) {
+                        if (index != historyTrades.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 18.dp),
                                 thickness = 1.dp,
@@ -348,11 +351,6 @@ fun SimBotPortfolioContent(
                         profile = safeAccount.profile
                     )
                 }
-            },
-            onOpenReport = {
-                showLocalSettingsSheet = false
-                onDismissSettingsSheet()
-                onOpenReport()
             },
             onOpenReset = {
                 showLocalSettingsSheet = false
@@ -389,8 +387,7 @@ private fun SimAccountSummaryHeader(
     totalEquity: Double,
     unrealizedPnl: Double,
     isActive: Boolean,
-    onOpenSettings: () -> Unit,
-    onToggleActive: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val displayedBalance = formatUsd(totalEquity)
     val balanceFontSize = when {
@@ -525,21 +522,6 @@ private fun SimAccountSummaryHeader(
                 )
             }
         }
-
-        RippleButton(
-            text = if (isActive) {
-                stringResource(R.string.simbot_action_stop)
-            } else {
-                stringResource(R.string.simbot_action_resume)
-            },
-            size = RippleButtonSize.FILL,
-            variant = if (isActive) RippleButtonVariant.SECONDARY else RippleButtonVariant.PRIMARY,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .testTag("simbot_portfolio_stop_resume_button"),
-            onClick = onToggleActive
-        )
     }
 }
 
@@ -584,7 +566,6 @@ private fun SimBotSettingsSheet(
     isActive: Boolean,
     onSelectProfile: (SimBotRiskProfile) -> Unit,
     onToggleActive: () -> Unit,
-    onOpenReport: () -> Unit,
     onOpenReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -675,39 +656,26 @@ private fun SimBotSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 RippleButton(
+                    text = stringResource(R.string.simbot_action_reset),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.SECONDARY,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("simbot_reset_button"),
+                    onClick = onOpenReset
+                )
+                RippleButton(
                     text = if (isActive) {
                         stringResource(R.string.simbot_action_stop)
                     } else {
                         stringResource(R.string.simbot_action_resume)
                     },
                     size = RippleButtonSize.FILL,
-                    variant = if (isActive) RippleButtonVariant.SECONDARY else RippleButtonVariant.PRIMARY,
+                    variant = RippleButtonVariant.PRIMARY,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("simbot_settings_toggle_button"),
                     onClick = onToggleActive
-                )
-                RippleButton(
-                    text = stringResource(R.string.simbot_action_report),
-                    size = RippleButtonSize.FILL,
-                    variant = RippleButtonVariant.SECONDARY,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("simbot_settings_report_button"),
-                    onClick = onOpenReport
-                )
-            }
-
-            TextButton(
-                onClick = onOpenReset,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .testTag("simbot_reset_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.simbot_action_reset),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -814,6 +782,22 @@ private fun SimActiveTradeRow(
             SimMiniKpi(stringResource(R.string.simbot_trade_tp2), formatSimPrice(trade.target2Price), valueColor = MaterialTheme.colorScheme.scrim)
         }
 
+        val openedText = stringResource(
+            R.string.simbot_order_opened_at,
+            trade.createdAtMillis.toFormatDateTime()
+        )
+        val executedText = trade.enteredAtMillis
+            ?.takeIf { it != trade.createdAtMillis }
+            ?.let { stringResource(R.string.simbot_order_executed_at, it.toFormatDateTime()) }
+
+        Text(
+            text = if (executedText != null) "$openedText · $executedText" else openedText,
+            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -844,55 +828,169 @@ private fun SimActiveTradeRow(
                     )
                 }
             }
-            TextButton(
-                onClick = onClose,
-                modifier = Modifier.testTag("simbot_close_trade_${trade.id}")
-            ) {
-                Text(
-                    text = if (trade.status == SimTradeStatus.ARMED) {
-                        stringResource(R.string.simbot_action_cancel_order)
-                    } else {
-                        stringResource(R.string.simbot_action_close_position)
-                    },
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (trade.status == SimTradeStatus.ARMED) {
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("simbot_close_trade_${trade.id}")
+                ) {
+                    Text(
+                        text = stringResource(R.string.simbot_action_cancel_order),
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SimLedgerRow(
-    entry: SimulatedLedgerEntry,
-    coinImageUrl: String,
-    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
+private fun SimProtectiveStopOrderRow(
+    trade: SimulatedTrade,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val symbolUpper = entry.coinSymbol.uppercase(Locale.US)
-    val typeColor = when (entry.type) {
-        SimLedgerEntryType.OPEN_LONG,
-        SimLedgerEntryType.PARTIAL_CLOSE_TP1_LONG -> TrendColor.UP.textColor
-        SimLedgerEntryType.OPEN_SHORT,
-        SimLedgerEntryType.PARTIAL_CLOSE_TP1_SHORT -> TrendColor.DOWN.textColor
-        SimLedgerEntryType.CLOSE_LONG,
-        SimLedgerEntryType.CLOSE_SHORT -> when {
-            entry.realizedPnlUsd > 0.0 -> TrendColor.UP.textColor
-            entry.realizedPnlUsd < 0.0 -> TrendColor.DOWN.textColor
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
-        SimLedgerEntryType.RESET_ACCOUNT -> MaterialTheme.colorScheme.inversePrimary
+    val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val stopSideLabel = if (trade.direction == SimTradeDirection.LONG) {
+        stringResource(R.string.simbot_stop_side_sell)
+    } else {
+        stringResource(R.string.simbot_stop_side_buy)
     }
+    val createdAt = trade.enteredAtMillis ?: trade.createdAtMillis
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 30.dp, end = 18.dp, top = 8.dp, bottom = 10.dp)
+            .testTag("simbot_stop_order_${trade.id}"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error)
+                )
+                Text(
+                    text = symbolUpper,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface
+                )
+                Text(
+                    text = stopSideLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = stringResource(R.string.simbot_trade_status_stop),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "${stringResource(R.string.simbot_stop_order_trigger)} ${formatSimPrice(trade.currentStopLossPrice)}",
+                style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${formatSimQty(trade.remainingQuantity)} $symbolUpper",
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (trade.tp1Hit) {
+                    Text(
+                        text = stringResource(R.string.simbot_trade_be_active),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.scrim
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.simbot_order_opened_at, createdAt.toFormatDateTime()),
+                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimOrderHistoryRow(
+    trade: SimulatedTrade,
+    coinImageUrl: String,
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val directionColor = if (trade.direction == SimTradeDirection.LONG) {
+        TrendColor.UP.textColor
+    } else {
+        TrendColor.DOWN.textColor
+    }
+    val statusSuffix = buildString {
+        append(trade.status.displayBadge())
+        if (trade.closeReason != SimTradeCloseReason.NONE) {
+            append(" · ")
+            append(trade.closeReason.shortLabel())
+        }
+    }
+    val priceLine = if (trade.closePrice != null && trade.status == SimTradeStatus.CLOSED) {
+        "${formatSimQty(trade.initialQuantity)} · ${formatSimPrice(trade.avgEntryPrice)} → ${formatSimPrice(trade.closePrice)}"
+    } else {
+        "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice)}"
+    }
+    val openedText = stringResource(
+        R.string.simbot_order_opened_at,
+        trade.createdAtMillis.toFormatDateTime()
+    )
+    val executedText = trade.enteredAtMillis
+        ?.takeIf { it != trade.createdAtMillis }
+        ?.let { stringResource(R.string.simbot_order_executed_at, it.toFormatDateTime()) }
+    val closedText = trade.closedAtMillis?.let {
+        stringResource(R.string.simbot_order_closed_at, it.toFormatDateTime())
+    }
+    val notionalUsd = trade.avgEntryPrice * trade.initialQuantity
+    val showPnl = trade.status == SimTradeStatus.CLOSED || trade.realizedPnlUsd != 0.0
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .testTag("simbot_history_trade_${trade.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
-            modifier = Modifier.weight(1.3f),
+            modifier = Modifier.weight(1.35f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -913,16 +1011,22 @@ private fun SimLedgerRow(
                         maxLines = 1
                     )
                     Text(
-                        text = entry.type.shortLabel(),
+                        text = trade.direction.name,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = typeColor,
+                        color = directionColor,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = statusSuffix,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
-                    text = "${formatSimQty(entry.quantity)} × ${formatSimPrice(entry.unitPrice)}",
+                    text = priceLine,
                     style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -930,12 +1034,21 @@ private fun SimLedgerRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = entry.timestampMillis.toFormatDateTime(),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (executedText != null) "$openedText · $executedText" else openedText,
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (closedText != null) {
+                    Text(
+                        text = closedText,
+                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         Column(
@@ -944,22 +1057,22 @@ private fun SimLedgerRow(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = if (entry.realizedPnlUsd != 0.0) {
-                    formatSignedUsd(entry.realizedPnlUsd)
+                text = if (showPnl) {
+                    formatSignedUsd(trade.realizedPnlUsd)
                 } else {
-                    formatUsd(entry.notionalUsd)
+                    formatUsd(notionalUsd)
                 },
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
                 color = when {
-                    entry.realizedPnlUsd > 0.0 -> MaterialTheme.colorScheme.scrim
-                    entry.realizedPnlUsd < 0.0 -> MaterialTheme.colorScheme.error
+                    showPnl && trade.realizedPnlUsd > 0.0 -> MaterialTheme.colorScheme.scrim
+                    showPnl && trade.realizedPnlUsd < 0.0 -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.surface
                 }
             )
-            if (entry.feeUsd > 0.0) {
+            if (trade.totalFeesUsd > 0.0) {
                 Text(
-                    text = "Fee ${formatUsd(entry.feeUsd)}",
+                    text = "Fee ${formatUsd(trade.totalFeesUsd)}",
                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1089,6 +1202,7 @@ private fun SimBotPortfolioEmptyState(
             RippleButton(
                 text = stringResource(R.string.simbot_action_start),
                 size = RippleButtonSize.FILL,
+                variant = RippleButtonVariant.PRIMARY,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
@@ -1108,7 +1222,6 @@ private fun SimResetSessionDialog(
 ) {
     var equityInput by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf(currentProfile) }
-    var keepHistory by remember { mutableStateOf(true) }
     val parsed = remember(equityInput) { parseEquityInput(equityInput) }
 
     AlertDialog(
@@ -1160,27 +1273,12 @@ private fun SimResetSessionDialog(
                     columns = 1,
                     verticalSpacing = 8.dp
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { keepHistory = !keepHistory }
-                ) {
-                    Checkbox(
-                        checked = keepHistory,
-                        onCheckedChange = { keepHistory = it }
-                    )
-                    Text(
-                        text = stringResource(R.string.simbot_reset_dialog_keep_history),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = parsed != null,
-                onClick = { onConfirm(parsed ?: currentEquity, selectedProfile, keepHistory) },
+                onClick = { onConfirm(parsed ?: currentEquity, selectedProfile, true) },
                 modifier = Modifier.testTag("simbot_reset_confirm_button")
             ) {
                 Text(

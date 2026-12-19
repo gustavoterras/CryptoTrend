@@ -101,10 +101,10 @@ internal fun SimTradeStatus.displayBadge(): String = when (this) {
 }
 
 internal fun SimLedgerEntryType.shortLabel(): String = when (this) {
-    SimLedgerEntryType.OPEN_LONG -> "OPEN LONG"
+    SimLedgerEntryType.OPEN_LONG -> "EXECUTED LONG"
     SimLedgerEntryType.PARTIAL_CLOSE_TP1_LONG -> "TP1 LONG"
     SimLedgerEntryType.CLOSE_LONG -> "CLOSE LONG"
-    SimLedgerEntryType.OPEN_SHORT -> "OPEN SHORT"
+    SimLedgerEntryType.OPEN_SHORT -> "EXECUTED SHORT"
     SimLedgerEntryType.PARTIAL_CLOSE_TP1_SHORT -> "TP1 SHORT"
     SimLedgerEntryType.CLOSE_SHORT -> "CLOSE SHORT"
     SimLedgerEntryType.RESET_ACCOUNT -> "RESET"
