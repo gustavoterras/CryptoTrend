@@ -37,6 +37,14 @@ data class SimBotProfileSpec(
     val renewDriftMinPct: Double,
     val renewShiftMinPct: Double,
     val renewMinAgeMillis: Long,
+    val minSameCoinSpacingPct: Double,
+    val minSameCoinSpacingAtrMultiple: Double,
+    val sameCoinEntryIntervalMillis: Long,
+    val requireBreakEvenForScaling: Boolean,
+    val dipReentryMinScore: Int,
+    val trailingActivationProgress: Double,
+    val trailingAtrMultiple: Double,
+    val preTp1DefenseMinProgress: Double,
     val feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE,
     val moveStopToBreakEvenAfterTp1: Boolean = true
 )
@@ -74,7 +82,15 @@ object SimBotProfileMatrix {
             highVolMaxEntryDistancePctCap = 3.5,
             renewDriftMinPct = 1.1,
             renewShiftMinPct = 0.45,
-            renewMinAgeMillis = 3L * 60L * 1000L
+            renewMinAgeMillis = 3L * 60L * 1000L,
+            minSameCoinSpacingPct = 1.2,
+            minSameCoinSpacingAtrMultiple = 1.2,
+            sameCoinEntryIntervalMillis = 15L * 60L * 1000L,
+            requireBreakEvenForScaling = true,
+            dipReentryMinScore = 60,
+            trailingActivationProgress = 0.35,
+            trailingAtrMultiple = 0.90,
+            preTp1DefenseMinProgress = 0.50
         ),
         SimBotRiskProfile.MODERATE to SimBotProfileSpec(
             profile = SimBotRiskProfile.MODERATE,
@@ -99,7 +115,15 @@ object SimBotProfileMatrix {
             highVolMaxEntryDistancePctCap = 3.0,
             renewDriftMinPct = 0.9,
             renewShiftMinPct = 0.35,
-            renewMinAgeMillis = 2L * 60L * 1000L
+            renewMinAgeMillis = 2L * 60L * 1000L,
+            minSameCoinSpacingPct = 1.0,
+            minSameCoinSpacingAtrMultiple = 1.0,
+            sameCoinEntryIntervalMillis = 10L * 60L * 1000L,
+            requireBreakEvenForScaling = true,
+            dipReentryMinScore = 50,
+            trailingActivationProgress = 0.45,
+            trailingAtrMultiple = 1.10,
+            preTp1DefenseMinProgress = 0.55
         ),
         SimBotRiskProfile.ADVANCED to SimBotProfileSpec(
             profile = SimBotRiskProfile.ADVANCED,
@@ -121,7 +145,15 @@ object SimBotProfileMatrix {
             highVolMaxEntryDistancePctCap = 2.5,
             renewDriftMinPct = 0.6,
             renewShiftMinPct = 0.25,
-            renewMinAgeMillis = 60L * 1000L
+            renewMinAgeMillis = 60L * 1000L,
+            minSameCoinSpacingPct = 0.75,
+            minSameCoinSpacingAtrMultiple = 0.8,
+            sameCoinEntryIntervalMillis = 5L * 60L * 1000L,
+            requireBreakEvenForScaling = false,
+            dipReentryMinScore = 45,
+            trailingActivationProgress = 0.50,
+            trailingAtrMultiple = 1.30,
+            preTp1DefenseMinProgress = 0.60
         )
     )
 
@@ -199,7 +231,9 @@ enum class SimTradeStatus {
 enum class SimTradeCloseReason {
     NONE,
     TP2,
+    TP1_TRAILING,
     TP1_BE,
+    DEFENSIVE_BE,
     TP1_SL,
     SL_FULL,
     MANUAL,
@@ -232,7 +266,10 @@ enum class SimTradeEventType {
     ARMED,
     ENTRY_FILLED,
     STOP_ORDER_CREATED,
+    PRE_TP1_DEFENSE_STOP_MOVED,
     TP1_HIT_BE_MOVED,
+    TRAILING_STOP_MOVED,
+    TRAILING_STOP_HIT,
     TP2_HIT,
     STOP_LOSS_HIT,
     BREAK_EVEN_HIT,

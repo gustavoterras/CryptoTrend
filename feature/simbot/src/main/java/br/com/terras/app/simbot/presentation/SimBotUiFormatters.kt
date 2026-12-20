@@ -93,11 +93,11 @@ internal fun SimBotRiskProfile.subtitleLabel(): String = when (this) {
 @Composable
 internal fun SimTradeStatus.displayBadge(): String = when (this) {
     SimTradeStatus.ARMED -> stringResource(R.string.simbot_trade_status_armed)
-    SimTradeStatus.OPEN -> stringResource(R.string.simbot_trade_status_open)
-    SimTradeStatus.PARTIAL_TP1 -> stringResource(R.string.simbot_trade_status_partial)
-    SimTradeStatus.CLOSED -> "CLOSED"
-    SimTradeStatus.CANCELLED -> "CANCELLED"
-    SimTradeStatus.EXPIRED -> "EXPIRED"
+    SimTradeStatus.OPEN,
+    SimTradeStatus.PARTIAL_TP1 -> stringResource(R.string.simbot_trade_status_open)
+    SimTradeStatus.CLOSED,
+    SimTradeStatus.CANCELLED,
+    SimTradeStatus.EXPIRED -> stringResource(R.string.simbot_trade_status_closed)
 }
 
 internal fun SimLedgerEntryType.shortLabel(): String = when (this) {
@@ -112,7 +112,9 @@ internal fun SimLedgerEntryType.shortLabel(): String = when (this) {
 
 internal fun SimTradeCloseReason.shortLabel(): String = when (this) {
     SimTradeCloseReason.TP2 -> "TP2"
+    SimTradeCloseReason.TP1_TRAILING -> "TP1 + TRAIL"
     SimTradeCloseReason.TP1_BE -> "TP1 + BE"
+    SimTradeCloseReason.DEFENSIVE_BE -> "DEF BE"
     SimTradeCloseReason.TP1_SL -> "TP1 + SL"
     SimTradeCloseReason.SL_FULL -> "SL"
     SimTradeCloseReason.MANUAL -> "MANUAL"

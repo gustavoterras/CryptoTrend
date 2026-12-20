@@ -245,6 +245,7 @@ fun DetailActivityCompose(
     val isSimBotActive by viewModel.isSimBotActive.collectAsStateWithLifecycle()
     val simBotOverlay by viewModel.simBotChartOverlay.collectAsStateWithLifecycle()
     val persistedSelectedDays by viewModel.selectedChartDays.collectAsStateWithLifecycle()
+    val persistedChartType by viewModel.selectedChartType.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: persistedSelectedDays
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
@@ -416,6 +417,10 @@ fun DetailActivityCompose(
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectTradingHorizon(horizon))
                 },
                 selectedChartDays = persistedSelectedDays,
+                selectedChartIsBar = persistedChartType.isBarChart,
+                onSelectChartType = { isBar ->
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartType(isBar))
+                },
                 activeChartIndicator = activeChartIndicator,
                 isVwapIndicatorEnabled = isVwapIndicatorEnabled,
                 isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
@@ -741,6 +746,8 @@ fun OnCoinDetailSuccess(
     selectedTradingHorizon: TradingHorizon = TradingHorizon.SHORT_TERM,
     onSelectTradingHorizon: (TradingHorizon) -> Unit = {},
     selectedChartDays: Int = DaysOfChart.DAY.value,
+    selectedChartIsBar: Boolean = false,
+    onSelectChartType: (Boolean) -> Unit = {},
     activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
     isVwapIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
@@ -800,7 +807,9 @@ fun OnCoinDetailSuccess(
         onConsumeRefreshError()
     }
 
-    var isBarChart by remember { mutableStateOf(false) }
+    var isBarChart by rememberSaveable(selectedChartIsBar) {
+        mutableStateOf(selectedChartIsBar)
+    }
     var showAiChartSheet by remember { mutableStateOf(false) }
     var showSimBotSheet by remember { mutableStateOf(false) }
     var showPriceAlertSheet by remember { mutableStateOf(false) }
@@ -1329,7 +1338,10 @@ fun OnCoinDetailSuccess(
                                         .width(buttonWidth)
                                         .heightIn(min = 48.dp)
                                         .testTag("chart_type_bar_button")
-                                        .clickable { isBarChart = true },
+                                        .clickable {
+                                            isBarChart = true
+                                            onSelectChartType(true)
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Box(
@@ -1355,7 +1367,10 @@ fun OnCoinDetailSuccess(
                                         .width(buttonWidth)
                                         .heightIn(min = 48.dp)
                                         .testTag("chart_type_line_button")
-                                        .clickable { isBarChart = false },
+                                        .clickable {
+                                            isBarChart = false
+                                            onSelectChartType(false)
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Box(

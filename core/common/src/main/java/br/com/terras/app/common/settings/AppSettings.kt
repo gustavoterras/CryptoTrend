@@ -57,11 +57,28 @@ enum class AppCurrency(
 
 const val DEFAULT_CHART_DAYS: Int = 1
 
+enum class AppChartType(val storageKey: String) {
+    LINE("line"),
+    CANDLE("candle");
+
+    val isBarChart: Boolean
+        get() = this == CANDLE
+
+    companion object {
+        fun fromStorage(raw: String?): AppChartType =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: LINE
+
+        fun fromIsBarChart(isBarChart: Boolean): AppChartType =
+            if (isBarChart) CANDLE else LINE
+    }
+}
+
 data class AppSettingsState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.fromLocale(Locale.getDefault()),
     val currency: AppCurrency = AppCurrency.fromLocale(Locale.getDefault()),
-    val selectedChartDays: Int = DEFAULT_CHART_DAYS
+    val selectedChartDays: Int = DEFAULT_CHART_DAYS,
+    val chartType: AppChartType = AppChartType.LINE
 )
 
 object AppSettingsRuntime {
@@ -99,6 +116,7 @@ object AppSettingsBootCache {
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_CURRENCY = "app_currency"
     private const val KEY_CHART_DAYS = "selected_chart_days"
+    private const val KEY_CHART_TYPE = "selected_chart_type"
 
     fun readOrSeed(context: Context): AppSettingsState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -114,20 +132,29 @@ object AppSettingsBootCache {
         } else {
             DEFAULT_CHART_DAYS
         }
+        val storedChartType = prefs.getString(KEY_CHART_TYPE, null)
 
         val resolved = AppSettingsState(
             themeMode = AppThemeMode.fromStorage(storedTheme),
             language = AppLanguage.fromStorage(storedLang, systemLocale),
             currency = AppCurrency.fromStorage(storedCurrency, systemLocale),
-            selectedChartDays = storedChartDays
+            selectedChartDays = storedChartDays,
+            chartType = AppChartType.fromStorage(storedChartType)
         )
 
-        if (storedTheme == null || storedLang == null || storedCurrency == null || !hasStoredChartDays) {
+        if (
+            storedTheme == null ||
+            storedLang == null ||
+            storedCurrency == null ||
+            !hasStoredChartDays ||
+            storedChartType == null
+        ) {
             prefs.edit()
                 .putString(KEY_THEME, resolved.themeMode.storageKey)
                 .putString(KEY_LANGUAGE, resolved.language.storageKey)
                 .putString(KEY_CURRENCY, resolved.currency.storageKey)
                 .putInt(KEY_CHART_DAYS, resolved.selectedChartDays)
+                .putString(KEY_CHART_TYPE, resolved.chartType.storageKey)
                 .apply()
         }
 
@@ -141,6 +168,7 @@ object AppSettingsBootCache {
             .putString(KEY_LANGUAGE, state.language.storageKey)
             .putString(KEY_CURRENCY, state.currency.storageKey)
             .putInt(KEY_CHART_DAYS, state.selectedChartDays)
+            .putString(KEY_CHART_TYPE, state.chartType.storageKey)
             .apply()
     }
 }

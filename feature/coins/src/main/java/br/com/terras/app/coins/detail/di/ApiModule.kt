@@ -6,6 +6,8 @@ import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coins.detail.network.ApiServiceDetail
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
 import br.com.terras.app.coins.detail.network.CoinWebSocketServiceImpl
+import br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesService
+import br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesServiceImpl
 import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesService
 import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesServiceImpl
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
@@ -83,6 +85,20 @@ object ApiModule {
         productsService = productsService,
         coinbaseWsUrl = coinbaseWsUrl,
         restClient = restClient,
+        productsUrl = productsUrl
+    )
+
+    @Provides
+    @Singleton
+    fun provideCoinbaseHistoricalCandlesService(
+        @DefaultHttpClient restClient: HttpClient,
+        json: Json,
+        productsService: CoinbaseProductsService,
+        @CoinbaseProductsUrl productsUrl: String
+    ): CoinbaseHistoricalCandlesService = CoinbaseHistoricalCandlesServiceImpl(
+        client = restClient,
+        json = json,
+        productsService = productsService,
         productsUrl = productsUrl
     )
 }

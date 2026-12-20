@@ -545,6 +545,53 @@ internal object TradingConfluenceSetupBuilder {
         return AnchoredLevel(spot + atrOffset, EntrySetupAnchor.ATR_VOLATILITY)
     }
 
+    private data class RegimeTargetMultipliers(
+        val pullbackTp1R: Double,
+        val pullbackTp2R: Double,
+        val pullbackTp2StepR: Double,
+        val breakoutTp1R: Double,
+        val breakoutTp2R: Double
+    )
+
+    private fun resolveTargetMultipliers(
+        regime: MarketRegime,
+        direction: EntrySetupDirection
+    ): RegimeTargetMultipliers {
+        val isAlignedTrend = (regime == MarketRegime.TRENDING_UP && direction == EntrySetupDirection.LONG) ||
+            (regime == MarketRegime.TRENDING_DOWN && direction == EntrySetupDirection.SHORT)
+        return when {
+            regime == MarketRegime.RANGING -> RegimeTargetMultipliers(
+                pullbackTp1R = 1.50,
+                pullbackTp2R = 2.10,
+                pullbackTp2StepR = 0.65,
+                breakoutTp1R = 1.55,
+                breakoutTp2R = 2.25
+            )
+            regime == MarketRegime.SQUEEZE_BREAKOUT -> RegimeTargetMultipliers(
+                pullbackTp1R = 1.90,
+                pullbackTp2R = 3.10,
+                pullbackTp2StepR = 1.05,
+                breakoutTp1R = 2.00,
+                breakoutTp2R = 3.30
+            )
+            isAlignedTrend -> RegimeTargetMultipliers(
+                pullbackTp1R = 1.80,
+                pullbackTp2R = 2.80,
+                pullbackTp2StepR = 0.95,
+                breakoutTp1R = 1.85,
+                breakoutTp2R = 3.00
+            )
+            else -> RegimeTargetMultipliers(
+                // Counter-trend bounce/pullback: take quicker profits
+                pullbackTp1R = 1.50,
+                pullbackTp2R = 2.20,
+                pullbackTp2StepR = 0.70,
+                breakoutTp1R = 1.55,
+                breakoutTp2R = 2.30
+            )
+        }
+    }
+
     private fun buildLongSetups(
         spot: Double,
         tech: TechnicalContextSnapshot,
@@ -556,6 +603,8 @@ internal object TradingConfluenceSetupBuilder {
     ): List<TradingEntrySetup> {
         val atr = tech.atrValue.coerceAtLeast(spot * 0.005)
         val bandHalf = (atr * 0.25).coerceIn(spot * 0.0015, spot * 0.006)
+        val frontRunOffset = min(atr * 0.15, spot * 0.0025)
+        val targetMults = resolveTargetMultipliers(tech.marketRegime, EntrySetupDirection.LONG)
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_BUY in smartAlerts
         val hasSpoofing = ConfluenceSmartAlert.SPOOFING_RISK in smartAlerts
 
@@ -568,10 +617,29 @@ internal object TradingConfluenceSetupBuilder {
         val pullbackStop = (pullbackLow - pullbackStopBuffer).coerceAtLeast(spot * 0.65)
         val pullbackRisk = (pullbackTrigger - pullbackStop).coerceAtLeast(spot * 0.003)
 
-        val structuralTp1 = resistance.price.takeIf { it > pullbackHigh + pullbackRisk * 1.15 }
-            ?: (pullbackTrigger + pullbackRisk * 1.8)
-        val pullbackTp1 = max(structuralTp1, spot * 1.005)
-        val pullbackTp2 = max(pullbackTp1 + pullbackRisk * 0.95, pullbackTrigger + pullbackRisk * 2.7)
+        val fallbackPullbackTp1 = pullbackTrigger + pullbackRisk * targetMults.pullbackTp1R
+        val frontRunResistance = resistance.price - frontRunOffset
+        val isHardBarrier = resistance.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||
+            (tech.marketRegime == MarketRegime.RANGING && resistance.anchor == EntrySetupAnchor.BOLLINGER_BAND)
+        val clampedByHardBarrier = isHardBarrier &&
+            frontRunResistance > pullbackHigh &&
+            frontRunResistance < fallbackPullbackTp1
+        val rawPullbackTp1 = when {
+            clampedByHardBarrier -> frontRunResistance
+            resistance.anchor != EntrySetupAnchor.ATR_VOLATILITY &&
+                frontRunResistance >= pullbackTrigger + pullbackRisk * MIN_ACCEPTABLE_RR &&
+                frontRunResistance > pullbackHigh -> frontRunResistance
+            else -> fallbackPullbackTp1
+        }
+        val pullbackTp1 = if (clampedByHardBarrier) {
+            max(rawPullbackTp1, pullbackHigh + spot * 0.0005)
+        } else {
+            max(rawPullbackTp1, spot * 1.005)
+        }
+        val pullbackTp2 = max(
+            pullbackTp1 + pullbackRisk * targetMults.pullbackTp2StepR,
+            pullbackTrigger + pullbackRisk * targetMults.pullbackTp2R
+        )
         val pullbackRr = ((pullbackTp1 - pullbackTrigger) / pullbackRisk).coerceAtLeast(0.1)
 
         val pullbackStatus = when {
@@ -588,8 +656,8 @@ internal object TradingConfluenceSetupBuilder {
             .coerceAtMost(breakLow * 0.994)
             .coerceAtLeast(spot * 0.65)
         val breakRisk = (breakTrigger - breakStop).coerceAtLeast(spot * 0.003)
-        val breakTp1 = breakTrigger + breakRisk * 1.85
-        val breakTp2 = breakTrigger + breakRisk * 2.9
+        val breakTp1 = breakTrigger + breakRisk * targetMults.breakoutTp1R
+        val breakTp2 = breakTrigger + breakRisk * targetMults.breakoutTp2R
         val breakRr = (breakTp1 - breakTrigger) / breakRisk
 
         val breakStatus = when {
@@ -659,6 +727,8 @@ internal object TradingConfluenceSetupBuilder {
     ): List<TradingEntrySetup> {
         val atr = tech.atrValue.coerceAtLeast(spot * 0.005)
         val bandHalf = (atr * 0.25).coerceIn(spot * 0.0015, spot * 0.006)
+        val frontRunOffset = min(atr * 0.15, spot * 0.0025)
+        val targetMults = resolveTargetMultipliers(tech.marketRegime, EntrySetupDirection.SHORT)
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_SELL in smartAlerts
         val hasShortTrap = ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts
 
@@ -671,11 +741,29 @@ internal object TradingConfluenceSetupBuilder {
         val rallyStop = rallyHigh + rallyStopBuffer
         val rallyRisk = (rallyStop - rallyTrigger).coerceAtLeast(spot * 0.003)
 
-        val structuralTp1 = support.price.takeIf { it < rallyLow - rallyRisk * 1.15 }
-            ?: (rallyTrigger - rallyRisk * 1.8)
-        val rallyTp1 = min(structuralTp1, spot * 0.995).coerceAtLeast(spot * 0.35)
-        val rallyTp2 = min(rallyTp1 - rallyRisk * 0.95, rallyTrigger - rallyRisk * 2.7)
-            .coerceAtLeast(spot * 0.20)
+        val fallbackRallyTp1 = (rallyTrigger - rallyRisk * targetMults.pullbackTp1R).coerceAtLeast(spot * 0.35)
+        val frontRunSupport = support.price + frontRunOffset
+        val isHardBarrier = support.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||
+            (tech.marketRegime == MarketRegime.RANGING && support.anchor == EntrySetupAnchor.BOLLINGER_BAND)
+        val clampedByHardBarrier = isHardBarrier &&
+            frontRunSupport < rallyLow &&
+            frontRunSupport > fallbackRallyTp1
+        val rawRallyTp1 = when {
+            clampedByHardBarrier -> frontRunSupport
+            support.anchor != EntrySetupAnchor.ATR_VOLATILITY &&
+                frontRunSupport <= rallyTrigger - rallyRisk * MIN_ACCEPTABLE_RR &&
+                frontRunSupport < rallyLow -> frontRunSupport
+            else -> fallbackRallyTp1
+        }
+        val rallyTp1 = if (clampedByHardBarrier) {
+            min(rawRallyTp1, rallyLow - spot * 0.0005).coerceAtLeast(spot * 0.35)
+        } else {
+            min(rawRallyTp1, spot * 0.995).coerceAtLeast(spot * 0.35)
+        }
+        val rallyTp2 = min(
+            rallyTp1 - rallyRisk * targetMults.pullbackTp2StepR,
+            rallyTrigger - rallyRisk * targetMults.pullbackTp2R
+        ).coerceAtLeast(spot * 0.20)
         val rallyRr = ((rallyTrigger - rallyTp1) / rallyRisk).coerceAtLeast(0.1)
 
         val rallyStatus = when {
@@ -691,8 +779,8 @@ internal object TradingConfluenceSetupBuilder {
         val breakStop = (support.price + max(atr * 0.85, breakTrigger * 0.007))
             .coerceAtLeast(breakHigh * 1.006)
         val breakRisk = (breakStop - breakTrigger).coerceAtLeast(spot * 0.003)
-        val breakTp1 = (breakTrigger - breakRisk * 1.85).coerceAtLeast(spot * 0.30)
-        val breakTp2 = (breakTrigger - breakRisk * 2.9).coerceAtLeast(spot * 0.18)
+        val breakTp1 = (breakTrigger - breakRisk * targetMults.breakoutTp1R).coerceAtLeast(spot * 0.30)
+        val breakTp2 = (breakTrigger - breakRisk * targetMults.breakoutTp2R).coerceAtLeast(spot * 0.18)
         val breakRr = (breakTrigger - breakTp1) / breakRisk
 
         val breakStatus = when {

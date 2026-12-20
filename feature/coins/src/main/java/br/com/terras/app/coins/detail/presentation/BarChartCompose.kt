@@ -990,7 +990,7 @@ fun BarChartCompose(
 
             // 2. Draw clipped horizontally scrollable candles, callouts, markers, and X-axis timestamps
             val slotWidth = virtualWidth / candles.size
-            val candleBodyWidth = (slotWidth * 0.74f).coerceAtLeast(2.dp.toPx())
+            val candleBodyWidth = (slotWidth * 0.74f).coerceIn(2.dp.toPx(), 16.dp.toPx())
             val cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
             val wickStrokeWidth = 1.5.dp.toPx()
 

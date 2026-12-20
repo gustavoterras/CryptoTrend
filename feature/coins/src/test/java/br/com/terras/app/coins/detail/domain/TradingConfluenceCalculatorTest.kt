@@ -670,4 +670,129 @@ class TradingConfluenceCalculatorTest {
         assertEquals(90_000.0, reason.whaleCvdUsd, 0.001)
         assertEquals(30_000.0, reason.retailCvdUsd, 0.001)
     }
+
+    @Test
+    fun longPullback_nearbyOrderBookAskWall_frontRunsWallInsteadOfJumpingBehindIt() {
+        val bullFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 320_000.0,
+            sellVolumeUsd = 100_000.0,
+            cvdUsd = 220_000.0,
+            buyPressureRatio = 0.76f,
+            whaleBuyVolumeUsd = 180_000.0,
+            whaleSellVolumeUsd = 30_000.0,
+            whaleCvdUsd = 150_000.0,
+            retailCvdUsd = 70_000.0,
+            tradesPerMinute = 20,
+            totalTradesInWindow = 80
+        )
+        // Strong ask wall right at 148.0 (~1.0% above spot 146.5): TP1 must front-run below 148.0, never jump behind it!
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = risingPrices(step = 0.6),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(
+                    bidDominance = 72,
+                    hasSupportWall = true,
+                    hasResistanceWall = true
+                ),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(3.5, 7.0, 12.0, 70.0, 30.0),
+                tradeFlow = bullFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        val pullback = result.entryPlan.setups.first { it.style == EntrySetupStyle.CONSERVATIVE_PULLBACK }
+        assertTrue(
+            "Expected TP1 (${pullback.target1Price}) to front-run the $148.0 ask wall instead of jumping behind it",
+            pullback.target1Price < 148.0
+        )
+        if (pullback.riskRewardRatio < 1.30) {
+            assertEquals(EntrySetupStatus.WAIT, pullback.status)
+        }
+    }
+
+    @Test
+    fun rangingRegime_producesTighterTpMultiplesThanTrendingRegime() {
+        val bullFlow = LiveTradeFlowSnapshot(
+            isConnected = true,
+            buyVolumeUsd = 280_000.0,
+            sellVolumeUsd = 120_000.0,
+            cvdUsd = 160_000.0,
+            buyPressureRatio = 0.70f,
+            whaleBuyVolumeUsd = 150_000.0,
+            whaleSellVolumeUsd = 40_000.0,
+            whaleCvdUsd = 110_000.0,
+            retailCvdUsd = 50_000.0,
+            tradesPerMinute = 18,
+            totalTradesInWindow = 65
+        )
+        // Sideways wide oscillation (bandwidth > 3.2% so RANGING, not SQUEEZE)
+        val rangingPrices = List(32) { idx ->
+            when (idx % 4) {
+                0 -> 142.0
+                1 -> 150.0
+                2 -> 143.0
+                else -> 146.5
+            }
+        }
+        val rangingResult = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = rangingPrices,
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 75, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(2.5, 6.0, 10.0, 68.0, 32.0),
+                tradeFlow = bullFlow,
+                spotPrice = 146.5
+            )
+        )
+        val trendingResult = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = risingPrices(step = 0.6),
+                chartVolumes = sampleVolumes(spikeLast = true),
+                isChartLoading = false,
+                orderBookWalls = sampleOrderBookWalls(bidDominance = 75, hasSupportWall = true),
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = false,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = sampleCoinDetail(4.0, 9.0, 15.0, 72.0, 28.0),
+                tradeFlow = bullFlow,
+                spotPrice = 146.5
+            )
+        )
+
+        assertEquals(MarketRegime.RANGING, rangingResult.entryPlan.marketRegime)
+        assertEquals(MarketRegime.TRENDING_UP, trendingResult.entryPlan.marketRegime)
+        val rangingBreakout = rangingResult.entryPlan.setups.first { it.style == EntrySetupStyle.BREAKOUT_MOMENTUM }
+        val trendingBreakout = trendingResult.entryPlan.setups.first { it.style == EntrySetupStyle.BREAKOUT_MOMENTUM }
+        assertTrue(
+            "Expected RANGING breakout R:R (${rangingBreakout.riskRewardRatio}) < TRENDING_UP (${trendingBreakout.riskRewardRatio})",
+            rangingBreakout.riskRewardRatio < trendingBreakout.riskRewardRatio
+        )
+        val rangingTp2R = (rangingBreakout.target2Price - rangingBreakout.entryTriggerPrice) /
+            (rangingBreakout.entryTriggerPrice - rangingBreakout.stopLossPrice)
+        val trendingTp2R = (trendingBreakout.target2Price - trendingBreakout.entryTriggerPrice) /
+            (trendingBreakout.entryTriggerPrice - trendingBreakout.stopLossPrice)
+        assertTrue("Expected RANGING TP2 R ($rangingTp2R) < TRENDING TP2 R ($trendingTp2R)", rangingTp2R < trendingTp2R)
+    }
 }

@@ -264,4 +264,71 @@ class LiveCandleMergeTest {
         assertTrue(aggregatedCoinGecko[0].volume in 20_000_000_000.0..55_000_000_000.0)
         assertTrue(aggregatedCoinGecko[1].volume in 20_000_000_000.0..55_000_000_000.0)
     }
+
+    @Test
+    fun `1h multi-day candle merge rolls over at exact top of hour even when last REST point is mid-hour`() {
+        val h03 = java.time.Instant.parse("2026-12-20T03:02:00Z").toEpochMilli()
+        val h04Mid = java.time.Instant.parse("2026-12-20T04:55:00Z").toEpochMilli()
+        val h04Live = java.time.Instant.parse("2026-12-20T04:55:00Z").toEpochMilli()
+        val h05Live = java.time.Instant.parse("2026-12-20T05:00:00Z").toEpochMilli()
+        val h0505Live = java.time.Instant.parse("2026-12-20T05:05:00Z").toEpochMilli()
+
+        val existing = listOf(
+            basePoint(h03, 86_000.0),
+            basePoint(h04Mid, 86_200.0)
+        )
+        val batch = listOf(
+            LiveCandleTick("bitcoin", "usd", h04Live, 86_150.0, 86_300.0, 86_100.0, 86_250.0, 12.0),
+            LiveCandleTick("bitcoin", "usd", h05Live, 86_250.0, 86_500.0, 86_200.0, 86_400.0, 18.0),
+            LiveCandleTick("bitcoin", "usd", h0505Live, 86_400.0, 86_600.0, 86_350.0, 86_550.0, 15.0)
+        )
+
+        val merged = DetailViewModel.mergeLiveCandleBatchIntoMultiDayChartPoints(
+            existing = existing,
+            candles = batch,
+            formatClose = { "$$it" },
+            candleIntervalMs = DaysOfChart.HOUR_1.candleIntervalMs
+        )
+
+        assertEquals(3, merged.size)
+        // 04:00 bar updated in place
+        assertEquals(86_250.0, merged[1].y, 0.01)
+        assertEquals(86_300.0, merged[1].high!!, 0.01)
+        // New 05:00 candle opened immediately at 05:00:00 UTC with aggregated 05:00 + 05:05 OHLCV
+        assertEquals(h05Live, merged[2].timestampMillis)
+        assertEquals(86_250.0, merged[2].open!!, 0.01)
+        assertEquals(86_600.0, merged[2].high!!, 0.01)
+        assertEquals(86_200.0, merged[2].low!!, 0.01)
+        assertEquals(86_550.0, merged[2].y, 0.01)
+        assertEquals(33.0, merged[2].volume, 0.01)
+    }
+
+    @Test
+    fun `CoinbaseHistoricalCandlesService parses reverse-sorted OHLCV JSON into ascending candles with real wicks`() {
+        val rawJson = """
+            [
+              [1766206800, 86100.0, 86900.0, 86300.0, 86750.0, 320.5],
+              [1766203200, 85800.0, 86450.0, 86000.0, 86300.0, 410.2]
+            ]
+        """.trimIndent()
+
+        val parsed = br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesServiceImpl
+            .parseCoinbaseCandlesJson(rawJson, DaysOfChart.HOUR_1.value)
+
+        assertTrue(parsed != null)
+        val pts = parsed!!.chartData
+        assertEquals(2, pts.size)
+        assertEquals(1766203200_000L, pts[0].timestampMillis)
+        assertEquals(86_000.0, pts[0].open!!, 0.01)
+        assertEquals(86_450.0, pts[0].high!!, 0.01)
+        assertEquals(85_800.0, pts[0].low!!, 0.01)
+        assertEquals(86_300.0, pts[0].y, 0.01)
+        assertEquals(410.2, pts[0].volume, 0.01)
+
+        assertEquals(1766206800_000L, pts[1].timestampMillis)
+        assertEquals(86_300.0, pts[1].open!!, 0.01)
+        assertEquals(86_900.0, pts[1].high!!, 0.01)
+        assertEquals(86_100.0, pts[1].low!!, 0.01)
+        assertEquals(86_750.0, pts[1].y, 0.01)
+    }
 }

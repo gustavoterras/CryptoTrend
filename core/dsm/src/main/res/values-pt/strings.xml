@@ -1161,9 +1161,9 @@
     <string name="simbot_empty_animation_cd">Avatar animado do bot de simulação</string>
     <string name="simbot_empty_active_positions">Nenhuma ordem aberta ou executada. O bot abrirá ordens automaticamente quando a confluência atender ao perfil.</string>
     <string name="simbot_empty_ledger">Nenhuma ordem no histórico ainda.</string>
-    <string name="simbot_trade_status_armed">OPEN</string>
-    <string name="simbot_trade_status_open">EXECUTED</string>
-    <string name="simbot_trade_status_partial">TP1 OK</string>
+    <string name="simbot_trade_status_armed">ABERTA</string>
+    <string name="simbot_trade_status_open">EXECUTADA</string>
+    <string name="simbot_trade_status_closed">FECHADA</string>
     <string name="simbot_trade_status_stop">STOP</string>
     <string name="simbot_stop_side_sell">SELL STOP</string>
     <string name="simbot_stop_side_buy">BUY STOP</string>

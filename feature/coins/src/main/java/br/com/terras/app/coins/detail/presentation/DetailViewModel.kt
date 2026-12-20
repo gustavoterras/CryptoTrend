@@ -29,10 +29,12 @@ import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
 import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
 import br.com.terras.app.coins.detail.network.CoinWebSocketService
+import br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesService
 import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
 import br.com.terras.app.coins.detail.network.LiveCandleTick
 import br.com.terras.app.coins.detail.network.LiveMarketStreamEvent
 import br.com.terras.app.coins.detail.network.LivePriceTick
+import br.com.terras.app.coins.detail.network.NoOpCoinbaseHistoricalCandlesService
 import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.analytics.AnalyticsEvent
@@ -67,6 +69,7 @@ import br.com.terras.app.common.onchain.OrderBookWhaleWalls
 import br.com.terras.app.common.onchain.WhaleAnalysisSnapshot
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import br.com.terras.app.common.onchain.WhaleWatchlistRepository
+import br.com.terras.app.common.settings.AppChartType
 import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.common.toChartDay
@@ -163,12 +166,14 @@ class DetailViewModel @Inject constructor(
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
     private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
-    private val simBotSessionManager: SimBotSessionManager = SimBotSessionManager(NoOpSimBotRepository)
+    private val simBotSessionManager: SimBotSessionManager = SimBotSessionManager(NoOpSimBotRepository),
+    private val historicalCandlesService: CoinbaseHistoricalCandlesService = NoOpCoinbaseHistoricalCandlesService
 ) : ViewModel() {
 
     sealed interface DetailIntent {
         data class LoadDetail(val id: String) : DetailIntent
         data class LoadChart(val id: String, val days: Int? = null) : DetailIntent
+        data class SelectChartType(val isBarChart: Boolean) : DetailIntent
         data class LoadInsights(val coinId: String) : DetailIntent
         data class LoadNews(val query: String) : DetailIntent
         data class ToggleFavorite(val coinId: String) : DetailIntent
@@ -858,10 +863,16 @@ class DetailViewModel @Inject constructor(
     )
     val selectedChartDays: StateFlow<Int> = _selectedChartDays.asStateFlow()
 
+    private val _selectedChartType: MutableStateFlow<AppChartType> = MutableStateFlow(
+        settingsRepository.currentSettings().chartType
+    )
+    val selectedChartType: StateFlow<AppChartType> = _selectedChartType.asStateFlow()
+
     private var webSocketJob: Job? = null
+    private var chartLoadJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
-    private var lastChartIsBar: Boolean = false
+    private var lastChartIsBar: Boolean = _selectedChartType.value.isBarChart
     private var lastLoadedChartDays: Int = _selectedChartDays.value
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
@@ -889,6 +900,16 @@ class DetailViewModel @Inject constructor(
                     }
                 }
                 getChartById(intent.id, targetDays)
+            }
+            is DetailIntent.SelectChartType -> {
+                val targetType = AppChartType.fromIsBarChart(intent.isBarChart)
+                lastChartIsBar = targetType.isBarChart
+                if (_selectedChartType.value != targetType) {
+                    _selectedChartType.value = targetType
+                    viewModelScope.launch {
+                        settingsRepository.setChartType(targetType)
+                    }
+                }
             }
             is DetailIntent.LoadInsights -> getInsightsByCoinId(intent.coinId)
             is DetailIntent.LoadNews -> getNewsByQuery(intent.query)
@@ -1309,6 +1330,12 @@ class DetailViewModel @Inject constructor(
                             coinSymbol = result.symbol
                         )
                     }
+                    if (pairAvailable) {
+                        upgradeChartWithHistoricalCandlesIfNeeded(
+                            coinId = id,
+                            coinSymbol = cleanSymbol
+                        )
+                    }
                 }
                 .onFailure {
                     syncStaleSnapshotTimestamp()
@@ -1538,12 +1565,14 @@ class DetailViewModel @Inject constructor(
 
         val existing = successChart.chart.chartData
         val effectiveAnchorVolume = knownAnchorVolume ?: resolveCoinGeckoAnchorVolume(existing)
+        val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(successChart.days)
         val mergedPoints = if (DaysOfChart.resolveApiDays(successChart.days) > 1) {
             mergeLiveCandleBatchIntoMultiDayChartPoints(
                 existing = existing,
                 candles = candles,
                 formatClose = { close -> close.formatLivePrice(locale) },
-                anchorVolumeOverride = effectiveAnchorVolume
+                anchorVolumeOverride = effectiveAnchorVolume,
+                candleIntervalMs = candleIntervalMs
             )
         } else {
             mergeLiveCandleBatchIntoChartPoints(
@@ -1628,9 +1657,10 @@ class DetailViewModel @Inject constructor(
         val successChart = chartState as? DetailState.SuccessChart ?: return chartState
         val existing = successChart.chart.chartData
         val last = existing.lastOrNull()
-        val isMultiDay = DaysOfChart.resolveApiDays(successChart.days) > 1 &&
-            existing.size >= 2
+        val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(successChart.days)
+        val isMultiDay = DaysOfChart.resolveApiDays(successChart.days) > 1 && existing.size >= 2
         val maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size)
+        var didRollOverCandle = false
         val updatedPoints = when {
             existing.isEmpty() -> listOf(
                 DataPoint(
@@ -1645,26 +1675,42 @@ class DetailViewModel @Inject constructor(
                 )
             )
             isMultiDay && last != null -> {
-                val barIntervalMs = (last.timestampMillis - existing[existing.lastIndex - 1].timestampMillis)
-                    .coerceAtLeast(LIVE_CANDLE_BUCKET_MS)
-                if (validated.timestampMillis < last.timestampMillis + barIntervalMs) {
+                val effectiveIntervalMs = candleIntervalMs?.takeIf { it > 0L }
+                    ?: (last.timestampMillis - existing[existing.lastIndex - 1].timestampMillis)
+                        .coerceAtLeast(LIVE_CANDLE_BUCKET_MS)
+                val lastBucket = DaysOfChart.alignTimestampToCandleBucket(
+                    timestampMillis = last.timestampMillis,
+                    candleIntervalMs = effectiveIntervalMs
+                )
+                val tickBucket = DaysOfChart.alignTimestampToCandleBucket(
+                    timestampMillis = validated.timestampMillis,
+                    candleIntervalMs = effectiveIntervalMs
+                )
+                if (tickBucket <= lastBucket) {
                     val updatedLast = last.copy(
                         y = validated.price,
                         yLabel = validated.formattedPrice,
-                        high = last.high?.let { maxOf(it, validated.price) },
-                        low = last.low?.let { minOf(it, validated.price) }
+                        open = last.open ?: last.y,
+                        high = maxOf(last.high ?: last.y, last.y, validated.price),
+                        low = minOf(last.low ?: last.y, last.y, validated.price)
                     )
                     existing.dropLast(1) + updatedLast
                 } else {
+                    didRollOverCandle = true
+                    val isPureOhlcSeries = last.open != null
                     val newBar = DataPoint(
-                        date = validated.timestampMillis.toFormatDate(),
+                        date = tickBucket.toFormatDate(),
                         y = validated.price,
-                        xLabel = validated.timestampMillis.toChartDay(),
+                        xLabel = tickBucket.toChartHour(),
                         yLabel = validated.formattedPrice,
-                        hourLabel = validated.timestampMillis.toChartHour(),
-                        dayLabel = validated.timestampMillis.toChartDay(),
-                        timestampMillis = validated.timestampMillis,
-                        volume = last.volume.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
+                        hourLabel = tickBucket.toChartHour(),
+                        dayLabel = tickBucket.toChartDay(),
+                        timestampMillis = tickBucket,
+                        volume = if (isPureOhlcSeries) {
+                            0.0
+                        } else {
+                            last.volume.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                        },
                         open = last.y,
                         high = maxOf(last.y, validated.price),
                         low = minOf(last.y, validated.price)
@@ -1682,7 +1728,11 @@ class DetailViewModel @Inject constructor(
                 )
                 existing.dropLast(1) + updatedCandle
             }
-            last != null && last.timestampMillis >= validated.timestampMillis - LIVE_POINT_BUCKET_MS -> {
+            last != null &&
+                last.timestampMillis >= validated.timestampMillis - LIVE_POINT_BUCKET_MS &&
+                (candleIntervalMs == null ||
+                    DaysOfChart.alignTimestampToCandleBucket(last.timestampMillis, candleIntervalMs) ==
+                    DaysOfChart.alignTimestampToCandleBucket(validated.timestampMillis, candleIntervalMs)) -> {
                 val livePoint = DataPoint(
                     date = validated.timestampMillis.toFormatDate(),
                     y = validated.price,
@@ -1709,9 +1759,13 @@ class DetailViewModel @Inject constructor(
                 (existing + livePoint).takeLast(maxPoints)
             }
         }
-        return successChart.copy(
-            chart = successChart.chart.copy(chartData = updatedPoints)
-        )
+        val baseChart = successChart.chart.copy(chartData = updatedPoints)
+        val finalChart = if (didRollOverCandle) {
+            DaysOfChart.applyTimeframeWindow(chart = baseChart, value = successChart.days)
+        } else {
+            baseChart
+        }
+        return successChart.copy(chart = finalChart)
     }
 
     private fun overlayActiveLiveDataOntoChart(
@@ -3279,10 +3333,64 @@ class DetailViewModel @Inject constructor(
         )
     }
 
+    private fun resolveSymbolForHistoricalCandles(coinId: String): String {
+        val loadedSymbol = (_detail.value as? DetailState.SuccessDetail)?.coin?.symbol?.trim().orEmpty()
+        if (loadedSymbol.isNotEmpty()) return loadedSymbol.uppercase(Locale.US)
+        val cachedSymbol = currentCoinSymbol.trim()
+        if (cachedSymbol.isNotEmpty()) return cachedSymbol.uppercase(Locale.US)
+        return KNOWN_COINBASE_SYMBOL_BY_ID[coinId.trim().lowercase(Locale.US)].orEmpty()
+    }
+
+    private fun upgradeChartWithHistoricalCandlesIfNeeded(
+        coinId: String,
+        coinSymbol: String
+    ) {
+        if (coinSymbol.isBlank()) return
+        val currentState = _chart.value
+        val needsUpgrade = when (currentState) {
+            is DetailState.SuccessChart -> currentState.chart.chartData.none { it.open != null }
+            is DetailState.Error -> true
+            else -> false
+        }
+        if (!needsUpgrade) return
+        val targetDays = (currentState as? DetailState.SuccessChart)?.days ?: lastLoadedChartDays
+        viewModelScope.launch {
+            val ohlcChart = historicalCandlesService.fetchCandles(
+                coinSymbol = coinSymbol,
+                daysValue = targetDays
+            ) ?: return@launch
+            if (!currentCoinId.value.equals(coinId, ignoreCase = true) || lastLoadedChartDays != targetDays) {
+                return@launch
+            }
+            val loaded = DetailState.SuccessChart(ohlcChart, targetDays)
+            _chart.update {
+                overlayActiveLiveDataOntoChart(coinId, loaded)
+            }
+        }
+    }
+
     fun getChartById(id: String, days: Int = _selectedChartDays.value) {
         lastLoadedChartDays = days
-        viewModelScope.launch {
+        chartLoadJob?.cancel()
+        chartLoadJob = viewModelScope.launch {
             _chart.update { DetailState.Loading }
+            val resolvedSymbol = resolveSymbolForHistoricalCandles(id)
+            val coinbaseChart = if (resolvedSymbol.isNotBlank()) {
+                historicalCandlesService.fetchCandles(
+                    coinSymbol = resolvedSymbol,
+                    daysValue = days
+                )
+            } else {
+                null
+            }
+            if (coinbaseChart != null) {
+                syncStaleSnapshotTimestamp()
+                val loaded = DetailState.SuccessChart(coinbaseChart, days)
+                _chart.update {
+                    overlayActiveLiveDataOntoChart(id, loaded)
+                }
+                return@launch
+            }
             useCase.getChartDetailById(id, days)
                 .onSuccess { result ->
                     syncStaleSnapshotTimestamp()
@@ -3345,7 +3453,23 @@ class DetailViewModel @Inject constructor(
             try {
                 coroutineScope {
                     val detailDeferred = async { useCase.getDetailById(id) }
-                    val chartDeferred = async { useCase.getChartDetailById(id, days) }
+                    val chartDeferred = async {
+                        val symbol = resolveSymbolForHistoricalCandles(id)
+                        val coinbaseChart = if (symbol.isNotBlank()) {
+                            historicalCandlesService.fetchCandles(
+                                coinSymbol = symbol,
+                                daysValue = days,
+                                forceRefresh = true
+                            )
+                        } else {
+                            null
+                        }
+                        if (coinbaseChart != null) {
+                            Result.success(coinbaseChart)
+                        } else {
+                            useCase.getChartDetailById(id, days)
+                        }
+                    }
                     val insightsDeferred = async { useCase.getInsightsByCoinId(id) }
                     val newsName = currentCoinName
                     val newsDeferred = if (newsName.isNotBlank()) {
@@ -3486,6 +3610,40 @@ class DetailViewModel @Inject constructor(
         private const val DEFAULT_DAY_TRADE_RISK_PERCENT = "1.5"
         private const val MACRO_ONCHAIN_TIMEOUT_MS = 12_000L
         private const val MACRO_ORDERBOOK_TIMEOUT_MS = 6_000L
+
+        private val KNOWN_COINBASE_SYMBOL_BY_ID: Map<String, String> = mapOf(
+            "bitcoin" to "BTC",
+            "ethereum" to "ETH",
+            "solana" to "SOL",
+            "ripple" to "XRP",
+            "cardano" to "ADA",
+            "dogecoin" to "DOGE",
+            "chainlink" to "LINK",
+            "avalanche-2" to "AVAX",
+            "polkadot" to "DOT",
+            "litecoin" to "LTC",
+            "sui" to "SUI",
+            "uniswap" to "UNI",
+            "aave" to "AAVE",
+            "near" to "NEAR",
+            "arbitrum" to "ARB",
+            "optimism" to "OP",
+            "aptos" to "APT",
+            "render-token" to "RENDER",
+            "pepe" to "PEPE",
+            "shiba-inu" to "SHIB",
+            "stellar" to "XLM",
+            "hedera-hashgraph" to "HBAR",
+            "bitcoin-cash" to "BCH",
+            "ethereum-classic" to "ETC",
+            "cosmos" to "ATOM",
+            "filecoin" to "FIL",
+            "internet-computer" to "ICP",
+            "algorand" to "ALGO",
+            "injective-protocol" to "INJ",
+            "fetch-ai" to "FET",
+            "ondo-finance" to "ONDO"
+        )
 
         internal fun resolveCoinGeckoAnchorVolume(points: List<DataPoint>): Double? {
             val rollingVolumes = points
@@ -3665,7 +3823,8 @@ class DetailViewModel @Inject constructor(
             existing: List<DataPoint>,
             candles: List<LiveCandleTick>,
             formatClose: (Double) -> String,
-            anchorVolumeOverride: Double? = null
+            anchorVolumeOverride: Double? = null,
+            candleIntervalMs: Long? = null
         ): List<DataPoint> {
             if (existing.isEmpty() || candles.isEmpty()) return existing
             val valid = candles
@@ -3681,6 +3840,93 @@ class DetailViewModel @Inject constructor(
             val refQuoteVol = if (anchorVol != null) resolveCoinbaseReferenceQuoteVolume(valid) else null
 
             val last = existing.last()
+            val resolvedCandleIntervalMs = candleIntervalMs?.takeIf { it > 0L }
+            if (resolvedCandleIntervalMs != null) {
+                val lastBucket = DaysOfChart.alignTimestampToCandleBucket(
+                    timestampMillis = last.timestampMillis,
+                    candleIntervalMs = resolvedCandleIntervalMs
+                )
+                val groupedByBucket = linkedMapOf<Long, MutableList<LiveCandleTick>>()
+                valid.forEach { candle ->
+                    val bucketStart = DaysOfChart.alignTimestampToCandleBucket(
+                        timestampMillis = candle.startTimestampMillis,
+                        candleIntervalMs = resolvedCandleIntervalMs
+                    )
+                    if (bucketStart >= lastBucket) {
+                        groupedByBucket.getOrPut(bucketStart) { ArrayList(4) }.add(candle)
+                    }
+                }
+                if (groupedByBucket.isEmpty()) return existing
+
+                var updated = existing
+                val inLastBar = groupedByBucket[lastBucket].orEmpty()
+                if (inLastBar.isNotEmpty()) {
+                    val latest = inLastBar.last()
+                    val updatedLastVolume = if (anchorVol != null && refQuoteVol != null && refQuoteVol > 0.0) {
+                        val activeRatios = inLastBar.mapNotNull { c ->
+                            if (c.volume.isFinite() && c.volume > 0.0 && c.close.isFinite() && c.close > 0.0) {
+                                ((c.volume * c.close) / refQuoteVol).coerceIn(0.20, 4.0)
+                            } else null
+                        }
+                        if (activeRatios.isNotEmpty()) anchorVol * activeRatios.average() else last.volume
+                    } else if (anchorVol != null) {
+                        last.volume
+                    } else {
+                        maxOf(last.volume, inLastBar.sumOf { it.volume })
+                    }
+                    val updatedLast = last.copy(
+                        y = latest.close,
+                        yLabel = formatClose(latest.close),
+                        volume = updatedLastVolume,
+                        open = last.open ?: inLastBar.first().open,
+                        high = maxOf(last.high ?: last.y, last.y, inLastBar.maxOf { it.high }),
+                        low = minOf(last.low ?: last.y, last.y, inLastBar.minOf { it.low })
+                    )
+                    updated = updated.dropLast(1) + updatedLast
+                }
+
+                val newerBuckets = groupedByBucket.entries
+                    .filter { it.key > lastBucket }
+                    .sortedBy { it.key }
+                if (newerBuckets.isNotEmpty()) {
+                    val appendedBars = newerBuckets.map { (bucketStart, bucketCandles) ->
+                        val firstNew = bucketCandles.first()
+                        val lastNew = bucketCandles.last()
+                        val resolvedNewBarVolume = if (anchorVol != null && refQuoteVol != null && refQuoteVol > 0.0) {
+                            val ratios = bucketCandles.mapNotNull { c ->
+                                if (c.volume.isFinite() && c.volume > 0.0 && c.close.isFinite() && c.close > 0.0) {
+                                    ((c.volume * c.close) / refQuoteVol).coerceIn(0.20, 4.0)
+                                } else null
+                            }
+                            if (ratios.isNotEmpty()) {
+                                anchorVol * ratios.average()
+                            } else {
+                                last.volume.takeIf { it.isFinite() && it > 0.0 } ?: anchorVol
+                            }
+                        } else if (anchorVol != null) {
+                            last.volume.takeIf { it.isFinite() && it > 0.0 } ?: anchorVol
+                        } else {
+                            bucketCandles.sumOf { it.volume }
+                        }
+                        DataPoint(
+                            date = bucketStart.toFormatDate(),
+                            y = lastNew.close,
+                            xLabel = bucketStart.toChartHour(),
+                            yLabel = formatClose(lastNew.close),
+                            hourLabel = bucketStart.toChartHour(),
+                            dayLabel = bucketStart.toChartDay(),
+                            timestampMillis = bucketStart,
+                            volume = resolvedNewBarVolume,
+                            open = firstNew.open,
+                            high = bucketCandles.maxOf { it.high },
+                            low = bucketCandles.minOf { it.low }
+                        )
+                    }
+                    updated = updated + appendedBars
+                }
+                return updated
+            }
+
             val barIntervalMs = if (existing.size >= 2) {
                 (last.timestampMillis - existing[existing.lastIndex - 1].timestampMillis)
                     .coerceAtLeast(LIVE_CANDLE_BUCKET_MS)

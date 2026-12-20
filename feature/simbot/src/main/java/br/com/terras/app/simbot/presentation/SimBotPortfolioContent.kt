@@ -74,7 +74,7 @@ import com.airbnb.lottie.compose.rememberLottieDynamicProperties
 import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.com.terras.app.common.toFormatDateTime
+import br.com.terras.app.common.toCompactDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AppTabBar
 import br.com.terras.app.dsm.ui.component.AppTabItem
@@ -270,7 +270,7 @@ fun SimBotPortfolioContent(
                         )
                         if (trade.status.isPositionOpen) {
                             HorizontalDivider(
-                                modifier = Modifier.padding(start = 32.dp, end = 18.dp),
+                                modifier = Modifier.padding(horizontal = 18.dp),
                                 thickness = 1.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant
                             )
@@ -784,11 +784,11 @@ private fun SimActiveTradeRow(
 
         val openedText = stringResource(
             R.string.simbot_order_opened_at,
-            trade.createdAtMillis.toFormatDateTime()
+            trade.createdAtMillis.toCompactDateTime()
         )
         val executedText = trade.enteredAtMillis
             ?.takeIf { it != trade.createdAtMillis }
-            ?.let { stringResource(R.string.simbot_order_executed_at, it.toFormatDateTime()) }
+            ?.let { stringResource(R.string.simbot_order_executed_at, it.toCompactDateTime()) }
 
         Text(
             text = if (executedText != null) "$openedText · $executedText" else openedText,
@@ -857,14 +857,15 @@ private fun SimProtectiveStopOrderRow(
         stringResource(R.string.simbot_stop_side_buy)
     }
     val createdAt = trade.enteredAtMillis ?: trade.createdAtMillis
+    val projectedStopPnl = trade.unrealizedPnlUsd(trade.currentStopLossPrice)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = 30.dp, end = 18.dp, top = 8.dp, bottom = 10.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
             .testTag("simbot_stop_order_${trade.id}"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -875,15 +876,10 @@ private fun SimProtectiveStopOrderRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.error)
-                )
                 Text(
                     text = symbolUpper,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface
                 )
@@ -894,18 +890,45 @@ private fun SimProtectiveStopOrderRow(
                     color = MaterialTheme.colorScheme.error
                 )
                 Text(
-                    text = stringResource(R.string.simbot_trade_status_stop),
+                    text = stringResource(R.string.simbot_trade_status_armed),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
-                text = "${stringResource(R.string.simbot_stop_order_trigger)} ${formatSimPrice(trade.currentStopLossPrice)}",
-                style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.error
+                text = formatSignedUsd(projectedStopPnl),
+                style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
+                fontWeight = FontWeight.Bold,
+                color = if (projectedStopPnl >= 0.0) {
+                    MaterialTheme.colorScheme.scrim
+                } else {
+                    MaterialTheme.colorScheme.error
+                }
             )
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(28.dp)
+        ) {
+            SimMiniKpi(
+                label = stringResource(R.string.simbot_trade_entry),
+                value = formatSimPrice(trade.avgEntryPrice)
+            )
+            SimMiniKpi(
+                label = stringResource(R.string.simbot_trade_stop),
+                value = formatSimPrice(trade.currentStopLossPrice),
+                valueColor = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.simbot_order_opened_at, createdAt.toCompactDateTime()),
+            style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -929,14 +952,14 @@ private fun SimProtectiveStopOrderRow(
                         color = MaterialTheme.colorScheme.scrim
                     )
                 }
+                if (trade.hadAppPause) {
+                    Text(
+                        text = stringResource(R.string.simbot_trade_paused_flag),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.inversePrimary
+                    )
+                }
             }
-            Text(
-                text = stringResource(R.string.simbot_order_opened_at, createdAt.toFormatDateTime()),
-                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -969,13 +992,13 @@ private fun SimOrderHistoryRow(
     }
     val openedText = stringResource(
         R.string.simbot_order_opened_at,
-        trade.createdAtMillis.toFormatDateTime()
+        trade.createdAtMillis.toCompactDateTime()
     )
     val executedText = trade.enteredAtMillis
         ?.takeIf { it != trade.createdAtMillis }
-        ?.let { stringResource(R.string.simbot_order_executed_at, it.toFormatDateTime()) }
+        ?.let { stringResource(R.string.simbot_order_executed_at, it.toCompactDateTime()) }
     val closedText = trade.closedAtMillis?.let {
-        stringResource(R.string.simbot_order_closed_at, it.toFormatDateTime())
+        stringResource(R.string.simbot_order_closed_at, it.toCompactDateTime())
     }
     val notionalUsd = trade.avgEntryPrice * trade.initialQuantity
     val showPnl = trade.status == SimTradeStatus.CLOSED || trade.realizedPnlUsd != 0.0

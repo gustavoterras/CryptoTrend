@@ -1163,7 +1163,7 @@
     <string name="simbot_empty_ledger">No orders in history yet.</string>
     <string name="simbot_trade_status_armed">OPEN</string>
     <string name="simbot_trade_status_open">EXECUTED</string>
-    <string name="simbot_trade_status_partial">TP1 HIT</string>
+    <string name="simbot_trade_status_closed">CLOSED</string>
     <string name="simbot_trade_status_stop">STOP</string>
     <string name="simbot_stop_side_sell">SELL STOP</string>
     <string name="simbot_stop_side_buy">BUY STOP</string>

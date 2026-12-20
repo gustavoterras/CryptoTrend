@@ -1817,4 +1817,84 @@ class DetailViewModelTest {
         val restoredChart = secondVm.chart.value as SuccessChart
         Assert.assertEquals(DaysOfChart.MINUTES_15.value, restoredChart.days)
     }
+
+    @Test
+    fun `WHEN chart type is selected THEN it persists and restores automatically on next screen entry`() = runBlocking {
+        val sharedSettings = br.com.terras.app.common.settings.NoOpAppSettingsRepository()
+
+        val firstVm = DetailViewModel(
+            useCase = userCase,
+            feedsUseCase = feedsUseCase,
+            favoriteLocalRepository = favoriteLocalRepository,
+            portfolioLocalRepository = portfolioLocalRepository,
+            webSocketService = webSocketService,
+            orderBookService = orderBookService,
+            aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository,
+            chartIndicatorRepository = chartIndicatorRepository,
+            settingsRepository = sharedSettings
+        )
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.LINE, firstVm.selectedChartType.value)
+
+        firstVm.handleIntent(DetailViewModel.DetailIntent.SelectChartType(isBarChart = true))
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.CANDLE, firstVm.selectedChartType.value)
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.CANDLE, sharedSettings.currentSettings().chartType)
+
+        val secondVm = DetailViewModel(
+            useCase = userCase,
+            feedsUseCase = feedsUseCase,
+            favoriteLocalRepository = favoriteLocalRepository,
+            portfolioLocalRepository = portfolioLocalRepository,
+            webSocketService = webSocketService,
+            orderBookService = orderBookService,
+            aiAnalyzer = aiAnalyzer,
+            aiHistoryRepository = aiHistoryRepository,
+            chartIndicatorRepository = chartIndicatorRepository,
+            settingsRepository = sharedSettings
+        )
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.CANDLE, secondVm.selectedChartType.value)
+
+        secondVm.handleIntent(DetailViewModel.DetailIntent.SelectChartType(isBarChart = false))
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.LINE, secondVm.selectedChartType.value)
+        Assert.assertEquals(br.com.terras.app.common.settings.AppChartType.LINE, sharedSettings.currentSettings().chartType)
+    }
+
+    @Test
+    fun `WHEN 1h live price tick crosses top of hour THEN new 1h candle opens immediately`() = runBlocking {
+        val h03 = java.time.Instant.parse("2026-12-20T03:00:00Z").toEpochMilli()
+        val h04Mid = java.time.Instant.parse("2026-12-20T04:55:00Z").toEpochMilli()
+        val h05Start = java.time.Instant.parse("2026-12-20T05:00:00Z").toEpochMilli()
+        val h05Tick = java.time.Instant.parse("2026-12-20T05:00:02Z").toEpochMilli()
+
+        val chart1h = CoinChartDetailVO(
+            chartData = listOf(
+                DataPoint("20/12", 86_000.0, "03:00", "$86,000.00", "03:00", "20/12", timestampMillis = h03, open = 85_900.0, high = 86_200.0, low = 85_800.0, volume = 120.0),
+                DataPoint("20/12", 86_300.0, "04:00", "$86,300.00", "04:00", "20/12", timestampMillis = h04Mid, open = 86_000.0, high = 86_400.0, low = 85_950.0, volume = 140.0)
+            )
+        )
+        coEvery { userCase.getChartDetailById("bitcoin", DaysOfChart.HOUR_1.value) } returns Result.success(chart1h)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.LoadChart("bitcoin", DaysOfChart.HOUR_1.value))
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(true, "bitcoin", "BTC"))
+
+        webSocketService.ticksFlow.tryEmit(
+            LivePriceTick(
+                coinId = "bitcoin",
+                vsCurrency = "usd",
+                price = 86_450.0,
+                timestampMillis = h05Tick,
+                source = LivePriceSource.WEBSOCKET
+            )
+        )
+
+        val updated = (viewModel.chart.value as SuccessChart).chart.chartData
+        Assert.assertEquals(3, updated.size)
+        Assert.assertEquals(h05Start, updated.last().timestampMillis)
+        Assert.assertEquals(86_300.0, updated.last().open!!, 0.01)
+        Assert.assertEquals(86_450.0, updated.last().y, 0.01)
+        Assert.assertEquals(86_450.0, updated.last().high!!, 0.01)
+        Assert.assertEquals(86_300.0, updated.last().low!!, 0.01)
+
+        viewModel.handleIntent(DetailViewModel.DetailIntent.ToggleRealTime(false, "bitcoin"))
+    }
 }

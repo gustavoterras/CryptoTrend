@@ -6,6 +6,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -192,6 +193,14 @@ fun Long.toFormatDateTime(zoneId: ZoneId = ZoneId.systemDefault()): String {
     val date = localDateTime.format(cachedMediumDateFormatter(locale))
     val hour = localDateTime.format(cachedDateTimeFormatter("HH:mm", locale))
     return "$date, $hour"
+}
+
+fun Long.toCompactDateTime(zoneId: ZoneId = ZoneId.systemDefault()): String {
+    val localDateTime = Instant.ofEpochMilli(this).atZone(zoneId).toLocalDateTime()
+    val locale = defaultContentLocale()
+    val sameYear = localDateTime.year == LocalDate.now(zoneId).year
+    val pattern = if (sameYear) "dd/MM HH:mm" else "dd/MM/yy HH:mm"
+    return localDateTime.format(cachedDateTimeFormatter(pattern, locale))
 }
 
 fun Long.toChartAxisTime(spanHours: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {

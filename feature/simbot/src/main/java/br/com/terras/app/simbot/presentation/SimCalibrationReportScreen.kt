@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.com.terras.app.common.toFormatDateTime
+import br.com.terras.app.common.toCompactDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.OptionChipGroup
 import br.com.terras.app.dsm.ui.component.OptionChipItem
@@ -302,10 +302,10 @@ fun SimCalibrationReportScreen(
                     items(closedTrades.take(40), key = { "rep_trade_${it.id}" }) { t ->
                         val openedLabel = stringResource(
                             R.string.simbot_order_opened_at,
-                            t.createdAtMillis.toFormatDateTime()
+                            t.createdAtMillis.toCompactDateTime()
                         )
                         val closedLabel = t.closedAtMillis?.let {
-                            stringResource(R.string.simbot_order_closed_at, it.toFormatDateTime())
+                            stringResource(R.string.simbot_order_closed_at, it.toCompactDateTime())
                         }
                         Row(
                             modifier = Modifier

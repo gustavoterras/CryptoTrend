@@ -57,6 +57,7 @@ class SimBotSessionManager @Inject constructor(
     private val evalMutex = Mutex()
     private val isAppInForeground = AtomicBoolean(false)
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
+    private val adverseFlowStreakByTrade = ConcurrentHashMap<Long, Pair<Long, Int>>()
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
     private val lastSkipReasonByCoin = MutableStateFlow<Map<String, br.com.terras.app.simbot.domain.SimSetupSkipReason?>>(emptyMap())
 
@@ -144,7 +145,8 @@ class SimBotSessionManager @Inject constructor(
             if (t.status == SimTradeStatus.CLOSED && closedAt != null && closePrice != null) {
                 val label = when (t.closeReason) {
                     SimTradeCloseReason.TP2 -> "TP2"
-                    SimTradeCloseReason.TP1_BE -> "BE"
+                    SimTradeCloseReason.TP1_TRAILING -> "TR"
+                    SimTradeCloseReason.TP1_BE, SimTradeCloseReason.DEFENSIVE_BE -> "BE"
                     SimTradeCloseReason.TP1_SL, SimTradeCloseReason.SL_FULL -> "SL"
                     SimTradeCloseReason.MANUAL -> "M"
                     else -> "X"
@@ -297,14 +299,32 @@ class SimBotSessionManager @Inject constructor(
             val now = signal.timestampMillis
             val currentActiveTrades = repository.getActiveTrades().toMutableList()
 
-            // 1. Evaluate all active trades matching this coin for entry fills, SL, TP1, TP2, BE, MFE/MAE
+            // 1. Evaluate all active trades matching this coin for entry fills, SL, TP1, TP2, BE, on-chain defense, MFE/MAE
             val coinTrades = currentActiveTrades.filter { it.coinId == signal.coinId }
             coinTrades.forEach { trade ->
+                val adverseFlowSustained = if (trade.status == SimTradeStatus.OPEN) {
+                    if (SimBotEngine.isConfluenceReversedAgainstTrade(trade, signal)) {
+                        val existing = adverseFlowStreakByTrade[trade.id]
+                        val firstSeen = existing?.first ?: now
+                        val count = (existing?.second ?: 0) + 1
+                        adverseFlowStreakByTrade[trade.id] = firstSeen to count
+                        count >= 2 && (now - firstSeen) >= ADVERSE_FLOW_SUSTAIN_MILLIS
+                    } else {
+                        adverseFlowStreakByTrade.remove(trade.id)
+                        false
+                    }
+                } else {
+                    adverseFlowStreakByTrade.remove(trade.id)
+                    false
+                }
+
                 val transition = SimBotEngine.onPriceTick(
                     account = currentAccount,
                     trade = trade,
                     currentPrice = signal.currentPriceUsd,
-                    nowMillis = now
+                    nowMillis = now,
+                    signal = signal,
+                    adverseFlowSustained = adverseFlowSustained
                 ) ?: return@forEach
 
                 val isExcursionOnly = transition.ledgerEntries.isEmpty() && transition.events.isEmpty()
@@ -332,6 +352,7 @@ class SimBotSessionManager @Inject constructor(
                         } else {
                             currentActiveTrades.removeAt(idx)
                             lastExcursionPersistAt.remove(trade.id)
+                            adverseFlowStreakByTrade.remove(trade.id)
                         }
                     }
                     transition.notification?.let { _notifications.tryEmit(it) }
@@ -476,6 +497,7 @@ class SimBotSessionManager @Inject constructor(
                 note = "Reset ${newProfile.storageKey}"
             )
             lastExcursionPersistAt.clear()
+            adverseFlowStreakByTrade.clear()
             lastSkipReasonByCoin.value = emptyMap()
             repository.resetSession(
                 newAccount = newAccount,
@@ -483,5 +505,9 @@ class SimBotSessionManager @Inject constructor(
                 keepReportHistory = keepReportHistory
             )
         }
+    }
+
+    companion object {
+        private const val ADVERSE_FLOW_SUSTAIN_MILLIS = 30_000L
     }
 }
