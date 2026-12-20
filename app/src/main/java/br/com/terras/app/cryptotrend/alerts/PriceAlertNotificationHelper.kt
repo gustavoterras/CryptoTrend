@@ -12,8 +12,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingVerdict
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingVerdict
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.MainActivity

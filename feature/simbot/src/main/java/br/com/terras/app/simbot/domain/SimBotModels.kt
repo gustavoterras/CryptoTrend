@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 
 const val SIM_BOT_DEFAULT_INITIAL_EQUITY_USD = 10_000.0
 const val SIM_BOT_DEFAULT_FEE_RATE = 0.001 // 0.10% per execution
+const val SIM_BOT_MAX_MONITORED_COINS = 5
 
 enum class SimBotRiskProfile(val storageKey: String) {
     CONSERVATIVE("CONSERVATIVE"),
@@ -157,6 +158,8 @@ object SimBotProfileMatrix {
         )
     )
 
+    val maxMonitoredCoins: Int = SIM_BOT_MAX_MONITORED_COINS
+
     fun specFor(profile: SimBotRiskProfile): SimBotProfileSpec =
         specs.getValue(profile)
 }
@@ -190,7 +193,8 @@ enum class SimBotAccountStatus {
 enum class SimBotPauseReason {
     NONE,
     USER,
-    APP_CLOSED;
+    APP_CLOSED,
+    INTERRUPTED;
 
     companion object {
         fun fromStorage(raw: String): SimBotPauseReason =

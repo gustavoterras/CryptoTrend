@@ -1,9 +1,9 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
-import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
+import br.com.terras.app.market.model.OrderBookEntryVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -1,5 +1,6 @@
 package br.com.terras.app.coins.detail.domain
 
+import br.com.terras.app.market.analysis.*
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

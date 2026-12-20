@@ -1,17 +1,17 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
-import br.com.terras.app.coins.detail.domain.model.OrderBookDeepLevelVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.market.model.OrderBookDeepLevelVO
+import br.com.terras.app.market.model.OrderBookEntryVO
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookMultiplierOptionVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
 import br.com.terras.app.network.di.DefaultHttpClient
 import br.com.terras.app.network.di.WebSocketHttpClient
 import io.ktor.client.HttpClient
@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -37,11 +38,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -70,6 +67,14 @@ interface CoinbaseOrderBookService {
     ): Flow<OrderBookStreamEvent>
 }
 
+object NoOpCoinbaseOrderBookService : CoinbaseOrderBookService {
+    override suspend fun isPairAvailable(coinSymbol: String): Boolean = false
+    override fun observeOrderBook(
+        coinSymbol: String,
+        multiplier: StateFlow<OrderBookMultiplier>
+    ): Flow<OrderBookStreamEvent> = emptyFlow()
+}
+
 internal sealed interface OrderBookFrameOutcome {
     data object SnapshotApplied : OrderBookFrameOutcome
     data object DeltaApplied : OrderBookFrameOutcome
@@ -90,7 +95,6 @@ internal class OrderBookAggregator(
     private val bids: TreeMap<Double, Double> = TreeMap(Collections.reverseOrder())
     private val asks: TreeMap<Double, Double> = TreeMap()
 
-    // Cached formatters (accessed only under caller synchronization / stateMutex)
     private val currencyFormatCache = HashMap<String, NumberFormat>()
     private val decimalFormatCache = HashMap<String, DecimalFormat>()
     private var cachedMultipliersKey: String? = null
@@ -317,11 +321,6 @@ internal class OrderBookAggregator(
         )
     }
 
-    /**
-     * Scans the full in-memory Level 2 book up to ±55% from [midPrice] and groups orders into
-     * proportional percentage clusters (0.25% step) so downstream chart overlays can locate
-     * real liquidity walls at Near, Mid, and Far distance tiers without extra network calls.
-     */
     private fun buildDeepLiquidityClusters(
         source: TreeMap<Double, Double>,
         midPrice: Double,
@@ -437,7 +436,6 @@ internal class OrderBookAggregator(
             else -> 0
         }
         val maxReasonableStep = (midPrice * 0.50).coerceAtLeast(baseTick * 10.0)
-        // Quantize maxReasonableStep roughly so minor ticks reuse the cached list
         val key = "$tier|${locale.toLanguageTag()}|${OrderBookMultiplier.entries.count { (baseTick * it.factor) <= maxReasonableStep }}"
         if (key == cachedMultipliersKey && cachedMultipliers.isNotEmpty()) {
             return cachedMultipliers
@@ -643,8 +641,6 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
             }
         }
 
-        // Fast REST Level-2 seed & fallback while WebSocket is connecting or reconnecting.
-        // Stops issuing REST requests completely whenever the live WebSocket L2 snapshot is active.
         val restFallbackJob = if (restClient != null) {
             launch {
                 while (isActive) {
@@ -764,7 +760,6 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
                     throw e
                 } catch (_: OrderBookSequenceGapException) {
                     stateMutex.withLock { isWsLive = false }
-                    // Resync cleanly with exponential backoff to prevent tight reconnect loops
                     delay(sequenceGapBackoffMs)
                     sequenceGapBackoffMs = (sequenceGapBackoffMs * 2).coerceAtMost(MAX_RETRY_MS)
                 } catch (_: OrderBookRejectedException) {
@@ -842,12 +837,6 @@ class CoinbaseOrderBookServiceImpl @Inject constructor(
         private const val MAX_RETRY_MS = 30_000L
         private const val MAX_INITIAL_CONNECT_FAILURES = 5
 
-        /**
-         * Coinbase Advanced Trade `sequence_num` is connection-wide across all subscribed
-         * channels (`subscriptions`, `heartbeats`, `l2_data`). Continuity must therefore be
-         * tracked across every envelope carrying a `sequence_num`, and gaps should only trigger
-         * a resync after a snapshot has been applied on the current socket.
-         */
         internal fun evaluateConnectionSequence(
             prevSeq: Long?,
             nextSeq: Long?,

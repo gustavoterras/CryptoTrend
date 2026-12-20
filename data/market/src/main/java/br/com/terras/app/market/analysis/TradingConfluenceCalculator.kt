@@ -1,12 +1,12 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
-import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
-import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
-import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
+import br.com.terras.app.market.model.MarketCoinMetadata
+import br.com.terras.app.market.model.MarketPriceChange
+import br.com.terras.app.market.model.MarketSentiment
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -117,7 +117,7 @@ data class TradingConfluenceInput(
     val hasLoadedWhaleData: Boolean,
     val isWhaleLoading: Boolean,
     val supportedNetworks: List<BlockchainNetwork>,
-    val coinDetail: CoinDetailVO?,
+    val coinMetadata: MarketCoinMetadata?,
     val chartHighs: List<Double?> = emptyList(),
     val chartLows: List<Double?> = emptyList(),
     val chartTimestamps: List<Long> = emptyList(),
@@ -139,13 +139,11 @@ data class TradingConfluenceInput(
  */
 object TradingConfluenceCalculator {
 
-    // Stateless single-shot thresholds
     private const val STRONG_BUY_THRESHOLD = 55
     private const val BUY_THRESHOLD = 18
     private const val SELL_THRESHOLD = -18
     private const val STRONG_SELL_THRESHOLD = -55
 
-    // Hysteresis entry / exit thresholds when a previous verdict is active
     private const val HYST_STRONG_BUY_ENTER = 58
     private const val HYST_STRONG_BUY_EXIT = 48
     private const val HYST_BUY_ENTER = 22
@@ -162,19 +160,17 @@ object TradingConfluenceCalculator {
     private const val NEARBY_WALL_DISTANCE_PCT = 1.5
     private const val WALL_MEDIAN_MULTIPLE_THRESHOLD = 1.8
 
-    // Fallback per-sample EMA weights when elapsedMillis is omitted
     private const val MOMENTUM_RETENTION_WEIGHT = 0.75
     private const val MOMENTUM_NEW_SAMPLE_WEIGHT = 0.25
 
-    // Real-time EMA half-lives (in seconds) so rapid order-book ticks cannot whipsaw the score
-    internal const val SHORT_TERM_HALF_LIFE_SECONDS = 30.0
-    internal const val SWING_HALF_LIFE_SECONDS = 90.0
+    const val SHORT_TERM_HALF_LIFE_SECONDS = 30.0
+    const val SWING_HALF_LIFE_SECONDS = 90.0
     private const val MIN_ELAPSED_SECONDS = 0.25
     private const val MAX_ELAPSED_SECONDS = 300.0
 
     fun calculate(input: TradingConfluenceInput): TradingConfluenceResult {
         val fallbackSpot = input.spotPrice.takeIf { it.isFinite() && it > 0.0 }
-            ?: input.coinDetail?.rawPrice?.takeIf { it.isFinite() && it > 0.0 }
+            ?: input.coinMetadata?.spotPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
             ?: input.orderBookWalls?.spotPriceUsd?.takeIf { it.isFinite() && it > 0.0 }
             ?: 0.0
 
@@ -207,7 +203,7 @@ object TradingConfluenceCalculator {
             supportedNetworks = input.supportedNetworks
         )
         val sentimentDraft = evaluateSentimentMomentum(
-            coinDetail = input.coinDetail,
+            metadata = input.coinMetadata,
             horizon = input.horizon
         )
 
@@ -329,7 +325,6 @@ object TradingConfluenceCalculator {
             previousVerdict = input.previousVerdict
         )
 
-        // Anti-FOMO clamp: step STRONG_BUY -> BUY (or STRONG_SELL -> SELL) when overextended
         val unclampedVerdict = when {
             rawVerdict == TradingVerdict.STRONG_BUY &&
                 ConfluenceSmartAlert.OVEREXTENDED_BUY in smartAlerts -> TradingVerdict.BUY
@@ -643,7 +638,6 @@ object TradingConfluenceCalculator {
             }
         }
 
-        // Gentle VWAP confirmation (+6/-6 when volume series supports VWAP)
         val vwapScore = techContext.vwapDistancePct?.let { distPct ->
             when {
                 distPct in 0.1..2.0 -> 6.0
@@ -812,10 +806,10 @@ object TradingConfluenceCalculator {
     }
 
     private fun evaluateSentimentMomentum(
-        coinDetail: CoinDetailVO?,
+        metadata: MarketCoinMetadata?,
         horizon: TradingHorizon
     ): PillarDraft {
-        if (coinDetail == null) {
+        if (metadata == null) {
             return PillarDraft(
                 type = ConfluencePillarType.SENTIMENT_MOMENTUM,
                 isAvailable = false,
@@ -824,10 +818,9 @@ object TradingConfluenceCalculator {
             )
         }
 
-        val allPeriods = coinDetail.priceChangePercentageList + coinDetail.extraPriceChangePercentageList
-        val parsedPeriods = allPeriods.mapNotNull { item ->
+        val parsedPeriods = metadata.priceChanges.mapNotNull { item ->
             val value = resolvePeriodPercentage(item) ?: return@mapNotNull null
-            item.priceChangeTime.uppercase() to value
+            item.periodLabel.uppercase() to value
         }.toMap()
 
         val momentumWeights = when (horizon) {
@@ -853,7 +846,7 @@ object TradingConfluenceCalculator {
         }
 
         val hasMomentum = activeChangeWeight > 0.0
-        val sentiment: CoinDetailSentimentVO? = coinDetail.sentiment
+        val sentiment: MarketSentiment? = metadata.sentiment
         if (!hasMomentum && sentiment == null) {
             return PillarDraft(
                 type = ConfluencePillarType.SENTIMENT_MOMENTUM,
@@ -901,9 +894,9 @@ object TradingConfluenceCalculator {
         )
     }
 
-    private fun resolvePeriodPercentage(item: CoinDetailPricePercentageVO): Double? {
+    private fun resolvePeriodPercentage(item: MarketPriceChange): Double? {
         item.rawPercentage?.takeIf { it.isFinite() }?.let { return it }
-        val cleaned = item.priceChangeValue
+        val cleaned = item.formattedValue
             .replace("%", "")
             .replace("+", "")
             .replace(" ", "")

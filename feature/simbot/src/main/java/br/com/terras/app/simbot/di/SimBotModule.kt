@@ -6,6 +6,8 @@ import br.com.terras.app.simbot.data.SimBotDao
 import br.com.terras.app.simbot.data.SimBotDatabase
 import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.data.SimBotRepositoryImpl
+import br.com.terras.app.simbot.session.SharedPrefsSimBotTrackedCoinsStore
+import br.com.terras.app.simbot.session.SimBotTrackedCoinsStore
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -45,4 +47,10 @@ abstract class SimBotBindingModule {
     abstract fun bindSimBotRepository(
         impl: SimBotRepositoryImpl
     ): SimBotRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSimBotTrackedCoinsStore(
+        impl: SharedPrefsSimBotTrackedCoinsStore
+    ): SimBotTrackedCoinsStore
 }

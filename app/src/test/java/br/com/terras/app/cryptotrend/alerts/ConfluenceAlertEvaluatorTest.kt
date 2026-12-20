@@ -7,9 +7,9 @@ import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
-import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.network.CoinbaseOrderBookService
+import br.com.terras.app.market.network.OrderBookStreamEvent
 import br.com.terras.app.database.alerts.ConfluenceAlertCondition
 import br.com.terras.app.database.alerts.ConfluenceAlertHorizon
 import br.com.terras.app.database.alerts.ConfluenceAlertLocalRepository

@@ -15,27 +15,34 @@ import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.ConfluenceAiContextBuilder
-import br.com.terras.app.coins.detail.domain.ConfluenceSessionSnapshot
 import br.com.terras.app.coins.detail.domain.DetailUseCase
-import br.com.terras.app.coins.detail.domain.TradingConfluenceCalculator
-import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
-import br.com.terras.app.coins.detail.domain.TradingHorizon
-import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
-import br.com.terras.app.coins.detail.network.CoinWebSocketService
-import br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesService
-import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
-import br.com.terras.app.coins.detail.network.LiveCandleTick
-import br.com.terras.app.coins.detail.network.LiveMarketStreamEvent
-import br.com.terras.app.coins.detail.network.LivePriceTick
-import br.com.terras.app.coins.detail.network.NoOpCoinbaseHistoricalCandlesService
-import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.coins.detail.domain.toCoinChartDetailVO
+import br.com.terras.app.coins.detail.domain.toMarketCoinMetadata
+import br.com.terras.app.market.analysis.ConfluenceSessionSnapshot
+import br.com.terras.app.market.analysis.EntrySetupDirection
+import br.com.terras.app.market.analysis.TradingConfluenceCalculator
+import br.com.terras.app.market.analysis.TradingConfluenceInput
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingHorizon
+import br.com.terras.app.market.analysis.WhaleOrderBookAnalyzer
+import br.com.terras.app.market.hub.MarketStreamHub
+import br.com.terras.app.market.hub.NoOpMarketStreamHub
+import br.com.terras.app.market.model.MarketCoinTarget
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookSnapshotVO
+import br.com.terras.app.market.model.OrderBookUiState
+import br.com.terras.app.market.network.CoinWebSocketService
+import br.com.terras.app.market.network.CoinbaseHistoricalCandlesService
+import br.com.terras.app.market.network.CoinbaseOrderBookService
+import br.com.terras.app.market.network.LiveCandleTick
+import br.com.terras.app.market.network.LiveMarketStreamEvent
+import br.com.terras.app.market.network.LivePriceTick
+import br.com.terras.app.market.network.NoOpCoinbaseHistoricalCandlesService
+import br.com.terras.app.market.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.analytics.AnalyticsEvent
 import br.com.terras.app.common.analytics.AnalyticsSanitizer
@@ -167,7 +174,8 @@ class DetailViewModel @Inject constructor(
     private val fxRateService: UsdFxRateService = NoOpUsdFxRateService,
     private val analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     private val simBotSessionManager: SimBotSessionManager = SimBotSessionManager(NoOpSimBotRepository),
-    private val historicalCandlesService: CoinbaseHistoricalCandlesService = NoOpCoinbaseHistoricalCandlesService
+    private val historicalCandlesService: CoinbaseHistoricalCandlesService = NoOpCoinbaseHistoricalCandlesService,
+    private val marketStreamHub: MarketStreamHub = NoOpMarketStreamHub
 ) : ViewModel() {
 
     sealed interface DetailIntent {
@@ -338,10 +346,26 @@ class DetailViewModel @Inject constructor(
         )
 
     fun activateSimBot(initialEquityUsd: Double, profile: SimBotRiskProfile) {
+        val currentDetail = (_detail.value as? DetailState.SuccessDetail)?.coin
+        val coinId = currentCoinId.value
+        val trackedCoin = if (coinId.isNotBlank()) {
+            MarketCoinTarget(
+                coinId = coinId,
+                symbol = currentCoinSymbol.ifBlank { currentDetail?.symbol.orEmpty() },
+                name = currentCoinName.ifBlank { currentDetail?.name.orEmpty() },
+                imageUrl = currentDetail?.image.orEmpty()
+            )
+        } else {
+            null
+        }
+        if (currentDetail != null && coinId.isNotBlank()) {
+            marketStreamHub.seedCoinMetadata(currentDetail.toMarketCoinMetadata(coinId = coinId))
+        }
         viewModelScope.launch {
             simBotSessionManager.activateBot(
                 initialEquityUsd = initialEquityUsd,
-                profile = profile
+                profile = profile,
+                trackedCoin = trackedCoin
             )
         }
     }
@@ -358,7 +382,7 @@ class DetailViewModel @Inject constructor(
         coinName: String,
         coinImageUrl: String,
         spotPriceUsd: Double,
-        result: br.com.terras.app.coins.detail.domain.TradingConfluenceResult
+        result: TradingConfluenceResult
     ) {
         if (coinId.isBlank() || !spotPriceUsd.isFinite() || spotPriceUsd <= 0.0) return
         val input = SimConfluenceSignalInput(
@@ -388,7 +412,7 @@ class DetailViewModel @Inject constructor(
             setups = result.entryPlan.setups.map { s ->
                 SimSetupCandidateInput(
                     style = s.style.name,
-                    direction = if (s.direction == br.com.terras.app.coins.detail.domain.EntrySetupDirection.SHORT) {
+                    direction = if (s.direction == EntrySetupDirection.SHORT) {
                         SimTradeDirection.SHORT
                     } else {
                         SimTradeDirection.LONG
@@ -1303,6 +1327,7 @@ class DetailViewModel @Inject constructor(
                     syncStaleSnapshotTimestamp()
                     currentCoinName = result.name
                     currentCoinSymbol = result.symbol
+                    marketStreamHub.seedCoinMetadata(result.toMarketCoinMetadata(coinId = id))
                     val cleanSymbol = result.symbol.trim().uppercase(Locale.US)
                     if (cleanSymbol.isNotEmpty() && result.image.isNotBlank()) {
                         _coinIconsBySymbol.update { it + (cleanSymbol to result.image) }
@@ -2044,7 +2069,7 @@ class DetailViewModel @Inject constructor(
                     hasLoadedWhaleData = whaleSnapshotOverride != null,
                     isWhaleLoading = false,
                     supportedNetworks = whaleSnapshotOverride?.supportedNetworks.orEmpty(),
-                    coinDetail = coin,
+                    coinMetadata = coin.toMarketCoinMetadata(coinId = currentCoinId.value),
                     chartHighs = points.map { it.high },
                     chartLows = points.map { it.low },
                     chartTimestamps = points.map { it.timestampMillis },
@@ -2102,7 +2127,7 @@ class DetailViewModel @Inject constructor(
                 hasLoadedWhaleData = false,
                 isWhaleLoading = false,
                 supportedNetworks = emptyList(),
-                coinDetail = coin,
+                coinMetadata = coin.toMarketCoinMetadata(coinId = currentCoinId.value),
                 chartHighs = points.map { it.high },
                 chartLows = points.map { it.low },
                 chartTimestamps = points.map { it.timestampMillis },
@@ -3355,10 +3380,11 @@ class DetailViewModel @Inject constructor(
         if (!needsUpgrade) return
         val targetDays = (currentState as? DetailState.SuccessChart)?.days ?: lastLoadedChartDays
         viewModelScope.launch {
-            val ohlcChart = historicalCandlesService.fetchCandles(
+            val rawCandles = historicalCandlesService.fetchCandles(
                 coinSymbol = coinSymbol,
                 daysValue = targetDays
             ) ?: return@launch
+            val ohlcChart = rawCandles.toCoinChartDetailVO()
             if (!currentCoinId.value.equals(coinId, ignoreCase = true) || lastLoadedChartDays != targetDays) {
                 return@launch
             }
@@ -3375,7 +3401,7 @@ class DetailViewModel @Inject constructor(
         chartLoadJob = viewModelScope.launch {
             _chart.update { DetailState.Loading }
             val resolvedSymbol = resolveSymbolForHistoricalCandles(id)
-            val coinbaseChart = if (resolvedSymbol.isNotBlank()) {
+            val rawCoinbaseCandles = if (resolvedSymbol.isNotBlank()) {
                 historicalCandlesService.fetchCandles(
                     coinSymbol = resolvedSymbol,
                     daysValue = days
@@ -3383,7 +3409,8 @@ class DetailViewModel @Inject constructor(
             } else {
                 null
             }
-            if (coinbaseChart != null) {
+            if (rawCoinbaseCandles != null) {
+                val coinbaseChart = rawCoinbaseCandles.toCoinChartDetailVO()
                 syncStaleSnapshotTimestamp()
                 val loaded = DetailState.SuccessChart(coinbaseChart, days)
                 _chart.update {
@@ -3455,7 +3482,7 @@ class DetailViewModel @Inject constructor(
                     val detailDeferred = async { useCase.getDetailById(id) }
                     val chartDeferred = async {
                         val symbol = resolveSymbolForHistoricalCandles(id)
-                        val coinbaseChart = if (symbol.isNotBlank()) {
+                        val rawCoinbaseCandles = if (symbol.isNotBlank()) {
                             historicalCandlesService.fetchCandles(
                                 coinSymbol = symbol,
                                 daysValue = days,
@@ -3464,8 +3491,8 @@ class DetailViewModel @Inject constructor(
                         } else {
                             null
                         }
-                        if (coinbaseChart != null) {
-                            Result.success(coinbaseChart)
+                        if (rawCoinbaseCandles != null) {
+                            Result.success(rawCoinbaseCandles.toCoinChartDetailVO())
                         } else {
                             useCase.getChartDetailById(id, days)
                         }

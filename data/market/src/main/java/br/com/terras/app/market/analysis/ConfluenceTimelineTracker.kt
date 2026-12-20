@@ -1,11 +1,11 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
-import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
-import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
+import br.com.terras.app.market.model.MarketPriceChange
+import br.com.terras.app.market.model.MarketSentiment
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
 import java.util.UUID
 import kotlin.math.abs
 
@@ -50,9 +50,8 @@ class ConfluenceTimelineTracker(
         val hasLoadedWhaleData: Boolean,
         val isWhaleLoading: Boolean,
         val supportedNetworks: List<BlockchainNetwork>,
-        val primaryChanges: List<CoinDetailPricePercentageVO>,
-        val extraChanges: List<CoinDetailPricePercentageVO>,
-        val sentiment: CoinDetailSentimentVO?
+        val priceChanges: List<MarketPriceChange>,
+        val sentiment: MarketSentiment?
     )
 
     private data class DisplayInputsKey(
@@ -93,9 +92,8 @@ class ConfluenceTimelineTracker(
             hasLoadedWhaleData = input.hasLoadedWhaleData,
             isWhaleLoading = input.isWhaleLoading,
             supportedNetworks = input.supportedNetworks,
-            primaryChanges = input.coinDetail?.priceChangePercentageList.orEmpty(),
-            extraChanges = input.coinDetail?.extraPriceChangePercentageList.orEmpty(),
-            sentiment = input.coinDetail?.sentiment
+            priceChanges = input.coinMetadata?.priceChanges.orEmpty(),
+            sentiment = input.coinMetadata?.sentiment
         )
         val displayKey = DisplayInputsKey(
             spotPrice = input.spotPrice
@@ -125,13 +123,10 @@ class ConfluenceTimelineTracker(
             return refreshedSnapshot
         }
 
-        // Reset stabilization state if horizon switched so scores/verdicts from different horizons don't mix.
         if (lastHorizon != null && lastHorizon != input.horizon) {
             resetStabilizationState()
         }
 
-        // Count newly available pillars by doing a lightweight stateless pass when already hydrated
-        // so arriving pillars (e.g., live trade flow or whale data) are not artificially lagged by EMA.
         val isNewPillarArriving = if (lastActivePillarCount >= 2) {
             val probe = TradingConfluenceCalculator.calculate(input)
             probe.activePillarCount > lastActivePillarCount
@@ -139,8 +134,6 @@ class ConfluenceTimelineTracker(
             false
         }
 
-        // Only carry momentum & hysteresis from a hydrated state (>= 2 active pillars) so initial
-        // loading/zero or single-pillar reads never drag down the first valid signal.
         val previousScoreForCalc = if (lastActivePillarCount >= 2 && !isNewPillarArriving) momentumScore else null
         val elapsedForCalc = if (previousScoreForCalc != null && lastMomentumTimestampMillis != null) {
             (nowMillis - lastMomentumTimestampMillis!!).coerceAtLeast(0L)
@@ -157,7 +150,6 @@ class ConfluenceTimelineTracker(
             )
         )
 
-        // Debounce transient pillar conflict spikes when an active directional bias is already confirmed.
         val hasDirectionalConfirmed = confirmedVerdict != null && confirmedVerdict != TradingVerdict.NEUTRAL
         var suppressTransientConflict = false
         if (!candidateResult.isLoadingInitial && candidateResult.activePillarCount >= 2 && candidateResult.rawHasConflict) {
@@ -188,13 +180,11 @@ class ConfluenceTimelineTracker(
 
             when {
                 activeConfirmed == null -> {
-                    // Hydrate immediately on the first valid reading with >= 2 pillars.
                     confirmedVerdict = candidateVerdict
                     clearPendingVerdict()
                     candidateResult
                 }
                 candidateResult.hasConflict -> {
-                    // Conflict has persisted across conflictConfirmMillis (or no directional bias existed).
                     confirmedVerdict = TradingVerdict.NEUTRAL
                     clearPendingVerdict()
                     candidateResult
@@ -225,7 +215,6 @@ class ConfluenceTimelineTracker(
                         clearPendingVerdict()
                         candidateResult
                     } else {
-                        // Hold confirmed verdict and matching setups until the new bias sustains confirmation.
                         TradingConfluenceCalculator.calculate(
                             input.copy(
                                 previousScore = previousScoreForCalc,

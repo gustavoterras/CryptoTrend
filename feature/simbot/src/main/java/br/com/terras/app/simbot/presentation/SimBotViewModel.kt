@@ -2,6 +2,8 @@ package br.com.terras.app.simbot.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.terras.app.market.model.MarketCoinTarget
+import br.com.terras.app.market.network.MarketCoinCatalogService
 import br.com.terras.app.simbot.domain.SIM_BOT_DEFAULT_INITIAL_EQUITY_USD
 import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotNotificationEvent
@@ -15,6 +17,8 @@ import br.com.terras.app.simbot.domain.SimulatedTrade
 import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,20 +27,35 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class SimBotCoinPickerState(
+    val query: String = "",
+    val coins: List<MarketCoinTarget> = emptyList(),
+    val isLoading: Boolean = false
+)
+
 @HiltViewModel
 class SimBotViewModel @Inject constructor(
-    private val sessionManager: SimBotSessionManager
+    private val sessionManager: SimBotSessionManager,
+    private val coinCatalogService: MarketCoinCatalogService
 ) : ViewModel() {
 
     val account: StateFlow<SimBotAccount?> = sessionManager.account
     val isBotActive: StateFlow<Boolean> = sessionManager.isBotActive
+    val selectedTrackedCoins: StateFlow<List<MarketCoinTarget>> = sessionManager.selectedTrackedCoins
+    val primaryTrackedCoin: StateFlow<MarketCoinTarget?> = sessionManager.primaryTrackedCoin
+    val trackedCoins: StateFlow<List<MarketCoinTarget>> = sessionManager.trackedCoins
     val activeTrades: StateFlow<List<SimulatedTrade>> = sessionManager.activeTrades
     val allTrades: StateFlow<List<SimulatedTrade>> = sessionManager.allTrades
     val ledgerEntries: StateFlow<List<SimulatedLedgerEntry>> = sessionManager.ledgerEntries
     val notifications: SharedFlow<SimBotNotificationEvent> = sessionManager.notifications
+
+    private val _coinPickerState = MutableStateFlow(SimBotCoinPickerState())
+    val coinPickerState: StateFlow<SimBotCoinPickerState> = _coinPickerState.asStateFlow()
+    private var coinSearchJob: Job? = null
 
     private val _reportFilter = MutableStateFlow(SimReportFilter())
     val reportFilter: StateFlow<SimReportFilter> = _reportFilter.asStateFlow()
@@ -73,11 +92,77 @@ class SimBotViewModel @Inject constructor(
 
     fun latestPriceFor(coinId: String): Double? = sessionManager.latestPriceFor(coinId)
 
-    fun activateBot(initialEquityUsd: Double, profile: SimBotRiskProfile) {
+    fun loadPopularCoins() {
+        val current = _coinPickerState.value
+        if (current.query.isBlank() && current.coins.isNotEmpty() && !current.isLoading) return
+        coinSearchJob?.cancel()
+        coinSearchJob = viewModelScope.launch {
+            _coinPickerState.update { it.copy(isLoading = true) }
+            val coins = coinCatalogService.getPopularCoins(limit = 25)
+            _coinPickerState.update { state ->
+                if (state.query.isBlank()) {
+                    state.copy(coins = coins, isLoading = false)
+                } else {
+                    state.copy(isLoading = false)
+                }
+            }
+        }
+    }
+
+    fun updateCoinSearchQuery(query: String) {
+        _coinPickerState.update { it.copy(query = query) }
+        coinSearchJob?.cancel()
+        coinSearchJob = viewModelScope.launch {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                _coinPickerState.update { it.copy(isLoading = true) }
+                val popular = coinCatalogService.getPopularCoins(limit = 25)
+                _coinPickerState.update { it.copy(coins = popular, isLoading = false) }
+            } else {
+                _coinPickerState.update { it.copy(isLoading = true) }
+                delay(250L)
+                val results = coinCatalogService.searchCoins(query = trimmed, limit = 20)
+                _coinPickerState.update { state ->
+                    if (state.query.trim() == trimmed) {
+                        state.copy(coins = results, isLoading = false)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetCoinSearch() {
+        if (_coinPickerState.value.query.isNotEmpty()) {
+            updateCoinSearchQuery("")
+        } else if (_coinPickerState.value.coins.isEmpty()) {
+            loadPopularCoins()
+        }
+    }
+
+    fun setTrackedCoins(coins: List<MarketCoinTarget>) {
+        sessionManager.setTrackedCoinsForMonitoring(coins)
+    }
+
+    fun activateBot(
+        initialEquityUsd: Double,
+        profile: SimBotRiskProfile,
+        trackedCoins: List<MarketCoinTarget> = emptyList()
+    ) {
+        val validExplicit = trackedCoins.filter { it.coinId.isNotBlank() }
+        val resolvedCoins = validExplicit.ifEmpty {
+            sessionManager.selectedTrackedCoins.value.ifEmpty {
+                sessionManager.trackedCoins.value
+            }
+        }
+        if (resolvedCoins.isEmpty()) return
+
         viewModelScope.launch {
             sessionManager.activateBot(
                 initialEquityUsd = initialEquityUsd,
-                profile = profile
+                profile = profile,
+                trackedCoins = resolvedCoins
             )
         }
     }

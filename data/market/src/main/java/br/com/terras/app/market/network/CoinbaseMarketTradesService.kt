@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
@@ -154,11 +154,6 @@ internal class MarketTradeFlowAggregator(
     private var whaleSellCount: Int = 0
     private var serverClockOffsetMs: Long? = null
 
-    /**
-     * Calibrates the offset between the local device/emulator clock and Coinbase's UTC server
-     * clock so sliding CVD windows and trades-per-minute remain accurate even if the device clock
-     * is skewed by minutes, hours, or months.
-     */
     fun updateServerClock(serverNowMillis: Long) {
         if (serverNowMillis <= 0L) return
         val diff = nowProvider() - serverNowMillis
@@ -196,7 +191,6 @@ internal class MarketTradeFlowAggregator(
         val now = effectiveNowMillis()
         pruneExpiredWindow(now)
 
-        // Sort chronologically ascending so newest trade ends up at the head of recentTrades
         val ordered = if (rawTrades.size > 1) {
             rawTrades.sortedBy { it.timestampMillis }
         } else {
@@ -309,7 +303,6 @@ internal class MarketTradeFlowAggregator(
         val bucketCount = min(CVD_TIMELINE_MAX_BUCKETS, entries.size.coerceAtLeast(1))
 
         if (bucketCount == 1 || spanMs < CVD_MIN_SPAN_FOR_BUCKETS_MS) {
-            // Single aggregate or ultra-short burst: split sequentially so initial ticks still form a trajectory
             val sliceCount = min(CVD_TIMELINE_MAX_BUCKETS, entries.size)
             val buckets = ArrayList<CvdTimeBucket>(sliceCount)
             var runningCvd = 0.0
@@ -387,7 +380,7 @@ internal class MarketTradeFlowAggregator(
         var prevTs = first.timestampMillis
 
         val iter = recentTrades.iterator()
-        iter.next() // skip first
+        iter.next()
         while (iter.hasNext()) {
             val next = iter.next()
             if (next.isBuy != first.isBuy) break
@@ -574,8 +567,6 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
             }
         }
 
-        // Fast REST trade history seed & fallback while WebSocket is connecting or reconnecting.
-        // Automatically pauses REST polling whenever the live WebSocket trade stream is active.
         val restFallbackJob = if (restClient != null) {
             launch {
                 while (isActive) {
@@ -729,9 +720,7 @@ class CoinbaseMarketTradesServiceImpl @Inject constructor(
 
     private suspend fun fetchRestTrades(productId: String): RestTradesBatch? {
         val client = restClient ?: return null
-        // 1. Primary: Coinbase Advanced Trade public market trades (exact same taker side & trade_id format as WS)
         fetchAdvancedTradeRestTrades(client, productId)?.let { return it }
-        // 2. Fallback: Coinbase Exchange public trades endpoint (maker side -> inverted to taker side)
         return fetchExchangeRestTrades(client, productId)
     }
 

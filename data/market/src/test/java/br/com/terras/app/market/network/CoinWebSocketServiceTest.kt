@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol

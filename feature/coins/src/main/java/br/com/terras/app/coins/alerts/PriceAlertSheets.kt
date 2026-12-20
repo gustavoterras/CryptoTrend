@@ -86,8 +86,8 @@ import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingHorizon
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingHorizon
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatLivePrice

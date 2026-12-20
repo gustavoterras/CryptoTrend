@@ -3,7 +3,8 @@ package br.com.terras.app.coins.detail.domain
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailSentimentVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
+import br.com.terras.app.market.analysis.*
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
 import br.com.terras.app.common.onchain.OrderBookWallSide

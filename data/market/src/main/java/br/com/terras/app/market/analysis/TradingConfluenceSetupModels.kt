@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
 enum class MarketRegime {
     TRENDING_UP,

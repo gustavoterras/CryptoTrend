@@ -1,17 +1,10 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.di.CoinbaseProductsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
 import br.com.terras.app.coinbase.products.NoOpCoinbaseProductsService
-import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
-import br.com.terras.app.coins.detail.domain.model.DataPoint
-import br.com.terras.app.coins.detail.presentation.DaysOfChart
-import br.com.terras.app.common.formatLivePrice
-import br.com.terras.app.common.toChartAxisTime
-import br.com.terras.app.common.toChartDay
-import br.com.terras.app.common.toChartHour
-import br.com.terras.app.common.toFormatDate
 import br.com.terras.app.cryptotrend.data.coinbase.BuildConfig as CoinbaseBuildConfig
+import br.com.terras.app.market.model.MarketCandlePoint
 import br.com.terras.app.network.di.DefaultHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -32,15 +25,16 @@ import javax.inject.Singleton
 
 /**
  * Fetches authentic historical OHLCV candles from Coinbase Exchange's public REST API
- * (`GET /products/{SYMBOL}-USD/candles`) so candlestick timeframes (especially `1h`) render
- * true open/high/low/close wicks and volume aligned to exact exchange clock boundaries.
+ * (`GET /products/{SYMBOL}-USD/candles`) so candlestick timeframes (especially `1h`)
+ * and headless 5-pillar technical analysis get true open/high/low/close wicks and volume
+ * aligned to exact exchange clock boundaries.
  */
 interface CoinbaseHistoricalCandlesService {
     suspend fun fetchCandles(
         coinSymbol: String,
         daysValue: Int,
         forceRefresh: Boolean = false
-    ): CoinChartDetailVO?
+    ): List<MarketCandlePoint>?
 }
 
 object NoOpCoinbaseHistoricalCandlesService : CoinbaseHistoricalCandlesService {
@@ -48,7 +42,7 @@ object NoOpCoinbaseHistoricalCandlesService : CoinbaseHistoricalCandlesService {
         coinSymbol: String,
         daysValue: Int,
         forceRefresh: Boolean
-    ): CoinChartDetailVO? = null
+    ): List<MarketCandlePoint>? = null
 }
 
 @Singleton
@@ -59,18 +53,18 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
     @CoinbaseProductsUrl private val productsUrl: String = CoinbaseBuildConfig.BASE_REST_PRODUCTS_URL
 ) : CoinbaseHistoricalCandlesService {
 
-    private data class CachedChart(
+    private data class CachedCandles(
         val fetchedAtMillis: Long,
-        val chart: CoinChartDetailVO
+        val candles: List<MarketCandlePoint>
     )
 
-    private val cache = ConcurrentHashMap<Pair<String, Int>, CachedChart>()
+    private val cache = ConcurrentHashMap<Pair<String, Int>, CachedCandles>()
 
     override suspend fun fetchCandles(
         coinSymbol: String,
         daysValue: Int,
         forceRefresh: Boolean
-    ): CoinChartDetailVO? {
+    ): List<MarketCandlePoint>? {
         val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
         if (cleanSymbol.isEmpty() || cleanSymbol == QUOTE_USD) return null
 
@@ -80,7 +74,7 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
         if (!forceRefresh) {
             cache[cacheKey]?.let { entry ->
                 if (nowMillis - entry.fetchedAtMillis < spec.cacheTtlMs) {
-                    return entry.chart
+                    return entry.candles
                 }
             }
         }
@@ -102,13 +96,12 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
             val rawBody = response.bodyAsText()
             val parsed = parseCoinbaseCandlesJson(
                 rawJson = rawBody,
-                daysValue = daysValue,
                 json = json
             )
-            if (parsed == null || parsed.chartData.size < MIN_VALID_CANDLES) {
+            if (parsed == null || parsed.size < MIN_VALID_CANDLES) {
                 return null
             }
-            cache[cacheKey] = CachedChart(fetchedAtMillis = nowMillis, chart = parsed)
+            cache[cacheKey] = CachedCandles(fetchedAtMillis = nowMillis, candles = parsed)
             parsed
         } catch (e: CancellationException) {
             throw e
@@ -117,7 +110,7 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
         }
     }
 
-    internal data class CandleRequestSpec(
+    data class CandleRequestSpec(
         val granularitySeconds: Int,
         val lookbackMs: Long,
         val cacheTtlMs: Long
@@ -129,80 +122,88 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
         private const val HOUR_MS = 3_600_000L
         private const val DAY_MS = 24L * HOUR_MS
 
+        // Canonical DaysOfChart values shared across UI and headless market engine
+        const val TIMEFRAME_CONFLUENCE_15M = -900
+        const val TIMEFRAME_15M = -15
+        const val TIMEFRAME_30M = -30
+        const val TIMEFRAME_1H = -60
+        const val TIMEFRAME_2H = -120
+        const val TIMEFRAME_4H = -240
+        const val TIMEFRAME_12H = -720
+        const val TIMEFRAME_1D = 1
+        const val TIMEFRAME_7D = 7
+        const val TIMEFRAME_30D = 30
+        const val TIMEFRAME_90D = 90
+
         /**
-         * Maps each [DaysOfChart] option to a supported Coinbase Exchange granularity
+         * Maps each chart timeframe code to a supported Coinbase Exchange granularity
          * (`60`, `300`, `900`, `3600`, `21600`, `86400`) while staying well below the
          * Exchange API's 300-candles-per-request limit.
          */
-        internal fun resolveRequestSpec(daysValue: Int): CandleRequestSpec? {
-            return when (DaysOfChart.fromValue(daysValue)) {
-                DaysOfChart.MINUTES_15 -> CandleRequestSpec(
+        fun resolveRequestSpec(daysValue: Int): CandleRequestSpec? {
+            return when (daysValue) {
+                TIMEFRAME_CONFLUENCE_15M -> CandleRequestSpec(
+                    granularitySeconds = 900,
+                    lookbackMs = 60L * HOUR_MS,
+                    cacheTtlMs = 60_000L
+                )
+                TIMEFRAME_15M -> CandleRequestSpec(
                     granularitySeconds = 300,
                     lookbackMs = 12L * HOUR_MS + 30L * 60_000L,
                     cacheTtlMs = 30_000L
                 )
-                DaysOfChart.MINUTES_30 -> CandleRequestSpec(
+                TIMEFRAME_30M -> CandleRequestSpec(
                     granularitySeconds = 300,
                     lookbackMs = 18L * HOUR_MS + 30L * 60_000L,
                     cacheTtlMs = 30_000L
                 )
-                DaysOfChart.HOUR_1 -> CandleRequestSpec(
+                TIMEFRAME_1H -> CandleRequestSpec(
                     granularitySeconds = 3600,
                     lookbackMs = 50L * HOUR_MS,
                     cacheTtlMs = 45_000L
                 )
-                DaysOfChart.HOUR_2 -> CandleRequestSpec(
+                TIMEFRAME_2H -> CandleRequestSpec(
                     granularitySeconds = 3600,
                     lookbackMs = 100L * HOUR_MS,
                     cacheTtlMs = 60_000L
                 )
-                DaysOfChart.HOUR_4, DaysOfChart.WEEK -> CandleRequestSpec(
+                TIMEFRAME_4H, TIMEFRAME_7D -> CandleRequestSpec(
                     granularitySeconds = 3600,
                     lookbackMs = 172L * HOUR_MS,
                     cacheTtlMs = 60_000L
                 )
-                DaysOfChart.HOUR_12 -> CandleRequestSpec(
+                TIMEFRAME_12H -> CandleRequestSpec(
                     granularitySeconds = 21600,
                     lookbackMs = 14L * DAY_MS + 12L * HOUR_MS,
                     cacheTtlMs = 2 * 60_000L
                 )
-                DaysOfChart.DAY, DaysOfChart.MONTH -> CandleRequestSpec(
+                TIMEFRAME_1D, TIMEFRAME_30D -> CandleRequestSpec(
                     granularitySeconds = 86400,
                     lookbackMs = 31L * DAY_MS,
                     cacheTtlMs = 5 * 60_000L
                 )
-                DaysOfChart.TREE_MONTHS -> CandleRequestSpec(
+                TIMEFRAME_90D -> CandleRequestSpec(
                     granularitySeconds = 86400,
                     lookbackMs = 92L * DAY_MS,
                     cacheTtlMs = 10 * 60_000L
                 )
-                DaysOfChart.YEAR, null -> null
+                else -> null
             }
         }
 
         /**
          * Parses Coinbase Exchange `/candles` JSON array (`[[time_sec, low, high, open, close, volume], ...]`)
-         * into chronologically sorted [CoinChartDetailVO] with authentic OHLCV values.
+         * into chronologically sorted [MarketCandlePoint] entries with authentic OHLCV values.
          */
-        internal fun parseCoinbaseCandlesJson(
+        fun parseCoinbaseCandlesJson(
             rawJson: String,
-            daysValue: Int,
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
-        ): CoinChartDetailVO? {
+        ): List<MarketCandlePoint>? {
             val root = runCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull()
                 ?: return null
             if (root.isEmpty()) return null
 
-            data class RawCandle(
-                val timestampMillis: Long,
-                val open: Double,
-                val high: Double,
-                val low: Double,
-                val close: Double,
-                val volume: Double
-            )
-
-            val rawCandles = ArrayList<RawCandle>(root.size)
+            val rawCandles = ArrayList<MarketCandlePoint>(root.size)
             for (element in root) {
                 val arr = runCatching { element.jsonArray }.getOrNull() ?: continue
                 if (arr.size < 6) continue
@@ -224,7 +225,7 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
                 val safeLow = minOf(low, open, close)
                 val safeVolume = volume.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
                 rawCandles.add(
-                    RawCandle(
+                    MarketCandlePoint(
                         timestampMillis = timeSec * 1_000L,
                         open = open,
                         high = safeHigh,
@@ -236,31 +237,9 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
             }
             if (rawCandles.isEmpty()) return null
 
-            val sorted = rawCandles
+            return rawCandles
                 .sortedBy { it.timestampMillis }
                 .distinctBy { it.timestampMillis }
-            val spanHours = ((sorted.last().timestampMillis - sorted.first().timestampMillis)
-                .coerceAtLeast(0L)) / HOUR_MS
-
-            val dataPoints = sorted.map { c ->
-                DataPoint(
-                    date = c.timestampMillis.toFormatDate(),
-                    y = c.close,
-                    xLabel = c.timestampMillis.toChartAxisTime(spanHours),
-                    yLabel = c.close.formatLivePrice(Locale.US),
-                    hourLabel = c.timestampMillis.toChartHour(),
-                    dayLabel = c.timestampMillis.toChartDay(),
-                    timestampMillis = c.timestampMillis,
-                    volume = c.volume,
-                    open = c.open,
-                    high = c.high,
-                    low = c.low
-                )
-            }
-            return DaysOfChart.applyTimeframeWindow(
-                chart = CoinChartDetailVO(chartData = dataPoints),
-                value = daysValue
-            )
         }
     }
 }

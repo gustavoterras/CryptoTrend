@@ -1,7 +1,9 @@
 package br.com.terras.app.simbot.session
 
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.domain.SIM_BOT_DEFAULT_INITIAL_EQUITY_USD
+import br.com.terras.app.simbot.domain.SIM_BOT_MAX_MONITORED_COINS
 import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotChartMarker
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -42,20 +45,23 @@ import javax.inject.Singleton
 import kotlin.math.abs
 
 /**
- * Foreground real-time session orchestrator for the simulation bot.
- * - Exposes [isBotActive] so MainActivity automatically applies FLAG_KEEP_SCREEN_ON.
- * - Automatically pauses on [onAppStopped] (ON_STOP) and flags open trades with hadAppPause.
- * - Automatically resumes on [onAppStarted] (ON_START) after any non-user pause (background,
- *   app close, interruption), while respecting an explicit user stop ([SimBotPauseReason.USER]).
+ * Real-time session orchestrator for the simulation bot.
+ * - Exposes [isBotActive] and [trackedCoins] so [SimBotMarketCoordinator] and the foreground
+ *   service can monitor coins across tabs and in the background without requiring UI screens.
+ * - While the foreground service is active ([isBackgroundServiceActive]), backgrounding the app
+ *   keeps the bot running continuously; if background service is unavailable, falls back to
+ *   auto-pausing on [onAppStopped] and auto-resuming on [onAppStarted].
  * - Serializes all price/confluence evaluations with a Mutex to guarantee idempotency.
  */
 @Singleton
 class SimBotSessionManager @Inject constructor(
-    private val repository: SimBotRepository
+    private val repository: SimBotRepository,
+    private val trackedCoinsStore: SimBotTrackedCoinsStore = InMemorySimBotTrackedCoinsStore()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val evalMutex = Mutex()
     private val isAppInForeground = AtomicBoolean(false)
+    private val isBackgroundServiceActive = AtomicBoolean(false)
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
     private val adverseFlowStreakByTrade = ConcurrentHashMap<Long, Pair<Long, Int>>()
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
@@ -79,6 +85,54 @@ class SimBotSessionManager @Inject constructor(
 
     val ledgerEntries: StateFlow<List<SimulatedLedgerEntry>> = repository.observeLedgerEntries()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val selectedTrackedCoins: StateFlow<List<MarketCoinTarget>> = trackedCoinsStore.selectedCoins
+
+    val primaryTrackedCoin: StateFlow<MarketCoinTarget?> = trackedCoinsStore.primaryCoin
+
+    /**
+     * All coins that should be actively streamed whenever the bot is ON:
+     * all user-selected coins plus any coin with an active (ARMED/OPEN/PARTIAL_TP1) trade.
+     */
+    val trackedCoins: StateFlow<List<MarketCoinTarget>> = combine(
+        trackedCoinsStore.selectedCoins,
+        activeTrades
+    ) { selected, trades ->
+        val byId = LinkedHashMap<String, MarketCoinTarget>()
+        for (coin in selected) {
+            val key = coin.coinId.trim().lowercase(Locale.US)
+            if (key.isNotEmpty()) {
+                byId[key] = coin.copy(coinId = key)
+            }
+        }
+        for (trade in trades) {
+            val key = trade.coinId.trim().lowercase(Locale.US)
+            if (key.isNotEmpty() && key !in byId) {
+                byId[key] = MarketCoinTarget(
+                    coinId = key,
+                    symbol = trade.coinSymbol.trim().uppercase(Locale.US),
+                    name = trade.coinName.trim(),
+                    imageUrl = trade.coinImageUrl.trim()
+                )
+            }
+        }
+        byId.values.toList()
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    fun setBackgroundServiceActive(active: Boolean) {
+        isBackgroundServiceActive.set(active)
+    }
+
+    fun trackCoinForMonitoring(target: MarketCoinTarget) {
+        if (target.coinId.isBlank()) return
+        trackedCoinsStore.addSelectedCoin(target)
+    }
+
+    fun setTrackedCoinsForMonitoring(targets: List<MarketCoinTarget>) {
+        trackedCoinsStore.setSelectedCoins(
+            targets.filter { it.coinId.isNotBlank() }.take(SIM_BOT_MAX_MONITORED_COINS)
+        )
+    }
 
     fun latestPriceFor(coinId: String): Double? = lastObservedPriceByCoin[coinId]
 
@@ -172,8 +226,18 @@ class SimBotSessionManager @Inject constructor(
 
     suspend fun activateBot(
         initialEquityUsd: Double,
-        profile: SimBotRiskProfile
+        profile: SimBotRiskProfile,
+        trackedCoin: MarketCoinTarget? = null,
+        trackedCoins: List<MarketCoinTarget>? = null
     ) {
+        if (trackedCoins != null) {
+            val validList = trackedCoins.filter { it.coinId.isNotBlank() }.take(SIM_BOT_MAX_MONITORED_COINS)
+            if (validList.isNotEmpty()) {
+                trackedCoinsStore.setSelectedCoins(validList)
+            }
+        } else if (trackedCoin != null && trackedCoin.coinId.isNotBlank()) {
+            trackedCoinsStore.addSelectedCoin(trackedCoin)
+        }
         evalMutex.withLock {
             val now = System.currentTimeMillis()
             val sanitizedEquity = initialEquityUsd.takeIf { it.isFinite() && it > 0.0 }
@@ -237,7 +301,7 @@ class SimBotSessionManager @Inject constructor(
                 updatedAtMillis = now
             )
         )
-        if (reason == SimBotPauseReason.APP_CLOSED) {
+        if (reason == SimBotPauseReason.APP_CLOSED || reason == SimBotPauseReason.INTERRUPTED) {
             repository.markOpenTradesHadAppPause()
         }
     }
@@ -266,6 +330,13 @@ class SimBotSessionManager @Inject constructor(
         return true
     }
 
+    suspend fun onBackgroundServiceTimeout() {
+        isBackgroundServiceActive.set(false)
+        evalMutex.withLock {
+            pauseBotLocked(reason = SimBotPauseReason.INTERRUPTED)
+        }
+    }
+
     fun onAppStarted() {
         isAppInForeground.set(true)
         scope.launch {
@@ -279,9 +350,13 @@ class SimBotSessionManager @Inject constructor(
 
     fun onAppStopped() {
         isAppInForeground.set(false)
+        if (isBackgroundServiceActive.get()) {
+            // Foreground service is actively monitoring in background; keep bot running.
+            return
+        }
         scope.launch {
             evalMutex.withLock {
-                if (!isAppInForeground.get()) {
+                if (!isAppInForeground.get() && !isBackgroundServiceActive.get()) {
                     pauseBotLocked(reason = SimBotPauseReason.APP_CLOSED)
                 }
             }

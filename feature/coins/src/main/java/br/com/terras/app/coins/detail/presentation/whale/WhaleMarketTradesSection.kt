@@ -49,9 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import br.com.terras.app.coins.detail.network.CvdTimeBucket
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
-import br.com.terras.app.coins.detail.network.TradeSweepBurst
+import br.com.terras.app.market.network.CvdTimeBucket
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
+import br.com.terras.app.market.network.TradeSweepBurst
 import br.com.terras.app.coins.detail.presentation.AnalysisHelpTopic
 import br.com.terras.app.coins.detail.presentation.AnalysisSectionHeader
 import br.com.terras.app.common.onchain.WhaleFlowCalculator

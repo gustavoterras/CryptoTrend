@@ -1,16 +1,16 @@
 package br.com.terras.app.coins.detail.presentation.whale
 
 import br.com.terras.app.coins.MainDispatcherRule
-import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
-import br.com.terras.app.coins.detail.network.CoinbaseMarketTradesService
-import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
-import br.com.terras.app.coins.detail.network.CvdTimeBucket
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
-import br.com.terras.app.coins.detail.network.MarketTradesStreamEvent
-import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.market.model.OrderBookEntryVO
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookSnapshotVO
+import br.com.terras.app.market.model.OrderBookUiState
+import br.com.terras.app.market.network.CoinbaseMarketTradesService
+import br.com.terras.app.market.network.CoinbaseOrderBookService
+import br.com.terras.app.market.network.CvdTimeBucket
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
+import br.com.terras.app.market.network.MarketTradesStreamEvent
+import br.com.terras.app.market.network.OrderBookStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisHistoryRepository
 import br.com.terras.app.common.ai.AiAnalysisStreamEvent
 import br.com.terras.app.common.ai.AiAnalysisUiState

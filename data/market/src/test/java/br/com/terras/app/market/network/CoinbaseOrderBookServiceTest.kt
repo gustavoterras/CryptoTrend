@@ -1,6 +1,6 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookMultiplier
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.runBlocking
@@ -17,7 +17,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Locale
 
 class CoinbaseOrderBookServiceTest {
 

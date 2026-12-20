@@ -1,7 +1,9 @@
 package br.com.terras.app.coins.detail.presentation
 
 import br.com.terras.app.coins.detail.domain.model.DataPoint
-import br.com.terras.app.coins.detail.network.LiveCandleTick
+import br.com.terras.app.coins.detail.domain.toCoinChartDetailVO
+import br.com.terras.app.market.network.CoinbaseHistoricalCandlesServiceImpl
+import br.com.terras.app.market.network.LiveCandleTick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -312,8 +314,9 @@ class LiveCandleMergeTest {
             ]
         """.trimIndent()
 
-        val parsed = br.com.terras.app.coins.detail.network.CoinbaseHistoricalCandlesServiceImpl
-            .parseCoinbaseCandlesJson(rawJson, DaysOfChart.HOUR_1.value)
+        val parsed = CoinbaseHistoricalCandlesServiceImpl
+            .parseCoinbaseCandlesJson(rawJson)
+            ?.toCoinChartDetailVO()
 
         assertTrue(parsed != null)
         val pts = parsed!!.chartData

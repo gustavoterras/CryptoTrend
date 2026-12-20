@@ -39,6 +39,7 @@ dependencies {
     implementation(project(":data:coingecko"))
     implementation(project(":data:coinbase"))
     implementation(project(":data:onchain"))
+    implementation(project(":data:market"))
     implementation(project(":core:common"))
     implementation(libs.lottie.compose)
     implementation(libs.play.services.code.scanner)

@@ -31,13 +31,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import br.com.terras.app.coins.detail.domain.ConfluencePillarReason
-import br.com.terras.app.coins.detail.domain.ConfluencePillarResult
-import br.com.terras.app.coins.detail.domain.ConfluencePillarType
-import br.com.terras.app.coins.detail.domain.ConfluenceSmartAlert
-import br.com.terras.app.coins.detail.domain.MarketRegime
-import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingEntryPlan
+import br.com.terras.app.market.analysis.ConfluencePillarReason
+import br.com.terras.app.market.analysis.ConfluencePillarResult
+import br.com.terras.app.market.analysis.ConfluencePillarType
+import br.com.terras.app.market.analysis.ConfluenceSmartAlert
+import br.com.terras.app.market.analysis.MarketRegime
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingEntryPlan
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
 import br.com.terras.app.cryptotrend.core.dsm.R
@@ -529,12 +529,13 @@ private fun formatConfluenceReason(
                 if (reason.dominantChangePercent >= 0.0) "+" else "-",
                 abs(reason.dominantChangePercent)
             )
-            val base = if (reason.bullishVotesPercent != null) {
+            val bullishVotesPercent = reason.bullishVotesPercent
+            val base = if (bullishVotesPercent != null) {
                 stringResource(
                     R.string.analysis_confluence_reason_sentiment_summary,
                     reason.dominantPeriodLabel,
                     formattedChange,
-                    reason.bullishVotesPercent
+                    bullishVotesPercent
                 )
             } else {
                 stringResource(

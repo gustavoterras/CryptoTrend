@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.di.CoinbaseWsUrl
 import br.com.terras.app.coinbase.products.CoinbaseProductsService
@@ -97,6 +97,11 @@ interface CoinWebSocketService {
         observeLiveCandleBatches(coinId, coinSymbol)
             .map<List<LiveCandleTick>, LiveMarketStreamEvent> { LiveMarketStreamEvent.CandleBatch(it) }
     )
+}
+
+object NoOpCoinWebSocketService : CoinWebSocketService {
+    override fun observeLivePrice(coinId: String, coinSymbol: String): Flow<LivePriceTick> = emptyFlow()
+    override fun observeLiveMarketStream(coinId: String, coinSymbol: String): Flow<LiveMarketStreamEvent> = emptyFlow()
 }
 
 sealed interface WebSocketFrameOutcome {
@@ -322,7 +327,6 @@ class CoinWebSocketServiceImpl @Inject constructor(
                     }
                     is MarketStreamFrameOutcome.Rejected -> {
                         if (outcome.reason.contains("candles", ignoreCase = true)) {
-                            // Keep live ticker running even if optional candles channel is rejected
                             Unit
                         } else {
                             throw WebSocketRejectedException(outcome.reason)

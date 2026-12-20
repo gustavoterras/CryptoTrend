@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import br.com.terras.app.coinbase.ws.AdvancedTradeWsProtocol
 import kotlinx.coroutines.sync.Mutex
@@ -14,12 +14,6 @@ internal data class L2ParsedFrame(
 /**
  * Zero-DOM streaming JSON parser for Coinbase Advanced Trade WebSocket `level2` (`l2_data`)
  * frames and sibling control frames (`subscriptions`, `heartbeats`, `error`).
- *
- * Liquid pairs like `BTC-USD` deliver 3–8 MB initial `snapshot` payloads with 30k–60k levels.
- * Parsing those frames into a `JsonElement` DOM tree allocates tens of megabytes of intermediate
- * maps/primitives and can stall the reader loop (triggering `ErrSlowConsume`) or exhaust heap on
- * Android devices. Streaming directly into [OrderBookAggregator] eliminates DOM allocations while
- * supporting both legacy (`price_level`/`new_quantity`) and newer CDP (`px`/`qty`) field names.
  */
 internal object StreamingL2FrameParser {
 
@@ -69,11 +63,9 @@ internal object StreamingL2FrameParser {
                             if (result.appliedDelta) appliedDelta = true
                         }
                         channel != null -> {
-                            // Control channel (`subscriptions`, `heartbeats`, etc.) — skip without allocations
                             cursor.skipValue()
                         }
                         else -> {
-                            // Rare case where `events` precedes `channel`: capture events without mutating book yet
                             deferredEvents = parseEventsArrayDeferred(cursor, productId)
                         }
                     }
@@ -258,7 +250,6 @@ internal object StreamingL2FrameParser {
                             else -> cursor.skipValue()
                         }
                     } else {
-                        // `updates` arrived before `type` or `product_id` — buffer compactly until event closes
                         val buffer = CompactUpdatesBuffer()
                         readUpdatesIntoBuffer(cursor, buffer)
                         bufferedUpdates = buffer
@@ -477,7 +468,7 @@ internal object StreamingL2FrameParser {
             return false
         }
 
-        var sideFlag = 0 // 1 = bid, -1 = ask, 0 = unknown
+        var sideFlag = 0
         var price = Double.NaN
         var size = Double.NaN
 
@@ -536,9 +527,6 @@ internal object StreamingL2FrameParser {
     }
 }
 
-/**
- * Lightweight RFC-8259 streaming cursor over a JSON [String] with zero DOM allocations.
- */
 internal class JsonStreamCursor(private val text: String) {
     private val length = text.length
     private var pos = 0
@@ -570,13 +558,13 @@ internal class JsonStreamCursor(private val text: String) {
     fun readString(): String? {
         skipWhitespace()
         if (pos >= length || text[pos] != '"') return null
-        pos++ // opening quote
+        pos++
         val start = pos
         while (pos < length) {
             val ch = text[pos]
             if (ch == '"') {
                 val result = text.substring(start, pos)
-                pos++ // closing quote
+                pos++
                 return result
             }
             if (ch == '\\') {

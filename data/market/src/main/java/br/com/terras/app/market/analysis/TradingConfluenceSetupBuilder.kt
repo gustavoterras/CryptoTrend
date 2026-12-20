@@ -1,8 +1,7 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
-import br.com.terras.app.coins.detail.network.LiveTradeFlowSnapshot
-import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
+import br.com.terras.app.market.network.LiveTradeFlowSnapshot
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -86,18 +85,18 @@ internal object TradingConfluenceSetupBuilder {
 
         val shortPeriod = 9
         val longPeriod = if (cleanCloses.size >= 21) 21 else cleanCloses.size
-        val emaShort = ChartTechnicalIndicatorCalculator.calculateEma(cleanCloses, shortPeriod)
+        val emaShort = MarketTechnicalMath.calculateEma(cleanCloses, shortPeriod)
             .lastOrNull { it != null && it.isFinite() } ?: spot
-        val emaLong = ChartTechnicalIndicatorCalculator.calculateEma(cleanCloses, longPeriod)
+        val emaLong = MarketTechnicalMath.calculateEma(cleanCloses, longPeriod)
             .lastOrNull { it != null && it.isFinite() } ?: spot
         val emaSpreadPct = if (emaLong > 0.0) ((emaShort - emaLong) / emaLong) * 100.0 else 0.0
 
-        val rsiValue = ChartTechnicalIndicatorCalculator.calculateRsiSeries(cleanCloses, 14)
+        val rsiValue = MarketTechnicalMath.calculateRsiSeries(cleanCloses, 14)
             .lastOrNull { it != null && it.isFinite() }
             ?: 50.0
 
         val bollPeriod = if (cleanCloses.size >= 20) 20 else cleanCloses.size
-        val boll = ChartTechnicalIndicatorCalculator.calculateBollinger(cleanCloses, bollPeriod, 2.0)
+        val boll = MarketTechnicalMath.calculateBollinger(cleanCloses, bollPeriod, 2.0)
         val bollUpper = boll.upper.lastOrNull { it != null && it.isFinite() }
         val bollMiddle = boll.middle.lastOrNull { it != null && it.isFinite() }
         val bollLower = boll.lower.lastOrNull { it != null && it.isFinite() }
@@ -118,7 +117,7 @@ internal object TradingConfluenceSetupBuilder {
 
         val hasVolumes = cleanVolumes.any { it > 0.0 }
         val vwapPrice = if (hasVolumes) {
-            ChartTechnicalIndicatorCalculator.calculateVwapSeries(
+            MarketTechnicalMath.calculateVwapSeries(
                 prices = cleanCloses,
                 volumes = cleanVolumes,
                 highs = cleanHighs,
@@ -239,7 +238,6 @@ internal object TradingConfluenceSetupBuilder {
     ): List<ConfluenceSmartAlert> {
         val alerts = mutableListOf<ConfluenceSmartAlert>()
 
-        // 1. Spoofing / Liquidity Trap vs Executed Aggression
         if (orderBookAvailable && executedFlowAvailable) {
             val whaleSellingHard = tradeFlow.whaleCvdUsd < 0.0 && executedFlowScore <= -22
             val whaleBuyingHard = tradeFlow.whaleCvdUsd > 0.0 && executedFlowScore >= 22
@@ -250,7 +248,6 @@ internal object TradingConfluenceSetupBuilder {
             }
         }
 
-        // 2. Institutional Absorption (Whales trading against Retail at key support/resistance)
         if (executedFlowAvailable) {
             val nearSupport = (tech.bollPctB != null && tech.bollPctB <= 0.25) ||
                 (orderBookWalls?.strongestBidWall?.let {
@@ -300,7 +297,6 @@ internal object TradingConfluenceSetupBuilder {
     ): List<ConfluenceSmartAlert> {
         val alerts = mutableListOf<ConfluenceSmartAlert>()
 
-        // 3. Anti-FOMO / Overextended Filter
         val stretchedUp = tech.rsiValue >= 71.0 &&
             ((tech.bollPctB != null && tech.bollPctB >= 0.88) ||
                 (tech.vwapDistancePct != null && tech.vwapDistancePct >= 2.2))
@@ -459,7 +455,7 @@ internal object TradingConfluenceSetupBuilder {
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
             ?.filter { it > 0.0 && it < spot * 0.998 && it >= minAllowedPrice }
-            ?.maxOrNull() // Closest strong wall below spot within intraday band
+            ?.maxOrNull()
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
         tech.vwapPrice?.takeIf { it < spot * 0.998 && it >= maxTechPrice }?.let {
@@ -484,7 +480,7 @@ internal object TradingConfluenceSetupBuilder {
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
-        val bestTech = candidates.maxByOrNull { it.price } // closest strong support below spot
+        val bestTech = candidates.maxByOrNull { it.price }
         if (bestTech != null) return bestTech
 
         val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
@@ -513,7 +509,7 @@ internal object TradingConfluenceSetupBuilder {
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
             ?.filter { it > spot * 1.002 && it <= maxAllowedPrice }
-            ?.minOrNull() // Closest strong wall above spot within intraday band
+            ?.minOrNull()
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
         tech.vwapPrice?.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
@@ -538,7 +534,7 @@ internal object TradingConfluenceSetupBuilder {
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
-        val bestTech = candidates.minByOrNull { it.price } // closest structural resistance above spot
+        val bestTech = candidates.minByOrNull { it.price }
         if (bestTech != null) return bestTech
 
         val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
@@ -582,7 +578,6 @@ internal object TradingConfluenceSetupBuilder {
                 breakoutTp2R = 3.00
             )
             else -> RegimeTargetMultipliers(
-                // Counter-trend bounce/pullback: take quicker profits
                 pullbackTp1R = 1.50,
                 pullbackTp2R = 2.20,
                 pullbackTp2StepR = 0.70,
@@ -608,7 +603,6 @@ internal object TradingConfluenceSetupBuilder {
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_BUY in smartAlerts
         val hasSpoofing = ConfluenceSmartAlert.SPOOFING_RISK in smartAlerts
 
-        // 1. Conservative Pullback (Long near support)
         val pullbackCenter = min(support.price, spot * 0.996)
         val pullbackLow = (pullbackCenter - bandHalf).coerceAtLeast(spot * 0.80)
         val pullbackHigh = min(pullbackCenter + bandHalf, spot * 0.998).coerceAtLeast(pullbackLow)
@@ -648,7 +642,6 @@ internal object TradingConfluenceSetupBuilder {
             else -> EntrySetupStatus.READY
         }
 
-        // 2. Breakout Momentum (Long above resistance + CVD confirmation)
         val breakTrigger = max(resistance.price * 1.0025, spot * 1.004)
         val breakLow = breakTrigger * 0.999
         val breakHigh = breakTrigger * 1.002
@@ -732,7 +725,6 @@ internal object TradingConfluenceSetupBuilder {
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_SELL in smartAlerts
         val hasShortTrap = ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts
 
-        // 1. Conservative Pullback (Short rejection at resistance)
         val rallyCenter = max(resistance.price, spot * 1.004)
         val rallyLow = max(rallyCenter - bandHalf, spot * 1.002)
         val rallyHigh = (rallyCenter + bandHalf).coerceAtLeast(rallyLow)
@@ -772,7 +764,6 @@ internal object TradingConfluenceSetupBuilder {
             else -> EntrySetupStatus.READY
         }
 
-        // 2. Breakdown Momentum (Short below support + CVD confirmation)
         val breakTrigger = min(support.price * 0.9975, spot * 0.996).coerceAtLeast(spot * 0.5)
         val breakLow = breakTrigger * 0.998
         val breakHigh = breakTrigger * 1.001

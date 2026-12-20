@@ -1,8 +1,9 @@
 package br.com.terras.app.coins.detail.domain
 
 import androidx.compose.runtime.Immutable
-import br.com.terras.app.coins.detail.domain.model.OrderBookDeepLevelVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.market.analysis.WhaleOrderBookAnalyzer
+import br.com.terras.app.market.model.OrderBookDeepLevelVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
 import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.OrderBookWhaleWall
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls

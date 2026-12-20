@@ -122,18 +122,20 @@ import br.com.terras.app.coins.detail.domain.ChartOverlayIndicator
 import br.com.terras.app.coins.detail.domain.ChartTechnicalIndicatorCalculator
 import br.com.terras.app.coins.detail.domain.ChartTradeMarkerVO
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
-import br.com.terras.app.coins.detail.domain.ConfluenceSessionSnapshot
-import br.com.terras.app.coins.detail.domain.ConfluenceTimelineTracker
 import br.com.terras.app.coins.detail.domain.DetailMapperImpl
-import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
-import br.com.terras.app.coins.detail.domain.TradingHorizon
+import br.com.terras.app.coins.detail.domain.toMarketCoinMetadata
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
+import br.com.terras.app.market.analysis.ConfluenceSessionSnapshot
+import br.com.terras.app.market.analysis.ConfluenceTimelineTracker
+import br.com.terras.app.market.analysis.TradingConfluenceInput
+import br.com.terras.app.market.analysis.TradingHorizon
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookUiState
+import br.com.terras.app.market.network.TradeTapeFilter
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.InsightsError
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.Loading
 import br.com.terras.app.coins.detail.presentation.DetailViewModel.DetailState.SuccessChart
@@ -148,7 +150,6 @@ import br.com.terras.app.coins.detail.presentation.whale.OrderBookRefreshInterva
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisSection
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisTab
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisUiState
-import br.com.terras.app.coins.detail.network.TradeTapeFilter
 import br.com.terras.app.coins.detail.presentation.whale.WhaleAnalysisViewModel
 import br.com.terras.app.common.ai.AiAnalysisUiState
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
@@ -354,16 +355,6 @@ fun DetailActivityCompose(
                 simBotNotifications = viewModel.simBotNotifications,
                 onActivateSimBot = viewModel::activateSimBot,
                 onPauseSimBot = viewModel::pauseSimBot,
-                onFeedSimBotSignal = { confluenceResult ->
-                    viewModel.feedSimBotSignal(
-                        coinId = id,
-                        coinSymbol = state.coin.symbol,
-                        coinName = state.coin.name,
-                        coinImageUrl = state.coin.image,
-                        spotPriceUsd = state.coin.rawPrice,
-                        result = confluenceResult
-                    )
-                },
                 onOpenSimBotReport = onOpenSimBotReport,
                 orderBookStateFlow = viewModel.orderBookState,
                 isOrderBookAvailable = isOrderBookAvailable,
@@ -791,7 +782,6 @@ fun OnCoinDetailSuccess(
     simBotNotifications: kotlinx.coroutines.flow.Flow<SimBotNotificationEvent> = kotlinx.coroutines.flow.emptyFlow(),
     onActivateSimBot: (Double, SimBotRiskProfile) -> Unit = { _, _ -> },
     onPauseSimBot: () -> Unit = {},
-    onFeedSimBotSignal: (br.com.terras.app.coins.detail.domain.TradingConfluenceResult) -> Unit = {},
     onOpenSimBotReport: () -> Unit = {},
     selectedDaysOfChart: (Int) -> Unit
 ) {
@@ -901,7 +891,7 @@ fun OnCoinDetailSuccess(
             hasLoadedWhaleData = whaleUiState.hasLoadedOnce,
             isWhaleLoading = whaleUiState.isLoading,
             supportedNetworks = whaleUiState.supportedNetworks,
-            coinDetail = state.coin,
+            coinMetadata = state.coin.toMarketCoinMetadata(),
             chartHighs = chartPoints.map { it.high },
             chartLows = chartPoints.map { it.low },
             chartTimestamps = chartPoints.map { it.timestampMillis },
@@ -917,12 +907,6 @@ fun OnCoinDetailSuccess(
 
     LaunchedEffect(state.coin.symbol, confluenceSession) {
         onSyncConfluenceSession(confluenceSession)
-    }
-
-    LaunchedEffect(isSimBotActive, state.coin.rawPrice, confluenceResult.score, confluenceResult.verdict, confluenceResult.entryPlan.setups) {
-        if (isSimBotActive && state.coin.rawPrice > 0.0 && !confluenceResult.isLoadingInitial) {
-            onFeedSimBotSignal(confluenceResult)
-        }
     }
 
     LaunchedEffect(simBotNotifications) {

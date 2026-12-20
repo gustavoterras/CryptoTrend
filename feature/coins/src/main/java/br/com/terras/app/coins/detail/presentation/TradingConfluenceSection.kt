@@ -48,10 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import br.com.terras.app.coins.detail.domain.ConfluenceScorePoint
-import br.com.terras.app.coins.detail.domain.ConfluenceTimelineEvent
-import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingVerdict
+import br.com.terras.app.market.analysis.ConfluenceScorePoint
+import br.com.terras.app.market.analysis.ConfluenceTimelineEvent
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingVerdict
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.ShimmerEffect

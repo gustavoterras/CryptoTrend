@@ -2,6 +2,7 @@ package br.com.terras.app.coins.detail.domain
 
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.onchain.WhaleFlowCalculator
+import br.com.terras.app.market.analysis.*
 import java.util.Locale
 
 /**
@@ -120,11 +121,14 @@ internal object ConfluenceAiContextBuilder {
                             "entry=$entryText, stop=$stopText, T1=$t1Text, T2=$t2Text, R:R=${String.format(Locale.US, "%.2f", setup.riskRewardRatio)}$flagsSuffix"
                     )
                 }
-            } else if (plan.waitReason != null) {
-                val triggerSuffix = plan.waitPriceTrigger?.takeIf { it > 0.0 }?.let {
-                    ", trigger=${formatPrice(it)}"
-                }.orEmpty()
-                appendLine("SetupStatus=WAIT (reason=${plan.waitReason.name}$triggerSuffix)")
+            } else {
+                val waitReason = plan.waitReason
+                if (waitReason != null) {
+                    val triggerSuffix = plan.waitPriceTrigger?.takeIf { it > 0.0 }?.let {
+                        ", trigger=${formatPrice(it)}"
+                    }.orEmpty()
+                    appendLine("SetupStatus=WAIT (reason=${waitReason.name}$triggerSuffix)")
+                }
             }
 
             val recentEvents = timelineEvents.take(MAX_RECENT_EVENTS).reversed()

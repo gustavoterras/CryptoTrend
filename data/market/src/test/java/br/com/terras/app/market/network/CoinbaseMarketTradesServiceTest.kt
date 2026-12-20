@@ -1,4 +1,4 @@
-package br.com.terras.app.coins.detail.network
+package br.com.terras.app.market.network
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp

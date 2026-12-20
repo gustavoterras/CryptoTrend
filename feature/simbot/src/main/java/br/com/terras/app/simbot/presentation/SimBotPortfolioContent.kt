@@ -31,10 +31,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -42,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,9 +101,11 @@ import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotPauseReason
+import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeDirection
@@ -110,6 +125,9 @@ fun SimBotPortfolioContent(
     viewModel: SimBotViewModel = hiltViewModel()
 ) {
     val account by viewModel.account.collectAsStateWithLifecycle()
+    val selectedTrackedCoins by viewModel.selectedTrackedCoins.collectAsStateWithLifecycle()
+    val trackedCoins by viewModel.trackedCoins.collectAsStateWithLifecycle()
+    val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val activeTrades by viewModel.activeTrades.collectAsStateWithLifecycle()
     val allTrades by viewModel.allTrades.collectAsStateWithLifecycle()
     val unrealizedPnl by viewModel.unrealizedPnlUsd.collectAsStateWithLifecycle()
@@ -118,6 +136,7 @@ fun SimBotPortfolioContent(
     var showResetDialog by remember { mutableStateOf(false) }
     var showLocalSettingsSheet by remember { mutableStateOf(false) }
     var showStartSheet by remember { mutableStateOf(false) }
+    var pendingSelectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedSliceId by remember { mutableStateOf<String?>(null) }
 
@@ -125,23 +144,47 @@ fun SimBotPortfolioContent(
     if (currentAccount == null && activeTrades.isEmpty() && allTrades.isEmpty()) {
         SimBotPortfolioEmptyState(
             topPadding = topPadding,
-            onStart = { showStartSheet = true },
+            onStart = {
+                pendingSelectedCoins = selectedTrackedCoins
+                viewModel.resetCoinSearch()
+                viewModel.loadPopularCoins()
+                showStartSheet = true
+            },
             modifier = modifier
         )
         if (showStartSheet) {
             SimBotActivationSheet(
-                coinSymbol = "",
+                coinSymbol = pendingSelectedCoins.firstOrNull()?.symbol.orEmpty(),
                 realCoinBalanceUsd = null,
                 account = null,
+                requireCoinSelection = true,
+                selectedCoins = pendingSelectedCoins,
+                coinPickerQuery = coinPickerState.query,
+                coinPickerResults = coinPickerState.coins,
+                isCoinPickerLoading = coinPickerState.isLoading,
+                onCoinPickerQueryChange = viewModel::updateCoinSearchQuery,
+                onToggleCoin = { coin ->
+                    pendingSelectedCoins = toggleCoinInList(
+                        current = pendingSelectedCoins,
+                        coin = coin,
+                        maxSelection = SimBotProfileMatrix.maxMonitoredCoins
+                    )
+                },
+                coinAvatar = coinAvatar,
                 onStartOrResume = { equity, profile ->
+                    if (pendingSelectedCoins.isEmpty()) return@SimBotActivationSheet
                     viewModel.activateBot(
                         initialEquityUsd = equity,
-                        profile = profile
+                        profile = profile,
+                        trackedCoins = pendingSelectedCoins
                     )
                 },
                 onPause = {},
                 onOpenReport = onOpenReport,
-                onDismiss = { showStartSheet = false }
+                onDismiss = {
+                    showStartSheet = false
+                    viewModel.resetCoinSearch()
+                }
             )
         }
         return
@@ -212,6 +255,7 @@ fun SimBotPortfolioContent(
                 totalEquity = totalEquity,
                 unrealizedPnl = unrealizedPnl,
                 isActive = isActive,
+                trackedCoins = trackedCoins,
                 onOpenSettings = { showLocalSettingsSheet = true }
             )
             HorizontalDivider(
@@ -337,18 +381,39 @@ fun SimBotPortfolioContent(
     }
 
     val isSettingsOpen = showSettingsSheet || showLocalSettingsSheet
+    LaunchedEffect(isSettingsOpen) {
+        if (isSettingsOpen) {
+            viewModel.loadPopularCoins()
+        } else {
+            viewModel.resetCoinSearch()
+        }
+    }
     if (isSettingsOpen) {
+        val currentMonitoredCoins = selectedTrackedCoins.ifEmpty { trackedCoins }
         SimBotSettingsSheet(
             account = safeAccount,
             isActive = isActive,
+            monitoredCoins = currentMonitoredCoins,
+            canResume = trackedCoins.isNotEmpty() || currentMonitoredCoins.isNotEmpty(),
+            coinPickerQuery = coinPickerState.query,
+            coinPickerResults = coinPickerState.coins,
+            isCoinPickerLoading = coinPickerState.isLoading,
+            onCoinPickerQueryChange = viewModel::updateCoinSearchQuery,
+            onSaveMonitoredCoins = { updatedCoins ->
+                viewModel.setTrackedCoins(updatedCoins)
+                viewModel.resetCoinSearch()
+            },
+            coinAvatar = coinAvatar,
             onSelectProfile = { profile -> viewModel.updateProfile(profile) },
             onToggleActive = {
                 if (isActive) {
                     viewModel.pauseBot()
                 } else {
+                    if (currentMonitoredCoins.isEmpty()) return@SimBotSettingsSheet
                     viewModel.activateBot(
                         initialEquityUsd = safeAccount.initialEquityUsd,
-                        profile = safeAccount.profile
+                        profile = safeAccount.profile,
+                        trackedCoins = currentMonitoredCoins
                     )
                 }
             },
@@ -387,6 +452,7 @@ private fun SimAccountSummaryHeader(
     totalEquity: Double,
     unrealizedPnl: Double,
     isActive: Boolean,
+    trackedCoins: List<MarketCoinTarget>,
     onOpenSettings: () -> Unit
 ) {
     val displayedBalance = formatUsd(totalEquity)
@@ -503,6 +569,27 @@ private fun SimAccountSummaryHeader(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
+                val monitoredSymbols = remember(trackedCoins) {
+                    trackedCoins.joinToString(", ") { coin ->
+                        coin.symbol.ifBlank { coin.coinId.uppercase(Locale.US) }
+                    }
+                }
+                Text(
+                    text = if (monitoredSymbols.isNotEmpty()) {
+                        stringResource(R.string.simbot_monitoring_label, monitoredSymbols)
+                    } else {
+                        stringResource(R.string.simbot_no_coin_selected)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (monitoredSymbols.isNotEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("simbot_monitored_coins_label")
+                )
             }
 
             Column(
@@ -559,11 +646,24 @@ private fun SimMetricInlineRow(
     }
 }
 
+private enum class SimBotSettingsStep(val stepNumber: Int) {
+    MAIN(1),
+    EDIT_COINS(2)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SimBotSettingsSheet(
     account: SimBotAccount,
     isActive: Boolean,
+    monitoredCoins: List<MarketCoinTarget>,
+    canResume: Boolean,
+    coinPickerQuery: String,
+    coinPickerResults: List<MarketCoinTarget>,
+    isCoinPickerLoading: Boolean,
+    onCoinPickerQueryChange: (String) -> Unit,
+    onSaveMonitoredCoins: (List<MarketCoinTarget>) -> Unit,
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
     onSelectProfile: (SimBotRiskProfile) -> Unit,
     onToggleActive: () -> Unit,
     onOpenReset: () -> Unit,
@@ -571,10 +671,18 @@ private fun SimBotSettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var currentStep by remember { mutableStateOf(SimBotSettingsStep.MAIN) }
+    var draftCoins by remember(monitoredCoins) { mutableStateOf(monitoredCoins) }
+    val maxMonitoredCoins = SimBotProfileMatrix.maxMonitoredCoins
+    val maxPositionsForProfile = remember(account.profile) {
+        SimBotProfileMatrix.specFor(account.profile).maxConcurrentPositions
+    }
+    val showPositionsHint = monitoredCoins.size > maxPositionsForProfile
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.primary,
+        containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -582,6 +690,12 @@ private fun SimBotSettingsSheet(
             .padding(top = statusBarTopPadding)
             .testTag("simbot_settings_sheet")
     ) {
+        BackHandler(enabled = currentStep == SimBotSettingsStep.EDIT_COINS) {
+            draftCoins = monitoredCoins
+            onCoinPickerQueryChange("")
+            currentStep = SimBotSettingsStep.MAIN
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -589,96 +703,289 @@ private fun SimBotSettingsSheet(
                 .align(Alignment.CenterHorizontally)
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = AppBottomSpacing.BottomActionPadding),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(bottom = AppBottomSpacing.BottomActionPadding)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_sim_bot_24dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.inversePrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = stringResource(R.string.simbot_settings_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                SimBadgePill(text = stringResource(R.string.simbot_badge_simulated))
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.simbot_profile_section_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                SelectionTileGroup(
-                    items = listOf(
-                        SelectionTileItem(
-                            value = SimBotRiskProfile.CONSERVATIVE,
-                            title = SimBotRiskProfile.CONSERVATIVE.displayLabel(),
-                            subtitle = SimBotRiskProfile.CONSERVATIVE.subtitleLabel(),
-                            accentColor = MaterialTheme.colorScheme.scrim,
-                            testTag = "simbot_settings_profile_conservative"
-                        ),
-                        SelectionTileItem(
-                            value = SimBotRiskProfile.MODERATE,
-                            title = SimBotRiskProfile.MODERATE.displayLabel(),
-                            subtitle = SimBotRiskProfile.MODERATE.subtitleLabel(),
-                            accentColor = MaterialTheme.colorScheme.inversePrimary,
-                            testTag = "simbot_settings_profile_moderate"
-                        ),
-                        SelectionTileItem(
-                            value = SimBotRiskProfile.ADVANCED,
-                            title = SimBotRiskProfile.ADVANCED.displayLabel(),
-                            subtitle = SimBotRiskProfile.ADVANCED.subtitleLabel(),
-                            accentColor = MaterialTheme.colorScheme.error,
-                            testTag = "simbot_settings_profile_advanced"
-                        )
-                    ),
-                    selectedValue = account.profile,
-                    onSelect = onSelectProfile,
-                    columns = 1,
-                    verticalSpacing = 8.dp
-                )
-            }
-
+            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RippleButton(
-                    text = stringResource(R.string.simbot_action_reset),
-                    size = RippleButtonSize.FILL,
-                    variant = RippleButtonVariant.SECONDARY,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("simbot_reset_button"),
-                    onClick = onOpenReset
-                )
-                RippleButton(
-                    text = if (isActive) {
-                        stringResource(R.string.simbot_action_stop)
-                    } else {
-                        stringResource(R.string.simbot_action_resume)
-                    },
-                    size = RippleButtonSize.FILL,
-                    variant = RippleButtonVariant.PRIMARY,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("simbot_settings_toggle_button"),
-                    onClick = onToggleActive
-                )
+                when (currentStep) {
+                    SimBotSettingsStep.MAIN -> {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_sim_bot_24dp),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.inversePrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.simbot_settings_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.surface
+                        )
+                        SimBadgePill(text = stringResource(R.string.simbot_badge_simulated))
+                    }
+
+                    SimBotSettingsStep.EDIT_COINS -> {
+                        IconButton(
+                            onClick = {
+                                draftCoins = monitoredCoins
+                                onCoinPickerQueryChange("")
+                                currentStep = SimBotSettingsStep.MAIN
+                            },
+                            modifier = Modifier.testTag("simbot_settings_coins_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.simbot_step_back_cd),
+                                tint = MaterialTheme.colorScheme.surface
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.simbot_step_choose_coins_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.surface
+                            )
+                            Text(
+                                text = stringResource(R.string.simbot_step_choose_coins_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            AnimatedContent(
+                targetState = currentStep,
+                transitionSpec = {
+                    val forward = targetState.stepNumber >= initialState.stepNumber
+                    val enterSlide = slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> if (forward) fullWidth / 4 else -fullWidth / 4 }
+                    ) + fadeIn(tween(240))
+                    val exitSlide = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 4 else fullWidth / 4 }
+                    ) + fadeOut(tween(180))
+                    enterSlide togetherWith exitSlide
+                },
+                label = "SimBotSettingsStepContent"
+            ) { step ->
+                when (step) {
+                    SimBotSettingsStep.MAIN -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            // Flat monitored cryptocurrencies row
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.simbot_coin_section_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.surface
+                                )
+                                val monitoredSummary = remember(monitoredCoins) {
+                                    monitoredCoins.joinToString(", ") { coin ->
+                                        coin.symbol.ifBlank { coin.coinId.uppercase(Locale.US) }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable {
+                                            draftCoins = monitoredCoins
+                                            currentStep = SimBotSettingsStep.EDIT_COINS
+                                        }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("simbot_settings_coins_row"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = monitoredSummary.ifEmpty {
+                                            stringResource(R.string.simbot_no_coin_selected)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (monitoredSummary.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.surface
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            draftCoins = monitoredCoins
+                                            currentStep = SimBotSettingsStep.EDIT_COINS
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("simbot_change_coin_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.simbot_coin_change_action),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.scrim
+                                        )
+                                    }
+                                }
+                                if (showPositionsHint) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.simbot_coin_monitoring_vs_positions_hint,
+                                            monitoredCoins.size,
+                                            maxPositionsForProfile
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(bottom = 6.dp)
+                                            .testTag("simbot_settings_coin_limit_hint")
+                                    )
+                                }
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.simbot_profile_section_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.surface
+                                )
+                                SelectionTileGroup(
+                                    items = listOf(
+                                        SelectionTileItem(
+                                            value = SimBotRiskProfile.CONSERVATIVE,
+                                            title = SimBotRiskProfile.CONSERVATIVE.displayLabel(),
+                                            subtitle = SimBotRiskProfile.CONSERVATIVE.subtitleLabel(),
+                                            accentColor = MaterialTheme.colorScheme.scrim,
+                                            testTag = "simbot_settings_profile_conservative"
+                                        ),
+                                        SelectionTileItem(
+                                            value = SimBotRiskProfile.MODERATE,
+                                            title = SimBotRiskProfile.MODERATE.displayLabel(),
+                                            subtitle = SimBotRiskProfile.MODERATE.subtitleLabel(),
+                                            accentColor = MaterialTheme.colorScheme.inversePrimary,
+                                            testTag = "simbot_settings_profile_moderate"
+                                        ),
+                                        SelectionTileItem(
+                                            value = SimBotRiskProfile.ADVANCED,
+                                            title = SimBotRiskProfile.ADVANCED.displayLabel(),
+                                            subtitle = SimBotRiskProfile.ADVANCED.subtitleLabel(),
+                                            accentColor = MaterialTheme.colorScheme.error,
+                                            testTag = "simbot_settings_profile_advanced"
+                                        )
+                                    ),
+                                    selectedValue = account.profile,
+                                    onSelect = onSelectProfile,
+                                    columns = 1,
+                                    verticalSpacing = 8.dp
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                RippleButton(
+                                    text = stringResource(R.string.simbot_action_reset),
+                                    size = RippleButtonSize.FILL,
+                                    variant = RippleButtonVariant.SECONDARY,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("simbot_reset_button"),
+                                    onClick = onOpenReset
+                                )
+                                RippleButton(
+                                    text = if (isActive) {
+                                        stringResource(R.string.simbot_action_stop)
+                                    } else {
+                                        stringResource(R.string.simbot_action_resume)
+                                    },
+                                    size = RippleButtonSize.FILL,
+                                    variant = RippleButtonVariant.PRIMARY,
+                                    enabled = isActive || canResume,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("simbot_settings_toggle_button"),
+                                    onClick = onToggleActive
+                                )
+                            }
+                        }
+                    }
+
+                    SimBotSettingsStep.EDIT_COINS -> {
+                        val saveLabel = if (draftCoins.isNotEmpty()) {
+                            stringResource(R.string.simbot_step_save_coins, draftCoins.size)
+                        } else {
+                            stringResource(R.string.simbot_step_continue)
+                        }
+                        SimBotCoinPickerStepContent(
+                            selectedCoins = draftCoins,
+                            maxSelection = maxMonitoredCoins,
+                            query = coinPickerQuery,
+                            results = coinPickerResults,
+                            isLoading = isCoinPickerLoading,
+                            confirmButtonLabel = saveLabel,
+                            confirmButtonTestTag = "simbot_settings_save_coins_button",
+                            onQueryChange = onCoinPickerQueryChange,
+                            onToggleCoin = { coin ->
+                                draftCoins = toggleCoinInList(
+                                    current = draftCoins,
+                                    coin = coin,
+                                    maxSelection = maxMonitoredCoins
+                                )
+                            },
+                            onConfirm = {
+                                onSaveMonitoredCoins(draftCoins)
+                                currentStep = SimBotSettingsStep.MAIN
+                            },
+                            coinAvatar = coinAvatar
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+private fun toggleCoinInList(
+    current: List<MarketCoinTarget>,
+    coin: MarketCoinTarget,
+    maxSelection: Int
+): List<MarketCoinTarget> {
+    val cleanId = coin.coinId.trim().lowercase(Locale.US)
+    if (cleanId.isEmpty()) return current
+    val exists = current.any { it.coinId.equals(cleanId, ignoreCase = true) }
+    return when {
+        exists -> current.filterNot { it.coinId.equals(cleanId, ignoreCase = true) }
+        current.size >= maxSelection -> current
+        else -> current + coin.copy(coinId = cleanId)
     }
 }
 

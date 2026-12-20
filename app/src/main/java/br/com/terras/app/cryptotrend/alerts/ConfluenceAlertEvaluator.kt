@@ -1,15 +1,16 @@
 package br.com.terras.app.cryptotrend.alerts
 
 import br.com.terras.app.coins.detail.domain.DetailUseCase
-import br.com.terras.app.coins.detail.domain.TradingConfluenceCalculator
-import br.com.terras.app.coins.detail.domain.TradingConfluenceInput
-import br.com.terras.app.coins.detail.domain.TradingConfluenceResult
-import br.com.terras.app.coins.detail.domain.TradingHorizon
-import br.com.terras.app.coins.detail.domain.WhaleOrderBookAnalyzer
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
-import br.com.terras.app.coins.detail.network.CoinbaseOrderBookService
-import br.com.terras.app.coins.detail.network.OrderBookStreamEvent
+import br.com.terras.app.coins.detail.domain.toMarketCoinMetadata
 import br.com.terras.app.coins.detail.presentation.DaysOfChart
+import br.com.terras.app.market.analysis.TradingConfluenceCalculator
+import br.com.terras.app.market.analysis.TradingConfluenceInput
+import br.com.terras.app.market.analysis.TradingConfluenceResult
+import br.com.terras.app.market.analysis.TradingHorizon
+import br.com.terras.app.market.analysis.WhaleOrderBookAnalyzer
+import br.com.terras.app.market.network.CoinbaseOrderBookService
+import br.com.terras.app.market.network.OrderBookStreamEvent
 import br.com.terras.app.common.onchain.BlockchainNetwork
 import br.com.terras.app.common.onchain.CoinPlatformContract
 import br.com.terras.app.common.onchain.ExchangeFlowSummary
@@ -86,7 +87,7 @@ class ConfluenceAlertEvaluator @Inject constructor(
                         hasLoadedWhaleData = marketData.hasLoadedWhaleData,
                         isWhaleLoading = false,
                         supportedNetworks = marketData.supportedNetworks,
-                        coinDetail = marketData.coinDetail
+                        coinMetadata = marketData.coinDetail?.toMarketCoinMetadata(coinId)
                     )
                 )
 

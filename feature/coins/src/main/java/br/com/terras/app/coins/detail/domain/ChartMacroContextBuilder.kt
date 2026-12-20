@@ -1,7 +1,7 @@
 package br.com.terras.app.coins.detail.domain
 
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
 import br.com.terras.app.common.ai.AiChartAnalysisReport
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
 import br.com.terras.app.common.onchain.WhaleAnalysisSnapshot

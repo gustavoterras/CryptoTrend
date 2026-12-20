@@ -44,9 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
-import br.com.terras.app.coins.detail.network.TradeTapeFilter
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookUiState
+import br.com.terras.app.market.network.TradeTapeFilter
 import br.com.terras.app.coins.detail.presentation.AnalysisHelpTopic
 import br.com.terras.app.coins.detail.presentation.AnalysisSectionHeader
 import br.com.terras.app.coins.detail.presentation.OrderBookSection

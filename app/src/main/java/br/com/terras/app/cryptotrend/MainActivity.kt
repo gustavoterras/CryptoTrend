@@ -107,6 +107,7 @@ import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
 import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import android.view.WindowManager
+import br.com.terras.app.cryptotrend.simbot.SimBotServiceController
 import br.com.terras.app.navigation.Screen
 import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -130,6 +131,9 @@ class MainActivity : ComponentActivity() {
 
     @javax.inject.Inject
     lateinit var simBotSessionManager: SimBotSessionManager
+
+    @javax.inject.Inject
+    lateinit var simBotServiceController: SimBotServiceController
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppSettingsRuntime.wrapContextWithSavedLocale(newBase))
@@ -286,6 +290,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         simBotSessionManager.onAppStarted()
+        simBotServiceController.syncIfNeeded()
     }
 
     override fun onResume() {

@@ -1,11 +1,11 @@
-package br.com.terras.app.coins.detail.domain
+package br.com.terras.app.market.analysis
 
-import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
 import br.com.terras.app.common.onchain.OrderBookDepthPoint
 import br.com.terras.app.common.onchain.OrderBookWallSide
 import br.com.terras.app.common.onchain.OrderBookWhaleWall
 import br.com.terras.app.common.onchain.OrderBookWhaleWalls
+import br.com.terras.app.market.model.OrderBookEntryVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
 import kotlin.math.roundToInt
 
 /**
@@ -68,9 +68,7 @@ object WhaleOrderBookAnalyzer {
             spotPriceUsd = referenceSpot,
             isLive = snapshot.isLive,
             spotPriceFormatted = spotFormatted,
-            // Order bids left-to-right (farthest/lowest price -> closest/highest price near center spot)
             bidDepthPoints = bidAnalysis.depthPointsFromSpot.asReversed(),
-            // Order asks left-to-right (closest/lowest ask near center spot -> farthest/highest ask)
             askDepthPoints = askAnalysis.depthPointsFromSpot,
             strongestBidWall = bidAnalysis.strongestWall,
             strongestAskWall = askAnalysis.strongestWall,
@@ -133,7 +131,6 @@ object WhaleOrderBookAnalyzer {
         val strongest = selectedWalls.firstOrNull()
             ?: allLevels.maxByOrNull { it.notionalUsd }
 
-        // Build cumulative USD depth curve outward from spot price
         var runningCumulativeUsd = 0.0
         val depthPointsFromSpot = allLevels.map { level ->
             runningCumulativeUsd += level.notionalUsd

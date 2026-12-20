@@ -64,11 +64,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import br.com.terras.app.coins.detail.domain.model.OrderBookEntryVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplier
-import br.com.terras.app.coins.detail.domain.model.OrderBookMultiplierOptionVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookSnapshotVO
-import br.com.terras.app.coins.detail.domain.model.OrderBookUiState
+import br.com.terras.app.market.model.OrderBookEntryVO
+import br.com.terras.app.market.model.OrderBookMultiplier
+import br.com.terras.app.market.model.OrderBookMultiplierOptionVO
+import br.com.terras.app.market.model.OrderBookSnapshotVO
+import br.com.terras.app.market.model.OrderBookUiState
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
