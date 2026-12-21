@@ -9,10 +9,6 @@ interface PriceAlertScheduler {
     fun syncSchedule(hasActiveAlerts: Boolean)
 }
 
-object NoOpPriceAlertScheduler : PriceAlertScheduler {
-    override fun syncSchedule(hasActiveAlerts: Boolean) = Unit
-}
-
 data class CreatePriceAlertRequest(
     val coinId: String,
     val coinSymbol: String,

@@ -105,11 +105,6 @@ enum class AiDayTradeVerdict {
     }
 }
 
-enum class AiDayTradeRiskMode {
-    PERCENT,
-    FIXED_AMOUNT
-}
-
 data class AiGroundingSource(
     val title: String,
     val uri: String,

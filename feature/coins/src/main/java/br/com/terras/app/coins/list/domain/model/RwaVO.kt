@@ -1,19 +1,7 @@
 package br.com.terras.app.coins.list.domain.model
 
-import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
-import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.TrendColor
-
-enum class RwaAssetTypeFilter(
-    val apiValue: String?,
-    @StringRes val labelRes: Int
-) {
-    ALL(null, R.string.rwa_filter_all),
-    STOCK("stock", R.string.rwa_filter_stock),
-    COMMODITY("commodity", R.string.rwa_filter_commodity),
-    ETF("etf", R.string.rwa_filter_etf)
-}
 
 @Immutable
 data class RwaVO(

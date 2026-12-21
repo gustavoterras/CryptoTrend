@@ -1,0 +1,1883 @@
+{
+  "schema_version": "1.0",
+  "project": "CryptoTrend",
+  "language": "en",
+  "audience": "development-ai-agnostic",
+  "doc_count": 21,
+  "counts_by_kind": {
+    "rule": 5,
+    "knowledge": 10,
+    "workflow": 3,
+    "checklist": 3
+  },
+  "documents": [
+    {
+      "id": "rule-arch-nav-i18n",
+      "title": "Module Boundaries, Navigation, Localization, and Protected Files",
+      "kind": "rule",
+      "domain": "architecture",
+      "path": "docs/rag/rules/architecture-nav-i18n-protected.md",
+      "rel_path": "rules/architecture-nav-i18n-protected.md",
+      "modules": [
+        ":app",
+        ":core:dsm",
+        ":core:navigation",
+        ":core:network",
+        ":core:database",
+        ":core:common",
+        ":data:coingecko",
+        ":data:coinbase",
+        ":data:rssfeeds",
+        ":data:onchain",
+        ":data:market",
+        ":feature:favorites",
+        ":feature:feeds",
+        ":feature:coins",
+        ":feature:search",
+        ":feature:portfolio",
+        ":feature:simbot"
+      ],
+      "scope_paths": [
+        "settings.gradle.kts",
+        "gradle/**",
+        "app/**",
+        "core/**",
+        "data/**",
+        "feature/**"
+      ],
+      "keywords": [
+        "modules",
+        "architecture",
+        "navigation",
+        "screen",
+        "portfolio",
+        "i18n",
+        "strings",
+        "values-pt",
+        "keystore",
+        "signing",
+        "metadata",
+        "gradle",
+        "icons"
+      ],
+      "triggers": [
+        "adding modules, routes, or strings",
+        "touching build.gradle.kts, NavigationGraph, or metadata.json"
+      ],
+      "summary": "Defines strict 17-module dependency boundaries, Screen.Portfolio data-object rule, EN/PT string parity in values-pt/, and protected build/signing files.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "settings.gradle.kts",
+        "core/navigation/src/main/java/br/com/terras/app/navigation/ScreenRouter.kt"
+      ],
+      "related_ids": [
+        "know-architecture-modules",
+        "chk-strings-colors",
+        "chk-build-tests"
+      ],
+      "content_hash": "86e5ac43cd380f0d",
+      "sections": [
+        {
+          "heading": "Architecture & Navigation",
+          "anchor": "architecture-navigation",
+          "level": 2,
+          "start_line": 19,
+          "end_line": 25,
+          "char_count": 705
+        },
+        {
+          "heading": "Localization & Icons",
+          "anchor": "localization-icons",
+          "level": 2,
+          "start_line": 26,
+          "end_line": 33,
+          "char_count": 552
+        },
+        {
+          "heading": "Protected Files, Build & Verification",
+          "anchor": "protected-files-build-verification",
+          "level": 2,
+          "start_line": 34,
+          "end_line": 40,
+          "char_count": 689
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 41,
+          "end_line": 44,
+          "char_count": 194
+        }
+      ]
+    },
+    {
+      "id": "rule-charts-overlays",
+      "title": "Clean Chart Area and Trading Overlay Rules",
+      "kind": "rule",
+      "domain": "charts",
+      "path": "docs/rag/rules/charts-and-overlays.md",
+      "rel_path": "rules/charts-and-overlays.md",
+      "modules": [
+        ":feature:coins",
+        ":feature:simbot",
+        ":core:dsm"
+      ],
+      "scope_paths": [
+        "feature/coins/src/main/java/**/detail/presentation/**",
+        "feature/simbot/src/main/java/**/SimBotChartOverlay.kt",
+        "core/dsm/src/main/java/**/SparklineChartView.kt",
+        "core/dsm/src/main/java/**/AllocationDonutChart.kt"
+      ],
+      "keywords": [
+        "chart",
+        "overlay",
+        "armed",
+        "open",
+        "tp1",
+        "tp2",
+        "sl",
+        "y-axis",
+        "bounds",
+        "candle",
+        "linechart",
+        "sparkline",
+        "donut",
+        "canvas",
+        "glow"
+      ],
+      "triggers": [
+        "editing coin price charts, indicators, or SimBot chart overlays",
+        "drawing Canvas glows or chart markers"
+      ],
+      "summary": "Protects clean chart chrome, strict ARMED vs OPEN overlay visibility (SL/TP1/TP2), Y-axis bound stability, and zero-allocation Canvas rendering.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/LineChartCompose.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/presentation/SimBotChartOverlay.kt"
+      ],
+      "related_ids": [
+        "know-charts-indicators",
+        "know-simbot",
+        "rule-ui-flat-theme"
+      ],
+      "content_hash": "be7bc25fc6538d38",
+      "sections": [
+        {
+          "heading": "Mandatory Chart & Overlay Invariants",
+          "anchor": "mandatory-chart-overlay-invariants",
+          "level": 2,
+          "start_line": 19,
+          "end_line": 27,
+          "char_count": 624
+        },
+        {
+          "heading": "Canvas Performance & Visual Fidelity",
+          "anchor": "canvas-performance-visual-fidelity",
+          "level": 2,
+          "start_line": 28,
+          "end_line": 35,
+          "char_count": 672
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 36,
+          "end_line": 39,
+          "char_count": 186
+        }
+      ]
+    },
+    {
+      "id": "rule-inputs-simbot",
+      "title": "Minimal Configuration, Free Numeric Inputs, and SimBot Operational Rules",
+      "kind": "rule",
+      "domain": "simbot",
+      "path": "docs/rag/rules/inputs-and-simbot-controls.md",
+      "rel_path": "rules/inputs-and-simbot-controls.md",
+      "modules": [
+        ":feature:simbot",
+        ":feature:portfolio",
+        ":feature:coins",
+        ":app"
+      ],
+      "scope_paths": [
+        "feature/simbot/**",
+        "app/src/main/java/**/simbot/**",
+        "docs/simbot-calibration-log.md"
+      ],
+      "keywords": [
+        "inputs",
+        "placeholder",
+        "equity",
+        "simbot",
+        "profile",
+        "conservative",
+        "moderate",
+        "advanced",
+        "keep_screen_on",
+        "on_stop",
+        "calibration",
+        "report"
+      ],
+      "triggers": [
+        "editing amount/equity input fields",
+        "modifying SimBot setup, lifecycle, or analyzing a SimBot report JSON"
+      ],
+      "summary": "Enforces empty numeric inputs with placeholders, profile-driven SimBot defaults without extra knobs, automatic screen-on/auto-pause, and mandatory calibration log checks.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "docs/simbot-calibration-log.md",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt"
+      ],
+      "related_ids": [
+        "know-simbot",
+        "wf-simbot-report",
+        "rule-charts-overlays"
+      ],
+      "content_hash": "ecab4cdf5f59a2b2",
+      "sections": [
+        {
+          "heading": "Free Inputs & Minimal Configuration",
+          "anchor": "free-inputs-minimal-configuration",
+          "level": 2,
+          "start_line": 19,
+          "end_line": 24,
+          "char_count": 648
+        },
+        {
+          "heading": "Mandatory SimBot Calibration Log Protocol",
+          "anchor": "mandatory-simbot-calibration-log-protocol",
+          "level": 2,
+          "start_line": 25,
+          "end_line": 34,
+          "char_count": 803
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 35,
+          "end_line": 38,
+          "char_count": 169
+        }
+      ]
+    },
+    {
+      "id": "rule-sheets-layout-a11y",
+      "title": "ModalBottomSheet Insets, Adaptive Layout, and Accessibility Rules",
+      "kind": "rule",
+      "domain": "dsm",
+      "path": "docs/rag/rules/sheets-layout-a11y.md",
+      "rel_path": "rules/sheets-layout-a11y.md",
+      "modules": [
+        ":core:dsm",
+        ":feature:coins",
+        ":feature:portfolio",
+        ":feature:simbot",
+        ":feature:favorites",
+        ":feature:feeds",
+        ":feature:search",
+        ":app"
+      ],
+      "scope_paths": [
+        "core/dsm/**",
+        "feature/**",
+        "app/src/main/**"
+      ],
+      "keywords": [
+        "modalbottomsheet",
+        "insets",
+        "ime",
+        "navigationbars",
+        "statusbars",
+        "48dp",
+        "touch",
+        "target",
+        "testtag",
+        "contentdescription",
+        "asMoneyStyle",
+        "tabular",
+        "360dp"
+      ],
+      "triggers": [
+        "adding or editing any ModalBottomSheet",
+        "creating clickable controls, top bars, or numeric displays"
+      ],
+      "summary": "Mandates edge-to-edge ModalBottomSheet anti-leak modifier order, 48.dp touch targets, 360.dp top-bar width budgets, snake_case testTags, and tabular numerals.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Type.kt"
+      ],
+      "related_ids": [
+        "rule-ui-flat-theme",
+        "know-dsm-theme-lottie",
+        "chk-android-review"
+      ],
+      "content_hash": "f0d850ed09ae415c",
+      "sections": [
+        {
+          "heading": "Mandatory ModalBottomSheet Anti-Leak Contract",
+          "anchor": "mandatory-modalbottomsheet-anti-leak-contract",
+          "level": 2,
+          "start_line": 19,
+          "end_line": 31,
+          "char_count": 928
+        },
+        {
+          "heading": "Touch Targets, Width Budgets, and Semantics",
+          "anchor": "touch-targets-width-budgets-and-semantics",
+          "level": 2,
+          "start_line": 32,
+          "end_line": 41,
+          "char_count": 1002
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 42,
+          "end_line": 45,
+          "char_count": 145
+        }
+      ]
+    },
+    {
+      "id": "rule-ui-flat-theme",
+      "title": "Flat Cardless UI and DSM Theme Rules",
+      "kind": "rule",
+      "domain": "dsm",
+      "path": "docs/rag/rules/ui-flat-and-theme.md",
+      "rel_path": "rules/ui-flat-and-theme.md",
+      "modules": [
+        ":core:dsm",
+        ":app",
+        ":feature:coins",
+        ":feature:portfolio",
+        ":feature:simbot",
+        ":feature:favorites",
+        ":feature:feeds",
+        ":feature:search"
+      ],
+      "scope_paths": [
+        "core/dsm/**",
+        "feature/**",
+        "app/src/main/**"
+      ],
+      "keywords": [
+        "flat",
+        "cardless",
+        "theme",
+        "colors",
+        "lime",
+        "gold",
+        "red",
+        "neon",
+        "glow",
+        "blurmaskfilter",
+        "dsmtheme",
+        "surface",
+        "divider"
+      ],
+      "triggers": [
+        "building or editing any screen or UI component",
+        "changing colors, surfaces, or glow effects"
+      ],
+      "summary": "Enforces flat cardless layouts on background with HorizontalDivider rhythm and centralized DSMTheme Lime+Gold tokens with original vermilion red.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Color.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/component/TrendColor.kt"
+      ],
+      "related_ids": [
+        "know-dsm-theme-lottie",
+        "rule-sheets-layout-a11y",
+        "wf-dsm-component"
+      ],
+      "content_hash": "8b2bce126b96d5ee",
+      "sections": [
+        {
+          "heading": "Mandatory Invariants",
+          "anchor": "mandatory-invariants",
+          "level": 2,
+          "start_line": 19,
+          "end_line": 27,
+          "char_count": 1145
+        },
+        {
+          "heading": "Color & Glow Tokens",
+          "anchor": "color-glow-tokens",
+          "level": 2,
+          "start_line": 28,
+          "end_line": 36,
+          "char_count": 764
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 37,
+          "end_line": 41,
+          "char_count": 247
+        }
+      ]
+    },
+    {
+      "id": "know-ai-widgets-gotchas",
+      "title": "App AI Layer (Maintenance Reference), Glance Widgets, WebView Security, and Known Gotchas",
+      "kind": "knowledge",
+      "domain": "ai_internals",
+      "path": "docs/rag/knowledge/ai-internals-widgets-gotchas.md",
+      "rel_path": "knowledge/ai-internals-widgets-gotchas.md",
+      "modules": [
+        ":app",
+        ":core:common",
+        ":core:dsm",
+        ":core:database"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "firebase",
+        "ai",
+        "template",
+        "cache",
+        "sha256",
+        "pdf",
+        "fileprovider",
+        "glance",
+        "widgets",
+        "webview",
+        "validator",
+        "gotchas",
+        "icons",
+        "strokeWidth",
+        "trendcolor",
+        "admob",
+        "analytics"
+      ],
+      "triggers": [
+        "maintaining FirebaseCryptoAiAnalyzer, OnChainAiStructuredEngine, Glance widgets, WebViewScreen, or troubleshooting recurring Compose/Android gotchas"
+      ],
+      "summary": "Passive code-maintenance reference for the app's Firebase AI Logic clients, Glance home-screen widgets, hardened WebView security, and verified repository gotchas.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "app/src/main/java/br/com/terras/app/cryptotrend/ai/FirebaseCryptoAiAnalyzer.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/ai/OnChainAiStructuredEngine.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/widget/widgets/PortfolioWidget.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/component/WebViewScreen.kt"
+      ],
+      "related_ids": [
+        "know-architecture-modules",
+        "rule-arch-nav-i18n",
+        "chk-android-review"
+      ],
+      "content_hash": "250626bef2ab556b",
+      "sections": [
+        {
+          "heading": "Runtime AI Layer (Passive Code Reference)",
+          "anchor": "runtime-ai-layer-passive-code-reference",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 25,
+          "char_count": 1030
+        },
+        {
+          "heading": "Jetpack Glance Home Screen Widgets (`:app/.../widget/`)",
+          "anchor": "jetpack-glance-home-screen-widgets-appwidget",
+          "level": 2,
+          "start_line": 26,
+          "end_line": 31,
+          "char_count": 640
+        },
+        {
+          "heading": "Hardened WebView (`WebViewScreen.kt` & `WebViewUrlValidator`)",
+          "anchor": "hardened-webview-webviewscreenkt-webviewurlvalidator",
+          "level": 2,
+          "start_line": 32,
+          "end_line": 35,
+          "char_count": 319
+        },
+        {
+          "heading": "Verified Repository Gotchas (Avoid Repeating These!)",
+          "anchor": "verified-repository-gotchas-avoid-repeating-these",
+          "level": 2,
+          "start_line": 36,
+          "end_line": 44,
+          "char_count": 1128
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 45,
+          "end_line": 48,
+          "char_count": 148
+        }
+      ]
+    },
+    {
+      "id": "know-alerts-work",
+      "title": "Price Alerts, Confluence Alerts, and WorkManager Background Execution",
+      "kind": "knowledge",
+      "domain": "alerts",
+      "path": "docs/rag/knowledge/alerts-background-work.md",
+      "rel_path": "knowledge/alerts-background-work.md",
+      "modules": [
+        ":feature:coins",
+        ":core:database",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "alerts",
+        "price alert",
+        "confluence alert",
+        "workmanager",
+        "notification",
+        "frequency",
+        "repeat",
+        "evaluator",
+        "deeplink",
+        "bell",
+        "scheduler"
+      ],
+      "triggers": [
+        "editing PriceAlertsScreenCompose, PriceAlertSheets, PriceAlertWorker, or alert Room entities"
+      ],
+      "summary": "Explains Price and Confluence alert persistence, frequency rules, periodic WorkManager evaluation, notification deep-links, and top-bar bell animation.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/coins/src/main/java/br/com/terras/app/coins/alerts/PriceAlertsScreenCompose.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/alerts/PriceAlertSheets.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/alerts/PriceAlertWorker.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/alerts/WorkManagerPriceAlertScheduler.kt",
+        "core/database/src/main/java/br/com/terras/app/database/alerts/PriceAlertLocalRepository.kt"
+      ],
+      "related_ids": [
+        "know-onchain-whales",
+        "know-dsm-theme-lottie",
+        "rule-sheets-layout-a11y"
+      ],
+      "content_hash": "aa2e4f74b5ce55ef",
+      "sections": [
+        {
+          "heading": "Alert Types & Persistence (`:core:database`)",
+          "anchor": "alert-types-persistence-coredatabase",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 675
+        },
+        {
+          "heading": "Background Pipeline (`:app`)",
+          "anchor": "background-pipeline-app",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 31,
+          "char_count": 506
+        },
+        {
+          "heading": "UI Entry Points (`:feature:coins`)",
+          "anchor": "ui-entry-points-featurecoins",
+          "level": 2,
+          "start_line": 32,
+          "end_line": 37,
+          "char_count": 575
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 38,
+          "end_line": 41,
+          "char_count": 180
+        }
+      ]
+    },
+    {
+      "id": "know-architecture-modules",
+      "title": "17-Module Architecture, DI, Databases, and Type-Safe Navigation",
+      "kind": "knowledge",
+      "domain": "architecture",
+      "path": "docs/rag/knowledge/architecture-modules.md",
+      "rel_path": "knowledge/architecture-modules.md",
+      "modules": [
+        ":app",
+        ":core:dsm",
+        ":core:navigation",
+        ":core:network",
+        ":core:database",
+        ":core:common",
+        ":data:coingecko",
+        ":data:coinbase",
+        ":data:rssfeeds",
+        ":data:onchain",
+        ":data:market",
+        ":feature:favorites",
+        ":feature:feeds",
+        ":feature:coins",
+        ":feature:search",
+        ":feature:portfolio",
+        ":feature:simbot"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "architecture",
+        "modules",
+        "gradle",
+        "hilt",
+        "navigation",
+        "screen",
+        "room",
+        "datastore",
+        "routes",
+        "splash",
+        "clean",
+        "mvvm",
+        "mvi"
+      ],
+      "triggers": [
+        "understanding project layout or module boundaries",
+        "adding a screen, dependency, Room entity, or Hilt binding"
+      ],
+      "summary": "Maps all 17 Gradle modules, dependency flow, type-safe Screen routes, dual Room databases, Hilt DI structure, and pinned toolchain versions.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "settings.gradle.kts",
+        "gradle/libs.versions.toml",
+        "core/navigation/src/main/java/br/com/terras/app/navigation/ScreenRouter.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/NavigationGraph.kt",
+        "core/database/src/main/java/br/com/terras/app/database/CryptoTrendDatabase.kt"
+      ],
+      "related_ids": [
+        "rule-arch-nav-i18n",
+        "know-network-cache",
+        "know-ai-widgets-gotchas"
+      ],
+      "content_hash": "c54b72c5ed657eb8",
+      "sections": [
+        {
+          "heading": "Module Topology (17 Gradle Modules)",
+          "anchor": "module-topology-17-gradle-modules",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 43,
+          "char_count": 1766
+        },
+        {
+          "heading": "Type-Safe Navigation (`ScreenRouter.kt` & `NavigationGraph.kt`)",
+          "anchor": "type-safe-navigation-screenrouterkt-navigationgraphkt",
+          "level": 2,
+          "start_line": 44,
+          "end_line": 58,
+          "char_count": 1020
+        },
+        {
+          "heading": "Persistence & DI Summary",
+          "anchor": "persistence-di-summary",
+          "level": 2,
+          "start_line": 59,
+          "end_line": 65,
+          "char_count": 762
+        },
+        {
+          "heading": "Pinned Toolchain (Do Not Bump)",
+          "anchor": "pinned-toolchain-do-not-bump",
+          "level": 2,
+          "start_line": 66,
+          "end_line": 70,
+          "char_count": 342
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 71,
+          "end_line": 74,
+          "char_count": 191
+        }
+      ]
+    },
+    {
+      "id": "know-charts-indicators",
+      "title": "Coin Detail Charts, Technical Indicators, and Trading Overlays",
+      "kind": "knowledge",
+      "domain": "charts",
+      "path": "docs/rag/knowledge/charts-indicators-overlays.md",
+      "rel_path": "knowledge/charts-indicators-overlays.md",
+      "modules": [
+        ":feature:coins",
+        ":feature:simbot",
+        ":core:database",
+        ":core:dsm"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "linechart",
+        "barchart",
+        "candle",
+        "candlestick",
+        "ma",
+        "ema",
+        "boll",
+        "bollinger",
+        "vwap",
+        "vol",
+        "volume",
+        "rsi",
+        "walls",
+        "liquidity",
+        "marker",
+        "simbot",
+        "overlay",
+        "glow",
+        "indicator"
+      ],
+      "triggers": [
+        "editing LineChartCompose, BarChartCompose, ChartIndicatorControls, ChartLiquidityWallsRenderer, or ChartTradeMarkerOverlay"
+      ],
+      "summary": "Documents Line and Candlestick charts, persisted technical indicators (MA/EMA/BOLL/VWAP/VOL/RSI), portfolio trade markers, liquidity walls, and SimBot overlay rules.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/LineChartCompose.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/BarChartCompose.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartIndicatorControls.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/domain/ChartTechnicalIndicators.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartLiquidityWallsRenderer.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartTradeMarkerOverlay.kt"
+      ],
+      "related_ids": [
+        "rule-charts-overlays",
+        "know-simbot",
+        "know-onchain-whales"
+      ],
+      "content_hash": "afbbd7ce55c8d015",
+      "sections": [
+        {
+          "heading": "Chart Modes & Timeframes (`DetailActivityCompose`)",
+          "anchor": "chart-modes-timeframes-detailactivitycompose",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 26,
+          "char_count": 775
+        },
+        {
+          "heading": "Technical Indicators (`ChartTechnicalIndicators.kt` & `ChartIndicatorControls.kt`)",
+          "anchor": "technical-indicators-charttechnicalindicatorskt-chartindicatorcontrolskt",
+          "level": 2,
+          "start_line": 27,
+          "end_line": 38,
+          "char_count": 814
+        },
+        {
+          "heading": "Overlays Drawn on Top of Price Charts",
+          "anchor": "overlays-drawn-on-top-of-price-charts",
+          "level": 2,
+          "start_line": 39,
+          "end_line": 44,
+          "char_count": 814
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 45,
+          "end_line": 48,
+          "char_count": 181
+        }
+      ]
+    },
+    {
+      "id": "know-dsm-theme-lottie",
+      "title": "Design System (DSM), Active Lime+Gold Palette, Glows, and Lottie Assets",
+      "kind": "knowledge",
+      "domain": "dsm",
+      "path": "docs/rag/knowledge/dsm-theme-lottie.md",
+      "rel_path": "knowledge/dsm-theme-lottie.md",
+      "modules": [
+        ":core:dsm",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "dsm",
+        "theme",
+        "color",
+        "lime",
+        "gold",
+        "red",
+        "vermilion",
+        "trendcolor",
+        "typography",
+        "space grotesk",
+        "avenir",
+        "lottie",
+        "splash",
+        "catalog",
+        "liquid glass",
+        "blurmaskfilter"
+      ],
+      "triggers": [
+        "working with DSMTheme tokens, TrendColor, typography, or Lottie animations",
+        "inspecting or updating the debug DSM catalog"
+      ],
+      "summary": "Documents the live Lime+Gold palette with original vermilion red, TrendColor semantics, Avenir Next + Space Grotesk typography, neon glow patterns, and all 8 active Lottie raw assets.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Color.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Theme.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Type.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/component/TrendColor.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/splash/SplashScreen.kt"
+      ],
+      "related_ids": [
+        "rule-ui-flat-theme",
+        "rule-sheets-layout-a11y",
+        "wf-dsm-component",
+        "chk-strings-colors"
+      ],
+      "content_hash": "bfc75b0a9997ff4a",
+      "sections": [
+        {
+          "heading": "Active Color Scheme (`DSMTheme` — Lime + Gold + Original Red)",
+          "anchor": "active-color-scheme-dsmtheme-lime-gold-original-red",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 34,
+          "char_count": 1301
+        },
+        {
+          "heading": "`TrendColor` Enum (`NONE`, `UP`, `DOWN`, `FLAT`)",
+          "anchor": "trendcolor-enum-none-up-down-flat",
+          "level": 3,
+          "start_line": 35,
+          "end_line": 40,
+          "char_count": 327
+        },
+        {
+          "heading": "Chart & Allocation Palettes",
+          "anchor": "chart-allocation-palettes",
+          "level": 3,
+          "start_line": 41,
+          "end_line": 46,
+          "char_count": 440
+        },
+        {
+          "heading": "Typography & CompositionLocals",
+          "anchor": "typography-compositionlocals",
+          "level": 2,
+          "start_line": 47,
+          "end_line": 52,
+          "char_count": 349
+        },
+        {
+          "heading": "Active Lottie Raw Assets (`core/dsm/src/main/res/raw/`)",
+          "anchor": "active-lottie-raw-assets-coredsmsrcmainresraw",
+          "level": 2,
+          "start_line": 53,
+          "end_line": 69,
+          "char_count": 1471
+        },
+        {
+          "heading": "Debug DSM Catalog & Liquid Glass",
+          "anchor": "debug-dsm-catalog-liquid-glass",
+          "level": 2,
+          "start_line": 70,
+          "end_line": 74,
+          "char_count": 488
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 75,
+          "end_line": 78,
+          "char_count": 167
+        }
+      ]
+    },
+    {
+      "id": "know-network-cache",
+      "title": "Live Data Pipelines, Network Resilience, and Local Caching",
+      "kind": "knowledge",
+      "domain": "market",
+      "path": "docs/rag/knowledge/live-data-network-cache.md",
+      "rel_path": "knowledge/live-data-network-cache.md",
+      "modules": [
+        ":core:network",
+        ":core:database",
+        ":core:common",
+        ":data:market",
+        ":data:coingecko",
+        ":data:coinbase",
+        ":data:rssfeeds"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "ktor",
+        "okhttp",
+        "websocket",
+        "coingecko",
+        "coinbase",
+        "marketstreamhub",
+        "circuitbreaker",
+        "cache",
+        "listcache",
+        "fx",
+        "rate",
+        "rss",
+        "refresh",
+        "coordinator"
+      ],
+      "triggers": [
+        "editing HTTP/WebSocket clients, MarketStreamHub, circuit breaker, FX conversion, or list caching"
+      ],
+      "summary": "Details Ktor OkHttp setup, NetworkCircuitBreaker, CoinGecko/Coinbase live streaming in MarketStreamHub, Room ListCacheStore, FX rates, and DataRefreshCoordinator.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "core/network/src/main/java/br/com/terras/app/network/client/HttpClientFactory.kt",
+        "core/network/src/main/java/br/com/terras/app/network/resilience/NetworkCircuitBreaker.kt",
+        "data/market/src/main/java/br/com/terras/app/market/hub/MarketStreamHub.kt",
+        "core/database/src/main/java/br/com/terras/app/database/cache/ListCacheStore.kt"
+      ],
+      "related_ids": [
+        "know-architecture-modules",
+        "know-onchain-whales",
+        "know-simbot"
+      ],
+      "content_hash": "99b1dd642ab087fd",
+      "sections": [
+        {
+          "heading": "Networking & Resilience (`:core:network`)",
+          "anchor": "networking-resilience-corenetwork",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 715
+        },
+        {
+          "heading": "Data Providers & Live Streaming (`:data:*`)",
+          "anchor": "data-providers-live-streaming-data",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 32,
+          "char_count": 738
+        },
+        {
+          "heading": "Crucial Candle Integrity Invariant (`MarketStreamHub`)",
+          "anchor": "crucial-candle-integrity-invariant-marketstreamhub",
+          "level": 2,
+          "start_line": 33,
+          "end_line": 36,
+          "char_count": 291
+        },
+        {
+          "heading": "Caching & Cross-Screen Refresh Coordination",
+          "anchor": "caching-cross-screen-refresh-coordination",
+          "level": 2,
+          "start_line": 37,
+          "end_line": 41,
+          "char_count": 418
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 42,
+          "end_line": 45,
+          "char_count": 165
+        }
+      ]
+    },
+    {
+      "id": "know-market-rwa",
+      "title": "Market Hub, Global Header, Favorites, Search, and RWA",
+      "kind": "knowledge",
+      "domain": "market",
+      "path": "docs/rag/knowledge/market-favorites-search-rwa.md",
+      "rel_path": "knowledge/market-favorites-search-rwa.md",
+      "modules": [
+        ":feature:coins",
+        ":feature:favorites",
+        ":feature:search",
+        ":feature:feeds",
+        ":core:common",
+        ":core:dsm"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "market",
+        "coins",
+        "global",
+        "fear",
+        "greed",
+        "altcoin",
+        "season",
+        "rwa",
+        "stocks",
+        "commodities",
+        "etf",
+        "favorites",
+        "search",
+        "sorting",
+        "sparkline",
+        "currency",
+        "brl",
+        "usd",
+        "feeds"
+      ],
+      "triggers": [
+        "editing market list, GlobalMarketHeader, RWA tab, favorites, search, or RSS feeds"
+      ],
+      "summary": "Summarizes the Market Hub tabs (Favorites, Crypto, Trending, RWA), GlobalMarketHeader sentiment gauges, multi-column sorting, automatic BRL/USD formatting, and search/feeds screens.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/coins/src/main/java/br/com/terras/app/coins/list/presentation/CoinsActivityCompose.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/list/presentation/GlobalMarketHeader.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/list/presentation/RwaMarketTabContent.kt",
+        "feature/coins/src/main/java/br/com/terras/app/coins/list/domain/model/RwaVO.kt"
+      ],
+      "related_ids": [
+        "know-network-cache",
+        "know-dsm-theme-lottie",
+        "rule-ui-flat-theme"
+      ],
+      "content_hash": "fd5583db12535341",
+      "sections": [
+        {
+          "heading": "Market Hub Structure (`:feature:coins`)",
+          "anchor": "market-hub-structure-featurecoins",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 28,
+          "char_count": 1254
+        },
+        {
+          "heading": "RWA Tab (`RwaMarketTabContent.kt` & `RwaVO.kt`)",
+          "anchor": "rwa-tab-rwamarkettabcontentkt-rwavokt",
+          "level": 2,
+          "start_line": 29,
+          "end_line": 33,
+          "char_count": 341
+        },
+        {
+          "heading": "Favorites, Search, and Feeds",
+          "anchor": "favorites-search-and-feeds",
+          "level": 2,
+          "start_line": 34,
+          "end_line": 39,
+          "char_count": 520
+        },
+        {
+          "heading": "Locale & Currency Conversion",
+          "anchor": "locale-currency-conversion",
+          "level": 2,
+          "start_line": 40,
+          "end_line": 44,
+          "char_count": 337
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 45,
+          "end_line": 48,
+          "char_count": 176
+        }
+      ]
+    },
+    {
+      "id": "know-onchain-whales",
+      "title": "On-Chain Clients, Order Book, Liquidity Walls, Whales, and Confluence",
+      "kind": "knowledge",
+      "domain": "onchain",
+      "path": "docs/rag/knowledge/onchain-orderbook-whales.md",
+      "rel_path": "knowledge/onchain-orderbook-whales.md",
+      "modules": [
+        ":data:onchain",
+        ":data:market",
+        ":core:common",
+        ":core:database",
+        ":feature:coins",
+        ":feature:portfolio"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "onchain",
+        "mempool",
+        "bitcoin",
+        "blockscout",
+        "evm",
+        "solana",
+        "rpc",
+        "whale",
+        "watchlist",
+        "orderbook",
+        "bids",
+        "asks",
+        "liquidity",
+        "walls",
+        "confluence",
+        "score",
+        "privacy",
+        "zero-retention"
+      ],
+      "triggers": [
+        "editing whale radar, exchange flow, Order Book, liquidity walls, confluence score, or on-chain wallet clients"
+      ],
+      "summary": "Covers Mempool/Blockscout/Solana on-chain clients, zero-retention wallet privacy, WhaleOrderBookAnalyzer, KnownWhaleRegistry, and TradingConfluenceCalculator (-100..+100).",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "data/onchain/src/main/java/br/com/terras/app/onchain/repository/OnChainPortfolioRepository.kt",
+        "data/onchain/src/main/java/br/com/terras/app/onchain/repository/WhaleActivityRepository.kt",
+        "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceCalculator.kt",
+        "data/market/src/main/java/br/com/terras/app/market/analysis/WhaleOrderBookAnalyzer.kt"
+      ],
+      "related_ids": [
+        "know-charts-indicators",
+        "know-portfolio",
+        "know-simbot",
+        "know-alerts-work"
+      ],
+      "content_hash": "97ca88770007f6ca",
+      "sections": [
+        {
+          "heading": "Direct Blockchain Clients (`:data:onchain`)",
+          "anchor": "direct-blockchain-clients-dataonchain",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 25,
+          "char_count": 882
+        },
+        {
+          "heading": "Order Book & Liquidity Zones (`:data:market`)",
+          "anchor": "order-book-liquidity-zones-datamarket",
+          "level": 2,
+          "start_line": 26,
+          "end_line": 30,
+          "char_count": 379
+        },
+        {
+          "heading": "Multi-Pillar Confluence Signal (`:data:market`)",
+          "anchor": "multi-pillar-confluence-signal-datamarket",
+          "level": 2,
+          "start_line": 31,
+          "end_line": 39,
+          "char_count": 799
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 40,
+          "end_line": 43,
+          "char_count": 174
+        }
+      ]
+    },
+    {
+      "id": "know-portfolio",
+      "title": "Portfolio Management, Allocation Donut, Evolution, and Comparison",
+      "kind": "knowledge",
+      "domain": "portfolio",
+      "path": "docs/rag/knowledge/portfolio-evolution-history.md",
+      "rel_path": "knowledge/portfolio-evolution-history.md",
+      "modules": [
+        ":feature:portfolio",
+        ":core:database",
+        ":core:dsm",
+        ":core:common",
+        ":data:onchain"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "portfolio",
+        "holdings",
+        "transactions",
+        "pnl",
+        "average price",
+        "evolution",
+        "equity",
+        "invested",
+        "donut",
+        "allocation",
+        "privacy",
+        "qr",
+        "watchonly",
+        "comparison"
+      ],
+      "triggers": [
+        "editing PortfolioScreen, transaction CRUD, P&L calculations, AllocationDonutChart, QR import, or PortfolioComparisonScreen"
+      ],
+      "summary": "Details PortfolioScreen flat architecture, User/Bot mode switcher, weighted average cost & P&L, privacy mode, AllocationDonutChart glow, QR zero-retention import, and wallet comparison.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/portfolio/src/main/java/br/com/terras/app/portfolio/presentation/PortfolioScreen.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/component/AllocationDonutChart.kt",
+        "core/database/src/main/java/br/com/terras/app/database/portfolio/PortfolioLocalRepository.kt"
+      ],
+      "related_ids": [
+        "rule-ui-flat-theme",
+        "rule-sheets-layout-a11y",
+        "know-simbot",
+        "know-onchain-whales"
+      ],
+      "content_hash": "a09c14b658dfcf90",
+      "sections": [
+        {
+          "heading": "Screen Architecture & Canonical Flat Rhythm",
+          "anchor": "screen-architecture-canonical-flat-rhythm",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 26,
+          "char_count": 762
+        },
+        {
+          "heading": "Transactions, Weighted Average Cost & Privacy",
+          "anchor": "transactions-weighted-average-cost-privacy",
+          "level": 2,
+          "start_line": 27,
+          "end_line": 32,
+          "char_count": 540
+        },
+        {
+          "heading": "Allocation Donut & On-Chain Import / Comparison",
+          "anchor": "allocation-donut-on-chain-import-comparison",
+          "level": 2,
+          "start_line": 33,
+          "end_line": 38,
+          "char_count": 772
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 39,
+          "end_line": 42,
+          "char_count": 152
+        }
+      ]
+    },
+    {
+      "id": "know-simbot",
+      "title": "SimBot Simulated Trading Engine, Risk Profiles, Lifecycle, and Calibration",
+      "kind": "knowledge",
+      "domain": "simbot",
+      "path": "docs/rag/knowledge/simbot-domain-lifecycle.md",
+      "rel_path": "knowledge/simbot-domain-lifecycle.md",
+      "modules": [
+        ":feature:simbot",
+        ":app",
+        ":data:market",
+        ":feature:portfolio",
+        ":feature:coins"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "simbot",
+        "trading",
+        "bot",
+        "conservative",
+        "moderate",
+        "advanced",
+        "profile",
+        "engine",
+        "foreground",
+        "service",
+        "notification",
+        "calibration",
+        "report",
+        "mfe",
+        "mae",
+        "tp1",
+        "tp2",
+        "sl",
+        "trailing"
+      ],
+      "triggers": [
+        "editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"
+      ],
+      "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
+        "app/src/main/java/br/com/terras/app/cryptotrend/simbot/SimBotForegroundService.kt",
+        "docs/simbot-calibration-log.md"
+      ],
+      "related_ids": [
+        "rule-inputs-simbot",
+        "rule-charts-overlays",
+        "wf-simbot-report",
+        "know-onchain-whales"
+      ],
+      "content_hash": "4a7a747bc8e69186",
+      "sections": [
+        {
+          "heading": "Architecture & Isolation",
+          "anchor": "architecture-isolation",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 773
+        },
+        {
+          "heading": "Risk Profile Matrix (`SimBotProfileMatrix` in `SimBotModels.kt`)",
+          "anchor": "risk-profile-matrix-simbotprofilematrix-in-simbotmodelskt",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 39,
+          "char_count": 937
+        },
+        {
+          "heading": "Session Lifecycle & Background Continuity",
+          "anchor": "session-lifecycle-background-continuity",
+          "level": 2,
+          "start_line": 40,
+          "end_line": 45,
+          "char_count": 583
+        },
+        {
+          "heading": "Historical Calibration Log",
+          "anchor": "historical-calibration-log",
+          "level": 2,
+          "start_line": 46,
+          "end_line": 49,
+          "char_count": 215
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 50,
+          "end_line": 53,
+          "char_count": 162
+        }
+      ]
+    },
+    {
+      "id": "wf-dsm-component",
+      "title": "Workflow for Adding or Updating a DSM Component, Theme Token, or Lottie Asset",
+      "kind": "workflow",
+      "domain": "dsm",
+      "path": "docs/rag/workflows/add-dsm-component-or-theme.md",
+      "rel_path": "workflows/add-dsm-component-or-theme.md",
+      "modules": [
+        ":core:dsm",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "dsm",
+        "component",
+        "theme",
+        "color",
+        "lottie",
+        "strings",
+        "portuguese",
+        "english",
+        "catalog",
+        "dark",
+        "light",
+        "glow"
+      ],
+      "triggers": [
+        "adding a reusable Compose component in :core:dsm",
+        "updating theme palette colors or Lottie animation colors",
+        "adding localized UI strings"
+      ],
+      "summary": "Step-by-step workflow for creating or modifying :core:dsm UI components, DSMTheme tokens, Lottie JSON animations, and EN/PT string pairs.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "docs/rag/rules/ui-flat-and-theme.md",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Color.kt",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/component/TrendColor.kt",
+        "core/dsm/src/main/res/values/strings.xml",
+        "core/dsm/src/main/res/values-pt/strings.xml"
+      ],
+      "related_ids": [
+        "rule-ui-flat-theme",
+        "rule-sheets-layout-a11y",
+        "know-dsm-theme-lottie",
+        "chk-strings-colors",
+        "chk-android-review"
+      ],
+      "content_hash": "4ced14c7e361cc36",
+      "sections": [
+        {
+          "heading": "Step 1: Check Rules & Existing Primitives First",
+          "anchor": "step-1-check-rules-existing-primitives-first",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 508
+        },
+        {
+          "heading": "Step 2: Implement Component or Theme Changes",
+          "anchor": "step-2-implement-component-or-theme-changes",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 34,
+          "char_count": 910
+        },
+        {
+          "heading": "Step 3: Update Lottie Assets (If Palette Changed)",
+          "anchor": "step-3-update-lottie-assets-if-palette-changed",
+          "level": 2,
+          "start_line": 35,
+          "end_line": 40,
+          "char_count": 421
+        },
+        {
+          "heading": "Step 4: Sync Bilingual Strings & Verify",
+          "anchor": "step-4-sync-bilingual-strings-verify",
+          "level": 2,
+          "start_line": 41,
+          "end_line": 46,
+          "char_count": 498
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 47,
+          "end_line": 51,
+          "char_count": 249
+        }
+      ]
+    },
+    {
+      "id": "wf-simbot-report",
+      "title": "Workflow for Analyzing a SimBot Calibration Report JSON",
+      "kind": "workflow",
+      "domain": "simbot",
+      "path": "docs/rag/workflows/analyze-simbot-report.md",
+      "rel_path": "workflows/analyze-simbot-report.md",
+      "modules": [
+        ":feature:simbot",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "simbot",
+        "report",
+        "json",
+        "calibration",
+        "mfe",
+        "mae",
+        "baseline",
+        "comparison",
+        "rr",
+        "drawdown",
+        "instant",
+        "delayed",
+        "pause"
+      ],
+      "triggers": [
+        "user pastes or uploads a SimBot calibration report JSON",
+        "evaluating SimBot trading performance or tuning parameters"
+      ],
+      "summary": "Step-by-step protocol for comparing a new SimBot calibration report JSON against prior baselines in docs/simbot-calibration-log.md before proposing parameter changes.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "docs/rag/rules/inputs-and-simbot-controls.md",
+        "docs/simbot-calibration-log.md",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt"
+      ],
+      "related_ids": [
+        "know-simbot",
+        "rule-inputs-simbot",
+        "chk-build-tests"
+      ],
+      "content_hash": "8ebff6de7a2526db",
+      "sections": [
+        {
+          "heading": "Step 1: Read the Existing Calibration Log First",
+          "anchor": "step-1-read-the-existing-calibration-log-first",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 440
+        },
+        {
+          "heading": "Step 2: Compute Mandatory Side-by-Side Breakdowns",
+          "anchor": "step-2-compute-mandatory-side-by-side-breakdowns",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 38,
+          "char_count": 992
+        },
+        {
+          "heading": "Step 3: Append Results to the Calibration Log",
+          "anchor": "step-3-append-results-to-the-calibration-log",
+          "level": 2,
+          "start_line": 39,
+          "end_line": 43,
+          "char_count": 390
+        },
+        {
+          "heading": "Step 4: Verify Code Changes (If Tuning Was Requested)",
+          "anchor": "step-4-verify-code-changes-if-tuning-was-requested",
+          "level": 2,
+          "start_line": 44,
+          "end_line": 47,
+          "char_count": 276
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 48,
+          "end_line": 52,
+          "char_count": 268
+        }
+      ]
+    },
+    {
+      "id": "wf-reindex-rag",
+      "title": "Workflow for Updating Knowledge Docs and Rebuilding the RAG Index",
+      "kind": "workflow",
+      "domain": "quality",
+      "path": "docs/rag/workflows/update-and-reindex-rag.md",
+      "rel_path": "workflows/update-and-reindex-rag.md",
+      "modules": [
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "rag",
+        "index",
+        "indexer",
+        "markdown",
+        "frontmatter",
+        "validate",
+        "search",
+        "documentation",
+        "maintenance",
+        "agnostic"
+      ],
+      "triggers": [
+        "adding a new Gradle module, screen, rule, or architectural change",
+        "editing any document inside docs/rag/",
+        "verifying RAG links and index consistency"
+      ],
+      "summary": "Procedure for authoring or updating LLM-agnostic docs under docs/rag/ and running docs/rag/tools/indexer.py build and validate.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "AGENTS.md",
+        "settings.gradle.kts",
+        "docs/rag/tools/indexer.py"
+      ],
+      "related_ids": [
+        "know-architecture-modules",
+        "rule-arch-nav-i18n",
+        "chk-build-tests"
+      ],
+      "content_hash": "59c41d8d05fb4849",
+      "sections": [
+        {
+          "heading": "When to Update `/docs/rag/`",
+          "anchor": "when-to-update-docsrag",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 25,
+          "char_count": 489
+        },
+        {
+          "heading": "Authoring Rules (100% LLM-Agnostic & English)",
+          "anchor": "authoring-rules-100-llm-agnostic-english",
+          "level": 2,
+          "start_line": 26,
+          "end_line": 38,
+          "char_count": 904
+        },
+        {
+          "heading": "Rebuild and Validate Commands",
+          "anchor": "rebuild-and-validate-commands",
+          "level": 2,
+          "start_line": 39,
+          "end_line": 53,
+          "char_count": 320
+        },
+        {
+          "heading": "Validation Gate",
+          "anchor": "validation-gate",
+          "level": 2,
+          "start_line": 54,
+          "end_line": 58,
+          "char_count": 212
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 59,
+          "end_line": 62,
+          "char_count": 198
+        }
+      ]
+    },
+    {
+      "id": "chk-android-review",
+      "title": "Android and Jetpack Compose Code Review Checklist",
+      "kind": "checklist",
+      "domain": "quality",
+      "path": "docs/rag/checklists/android-code-review.md",
+      "rel_path": "checklists/android-code-review.md",
+      "modules": [
+        ":app",
+        ":core:dsm",
+        ":core:navigation",
+        ":feature:coins",
+        ":feature:portfolio",
+        ":feature:simbot",
+        ":feature:favorites",
+        ":feature:feeds",
+        ":feature:search"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "checklist",
+        "review",
+        "compose",
+        "flat",
+        "cardless",
+        "modalbottomsheet",
+        "insets",
+        "accessibility",
+        "testtag",
+        "navigation",
+        "backhandler",
+        "security",
+        "lifecycle"
+      ],
+      "triggers": [
+        "reviewing Android Kotlin or Compose changes before finishing a task",
+        "verifying UI compliance with project rules"
+      ],
+      "summary": "Pre-completion review checklist covering flat cardless UI, chart overlays, ModalBottomSheet insets, 48dp touch targets, navigation safety, and module boundaries.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "docs/rag/rules/ui-flat-and-theme.md",
+        "docs/rag/rules/sheets-layout-a11y.md",
+        "core/navigation/src/main/java/br/com/terras/app/navigation/ScreenRouter.kt"
+      ],
+      "related_ids": [
+        "rule-ui-flat-theme",
+        "rule-sheets-layout-a11y",
+        "rule-charts-overlays",
+        "rule-arch-nav-i18n",
+        "rule-inputs-simbot",
+        "chk-strings-colors",
+        "chk-build-tests"
+      ],
+      "content_hash": "f156bfbd1a4962d8",
+      "sections": [
+        {
+          "heading": "UI & Visual Rhythm",
+          "anchor": "ui-visual-rhythm",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 24,
+          "char_count": 668
+        },
+        {
+          "heading": "Charts, Overlays & Inputs",
+          "anchor": "charts-overlays-inputs",
+          "level": 2,
+          "start_line": 25,
+          "end_line": 30,
+          "char_count": 601
+        },
+        {
+          "heading": "ModalBottomSheets & Responsive Layout",
+          "anchor": "modalbottomsheets-responsive-layout",
+          "level": 2,
+          "start_line": 31,
+          "end_line": 35,
+          "char_count": 662
+        },
+        {
+          "heading": "Accessibility, Navigation & Architecture",
+          "anchor": "accessibility-navigation-architecture",
+          "level": 2,
+          "start_line": 36,
+          "end_line": 42,
+          "char_count": 685
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 43,
+          "end_line": 46,
+          "char_count": 168
+        }
+      ]
+    },
+    {
+      "id": "chk-build-tests",
+      "title": "Build, Unit Tests, and RAG Index Verification Checklist",
+      "kind": "checklist",
+      "domain": "quality",
+      "path": "docs/rag/checklists/build-and-test-verification.md",
+      "rel_path": "checklists/build-and-test-verification.md",
+      "modules": [
+        ":app",
+        ":feature:simbot",
+        ":core:dsm"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "build",
+        "compile",
+        "gradle",
+        "test",
+        "unit",
+        "robolectric",
+        "verification",
+        "validate",
+        "indexer",
+        "keystore",
+        "clean"
+      ],
+      "triggers": [
+        "finishing code changes in any module",
+        "verifying compilation, domain unit tests, or RAG index integrity"
+      ],
+      "summary": "Final verification checklist for Android compilation, targeted JVM/Robolectric unit tests, protected build config checks, and RAG index validation.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "docs/rag/rules/architecture-nav-i18n-protected.md",
+        "app/build.gradle.kts",
+        "settings.gradle.kts",
+        "docs/rag/tools/indexer.py"
+      ],
+      "related_ids": [
+        "rule-arch-nav-i18n",
+        "wf-reindex-rag",
+        "wf-simbot-report",
+        "chk-android-review"
+      ],
+      "content_hash": "e3f98954ccae4212",
+      "sections": [
+        {
+          "heading": "Android Build Verification",
+          "anchor": "android-build-verification",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 24,
+          "char_count": 556
+        },
+        {
+          "heading": "Targeted Unit & Robolectric Tests",
+          "anchor": "targeted-unit-robolectric-tests",
+          "level": 2,
+          "start_line": 25,
+          "end_line": 28,
+          "char_count": 386
+        },
+        {
+          "heading": "RAG Knowledge Hub Integrity (When `/docs/rag/` or `AGENTS.md` Changed)",
+          "anchor": "rag-knowledge-hub-integrity-when-docsrag-or-agentsmd-changed",
+          "level": 2,
+          "start_line": 29,
+          "end_line": 33,
+          "char_count": 509
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 34,
+          "end_line": 37,
+          "char_count": 169
+        }
+      ]
+    },
+    {
+      "id": "chk-strings-colors",
+      "title": "Strings, Icons, Drawables, and Colors Audit Checklist",
+      "kind": "checklist",
+      "domain": "dsm",
+      "path": "docs/rag/checklists/strings-icons-colors-audit.md",
+      "rel_path": "checklists/strings-icons-colors-audit.md",
+      "modules": [
+        ":core:dsm",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "strings",
+        "xml",
+        "portuguese",
+        "english",
+        "pt",
+        "en",
+        "colors",
+        "icons",
+        "drawables",
+        "lottie",
+        "parity",
+        "unused",
+        "audit"
+      ],
+      "triggers": [
+        "adding or removing strings, colors, drawables, or Lottie assets",
+        "auditing localization parity between EN and PT",
+        "cleaning up dead resources"
+      ],
+      "summary": "Audit checklist guaranteeing 100% EN/PT string parity in :core:dsm, no values-pt-rBR folders, Lime+Gold+Vermilion palette alignment, and zero orphan resources.",
+      "last_verified": "2026-12-21",
+      "source_of_truth": [
+        "core/dsm/src/main/res/values/strings.xml",
+        "core/dsm/src/main/res/values-pt/strings.xml",
+        "core/dsm/src/main/java/br/com/terras/app/dsm/ui/theme/Color.kt",
+        "app/src/main/res/values/colors.xml"
+      ],
+      "related_ids": [
+        "rule-arch-nav-i18n",
+        "rule-ui-flat-theme",
+        "know-dsm-theme-lottie",
+        "wf-dsm-component"
+      ],
+      "content_hash": "2419c067eb91ebe3",
+      "sections": [
+        {
+          "heading": "Localization & `strings.xml` Parity",
+          "anchor": "localization-stringsxml-parity",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 26,
+          "char_count": 815
+        },
+        {
+          "heading": "Palette & Color Resources",
+          "anchor": "palette-color-resources",
+          "level": 2,
+          "start_line": 27,
+          "end_line": 31,
+          "char_count": 438
+        },
+        {
+          "heading": "Drawables, Icons & Lottie Assets",
+          "anchor": "drawables-icons-lottie-assets",
+          "level": 2,
+          "start_line": 32,
+          "end_line": 36,
+          "char_count": 388
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 37,
+          "end_line": 40,
+          "char_count": 178
+        }
+      ]
+    }
+  ]
+}

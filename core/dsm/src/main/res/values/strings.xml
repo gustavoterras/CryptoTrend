@@ -16,7 +16,6 @@
     <string name="action_see_more">See more</string>
     <string name="action_see_less">See less</string>
 
-    <string name="dialog_alert_title">Alert</string>
     <string name="dialog_alert_acknowledge">Got it</string>
     <string name="error_loading_data">Error loading data, please try again later.</string>
     <string name="currency_quote_code">USD</string>
@@ -32,10 +31,6 @@
     <string name="tab_trending">Trendings</string>
     <string name="tab_rwa">RWA</string>
 
-    <string name="rwa_filter_all">All</string>
-    <string name="rwa_filter_stock">Stocks</string>
-    <string name="rwa_filter_commodity">Commodities</string>
-    <string name="rwa_filter_etf">ETFs</string>
     <string name="rwa_type_stock">Stock</string>
     <string name="rwa_type_commodity">Commodity</string>
     <string name="rwa_type_etf">ETF</string>
@@ -80,17 +75,12 @@
     <string name="detail_added_favorite">%1$s added to favorites</string>
     <string name="detail_removed_favorite">%1$s removed from favorites</string>
     <string name="detail_updated_at">Updated at %1$s</string>
-    <string name="detail_live_badge">Live</string>
-    <string name="detail_live_connecting">Connecting…</string>
-    <string name="detail_live_reconnecting">Reconnecting…</string>
     <string name="detail_chart_period_rt">Live</string>
-    <string name="detail_rt_toggle_cd">Toggle real-time price updates</string>
     <string name="detail_header_vol_24h">24h Vol</string>
     <string name="detail_header_high_price">24h High</string>
     <string name="detail_header_low_price">24h Low</string>
     <string name="detail_bar_chart_cd">Candlestick Chart</string>
     <string name="detail_line_chart_cd">Line Chart</string>
-    <string name="detail_section_about">About</string>
     <string name="detail_section_insights">Market Insights</string>
     <string name="detail_section_news">News</string>
     <string name="detail_section_sentiment">Community Sentiment</string>
@@ -98,7 +88,6 @@
     <string name="detail_section_tickers">Where to Trade</string>
     <string name="detail_insights_empty">No insights available for %1$s right now.</string>
     <string name="detail_news_empty">No news found for %1$s.</string>
-    <string name="detail_price_change_more_cd">Select period</string>
 
     <string name="detail_sentiment_bullish">Bullish</string>
     <string name="detail_sentiment_bearish">Bearish</string>
@@ -128,7 +117,6 @@
 
     <!-- Order Book -->
     <string name="detail_order_book_title">Order Book (%1$s)</string>
-    <string name="detail_order_book_live">LIVE</string>
     <string name="detail_order_book_spread">Spread: %1$s (%2$s)</string>
     <string name="detail_order_book_bids">Bids</string>
     <string name="detail_order_book_asks">Asks</string>
@@ -170,8 +158,6 @@
     <string name="chart_label_change">Change:</string>
 
     <!-- Chart Trade Markers & Detail Portfolio Card -->
-    <string name="chart_marker_buy_count">▲ Buy (%1$d)</string>
-    <string name="chart_marker_sell_count">▼ Sell (%1$d)</string>
     <string name="chart_marker_none_in_period">No trades in this period (%1$d in portfolio)</string>
     <string name="chart_marker_hidden_count">+%1$d outside period</string>
     <string name="chart_marker_buy">Buy</string>
@@ -206,8 +192,6 @@
     <string name="portfolio_empty_option_import">Import wallet</string>
     <string name="portfolio_empty_import_title">Import wallet</string>
     <string name="portfolio_empty_import_subtitle">Scan a QR Code or type/paste your public address (EVM, BTC, or SOL). The address is discarded immediately after reading.</string>
-    <string name="portfolio_empty_import_qr_cta">Scan QR Code</string>
-    <string name="portfolio_empty_import_or_divider">or enter address</string>
     <string name="portfolio_empty_import_confirm_cta">Import to portfolio (%1$d assets)</string>
     <string name="portfolio_empty_import_privacy_notice">Verified balances will be loaded into your portfolio and your public address is discarded right after.</string>
     <string name="portfolio_empty_animation_cd">No portfolio transactions yet</string>
@@ -256,13 +240,10 @@
     <string name="tx_sheet_edit_title">Edit transaction</string>
     <string name="tx_sheet_new_title">New transaction</string>
     <string name="tx_sheet_choose_coin_subtitle">Search or select an asset to record</string>
-    <string name="tx_sheet_close_cd">Close form</string>
     <string name="tx_picker_placeholder">Search by name or symbol (e.g. BTC, SOL)</string>
     <string name="tx_picker_search_cd">Search cryptocurrency</string>
     <string name="tx_picker_clear_cd">Clear search</string>
     <string name="tx_picker_empty">No cryptocurrency found.</string>
-    <string name="tx_current_price_label">Current price: %1$s</string>
-    <string name="tx_change_coin">Change</string>
     <string name="tx_type_buy">Buy</string>
     <string name="tx_type_sell">Sell</string>
     <string name="tx_type_transfer">Transfer</string>
@@ -271,8 +252,6 @@
     <string name="tx_available_balance">Available balance: %1$s %2$s</string>
     <string name="tx_sell_all">Sell all</string>
     <string name="tx_transfer_all">Transfer all</string>
-    <string name="tx_quantity_label">Quantity (%1$s)</string>
-    <string name="tx_quantity_placeholder">e.g. 0.25</string>
     <string name="tx_unit_price_label">Unit price</string>
     <string name="tx_unit_price_placeholder">e.g. 65000.00</string>
     <string name="tx_use_current_price_cd">Fill with current price</string>
@@ -283,17 +262,12 @@
     <string name="tx_time_picker_title">Select time</string>
     <string name="tx_note_label">Note (optional)</string>
     <string name="tx_note_placeholder">e.g. Recurring buy / Long-term goal</string>
-    <string name="tx_total_label">Transaction total</string>
     <string name="tx_save_changes">Save changes</string>
     <string name="tx_confirm_operation">Confirm transaction</string>
     <string name="tx_mode_quantity_label">Quantity (%1$s)</string>
     <string name="tx_mode_total_label">Total amount (%1$s)</string>
-    <string name="tx_switch_to_currency">Enter in %1$s</string>
     <string name="tx_switch_mode_cd">Switch between asset quantity and total value</string>
     <string name="tx_step_counter">Step %1$d of %2$d</string>
-    <string name="tx_step_select_coin">Asset</string>
-    <string name="tx_step_amount">Amount</string>
-    <string name="tx_step_done">Done</string>
     <string name="tx_step_back_cd">Back to asset selection</string>
     <string name="tx_success_title_new">Transaction recorded!</string>
     <string name="tx_success_title_edit">Changes saved!</string>
@@ -306,8 +280,6 @@
     <string name="ai_badge_gemini">Gemini AI</string>
     <string name="ai_error_title">Unable to complete AI analysis</string>
 
-    <string name="ai_chart_trigger_title">Analyze chart with AI</string>
-    <string name="ai_chart_trigger_subtitle">Trend reading, support, resistance and momentum</string>
     <string name="ai_chart_sheet_title">AI Chart Analysis</string>
     <string name="ai_chart_sheet_subtitle">%1$s (%2$s) • %3$s</string>
     <string-array name="ai_chart_loading_phrases">
@@ -324,15 +296,9 @@
     <string name="ai_chart_reanalyze_button">Re-analyze chart</string>
     <string name="ai_chart_macro_badge">Macro View</string>
     <string name="ai_chart_macro_suggestion_prompt">Want to add whales, order book, and sentiment for a unified macro view?</string>
-    <string name="ai_chart_macro_prompt_title">Add a deeper macro analysis?</string>
-    <string name="ai_chart_macro_prompt_question">Combine this chart reading with whale exchange flow, order book depth, community sentiment, and recent news into one unified macro report?</string>
-    <string name="ai_chart_macro_confirm_button">Yes, unify macro view</string>
-    <string name="ai_chart_macro_dismiss_button">Not now</string>
     <string name="ai_chart_macro_fetching">Collecting whale flows, order book depth, and sentiment...</string>
     <string name="ai_chart_macro_generating">Unifying chart and macro data into a single report...</string>
 
-    <string name="ai_portfolio_trigger_title">Analyze portfolio with AI</string>
-    <string name="ai_portfolio_trigger_subtitle">Diversification, concentration risk and P&amp;L insights</string>
     <string name="ai_portfolio_sheet_title">AI Portfolio Analysis</string>
     <string name="ai_portfolio_sheet_subtitle">%1$d active assets • %2$s</string>
     <string-array name="ai_portfolio_loading_phrases">
@@ -386,7 +352,6 @@
     <string name="ai_daytrade_risk_mode_fixed">Fixed (%1$s)</string>
     <string name="ai_daytrade_risk_placeholder_percent">e.g. 1.5</string>
     <string name="ai_daytrade_risk_placeholder_fixed">e.g. 50.00</string>
-    <string name="ai_daytrade_estimated_loss">Max allowed loss: %1$s (%2$s)</string>
     <string name="ai_daytrade_submit_cta">Evaluate Day Trade Setup</string>
     <string name="ai_daytrade_close_cd">Close Day Trade setup</string>
     <string name="ai_daytrade_verdict_pass">APPROVED • PASS</string>
@@ -394,7 +359,6 @@
     <string name="ai_daytrade_verdict_block">BLOCKED • RISK</string>
     <string name="ai_daytrade_sources_title">Web sources (Google Search)</string>
     <string name="ai_daytrade_open_source_cd">Open source: %1$s</string>
-    <string name="ai_daytrade_turn_question">Day Trade (%1$s) • Capital %2$s • Max risk %3$s (%4$s)</string>
 
     <!-- Chart Technical Indicators -->
     <string name="chart_indicator_ma">MA</string>
@@ -402,17 +366,11 @@
     <string name="chart_indicator_boll">BOLL</string>
     <string name="chart_indicator_settings_cd">Customize indicator periods</string>
     <string name="chart_indicator_settings_title">Technical Indicators</string>
-    <string name="chart_indicator_settings_subtitle">Customize calculation periods for MA, EMA, and Bollinger Bands.</string>
     <string name="chart_indicator_section_ma">Moving Average (MA)</string>
     <string name="chart_indicator_section_ema">Exponential Moving Average (EMA)</string>
     <string name="chart_indicator_section_boll">Bollinger Bands (BOLL)</string>
-    <string name="chart_indicator_short_period_label">Short period</string>
-    <string name="chart_indicator_long_period_label">Long period</string>
     <string name="chart_indicator_boll_period_label">Period</string>
     <string name="chart_indicator_boll_stddev_label">Std Dev (σ)</string>
-    <string name="chart_indicator_error_short_range">Use 2–100</string>
-    <string name="chart_indicator_error_long_range">Use 3–200</string>
-    <string name="chart_indicator_error_long_gt_short">Must be greater than short</string>
     <string name="chart_indicator_error_boll_period">Use 5–100</string>
     <string name="chart_indicator_error_boll_stddev">Use 0.5–4.0</string>
     <string name="chart_indicator_reset_defaults">Restore defaults</string>
@@ -453,11 +411,8 @@
     <string name="chart_indicator_rsi_header">RSI lines (%1$d/%2$d)</string>
     <string name="chart_indicator_vwap">VWAP</string>
     <string name="chart_indicator_section_vwap">Volume Weighted Avg Price (VWAP)</string>
-    <string name="chart_indicator_vwap_summary_cumulative">Cumulative</string>
-    <string name="chart_indicator_vwap_days_label">Days</string>
     <string name="chart_indicator_vwap_line_days_label">VWAP line (days)</string>
     <string name="chart_indicator_vwap_error_days">Use 1–365</string>
-    <string name="chart_indicator_vwap_line_color">VWAP line</string>
     <string name="chart_indicator_vwap_bands_toggle">Deviation bands (±σ)</string>
     <string name="chart_indicator_vwap_band_color">Bands color</string>
     <string name="chart_indicator_vwap_stddev_label">Multiplier (σ)</string>
@@ -545,33 +500,18 @@
     <string name="alert_price_status_repeating">Active • %1$s</string>
     <string name="alert_price_status_repeating_last">Active (%1$s) • Last: %2$s (%3$s)</string>
     <string name="alert_delete_cd">Delete alert</string>
-    <string name="alert_toggle_cd">Toggle alert</string>
     <string name="alert_channel_name">Price Alerts</string>
     <string name="alert_channel_description">Notifications when a cryptocurrency reaches your target price.</string>
     <string name="alert_notification_title_above">%1$s (%2$s) reached ≥ %3$s</string>
     <string name="alert_notification_title_below">%1$s (%2$s) reached ≤ %3$s</string>
     <string name="alert_notification_body">Current price: %1$s • Tap to view chart</string>
-    <string name="alert_screen_filter_all">All (%1$d)</string>
-    <string name="alert_screen_filter_active">Active (%1$d)</string>
-    <string name="alert_screen_filter_triggered">Triggered (%1$d)</string>
-    <string name="alert_screen_filter_paused">Paused (%1$d)</string>
-    <string name="alert_screen_search_placeholder">Filter by coin or symbol…</string>
-    <string name="alert_screen_stat_total">Total</string>
-    <string name="alert_screen_stat_active">Active</string>
-    <string name="alert_screen_stat_triggered">Triggered</string>
-    <string name="alert_screen_current_price">Now: %1$s (%2$s to target)</string>
     <string name="alert_screen_edit_cd">Edit alert</string>
     <string name="alert_screen_edit_title">Edit Price Alert</string>
     <string name="alert_screen_save_changes">Save changes</string>
     <string name="alert_screen_open_all_cta">Manage alerts</string>
-    <string name="alert_screen_pause_all">Pause all</string>
-    <string name="alert_screen_resume_all">Resume all</string>
-    <string name="alert_screen_no_filter_results">No alerts match your current filter.</string>
 
     <!-- Watch-Only Omnichain -->
-    <string name="portfolio_shortcut_import">Import wallet</string>
     <string name="portfolio_shortcut_compare">Compare</string>
-    <string name="portfolio_shortcut_import_cd">Import watch-only wallet or run AI insights</string>
     <string name="portfolio_shortcut_compare_cd">Compare wallets side by side</string>
 
     <string name="watchonly_sheet_title">Watch-Only Wallet</string>
@@ -589,8 +529,6 @@
     <string name="watchonly_action_confirm_import">Replace portfolio (%1$d assets)</string>
     <string name="watchonly_action_discard_and_new">Check another address</string>
     <string name="watchonly_import_replace_notice">Importing from scratch replaces your current single portfolio with these verified balances. The public address is discarded right after.</string>
-    <string name="watchonly_import_success_title">Portfolio imported!</string>
-    <string name="watchonly_import_success_body">%1$d verified assets were loaded and your public address has been discarded.</string>
     <string name="watchonly_network_evm">EVM Omnichain (6 networks)</string>
     <string name="watchonly_network_bitcoin">Bitcoin (BTC)</string>
     <string name="watchonly_network_solana">Solana (SOL)</string>
@@ -620,20 +558,16 @@
     <string name="comparison_side_b_label">Wallet to compare (Public address)</string>
     <string name="comparison_my_portfolio_label">My Portfolio</string>
     <string name="comparison_my_portfolio_empty">Your portfolio has no active positions yet. Import a wallet or record an asset first to compare.</string>
-    <string name="comparison_action_compare">Compare side by side</string>
     <string name="comparison_action_new">New comparison</string>
     <string name="comparison_loading">Fetching omnichain balances for comparison…</string>
     <string name="comparison_metric_total">Total equity</string>
     <string name="comparison_metric_l1_l2">Layer 1 / Layer 2</string>
     <string name="comparison_metric_stablecoins">Stablecoin reserve</string>
     <string name="comparison_metric_assets">Verified assets</string>
-    <string name="comparison_section_chains">Blockchain distribution</string>
     <string name="comparison_section_common">Assets in common (%1$d)</string>
     <string name="comparison_section_common_empty">No overlapping verified assets between these two portfolios.</string>
     <string name="comparison_section_divergences">Largest allocation divergences</string>
     <string name="comparison_section_ai">Educational AI Comparison</string>
-    <string name="comparison_ai_trigger">Generate AI comparative insight</string>
-    <string name="comparison_ai_loading">Comparing structural risk, liquidity, and sectors…</string>
     <string name="comparison_ai_risk">Structural risk difference</string>
     <string name="comparison_ai_liquidity">Liquidity &amp; stablecoins</string>
     <string name="comparison_ai_sector">Sector &amp; network exposure</string>
@@ -641,7 +575,6 @@
     <string name="comparison_ai_highlights_b">Highlights • %1$s</string>
     <string name="comparison_ai_sheet_title">AI Wallet Comparison</string>
     <string name="comparison_ai_sheet_subtitle">%1$s vs %2$s</string>
-    <string name="comparison_ai_view_saved">View saved AI comparison</string>
     <string name="comparison_ai_view_saved_short">View AI report</string>
     <string name="comparison_ai_loading_short">Analyzing…</string>
     <string name="comparison_ai_history_title">Saved comparisons (%1$d)</string>
@@ -659,86 +592,21 @@
     <string name="whale_section_title">Whale Analysis</string>
     <string name="whale_section_expand_cd">Expand Whale Analysis</string>
     <string name="whale_section_collapse_cd">Collapse Whale Analysis</string>
-    <string name="whale_section_refresh_cd">Refresh whale signals</string>
     <string name="whale_section_subtitle_collapsed">On-chain transfers, order book walls &amp; exchange flow</string>
-    <string name="whale_filter_min_label">Min value</string>
-    <string name="whale_tab_overview">Flow &amp; Walls</string>
-    <string name="whale_tab_transactions">Transactions</string>
-    <string name="whale_tab_watchlist">Watchlist</string>
     <string name="whale_tab_flow">Flow</string>
     <string name="whale_tab_order_book">Book</string>
-    <string name="whale_tab_whales">Whales</string>
-    <string name="whale_tab_wallets">Wallets</string>
-    <string name="whale_flow_card_title">Exchange Inflow vs. Outflow</string>
-    <string name="whale_flow_inflow">Inflow (Into exchanges)</string>
-    <string name="whale_flow_outflow">Outflow (Out of exchanges)</string>
-    <string name="whale_flow_net_label">Net exchange flow</string>
-    <string name="whale_flow_whale_to_whale">Whale → Whale: %1$s (%2$d)</string>
-    <string name="whale_chart_legend_outflow">Outflow (+)</string>
-    <string name="whale_chart_legend_inflow">Inflow (-)</string>
-    <string name="whale_chart_legend_net">Cumulative net</string>
     <string name="whale_chart_empty_flow">No exchange inflows or outflows detected in the latest blocks.</string>
-    <string name="whale_chart_tap_hint">Tap a bar to inspect period flow</string>
     <string name="whale_sentiment_accumulation">Accumulation</string>
     <string name="whale_sentiment_distribution">Sell Pressure</string>
     <string name="whale_sentiment_neutral">Neutral</string>
-    <string name="whale_walls_card_title">Liquidity Depth &amp; Whale Walls</string>
-    <string name="whale_walls_bid_title">Bid Depth (Support)</string>
-    <string name="whale_walls_ask_title">Ask Depth (Resistance)</string>
-    <string name="whale_walls_dominance">Bid %1$d%% • Ask %2$d%%</string>
-    <string name="whale_walls_empty">No whale walls above %1$s on current depth levels.</string>
     <string name="whale_walls_unavailable">Order book depth is unavailable for this asset.</string>
-    <string name="whale_walls_loading">Building live liquidity depth…</string>
-    <string name="whale_depth_live_badge">3s</string>
     <string name="whale_depth_paused_badge">Paused</string>
-    <string name="whale_depth_pause_cd">Pause depth chart updates</string>
-    <string name="whale_depth_resume_cd">Resume live depth chart updates</string>
     <string name="whale_depth_interval_cd">Select liquidity refresh interval</string>
     <string name="whale_depth_pause_action">Pause updates</string>
     <string name="whale_depth_resume_action">Resume updates</string>
     <string name="whale_depth_spot_label">Spot</string>
-    <string name="whale_depth_wall_legend">Liquidity walls</string>
-    <string name="whale_depth_bid_side">BID</string>
-    <string name="whale_depth_ask_side">ASK</string>
-    <string name="whale_depth_cumulative_short">Depth %1$s</string>
-    <string name="whale_depth_level_short">Level %1$s</string>
-    <string name="whale_depth_strongest_bid">Top Support</string>
-    <string name="whale_depth_strongest_ask">Top Resistance</string>
-    <string name="whale_direction_inflow">Exchange Inflow</string>
-    <string name="whale_direction_outflow">Exchange Outflow</string>
-    <string name="whale_direction_whale_to_whale">Whale → Whale</string>
-    <string name="whale_direction_unknown">Large Transfer</string>
-    <string name="whale_tx_pending">Pending</string>
-    <string name="whale_tx_empty_filtered">No large on-chain transfers found in the latest blocks.</string>
-    <string name="whale_tx_empty_unsupported">Public on-chain explorer tracking is not mapped for this network yet. Order book walls and custom watchlist remain available.</string>
-    <string name="whale_tx_lower_filter_action">Lower filter to %1$s</string>
     <string name="whale_partial_failure_banner">Some public explorers hit rate limits (%1$s). Showing available signals.</string>
     <string name="whale_cache_badge">Cached</string>
-    <string name="whale_watchlist_add_button">Add wallet</string>
-    <string name="whale_watchlist_empty">No whale wallets tracked for this asset yet. Add any public address to monitor.</string>
-    <string name="whale_watchlist_category_exchange">Exchange</string>
-    <string name="whale_watchlist_category_treasury">Treasury</string>
-    <string name="whale_watchlist_category_custom">Custom</string>
-    <string name="whale_watchlist_balance_label">Balance</string>
-    <string name="whale_watchlist_balance_unavailable">Unavailable</string>
-    <string name="whale_watchlist_last_move">Last activity</string>
-    <string name="whale_watchlist_delete_cd">Remove wallet from watchlist</string>
-    <string name="whale_add_modal_title">Track Whale Wallet</string>
-    <string name="whale_add_modal_subtitle">Watch-only public address (EVM, Bitcoin, or Solana). Never enter seed phrases or private keys.</string>
-    <string name="whale_add_modal_address_label">Public wallet address</string>
-    <string name="whale_add_modal_label_field">Nickname (optional)</string>
-    <string name="whale_add_modal_label_placeholder">e.g. Whale Fund, Market Maker</string>
-    <string name="whale_add_modal_network_label">Network</string>
-    <string name="whale_add_modal_scope_coin">Only for %1$s</string>
-    <string name="whale_add_modal_scope_all">All coins</string>
-    <string name="whale_add_modal_scan_qr">Scan QR</string>
-    <string name="whale_add_modal_paste">Paste</string>
-    <string name="whale_add_modal_save">Save to watchlist</string>
-    <string name="whale_add_modal_invalid_format">Enter a valid public EVM (0x…), Bitcoin (bc1/1/3…), or Solana address.</string>
-    <string name="whale_add_modal_blocked_seed">Blocked for your safety: never paste seed phrases or recovery words.</string>
-    <string name="whale_add_modal_blocked_key">Blocked for your safety: private keys are never accepted.</string>
-    <string name="whale_ai_trigger_title">Analyze Whales with AI</string>
-    <string name="whale_ai_trigger_subtitle">Cross-check exchange flow, order book walls &amp; whale transfers</string>
     <string name="whale_ai_sheet_title">Whale Intelligence AI</string>
     <string name="whale_ai_sheet_subtitle">%1$s (%2$s)</string>
     <string name="whale_ai_confidence">Confidence %1$d/10</string>
@@ -769,19 +637,9 @@
     <string name="analysis_flow_inflow_short">Deposits</string>
     <string name="analysis_flow_net_short">Net Flow</string>
     <string name="analysis_flow_txs_count">%1$d txs</string>
-    <string name="analysis_flow_verdict_accumulation">Accumulation</string>
-    <string name="analysis_flow_verdict_distribution">Sell Pressure</string>
-    <string name="analysis_flow_verdict_neutral">Balanced</string>
     <string name="analysis_flow_summary_accumulation">More coins leaving exchanges than entering — typically lower immediate sell pressure.</string>
     <string name="analysis_flow_summary_distribution">More coins moving into exchanges — watch for potential profit-taking or sell pressure.</string>
     <string name="analysis_flow_summary_neutral">Withdrawals and deposits are balanced in recent blocks.</string>
-    <string name="analysis_flow_legend_outflow">Withdrawn (Buy) →</string>
-    <string name="analysis_flow_legend_inflow">← Deposited (Sell)</string>
-    <string name="analysis_flow_tap_hint">Each bar shows net flow per active day/period. Tap a bar for details.</string>
-    <string name="analysis_flow_today">Today</string>
-    <string name="analysis_flow_yesterday">Yesterday</string>
-    <string name="analysis_flow_row_breakdown">Out: %1$s  ·  In: %2$s  ·  %3$d txs</string>
-    <string name="analysis_flow_axis_zero">$0</string>
     <string name="analysis_flow_otc_note">Wallet-to-wallet transfers (OTC / custody): %1$s (%2$d txs)</string>
     <string name="analysis_depth_title">Liquidity by Price Zone</string>
     <string name="analysis_depth_buy_liquidity">Buy Support (Bids)</string>
@@ -791,19 +649,14 @@
     <string name="analysis_depth_bias_balanced">Balanced buy and sell liquidity around current price</string>
     <string name="analysis_depth_zone_resistance_header">SELL RESISTANCE</string>
     <string name="analysis_depth_zone_support_header">BUY SUPPORT</string>
-    <string name="analysis_depth_zone_up_to">Up to %1$s</string>
     <string name="analysis_depth_zone_whale_tag">Whale</string>
     <string name="analysis_depth_zone_spot_divider">Spot: %1$s</string>
     <string name="analysis_depth_zone_hint">Left (green) maps buy support; right (red) maps sell resistance from spot price. Tap chart to inspect.</string>
     <string name="analysis_depth_inspected_point">%1$s · %2$s (%3$s) · Depth: %4$s</string>
-    <string name="analysis_depth_zone_detail">%1$d order levels  ·  Whale wall: %2$s</string>
-    <string name="analysis_depth_zone_detail_plain">%1$d order levels accumulated up to %2$s</string>
     <string name="analysis_depth_wall_bid_title">Strongest Buy Wall</string>
     <string name="analysis_depth_wall_ask_title">Strongest Sell Wall</string>
     <string name="analysis_order_book_show_more">Show all %1$d levels</string>
     <string name="analysis_order_book_show_less">Show top 8 levels</string>
-    <string name="analysis_order_book_buy_short">Buys %1$d%%</string>
-    <string name="analysis_order_book_sell_short">Sells %1$d%%</string>
     <string name="analysis_help_performance_title">Performance by Period</string>
     <string name="analysis_help_performance_summary">Shows how much the asset price rose or fell across multiple time horizons, from 1 hour to 1 year.</string>
     <string name="analysis_help_performance_bullet_1">Green across short and long windows points to an established uptrend.</string>
@@ -832,17 +685,6 @@
     <string name="analysis_help_order_book_bullet_2">Grouping (1x, 10x, 100x): Combines nearby price ticks so you can spot larger institutional liquidity zones.</string>
     <string name="analysis_help_order_book_bullet_3">Shaded bars behind each row show relative order volume at that price.</string>
     <string name="analysis_help_order_book_tip">Use higher grouping (e.g. 10x or 100x) to filter noise and spot key psychological price levels.</string>
-    <string name="analysis_help_whale_txs_title">Whale Transactions</string>
-    <string name="analysis_help_whale_txs_summary">Lists the largest recent on-chain transfers detected on public blockchains for this asset.</string>
-    <string name="analysis_help_whale_txs_bullet_1">Outflow (green): Funds withdrawn from an exchange to self-custody.</string>
-    <string name="analysis_help_whale_txs_bullet_2">Inflow (red): Funds deposited into an exchange, potentially to sell.</string>
-    <string name="analysis_help_whale_txs_bullet_3">Whale → Whale: Transfers between large wallets (OTC desks, cold storage reshuffling).</string>
-    <string name="analysis_help_whale_txs_tip">Tap any transfer to verify the full transaction directly on the blockchain explorer.</string>
-    <string name="analysis_help_whale_wallets_title">Monitored Wallets</string>
-    <string name="analysis_help_whale_wallets_summary">Shows known exchange reserves, institutional treasuries, and any public watch-only wallets you choose to track.</string>
-    <string name="analysis_help_whale_wallets_bullet_1">Track balances and recent activity of major holders without connecting any wallet.</string>
-    <string name="analysis_help_whale_wallets_bullet_2">Tap Add to monitor any public EVM, Bitcoin, or Solana address.</string>
-    <string name="analysis_help_whale_wallets_tip">Tap a wallet row to inspect its full history on the public explorer.</string>
     <string name="analysis_help_aggression_title">Executed Flow (CVD)</string>
     <string name="analysis_help_aggression_summary">Tracks real completed market trades over a rolling 10-minute window — unlike open limit orders, these executions moved price, with configurable refresh intervals (1s to 15s).</string>
     <string name="analysis_help_aggression_bullet_1">CVD Curve &amp; Bars: Rising line and green bars mean buyers are aggressively lifting offers; falling line and red bars mean sellers are hitting bids.</string>
@@ -852,8 +694,6 @@
 
     <!-- Trading Confluence Indicator -->
     <string name="analysis_confluence_title">Confluence Signal</string>
-    <string name="analysis_confluence_horizon_short">Short-Term</string>
-    <string name="analysis_confluence_horizon_swing">Swing</string>
     <string name="analysis_confluence_verdict_strong_buy">Strong Buy</string>
     <string name="analysis_confluence_verdict_buy">Buy Bias</string>
     <string name="analysis_confluence_verdict_neutral">Neutral</string>
@@ -864,9 +704,6 @@
     <string name="analysis_confluence_conflict_notice">Mixed signals across pillars — directional divergence detected.</string>
     <string name="analysis_confluence_partial_notice">Weights adapted automatically for available pillars (%1$d/5 active).</string>
     <string name="analysis_confluence_insufficient_notice">Waiting for at least 2 active pillars to form a directional signal.</string>
-    <string name="analysis_confluence_scale_sell">Sell (-100)</string>
-    <string name="analysis_confluence_scale_neutral">0</string>
-    <string name="analysis_confluence_scale_buy">Buy (+100)</string>
     <string name="analysis_confluence_pillar_technical">Technical (EMA · RSI · VWAP)</string>
     <string name="analysis_confluence_pillar_order_book">Order Book &amp; Liquidity</string>
     <string name="analysis_confluence_pillar_executed_flow">Executed Flow (CVD)</string>
@@ -900,7 +737,6 @@
     <string name="analysis_confluence_reason_sentiment_period_only">%1$s change: %2$s</string>
     <string name="analysis_confluence_reason_sentiment_extreme">Extreme mood alert</string>
     <string name="analysis_confluence_disclaimer">Analytical probability gauge based on live market &amp; on-chain data. Not financial advice.</string>
-    <string name="analysis_confluence_bar_tap_cd">View confluence signal pillar breakdown</string>
 
     <!-- Smart Confluence Regime, Alerts & Entry Setups -->
     <string name="analysis_confluence_regime_trending_up">Uptrend</string>
@@ -937,7 +773,6 @@
     <string name="analysis_setup_wait_conflict_generic">Signals are conflicting across pillars — hold off until direction clarifies.</string>
     <string name="analysis_setup_wait_rr">Risk:Reward is unfavorable at current price — look for pullback near %1$s.</string>
     <string name="analysis_setup_wait_overextended">Price is stretched away from VWAP/support — avoid chasing; watch %1$s.</string>
-    <string name="analysis_setup_alert_trigger_cta">Alert at entry</string>
 
     <string name="analysis_help_confluence_title">Confluence Signal &amp; Setups</string>
     <string name="analysis_help_confluence_summary">Combines 5 pillars (Technical EMA/RSI/VWAP, Order Book, Executed CVD Flow, Whale Flows, and Momentum) into a score from -100 to +100, generating pullback &amp; breakout zones.</string>
@@ -951,19 +786,9 @@
     <string name="alert_mode_confluence">Confluence</string>
     <string name="alert_confluence_sheet_title">Confluence Signal Alert</string>
     <string name="alert_confluence_edit_title">Edit Confluence Alert</string>
-    <string name="alert_confluence_create_from_signal_cd">Create confluence alert</string>
-    <string name="alert_confluence_create_from_signal_cta">Create confluence alert</string>
     <string name="alert_confluence_signal_label">Notify when signal reaches</string>
     <string name="alert_confluence_conflict_guard_note">Only triggers when active pillars confirm the signal without conflict.</string>
     <string name="alert_confluence_current_score_simple">Current score: %1$s</string>
-    <string name="alert_confluence_horizon_label">Signal horizon</string>
-    <string name="alert_confluence_condition_label">Notify when score is</string>
-    <string name="alert_confluence_condition_above">Above or equal (≥)</string>
-    <string name="alert_confluence_condition_below">Below or equal (≤)</string>
-    <string name="alert_confluence_target_score_label">Target score (-100 to +100)</string>
-    <string name="alert_confluence_target_score_placeholder">e.g. 55 or -55</string>
-    <string name="alert_confluence_error_invalid_score">Enter an integer score between -100 and +100.</string>
-    <string name="alert_confluence_current_score">Current score: %1$s (%2$s)</string>
     <string name="alert_confluence_frequency_label">Frequency</string>
     <string name="alert_confluence_frequency_cd">Select notification frequency</string>
     <string name="alert_confluence_frequency_once">Only once</string>
@@ -973,7 +798,6 @@
     <string name="alert_confluence_frequency_always">Always</string>
     <string name="alert_confluence_frequency_always_desc">Re-alerts while in range (~15 min system limit)</string>
     <string name="alert_confluence_repeat_system_note">System note: Android checks background alerts at least every ~15 min (system limit).</string>
-    <string name="alert_confluence_create_cta">Create alert</string>
     <string name="alert_confluence_created_snackbar">Confluence alert for %1$s: %2$s (%3$s %4$s)</string>
     <string name="alert_confluence_coin_existing_title">Confluence alerts for %1$s (%2$d)</string>
     <string name="alert_confluence_status_repeating">Active • %1$s</string>
@@ -981,10 +805,8 @@
     <string name="alert_confluence_status_triggered">Triggered at %1$s • score %2$s</string>
     <string name="alert_confluence_notification_title">%1$s (%2$s) Confluence reached %3$s</string>
     <string name="alert_confluence_notification_body">%1$s (%2$s • %3$d%% agreement) • Target: %4$s</string>
-    <string name="confluence_timeline_section_title">Signal Event Timeline</string>
     <string name="confluence_timeline_empty">No directional buy or sell events recorded yet.</string>
     <string name="confluence_timeline_tap_details">Tap event for details and entry plan</string>
-    <string name="analysis_confluence_chart_strong_zones">Strong zones ±55</string>
     <string name="analysis_confluence_chart_history_start">Start</string>
     <string name="analysis_confluence_chart_now">Now</string>
     <string name="confluence_event_recorded_at">Recorded at %1$s</string>
@@ -1026,10 +848,7 @@
     <string name="drawer_menu_close_cd">Close settings menu</string>
     <string name="drawer_menu_title">Settings</string>
     <string name="drawer_menu_subtitle">Customize alerts, theme, language &amp; currency</string>
-    <string name="drawer_section_alerts">Alerts</string>
     <string name="drawer_alerts_title">Price &amp; Signal Alerts</string>
-    <string name="drawer_alerts_subtitle_empty">Create and manage active price targets</string>
-    <string name="drawer_alerts_subtitle_active">%1$d active</string>
     <string name="drawer_alerts_open_cd">Open price and signal alerts</string>
     <string name="drawer_section_appearance">Appearance</string>
     <string name="drawer_theme_system">System</string>
@@ -1049,15 +868,9 @@
 
     <!-- Executed Flow (CVD) -->
     <string name="whale_tape_title">Executed Flow (CVD)</string>
-    <string name="whale_tape_live_badge">Live</string>
     <string name="whale_tape_paused_badge">Paused</string>
     <string name="whale_tape_interval_cd">Select executed flow refresh interval</string>
-    <string name="whale_tape_pause_cd">Pause executed flow updates</string>
-    <string name="whale_tape_resume_cd">Resume executed flow updates</string>
     <string name="whale_tape_cvd_label">CVD Curve (10m)</string>
-    <string name="whale_tape_buy_pct">Buy %1$d%%</string>
-    <string name="whale_tape_sell_pct">Sell %1$d%%</string>
-    <string name="whale_tape_whale_prints_summary">Whales ≥ %1$s · ▲ %2$d / ▼ %3$d</string>
     <string name="whale_tape_verdict_divergence_bull">Smart-money divergence: whales net buying (%1$s) while retail sells (%2$s).</string>
     <string name="whale_tape_verdict_divergence_bear">Distribution divergence: whales net selling (%1$s) into retail buying (%2$s).</string>
     <string name="whale_tape_verdict_bull">Buyers lifting offers aggressively (%1$s net CVD over 10m).</string>
@@ -1070,18 +883,7 @@
     <string name="whale_tape_sweep_badge">Sweep %1$s%2$d · %3$s</string>
     <string name="whale_tape_axis_start">-10m</string>
     <string name="whale_tape_axis_now">Now</string>
-    <string name="whale_tape_filter_all">All</string>
-    <string name="whale_tape_filter_whales">Whales</string>
-    <string name="whale_tape_col_time">Time</string>
-    <string name="whale_tape_col_price">Price · Size</string>
-    <string name="whale_tape_col_value">Value</string>
-    <string name="whale_tape_whale_badge">WHALE</string>
     <string name="whale_tape_loading">Connecting to live trade flow…</string>
-    <string name="whale_tape_empty_all">Waiting for live market trades…</string>
-    <string name="whale_tape_empty_whales">No whale prints above %1$s in the recent flow yet.</string>
-    <string name="whale_tape_unavailable">Live executed flow is unavailable for this asset.</string>
-    <string name="whale_tape_show_more">Show more (%1$d)</string>
-    <string name="whale_tape_show_less">Show less</string>
     <string name="admob_rewarded_incomplete_toast">Watch the full video to unlock the AI analysis.</string>
     <string name="admob_rewarded_loading_title">Loading ad…</string>
     <string name="admob_rewarded_loading_subtitle">Preparing your AI analysis</string>
@@ -1098,7 +900,6 @@
     <string name="simbot_field_initial_equity">Initial equity (USD)</string>
     <string name="simbot_field_initial_equity_hint">e.g. 1000</string>
     <string name="simbot_field_initial_equity_error">Enter a valid amount greater than 0</string>
-    <string name="simbot_prefill_real_balance">Pulled from your real %1$s balance</string>
     <string name="simbot_coin_section_title">Cryptocurrencies to monitor</string>
     <string name="simbot_step_choose_coins_title">Choose cryptocurrencies</string>
     <string name="simbot_step_choose_coins_subtitle">Select one or more cryptos for the bot to monitor</string>
@@ -1110,7 +911,6 @@
     <string name="simbot_step_save_coins">Save selection (%1$d)</string>
     <string name="simbot_coin_remove_cd">Remove %1$s</string>
     <string name="simbot_coin_picker_placeholder">Search crypto (e.g. BTC, ETH, SOL)</string>
-    <string name="simbot_coin_picker_required_hint">Select at least one cryptocurrency to start the bot.</string>
     <string name="simbot_coin_picker_empty">No supported cryptocurrencies found.</string>
     <string name="simbot_coin_limit_counter">%1$d/%2$d selected</string>
     <string name="simbot_coin_limit_reached">Limit reached (%1$d/%2$d). Remove one to pick another.</string>
@@ -1134,14 +934,9 @@
     <string name="simbot_action_resume">Resume Bot</string>
     <string name="simbot_action_report">Report</string>
     <string name="simbot_action_reset">Reset Profile</string>
-    <string name="simbot_action_close_position">Close</string>
     <string name="simbot_action_cancel_order">Close</string>
     <string name="simbot_action_export_csv">CSV</string>
     <string name="simbot_action_export_json">JSON</string>
-    <string name="simbot_action_show_bot_layer">Bot</string>
-    <string name="simbot_action_view_report">View report</string>
-    <string name="simbot_tab_real">Real</string>
-    <string name="simbot_tab_simulated">Simulated</string>
     <string name="simbot_mode_real_cd">Real portfolio</string>
     <string name="simbot_mode_bot_cd">Bot portfolio</string>
     <string name="simbot_subtab_assets">Assets</string>
@@ -1162,7 +957,6 @@
     <string name="simbot_kpi_cash">Available cash</string>
     <string name="simbot_kpi_margin">In margin</string>
     <string name="simbot_kpi_realized">Realized P&amp;L</string>
-    <string name="simbot_kpi_unrealized">Unrealized P&amp;L</string>
     <string name="simbot_kpi_win_rate">Win Rate</string>
     <string name="simbot_kpi_profit_factor">Profit Factor</string>
     <string name="simbot_kpi_expectancy">Expectancy</string>
@@ -1175,8 +969,6 @@
     <string name="simbot_kpi_mfe_mae">Avg MFE / MAE</string>
     <string name="simbot_kpi_trades_count">Closed trades</string>
     <string name="simbot_kpi_fees">Total fees</string>
-    <string name="simbot_section_active_positions">Active positions &amp; orders</string>
-    <string name="simbot_section_ledger">Simulated history</string>
     <string name="simbot_empty_title">Simulated portfolio is empty</string>
     <string name="simbot_empty_subtitle">Activate the simulation bot on any coin to test confluence signals in real time without touching your real portfolio.</string>
     <string name="simbot_empty_animation_cd">Animated simulation bot avatar</string>
@@ -1185,10 +977,8 @@
     <string name="simbot_trade_status_armed">OPEN</string>
     <string name="simbot_trade_status_open">EXECUTED</string>
     <string name="simbot_trade_status_closed">CLOSED</string>
-    <string name="simbot_trade_status_stop">STOP</string>
     <string name="simbot_stop_side_sell">SELL STOP</string>
     <string name="simbot_stop_side_buy">BUY STOP</string>
-    <string name="simbot_stop_order_trigger">Trigger</string>
     <string name="simbot_order_opened_at">Opened %1$s</string>
     <string name="simbot_order_executed_at">Executed %1$s</string>
     <string name="simbot_order_closed_at">Closed %1$s</string>
@@ -1200,7 +990,6 @@
     <string name="simbot_trade_be_active">BE active</string>
     <string name="simbot_trade_paused_flag">Paused</string>
     <string name="simbot_reset_dialog_title">Reset simulation session</string>
-    <string name="simbot_reset_dialog_keep_history">Keep past trades in the calibration report</string>
     <string name="simbot_reset_dialog_confirm">Apply</string>
     <string name="simbot_reset_dialog_cancel">Cancel</string>
     <string name="simbot_report_title">Report</string>
@@ -1312,6 +1101,5 @@
     <string name="widget_config_privacy_desc">Shows masked values (••••••) until toggled from the widget eye button.</string>
     <string name="widget_config_coin_loading">Loading coins…</string>
     <string name="widget_config_coin_empty">No matching coins found.</string>
-    <string name="widget_config_coin_required">Select a coin to continue.</string>
     <string name="widget_config_favorite_badge">Favorite</string>
 </resources>

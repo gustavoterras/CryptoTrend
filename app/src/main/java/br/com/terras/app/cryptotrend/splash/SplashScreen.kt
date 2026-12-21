@@ -99,9 +99,9 @@ fun SplashScreen(
     // Matches exact icon asset background (#0C7D52) for a zero-seam OS splash handoff
     val iconBrandGreen = Color(0xFF0C7D52)
     val deepEdgeEmerald = Color(0xFF074B32)
-    val emeraldRingAccent = Color(0xFF55E99F)
-    val brightMintWordAccent = Color(0xFF7AF7B9)
-    val goldAccent = Color(0xFFF4A612)
+    val emeraldRingAccent = Color(0xFF4BFF7A)
+    val brightMintWordAccent = Color(0xFF7BFF9C)
+    val goldAccent = Color(0xFFFFD028)
     val primaryTextColor = Color.White
     val mutedTextColor = Color.White.copy(alpha = 0.86f)
 

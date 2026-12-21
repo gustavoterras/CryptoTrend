@@ -1,8 +1,8 @@
-name: Android CI
+name: Android CI/CD
 
 on:
   push:
-    branches: 
+    branches:
       - master
       - main
       - work/**/*
@@ -11,94 +11,324 @@ on:
       - master
       - main
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Notas da versão (vazio usa a mensagem do último commit)'
+        required: false
+        default: ''
+      tester_groups:
+        description: 'Grupos de testadores no Firebase (ex: testers, qa)'
+        required: false
+        default: ''
+      testers:
+        description: 'E-mails dos testadores separados por vírgula (opcional)'
+        required: false
+        default: ''
+      run_tests:
+        description: 'Executar testes unitários e cobertura antes do deploy'
+        required: false
+        type: boolean
+        default: true
+      distribute:
+        description: 'Distribuir APK no Firebase App Distribution'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: android-ci-cd-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-
+  ci_cd:
+    name: Build, Test & Distribute
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      GRADLE_OPTS: "-Dnet.bytebuddy.experimental=true -XX:+EnableDynamicAgentLoading -Djdk.attach.allowAttachSelf=true"
 
     steps:
-    - name: Checkout
-      uses: actions/checkout@v5
-    
-    - name: set up JDK 17
-      uses: actions/setup-java@v5
-      with:
-        java-version: '17'
-        distribution: 'corretto'
+      # ------------------------------------------------------------------
+      # Environment & Configuration Setup
+      # ------------------------------------------------------------------
+      - name: Checkout
+        uses: actions/checkout@v5
 
-    - name: Make gradlew executable
-      run: chmod +x ./gradlew
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'corretto'
+          cache: 'gradle'
 
-    - name: Ensure google-services.json exists
-      env:
-        GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-      run: |
-        if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-          echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
-        elif [ ! -f "app/google-services.json" ]; then
-          echo "ewogICJwcm9qZWN0X2luZm8iOiB7CiAgICAicHJvamVjdF9udW1iZXIiOiAiOTQyMjA0ODEwMzIzIiwKICAgICJwcm9qZWN0X2lkIjogImdlbi1sYW5nLWNsaWVudC0wMjQ5MzgxNTY0IiwKICAgICJzdG9yYWdlX2J1Y2tldCI6ICJnZW4tbGFuZy1jbGllbnQtMDI0OTM4MTU2NC5maXJlYmFzZXN0b3JhZ2UuYXBwIgogIH0sCiAgImNsaWVudCI6IFsKICAgIHsKICAgICAgImNsaWVudF9pbmZvIjogewogICAgICAgICJtb2JpbGVzZGtfYXBwX2lkIjogIjE6OTQyMjA0ODEwMzIzOmFuZHJvaWQ6ZWYyZWI4YWU1NWE1MWUxNmZkYzJhNiIsCiAgICAgICAgImFuZHJvaWRfY2xpZW50X2luZm8iOiB7CiAgICAgICAgICAicGFja2FnZV9uYW1lIjogImJyLmNvbS50ZXJyYXMuYXBwLmNyeXB0b3RyZW5kIgogICAgICAgIH0KICAgICAgfSwKICAgICAgIm9hdXRoX2NsaWVudCI6IFsKICAgICAgICB7CiAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1vb29tOWVlaDhjdmJxOGVyZ2MwdDhtM3U2cWdsaGtvNC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAiY2xpZW50X3R5cGUiOiAxLAogICAgICAgICAgImFuZHJvaWRfaW5mbyI6IHsKICAgICAgICAgICAgInBhY2thZ2VfbmFtZSI6ICJici5jb20udGVycmFzLmFwcC5jcnlwdG90cmVuZCIsCiAgICAgICAgICAgICJjZXJ0aWZpY2F0ZV9oYXNoIjogIjBkNzM5NWIxMzQ3OGVkMDM2NGI0ZjYzYWE5YWU2YzVkZDAxODZkNDkiCiAgICAgICAgICB9CiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1yMHMxNzhnMmNjdThxdmR0bmRrMmpvczIybGZsYm52di5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAiY2xpZW50X3R5cGUiOiAzCiAgICAgICAgfQogICAgICBdLAogICAgICAiYXBpX2tleSI6IFsKICAgICAgICB7CiAgICAgICAgICAiY3VycmVudF9rZXkiOiAiQUl6YVN5Q0pwRUFJZVYzcy1TYXNtV0RlOTMwdlhWODJqSW1hd1FFIgogICAgICAgIH0KICAgICAgXSwKICAgICAgInNlcnZpY2VzIjogewogICAgICAgICJhcHBpbnZpdGVfc2VydmljZSI6IHsKICAgICAgICAgICJvdGhlcl9wbGF0Zm9ybV9vYXV0aF9jbGllbnQiOiBbCiAgICAgICAgICAgIHsKICAgICAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1yMHMxNzhnMmNjdThxdmR0bmRrMmpvczIybGZsYm52di5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAgICAgImNsaWVudF90eXBlIjogMwogICAgICAgICAgICB9CiAgICAgICAgICBdCiAgICAgICAgfQogICAgICB9CiAgICB9CiAgXSwKICAiY29uZmlndXJhdGlvbl92ZXJzaW9uIjogIjEiCn0=" | base64 -d > app/google-services.json
-        fi
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
 
-    - name: Ensure firebase_applet_config.xml exists
-      env:
-        FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
-      run: |
-        mkdir -p app/src/main/res/values
-        if [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
-          echo "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
-        elif [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
-          cat <<'EOF' > app/src/main/res/values/firebase_applet_config.xml
-        <?xml version="1.0" encoding="utf-8" standalone="no"?>
-        <resources>
-            <string name="firestore_database_id" translatable="false">ai-studio-android-cryptotr-f7b7031c-9eaf-46cc-81ad-0c95ffa19d60</string>
-            <string name="recaptcha_site_key" translatable="false">6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL</string>
-        </resources>
-        EOF
-        fi
-
-    - name: Ensure debug.keystore exists
-      run: |
-        if [ ! -f "debug.keystore" ]; then
-          if [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          else
-            echo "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" | base64 -d > debug.keystore
+      - name: Ensure google-services.json exists
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -f "app/google-services.json" ]; then
+            echo "ewogICJwcm9qZWN0X2luZm8iOiB7CiAgICAicHJvamVjdF9udW1iZXIiOiAiOTQyMjA0ODEwMzIzIiwKICAgICJwcm9qZWN0X2lkIjogImdlbi1sYW5nLWNsaWVudC0wMjQ5MzgxNTY0IiwKICAgICJzdG9yYWdlX2J1Y2tldCI6ICJnZW4tbGFuZy1jbGllbnQtMDI0OTM4MTU2NC5maXJlYmFzZXN0b3JhZ2UuYXBwIgogIH0sCiAgImNsaWVudCI6IFsKICAgIHsKICAgICAgImNsaWVudF9pbmZvIjogewogICAgICAgICJtb2JpbGVzZGtfYXBwX2lkIjogIjE6OTQyMjA0ODEwMzIzOmFuZHJvaWQ6ZWYyZWI4YWU1NWE1MWUxNmZkYzJhNiIsCiAgICAgICAgImFuZHJvaWRfY2xpZW50X2luZm8iOiB7CiAgICAgICAgICAicGFja2FnZV9uYW1lIjogImJyLmNvbS50ZXJyYXMuYXBwLmNyeXB0b3RyZW5kIgogICAgICAgIH0KICAgICAgfSwKICAgICAgIm9hdXRoX2NsaWVudCI6IFsKICAgICAgICB7CiAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1vb29tOWVlaDhjdmJxOGVyZ2MwdDhtM3U2cWdsaGtvNC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAiY2xpZW50X3R5cGUiOiAxLAogICAgICAgICAgImFuZHJvaWRfaW5mbyI6IHsKICAgICAgICAgICAgInBhY2thZ2VfbmFtZSI6ICJici5jb20udGVycmFzLmFwcC5jcnlwdG90cmVuZCIsCiAgICAgICAgICAgICJjZXJ0aWZpY2F0ZV9oYXNoIjogIjBkNzM5NWIxMzQ3OGVkMDM2NGI0ZjYzYWE5YWU2YzVkZDAxODZkNDkiCiAgICAgICAgICB9CiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1yMHMxNzhnMmNjdThxdmR0bmRrMmpvczIybGZsYm52di5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAiY2xpZW50X3R5cGUiOiAzCiAgICAgICAgfQogICAgICBdLAogICAgICAiYXBpX2tleSI6IFsKICAgICAgICB7CiAgICAgICAgICAiY3VycmVudF9rZXkiOiAiQUl6YVN5Q0pwRUFJZVYzcy1TYXNtV0RlOTMwdlhWODJqSW1hd1FFIgogICAgICAgIH0KICAgICAgXSwKICAgICAgInNlcnZpY2VzIjogewogICAgICAgICJhcHBpbnZpdGVfc2VydmljZSI6IHsKICAgICAgICAgICJvdGhlcl9wbGF0Zm9ybV9vYXV0aF9jbGllbnQiOiBbCiAgICAgICAgICAgIHsKICAgICAgICAgICAgICAiY2xpZW50X2lkIjogIjk0MjIwNDgxMDMyMy1yMHMxNzhnMmNjdThxdmR0bmRrMmpvczIybGZsYm52di5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgICAgICAgICAgICAgImNsaWVudF90eXBlIjogMwogICAgICAgICAgICB9CiAgICAgICAgICBdCiAgICAgICAgfQogICAgICB9CiAgICB9CiAgXSwKICAiY29uZmlndXJhdGlvbl92ZXJzaW9uIjogIjEiCn0=" | base64 -d > app/google-services.json
           fi
-        fi
-      
-    - name: Build APK and Run Tests with Coverage
-      env:
-        GRADLE_OPTS: "-Dnet.bytebuddy.experimental=true -XX:+EnableDynamicAgentLoading -Djdk.attach.allowAttachSelf=true"
-        FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
-      run: ./gradlew assembleDebug koverXmlReportDebug --no-daemon
-    
-    - name: Upload coverage reports to Codecov
-      uses: codecov/codecov-action@v5
-      with:
-        slug: gustavoterras/CryptoTrend
-        fail_ci_if_error: false # optional (default = false)
-        files: app/build/reports/kover/reportDebug.xml # optional
-        flags: unittests # optional
-        name: codecov-umbrella # optional
-        token: ${{ secrets.CODECOV_TOKEN }} # required
-        verbose: true # optional (default = false)
 
-    # - name: SonarCloud Scan
-    #   uses: sonarsource/sonarcloud-github-action@v2.3.0
-    #   env:
-    #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Ensure firebase_applet_config.xml exists
+        env:
+          FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
+        run: |
+          mkdir -p app/src/main/res/values
+          if [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
+            echo "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
+          elif [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            cat <<'EOF' > app/src/main/res/values/firebase_applet_config.xml
+          <?xml version="1.0" encoding="utf-8" standalone="no"?>
+          <resources>
+              <string name="firestore_database_id" translatable="false">ai-studio-android-cryptotr-f7b7031c-9eaf-46cc-81ad-0c95ffa19d60</string>
+              <string name="recaptcha_site_key" translatable="false">6Ldm7zYuAAAAAAL_KibTrz6_5GtKI_VROu6bcEFL</string>
+          </resources>
+          EOF
+          fi
 
-    - name: Upload test report
-      uses: actions/upload-artifact@v4
-      with:
-        name: reportDebug.xml
-        path: app/build/reports/kover/reportDebug.xml
+      - name: Ensure debug.keystore exists
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            if [ -f "debug.keystore.base64" ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              echo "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" | base64 -d > debug.keystore
+            fi
+          fi
 
-    - name: Upload a Build Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: CryptoTrend.apk
-        path: app/build/outputs/apk/debug/app-debug.apk
+      # ------------------------------------------------------------------
+      # CI: Unit Tests, Coverage, Build & Artifacts
+      # ------------------------------------------------------------------
+      - name: Run Unit Tests with Coverage
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        run: ./gradlew testDebugUnitTest koverXmlReportDebug --no-daemon
+
+      - name: Build Debug APK
+        env:
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Coverage Reports to Codecov
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        uses: codecov/codecov-action@v5
+        with:
+          slug: gustavoterras/CryptoTrend
+          fail_ci_if_error: false
+          files: app/build/reports/kover/reportDebug.xml
+          flags: unittests
+          name: codecov-umbrella
+          token: ${{ secrets.CODECOV_TOKEN }}
+          verbose: true
+
+      - name: Upload Test Coverage Report Artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportDebug.xml
+          path: app/build/reports/kover/reportDebug.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CryptoTrend.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: warn
+
+      # ------------------------------------------------------------------
+      # CD: Firebase App Distribution (main/master push or manual dispatch)
+      # ------------------------------------------------------------------
+      - name: Validate & Prepare Firebase Credentials
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || (github.event_name == 'workflow_dispatch' && inputs.distribute) }}
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY || secrets.GCP_SA_KEY || secrets.FIREBASE_CREDENTIALS || secrets.GOOGLE_APPLICATION_CREDENTIALS || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.SERVICE_ACCOUNT_JSON }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          if [ -z "$GCP_SA_KEY" ] && [ -z "$FIREBASE_TOKEN" ]; then
+            echo "::error title=Credenciais do Firebase ausentes::Configure o secret FIREBASE_SERVICE_ACCOUNT_KEY (ou FIREBASE_TOKEN) em Settings > Secrets and variables > Actions > Repository secrets no GitHub."
+            echo "=========================================================================="
+            echo "COMO CONFIGURAR:"
+            echo "1. No Google Cloud Console (projeto gen-lang-client-0249381564):"
+            echo "   IAM e Admin > Contas de serviço > Criar conta de serviço"
+            echo "   Papel: 'Administrador do Firebase App Distribution' (Firebase App Distribution Admin)"
+            echo "   Depois abra a conta > Chaves > Adicionar chave > Criar nova chave > JSON."
+            echo "2. No GitHub do repositório:"
+            echo "   Settings > Secrets and variables > Actions > Repository secrets > New repository secret"
+            echo "   Nome: FIREBASE_SERVICE_ACCOUNT_KEY"
+            echo "   Valor: cole TODO o conteúdo do arquivo .json baixado."
+            echo "=========================================================================="
+            exit 1
+          fi
+
+          if [ -n "$GCP_SA_KEY" ]; then
+            python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = os.environ.get("GCP_SA_KEY", "").strip()
+          out_path = os.path.join(os.environ["RUNNER_TEMP"], "firebase_credentials.json")
+
+          def try_parse(text):
+              try:
+                  return json.loads(text)
+              except Exception:
+                  return None
+
+          data = try_parse(raw)
+          if data is None and ((raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'"))):
+              inner = try_parse(raw) if raw.startswith('"') else raw[1:-1]
+              if isinstance(inner, str):
+                  data = try_parse(inner)
+
+          if data is None:
+              try:
+                  decoded = base64.b64decode(raw, validate=True).decode("utf-8").strip()
+                  data = try_parse(decoded)
+              except Exception:
+                  pass
+
+          if not isinstance(data, dict):
+              if raw.startswith("1//"):
+                  print("::error title=Secret em formato incorreto::O secret parece conter um FIREBASE_TOKEN (1//...) em vez do JSON da Service Account. Se quiser usar token CLI, salve-o no secret FIREBASE_TOKEN.")
+              elif raw.endswith(".json") and "{" not in raw:
+                  print("::error title=Secret contém caminho de arquivo::O secret contém apenas o caminho de um arquivo, mas deve conter o conteúdo JSON completo da Service Account.")
+              else:
+                  print("::error title=JSON de credenciais inválido::O secret FIREBASE_SERVICE_ACCOUNT_KEY não é um JSON válido (nem Base64 de um JSON válido). Cole o conteúdo completo do arquivo JSON da Service Account.")
+              sys.exit(1)
+
+          if "project_info" in data and "client" in data:
+              print("::error title=Arquivo incorreto no secret::Você colou o google-services.json no secret. O deploy exige o arquivo JSON de uma Service Account do Google Cloud (IAM > Contas de serviço > Chaves).")
+              sys.exit(1)
+
+          if data.get("type") != "service_account" or not data.get("private_key") or not data.get("client_email"):
+              print("::error title=Service Account JSON incompleto::O JSON precisa ser do tipo 'service_account' contendo 'client_email' e 'private_key'.")
+              sys.exit(1)
+
+          with open(out_path, "w", encoding="utf-8") as f:
+              json.dump(data, f)
+          os.chmod(out_path, 0o600)
+          print(f"Service Account validada para {data.get('client_email')} (project_id={data.get('project_id')}).")
+          PY
+          else
+            echo "Usando FIREBASE_TOKEN para autenticação."
+          fi
+
+      - name: Distribute APK to Firebase App Distribution
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || (github.event_name == 'workflow_dispatch' && inputs.distribute) }}
+        env:
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+          RAW_FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          INPUT_RELEASE_NOTES: ${{ github.event.inputs.release_notes || '' }}
+          INPUT_TESTER_GROUPS: ${{ github.event.inputs.tester_groups || '' }}
+          INPUT_TESTERS: ${{ github.event.inputs.testers || '' }}
+          VAR_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || vars.FIREBASE_TESTER_GROUP || vars.FIREBASE_GROUPS || vars.TESTER_GROUPS || vars.FIREBASE_APP_DISTRIBUTION_GROUPS || vars.FIREBASE_DISTRIBUTION_GROUPS || '' }}
+          SECRET_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS || secrets.FIREBASE_TESTER_GROUP || secrets.FIREBASE_GROUPS || secrets.TESTER_GROUPS || secrets.FIREBASE_APP_DISTRIBUTION_GROUPS || secrets.FIREBASE_DISTRIBUTION_GROUPS || '' }}
+          VAR_TESTERS: ${{ vars.FIREBASE_TESTERS || vars.TESTERS || '' }}
+          SECRET_TESTERS: ${{ secrets.FIREBASE_TESTERS || secrets.TESTERS || '' }}
+        run: |
+          normalize_csv() {
+            printf '%s' "$1" \
+              | tr '\r\n;' ',,,' \
+              | sed -E 's/^["'"'"'[:space:]]+//; s/["'"'"'[:space:]]+$//; s/[[:space:]]*,[[:space:]]*/,/g; s/,+/,/g; s/^,//; s/,$//'
+          }
+
+          if [ -n "$INPUT_RELEASE_NOTES" ]; then
+            export FIREBASE_RELEASE_NOTES="$INPUT_RELEASE_NOTES"
+          else
+            COMMIT_SUBJECT="$(git log -1 --pretty=%s 2>/dev/null || echo 'Build automatizado')"
+            SHORT_SHA="${GITHUB_SHA::7}"
+            export FIREBASE_RELEASE_NOTES="CryptoTrend (${GITHUB_REF_NAME}@${SHORT_SHA}): ${COMMIT_SUBJECT}"
+          fi
+
+          GROUPS_SOURCE=""
+          RAW_GROUPS=""
+          if [ -n "$(normalize_csv "$INPUT_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$INPUT_TESTER_GROUPS"
+            GROUPS_SOURCE="workflow_dispatch input (tester_groups)"
+          elif [ -n "$(normalize_csv "$VAR_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$VAR_TESTER_GROUPS"
+            GROUPS_SOURCE="GitHub Repository Variables"
+          elif [ -n "$(normalize_csv "$SECRET_TESTER_GROUPS")" ]; then
+            RAW_GROUPS="$SECRET_TESTER_GROUPS"
+            GROUPS_SOURCE="GitHub Repository Secrets"
+          fi
+
+          TESTERS_SOURCE=""
+          RAW_TESTERS=""
+          if [ -n "$(normalize_csv "$INPUT_TESTERS")" ]; then
+            RAW_TESTERS="$INPUT_TESTERS"
+            TESTERS_SOURCE="workflow_dispatch input (testers)"
+          elif [ -n "$(normalize_csv "$VAR_TESTERS")" ]; then
+            RAW_TESTERS="$VAR_TESTERS"
+            TESTERS_SOURCE="GitHub Repository Variables"
+          elif [ -n "$(normalize_csv "$SECRET_TESTERS")" ]; then
+            RAW_TESTERS="$SECRET_TESTERS"
+            TESTERS_SOURCE="GitHub Repository Secrets"
+          fi
+
+          export FIREBASE_TESTER_GROUPS="$(normalize_csv "$RAW_GROUPS")"
+          export FIREBASE_TESTERS="$(normalize_csv "$RAW_TESTERS")"
+          export FIREBASE_ARTIFACT_TYPE="APK"
+
+          CRED_FILE="$RUNNER_TEMP/firebase_credentials.json"
+          GRADLE_ARGS=(--no-daemon --info)
+          TASK_ARGS=(
+            "--appId=1:942204810323:android:ef2eb8ae55a51e16fdc2a6"
+            "--artifactType=APK"
+            "--releaseNotes=$FIREBASE_RELEASE_NOTES"
+          )
+          GRADLE_ARGS+=("-PreleaseNotes=$FIREBASE_RELEASE_NOTES")
+
+          if [ -f "$CRED_FILE" ]; then
+            export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+            unset FIREBASE_TOKEN
+            GRADLE_ARGS+=("-PserviceCredentialsFile=$CRED_FILE")
+            TASK_ARGS+=("--serviceCredentialsFile=$CRED_FILE")
+            echo "Usando Service Account validada em $CRED_FILE"
+          elif [ -n "$RAW_FIREBASE_TOKEN" ]; then
+            export FIREBASE_TOKEN="$RAW_FIREBASE_TOKEN"
+            echo "Usando FIREBASE_TOKEN"
+          fi
+
+          if [ -n "$FIREBASE_TESTER_GROUPS" ]; then
+            GRADLE_ARGS+=("-Pgroups=$FIREBASE_TESTER_GROUPS")
+            TASK_ARGS+=("--groups=$FIREBASE_TESTER_GROUPS")
+            echo ">>> Grupo(s) de testadores carregados via ${GROUPS_SOURCE}."
+          else
+            echo "::warning title=Grupo de testadores não configurado::Nenhum grupo de testadores encontrado. Configure FIREBASE_TESTER_GROUPS em Settings > Secrets and variables > Actions (Variables ou Secrets) usando o alias do grupo no Firebase App Distribution, ou informe tester_groups na execução manual."
+          fi
+
+          if [ -n "$FIREBASE_TESTERS" ]; then
+            GRADLE_ARGS+=("-Ptesters=$FIREBASE_TESTERS")
+            TASK_ARGS+=("--testers=$FIREBASE_TESTERS")
+            echo ">>> Testadores individuais carregados via ${TESTERS_SOURCE}."
+          fi
+
+          echo ">>> Enviando APK via plugin oficial do Firebase App Distribution (Gradle)..."
+          if ! ./gradlew "${GRADLE_ARGS[@]}" :app:appDistributionUploadDebug "${TASK_ARGS[@]}"; then
+            echo ">>> Fallback: enviando APK via Firebase CLI..."
+            CLI_ARGS=(
+              firebase-tools appdistribution:distribute
+              "app/build/outputs/apk/debug/app-debug.apk"
+              --app "1:942204810323:android:ef2eb8ae55a51e16fdc2a6"
+              --project "gen-lang-client-0249381564"
+              --release-notes "$FIREBASE_RELEASE_NOTES"
+            )
+            if [ -n "$FIREBASE_TESTER_GROUPS" ]; then
+              CLI_ARGS+=(--groups "$FIREBASE_TESTER_GROUPS")
+            fi
+            if [ -n "$FIREBASE_TESTERS" ]; then
+              CLI_ARGS+=(--testers "$FIREBASE_TESTERS")
+            fi
+            npx --yes "${CLI_ARGS[@]}" --debug
+          fi
+
+      - name: Cleanup Temporary Credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase_credentials.json"
