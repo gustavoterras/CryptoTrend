@@ -282,6 +282,14 @@ object TradingConfluenceCalculator {
         if (ConfluenceSmartAlert.BUY_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble += 8.0
         if (ConfluenceSmartAlert.SELL_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble -= 8.0
 
+        // M7: Apply a 25% counter-trend headwind when 15m signal opposes the derived 1h macro trend
+        val isCounterTrendHtf =
+            (techContext.higherTimeframeTrend == HigherTimeframeTrend.BEARISH && adjustedScoreDouble > 0.0) ||
+                (techContext.higherTimeframeTrend == HigherTimeframeTrend.BULLISH && adjustedScoreDouble < 0.0)
+        if (isCounterTrendHtf) {
+            adjustedScoreDouble *= 0.75
+        }
+
         val rawNetScoreDouble = adjustedScoreDouble.coerceIn(-100.0, 100.0)
         val rawNetScore = rawNetScoreDouble.roundToInt().coerceIn(-100, 100)
         val smartAlerts = (flowAndTrapAlerts + TradingConfluenceSetupBuilder.detectOverextendedAlerts(

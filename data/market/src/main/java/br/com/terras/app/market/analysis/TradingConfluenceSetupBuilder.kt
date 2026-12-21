@@ -23,14 +23,22 @@ internal data class TechnicalContextSnapshot(
     val atrPercent: Double,
     val swingHigh: Double?,
     val swingLow: Double?,
-    val marketRegime: MarketRegime
+    val marketRegime: MarketRegime,
+    val higherTimeframeTrend: HigherTimeframeTrend = HigherTimeframeTrend.NEUTRAL
 )
 
 internal object TradingConfluenceSetupBuilder {
 
     private const val MIN_ACCEPTABLE_RR = 1.30
+    private const val MIN_ACCEPTABLE_NET_RR = 1.10
+    private const val ESTIMATED_ROUND_TRIP_FEE = 0.0020 // 0.10% entry + 0.10% exit
+    private const val FEE_SAFE_TARGET_NET_RR = 1.25
     private const val NEARBY_WALL_TOLERANCE_PCT = 1.5
     private const val SQUEEZE_BANDWIDTH_THRESHOLD = 0.032
+    private const val FIFTEEN_MIN_MIN_DELTA_MS = 12L * 60_000L
+    private const val FIFTEEN_MIN_MAX_DELTA_MS = 18L * 60_000L
+    private const val ONE_HOUR_BUCKET_MS = 60L * 60_000L
+    private const val MIN_HTF_HOURLY_CANDLES = 24
 
     fun analyzeTechnicalContext(
         prices: List<Double>,
@@ -151,6 +159,11 @@ internal object TradingConfluenceSetupBuilder {
             hasValidVolatility = hasSpread
         )
 
+        val higherTimeframeTrend = evaluateHigherTimeframeTrend(
+            closes = cleanCloses,
+            timestamps = cleanTimestamps
+        )
+
         return TechnicalContextSnapshot(
             spotPrice = spot,
             emaShort = emaShort,
@@ -168,8 +181,71 @@ internal object TradingConfluenceSetupBuilder {
             atrPercent = atrPercent,
             swingHigh = swingHigh,
             swingLow = swingLow,
-            marketRegime = marketRegime
+            marketRegime = marketRegime,
+            higherTimeframeTrend = higherTimeframeTrend
         )
+    }
+
+    /**
+     * Derives a 1-hour higher-timeframe trend directly from the existing 15m candle history
+     * (zero extra network calls). Activates only when confirmed 15m timestamps span >= 24 hours.
+     */
+    internal fun evaluateHigherTimeframeTrend(
+        closes: List<Double>,
+        timestamps: List<Long>
+    ): HigherTimeframeTrend {
+        if (closes.size < MIN_HTF_HOURLY_CANDLES * 4 || timestamps.size != closes.size) {
+            return HigherTimeframeTrend.NEUTRAL
+        }
+
+        val timedPoints = closes.indices.mapNotNull { idx ->
+            val ts = timestamps[idx]
+            val c = closes[idx]
+            if (ts > 0L && c.isFinite() && c > 0.0) ts to c else null
+        }.sortedBy { it.first }
+
+        if (timedPoints.size < MIN_HTF_HOURLY_CANDLES * 4) {
+            return HigherTimeframeTrend.NEUTRAL
+        }
+
+        val deltas = ArrayList<Long>(timedPoints.size - 1)
+        for (i in 1 until timedPoints.size) {
+            val delta = timedPoints[i].first - timedPoints[i - 1].first
+            if (delta > 0L) deltas.add(delta)
+        }
+        if (deltas.isEmpty()) return HigherTimeframeTrend.NEUTRAL
+        deltas.sort()
+        val medianDelta = deltas[deltas.size / 2]
+        if (medianDelta !in FIFTEEN_MIN_MIN_DELTA_MS..FIFTEEN_MIN_MAX_DELTA_MS) {
+            return HigherTimeframeTrend.NEUTRAL
+        }
+
+        // Resample 15m candles into chronological 1h buckets (taking last close per hour)
+        val hourlyByBucket = LinkedHashMap<Long, Double>()
+        for ((ts, close) in timedPoints) {
+            val bucket = ts / ONE_HOUR_BUCKET_MS
+            hourlyByBucket[bucket] = close
+        }
+        val hourlyCloses = hourlyByBucket.values.toList()
+        if (hourlyCloses.size < MIN_HTF_HOURLY_CANDLES) {
+            return HigherTimeframeTrend.NEUTRAL
+        }
+
+        val htfFast = MarketTechnicalMath.calculateEma(hourlyCloses, 9)
+            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.NEUTRAL
+        val htfSlow = MarketTechnicalMath.calculateEma(hourlyCloses, 21)
+            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.NEUTRAL
+        if (htfSlow <= 0.0) return HigherTimeframeTrend.NEUTRAL
+
+        val latest = hourlyCloses.last()
+        val spreadPct = ((htfFast - htfSlow) / htfSlow) * 100.0
+        return when {
+            (spreadPct >= 0.25 && latest >= htfSlow) || (spreadPct >= 0.50 && htfFast > htfSlow) ->
+                HigherTimeframeTrend.BULLISH
+            (spreadPct <= -0.25 && latest <= htfSlow) || (spreadPct <= -0.50 && htfFast < htfSlow) ->
+                HigherTimeframeTrend.BEARISH
+            else -> HigherTimeframeTrend.NEUTRAL
+        }
     }
 
     private fun computeAtrValue(
@@ -337,6 +413,7 @@ internal object TradingConfluenceSetupBuilder {
             return TradingEntryPlan(
                 spotPrice = spot.coerceAtLeast(0.0),
                 marketRegime = tech.marketRegime,
+                higherTimeframeTrend = tech.higherTimeframeTrend,
                 atrPercent = tech.atrPercent,
                 vwapPrice = tech.vwapPrice,
                 smartAlerts = smartAlerts,
@@ -360,6 +437,7 @@ internal object TradingConfluenceSetupBuilder {
             return TradingEntryPlan(
                 spotPrice = spot,
                 marketRegime = tech.marketRegime,
+                higherTimeframeTrend = tech.higherTimeframeTrend,
                 atrPercent = tech.atrPercent,
                 vwapPrice = tech.vwapPrice,
                 smartAlerts = smartAlerts,
@@ -411,6 +489,7 @@ internal object TradingConfluenceSetupBuilder {
         return TradingEntryPlan(
             spotPrice = spot,
             marketRegime = tech.marketRegime,
+            higherTimeframeTrend = tech.higherTimeframeTrend,
             atrPercent = tech.atrPercent,
             vwapPrice = tech.vwapPrice,
             smartAlerts = smartAlerts,
@@ -557,34 +636,56 @@ internal object TradingConfluenceSetupBuilder {
             (regime == MarketRegime.TRENDING_DOWN && direction == EntrySetupDirection.SHORT)
         return when {
             regime == MarketRegime.RANGING -> RegimeTargetMultipliers(
-                pullbackTp1R = 1.50,
-                pullbackTp2R = 2.10,
-                pullbackTp2StepR = 0.65,
-                breakoutTp1R = 1.55,
-                breakoutTp2R = 2.25
+                pullbackTp1R = 1.65,
+                pullbackTp2R = 2.30,
+                pullbackTp2StepR = 0.70,
+                breakoutTp1R = 1.70,
+                breakoutTp2R = 2.40
             )
             regime == MarketRegime.SQUEEZE_BREAKOUT -> RegimeTargetMultipliers(
-                pullbackTp1R = 1.90,
-                pullbackTp2R = 3.10,
-                pullbackTp2StepR = 1.05,
-                breakoutTp1R = 2.00,
-                breakoutTp2R = 3.30
+                pullbackTp1R = 2.00,
+                pullbackTp2R = 3.20,
+                pullbackTp2StepR = 1.10,
+                breakoutTp1R = 2.10,
+                breakoutTp2R = 3.40
             )
             isAlignedTrend -> RegimeTargetMultipliers(
-                pullbackTp1R = 1.80,
-                pullbackTp2R = 2.80,
-                pullbackTp2StepR = 0.95,
-                breakoutTp1R = 1.85,
-                breakoutTp2R = 3.00
+                pullbackTp1R = 1.90,
+                pullbackTp2R = 2.95,
+                pullbackTp2StepR = 1.00,
+                breakoutTp1R = 1.95,
+                breakoutTp2R = 3.15
             )
             else -> RegimeTargetMultipliers(
-                pullbackTp1R = 1.50,
-                pullbackTp2R = 2.20,
-                pullbackTp2StepR = 0.70,
-                breakoutTp1R = 1.55,
-                breakoutTp2R = 2.30
+                pullbackTp1R = 1.65,
+                pullbackTp2R = 2.35,
+                pullbackTp2StepR = 0.75,
+                breakoutTp1R = 1.70,
+                breakoutTp2R = 2.45
             )
         }
+    }
+
+    private fun computeNetRiskReward(
+        entryPrice: Double,
+        stopLossPrice: Double,
+        target1Price: Double
+    ): Double {
+        if (!entryPrice.isFinite() || entryPrice <= 0.0) return 0.0
+        val grossRiskPct = abs(entryPrice - stopLossPrice) / entryPrice
+        val grossRewardPct = abs(target1Price - entryPrice) / entryPrice
+        val netLossPct = grossRiskPct + ESTIMATED_ROUND_TRIP_FEE
+        if (netLossPct <= 1e-6) return 0.0
+        val netRewardPct = (grossRewardPct - ESTIMATED_ROUND_TRIP_FEE).coerceAtLeast(0.0)
+        return netRewardPct / netLossPct
+    }
+
+    private fun feeSafeMinRewardDistance(entryPrice: Double, riskDistance: Double): Double {
+        if (!entryPrice.isFinite() || entryPrice <= 0.0) return riskDistance * FEE_SAFE_TARGET_NET_RR
+        val grossRiskPct = riskDistance / entryPrice
+        val minGrossRewardPct = (grossRiskPct + ESTIMATED_ROUND_TRIP_FEE) * FEE_SAFE_TARGET_NET_RR +
+            ESTIMATED_ROUND_TRIP_FEE
+        return entryPrice * minGrossRewardPct
     }
 
     private fun buildLongSetups(
@@ -611,7 +712,11 @@ internal object TradingConfluenceSetupBuilder {
         val pullbackStop = (pullbackLow - pullbackStopBuffer).coerceAtLeast(spot * 0.65)
         val pullbackRisk = (pullbackTrigger - pullbackStop).coerceAtLeast(spot * 0.003)
 
-        val fallbackPullbackTp1 = pullbackTrigger + pullbackRisk * targetMults.pullbackTp1R
+        val minFeeSafePullbackReward = feeSafeMinRewardDistance(pullbackTrigger, pullbackRisk)
+        val fallbackPullbackTp1 = pullbackTrigger + max(
+            pullbackRisk * targetMults.pullbackTp1R,
+            minFeeSafePullbackReward
+        )
         val frontRunResistance = resistance.price - frontRunOffset
         val isHardBarrier = resistance.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||
             (tech.marketRegime == MarketRegime.RANGING && resistance.anchor == EntrySetupAnchor.BOLLINGER_BAND)
@@ -622,6 +727,7 @@ internal object TradingConfluenceSetupBuilder {
             clampedByHardBarrier -> frontRunResistance
             resistance.anchor != EntrySetupAnchor.ATR_VOLATILITY &&
                 frontRunResistance >= pullbackTrigger + pullbackRisk * MIN_ACCEPTABLE_RR &&
+                computeNetRiskReward(pullbackTrigger, pullbackStop, frontRunResistance) >= MIN_ACCEPTABLE_NET_RR &&
                 frontRunResistance > pullbackHigh -> frontRunResistance
             else -> fallbackPullbackTp1
         }
@@ -635,9 +741,10 @@ internal object TradingConfluenceSetupBuilder {
             pullbackTrigger + pullbackRisk * targetMults.pullbackTp2R
         )
         val pullbackRr = ((pullbackTp1 - pullbackTrigger) / pullbackRisk).coerceAtLeast(0.1)
+        val pullbackNetRr = computeNetRiskReward(pullbackTrigger, pullbackStop, pullbackTp1)
 
         val pullbackStatus = when {
-            pullbackRr < MIN_ACCEPTABLE_RR -> EntrySetupStatus.WAIT
+            pullbackRr < MIN_ACCEPTABLE_RR || pullbackNetRr < MIN_ACCEPTABLE_NET_RR -> EntrySetupStatus.WAIT
             hasSpoofing || verdict == TradingVerdict.NEUTRAL || isOverextended -> EntrySetupStatus.CONDITIONAL
             else -> EntrySetupStatus.READY
         }
@@ -645,16 +752,24 @@ internal object TradingConfluenceSetupBuilder {
         val breakTrigger = max(resistance.price * 1.0025, spot * 1.004)
         val breakLow = breakTrigger * 0.999
         val breakHigh = breakTrigger * 1.002
-        val breakStop = (resistance.price - max(atr * 0.85, breakTrigger * 0.007))
-            .coerceAtMost(breakLow * 0.994)
+        val breakStop = (resistance.price - max(atr * 0.90, breakTrigger * 0.008))
+            .coerceAtMost(breakLow * 0.992)
             .coerceAtLeast(spot * 0.65)
         val breakRisk = (breakTrigger - breakStop).coerceAtLeast(spot * 0.003)
-        val breakTp1 = breakTrigger + breakRisk * targetMults.breakoutTp1R
-        val breakTp2 = breakTrigger + breakRisk * targetMults.breakoutTp2R
+        val breakTp1 = breakTrigger + max(
+            breakRisk * targetMults.breakoutTp1R,
+            feeSafeMinRewardDistance(breakTrigger, breakRisk)
+        )
+        val breakTp2 = max(
+            breakTp1 + breakRisk * targetMults.pullbackTp2StepR,
+            breakTrigger + breakRisk * targetMults.breakoutTp2R
+        )
         val breakRr = (breakTp1 - breakTrigger) / breakRisk
+        val breakNetRr = computeNetRiskReward(breakTrigger, breakStop, breakTp1)
 
         val breakStatus = when {
-            isOverextended || hasSpoofing || breakRr < MIN_ACCEPTABLE_RR -> EntrySetupStatus.WAIT
+            isOverextended || hasSpoofing || breakRr < MIN_ACCEPTABLE_RR || breakNetRr < MIN_ACCEPTABLE_NET_RR ->
+                EntrySetupStatus.WAIT
             tech.marketRegime == MarketRegime.SQUEEZE_BREAKOUT ||
                 (tech.marketRegime == MarketRegime.TRENDING_UP && executedFlowScore >= 20) -> EntrySetupStatus.READY
             else -> EntrySetupStatus.CONDITIONAL
@@ -733,7 +848,10 @@ internal object TradingConfluenceSetupBuilder {
         val rallyStop = rallyHigh + rallyStopBuffer
         val rallyRisk = (rallyStop - rallyTrigger).coerceAtLeast(spot * 0.003)
 
-        val fallbackRallyTp1 = (rallyTrigger - rallyRisk * targetMults.pullbackTp1R).coerceAtLeast(spot * 0.35)
+        val minFeeSafeRallyReward = feeSafeMinRewardDistance(rallyTrigger, rallyRisk)
+        val fallbackRallyTp1 = (
+            rallyTrigger - max(rallyRisk * targetMults.pullbackTp1R, minFeeSafeRallyReward)
+        ).coerceAtLeast(spot * 0.35)
         val frontRunSupport = support.price + frontRunOffset
         val isHardBarrier = support.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||
             (tech.marketRegime == MarketRegime.RANGING && support.anchor == EntrySetupAnchor.BOLLINGER_BAND)
@@ -744,6 +862,7 @@ internal object TradingConfluenceSetupBuilder {
             clampedByHardBarrier -> frontRunSupport
             support.anchor != EntrySetupAnchor.ATR_VOLATILITY &&
                 frontRunSupport <= rallyTrigger - rallyRisk * MIN_ACCEPTABLE_RR &&
+                computeNetRiskReward(rallyTrigger, rallyStop, frontRunSupport) >= MIN_ACCEPTABLE_NET_RR &&
                 frontRunSupport < rallyLow -> frontRunSupport
             else -> fallbackRallyTp1
         }
@@ -757,9 +876,10 @@ internal object TradingConfluenceSetupBuilder {
             rallyTrigger - rallyRisk * targetMults.pullbackTp2R
         ).coerceAtLeast(spot * 0.20)
         val rallyRr = ((rallyTrigger - rallyTp1) / rallyRisk).coerceAtLeast(0.1)
+        val rallyNetRr = computeNetRiskReward(rallyTrigger, rallyStop, rallyTp1)
 
         val rallyStatus = when {
-            rallyRr < MIN_ACCEPTABLE_RR -> EntrySetupStatus.WAIT
+            rallyRr < MIN_ACCEPTABLE_RR || rallyNetRr < MIN_ACCEPTABLE_NET_RR -> EntrySetupStatus.WAIT
             hasShortTrap || verdict == TradingVerdict.NEUTRAL || isOverextended -> EntrySetupStatus.CONDITIONAL
             else -> EntrySetupStatus.READY
         }
@@ -767,15 +887,22 @@ internal object TradingConfluenceSetupBuilder {
         val breakTrigger = min(support.price * 0.9975, spot * 0.996).coerceAtLeast(spot * 0.5)
         val breakLow = breakTrigger * 0.998
         val breakHigh = breakTrigger * 1.001
-        val breakStop = (support.price + max(atr * 0.85, breakTrigger * 0.007))
-            .coerceAtLeast(breakHigh * 1.006)
+        val breakStop = (support.price + max(atr * 0.90, breakTrigger * 0.008))
+            .coerceAtLeast(breakHigh * 1.008)
         val breakRisk = (breakStop - breakTrigger).coerceAtLeast(spot * 0.003)
-        val breakTp1 = (breakTrigger - breakRisk * targetMults.breakoutTp1R).coerceAtLeast(spot * 0.30)
-        val breakTp2 = (breakTrigger - breakRisk * targetMults.breakoutTp2R).coerceAtLeast(spot * 0.18)
+        val breakTp1 = (
+            breakTrigger - max(breakRisk * targetMults.breakoutTp1R, feeSafeMinRewardDistance(breakTrigger, breakRisk))
+        ).coerceAtLeast(spot * 0.30)
+        val breakTp2 = min(
+            breakTp1 - breakRisk * targetMults.pullbackTp2StepR,
+            breakTrigger - breakRisk * targetMults.breakoutTp2R
+        ).coerceAtLeast(spot * 0.18)
         val breakRr = (breakTrigger - breakTp1) / breakRisk
+        val breakNetRr = computeNetRiskReward(breakTrigger, breakStop, breakTp1)
 
         val breakStatus = when {
-            isOverextended || hasShortTrap || breakRr < MIN_ACCEPTABLE_RR -> EntrySetupStatus.WAIT
+            isOverextended || hasShortTrap || breakRr < MIN_ACCEPTABLE_RR || breakNetRr < MIN_ACCEPTABLE_NET_RR ->
+                EntrySetupStatus.WAIT
             tech.marketRegime == MarketRegime.SQUEEZE_BREAKOUT ||
                 (tech.marketRegime == MarketRegime.TRENDING_DOWN && executedFlowScore <= -20) -> EntrySetupStatus.READY
             else -> EntrySetupStatus.CONDITIONAL

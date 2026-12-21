@@ -7,6 +7,12 @@ enum class MarketRegime {
     RANGING
 }
 
+enum class HigherTimeframeTrend {
+    BULLISH,
+    BEARISH,
+    NEUTRAL
+}
+
 enum class ConfluenceSmartAlert {
     SPOOFING_RISK,
     SHORT_TRAP_RISK,
@@ -73,6 +79,7 @@ data class TradingEntrySetup(
 data class TradingEntryPlan(
     val spotPrice: Double,
     val marketRegime: MarketRegime,
+    val higherTimeframeTrend: HigherTimeframeTrend = HigherTimeframeTrend.NEUTRAL,
     val atrPercent: Double,
     val vwapPrice: Double?,
     val smartAlerts: List<ConfluenceSmartAlert>,
@@ -84,6 +91,7 @@ data class TradingEntryPlan(
         val EMPTY = TradingEntryPlan(
             spotPrice = 0.0,
             marketRegime = MarketRegime.RANGING,
+            higherTimeframeTrend = HigherTimeframeTrend.NEUTRAL,
             atrPercent = 0.0,
             vwapPrice = null,
             smartAlerts = emptyList(),

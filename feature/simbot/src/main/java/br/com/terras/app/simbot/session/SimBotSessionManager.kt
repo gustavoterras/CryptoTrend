@@ -65,6 +65,7 @@ class SimBotSessionManager @Inject constructor(
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
     private val adverseFlowStreakByTrade = ConcurrentHashMap<Long, Pair<Long, Int>>()
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
+    private val invalidatedCooldownUntilByCoin = ConcurrentHashMap<String, Long>()
     private val lastSkipReasonByCoin = MutableStateFlow<Map<String, br.com.terras.app.simbot.domain.SimSetupSkipReason?>>(emptyMap())
 
     private val _notifications = MutableSharedFlow<SimBotNotificationEvent>(extraBufferCapacity = 16)
@@ -428,6 +429,13 @@ class SimBotSessionManager @Inject constructor(
                             currentActiveTrades.removeAt(idx)
                             lastExcursionPersistAt.remove(trade.id)
                             adverseFlowStreakByTrade.remove(trade.id)
+                            if (
+                                transition.updatedTrade.status == SimTradeStatus.CANCELLED &&
+                                transition.updatedTrade.closeReason == SimTradeCloseReason.SIGNAL_INVALIDATED
+                            ) {
+                                invalidatedCooldownUntilByCoin[signal.coinId] =
+                                    now + SIGNAL_INVALIDATED_COOLDOWN_MILLIS
+                            }
                         }
                     }
                     transition.notification?.let { _notifications.tryEmit(it) }
@@ -471,6 +479,13 @@ class SimBotSessionManager @Inject constructor(
             }
 
             // 3. If eligible, automatically arm a new setup for this coin using active profile rules
+            val invalidatedUntil = invalidatedCooldownUntilByCoin[signal.coinId] ?: 0L
+            if (now < invalidatedUntil) {
+                lastSkipReasonByCoin.update {
+                    it + (signal.coinId to br.com.terras.app.simbot.domain.SimSetupSkipReason.COOLDOWN_ACTIVE)
+                }
+                return@withLock
+            }
             val lastClosedTrade = repository.getLastClosedTradeForCoin(signal.coinId)
             val lastClosedAt = lastClosedTrade?.closedAtMillis
                 ?: repository.getLastClosedTimestampForCoin(signal.coinId)
@@ -578,6 +593,7 @@ class SimBotSessionManager @Inject constructor(
             )
             lastExcursionPersistAt.clear()
             adverseFlowStreakByTrade.clear()
+            invalidatedCooldownUntilByCoin.clear()
             lastSkipReasonByCoin.value = emptyMap()
             repository.resetSession(
                 newAccount = newAccount,
@@ -589,5 +605,6 @@ class SimBotSessionManager @Inject constructor(
 
     companion object {
         private const val ADVERSE_FLOW_SUSTAIN_MILLIS = 30_000L
+        private const val SIGNAL_INVALIDATED_COOLDOWN_MILLIS = 60_000L
     }
 }

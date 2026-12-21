@@ -9,6 +9,8 @@
 | # | Período (UTC) | Perfil | Moedas | Candles | Trades Fechados | Win Rate | Net PnL (USD) | Retorno % | Profit Factor | Expectancy | Max DD % | Avg MFE | Avg MAE | Ordens Instant (<1s) | Ordens Atrasadas (>=1s) | `hadAppPause` |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|
 | **#1** | 2026-12-20 15:30 → 2026-12-21 11:05 | `ADVANCED` | BTC, ETH, SOL | Parte `1D+5m` (pré-fix) / `15m` | 21 | 33,33% | -$24,05 | -2,41% | 0,30 | -$1,15 | 2,84% | +0,53% | -0,51% | 14 (50% WR, -$1,92) | 7 (0% WR, -$22,14) | 0 / 32 (false) |
+| **#2 (Acum.)** | 2026-12-20 15:30 → 2026-12-21 22:02 | `ADVANCED` | BTC, ETH, SOL, HYPE | Acum. (#1–#32 pré-M1..M4 + #34–#226 `15m` pós-M1..M4) | 29 | 34,48% | -$30,10 | -3,01% | 0,36 | -$1,04 | 4,07% | +0,54% | -0,50% | 20 (50% WR, -$2,74) | 9 (0% WR, -$27,36) | 0 / 226 (false) |
+| **#2 (Limpo pós-M1..M4)** | 2026-12-21 15:04 → 2026-12-21 22:02 | `ADVANCED` | BTC, SOL, HYPE | `15m` puro (`M0`–`M4` ativos) | 6 | **50,00%** | **-$0,82** | -0,08% | **0,89** | -$0,14 | — | **+0,70%** | **-0,27%** | 6 (50% WR, -$0,82) | 0 (—) | 0 / 193 (false) |
 
 ---
 
@@ -102,6 +104,82 @@
 - [x] **M2 — Elevar `minScore` do `ADVANCED` (`20` → `30`) e desativar `allowConditionalStatus` (`true` → `false`)** *(aplicado em 2026-12-21 em `SimBotModels`)*
 - [x] **M3 — Aumentar cooldown pós-stop na mesma moeda (`3m` → `15m` após `SL_FULL`) + piso mínimo de distância de stop (`>= 0,60%`)** *(aplicado em 2026-12-21 em `SimBotModels`, `SimBotDao`, `SimBotRepository`, `SimBotSessionManager` e `SimBotEngine`)*
 - [x] **M4 — Ajustar proteção/break-even positivo (`3× feeRate = 0,30%`) e profit-lock/trailing automático a partir de `+0,80%` de MFE (trailing em `+1,15%`)** *(aplicado em 2026-12-21 em `SimBotEngine` e `SimBotModels`)*
+
+---
+
+## Relatório #2 — Sessão Acumulada com Virada para `M0`–`M4` (2026-12-20 → 2026-12-21)
+
+### Metadados da Execução
+- **Janela observada:** `2026-12-20T15:30:54Z` → `2026-12-21T22:02:52Z` (~30h32 acumuladas na mesma conta sem reset)
+- **Itens do backlog ativos:**
+  - `#1`–`#33` (pré-`M1`–`M4`, incluindo os 21 trades do Relatório #1 + `#30` SOL e `#32` BTC que estavam abertos no snapshot anterior e fecharam em `SL_FULL` com `-$5,22`)
+  - **`#34`–`#226` (pós-`M0` + `M1` + `M2` + `M3` + `M4`, a partir de `2026-12-21T15:04:52Z`)**
+- **Perfil:** `ADVANCED` (`minScore = 30`, `minRiskReward = 1.3`, `allowConditionalStatus = false`, `cooldownMillis = 3m` / `stopLossCooldownMillis = 15m`, `expirationMillis = 20m`, `minStopDistancePct = 0.60%`)
+- **Moedas monitoradas:** `BTC`, `ETH`, `SOL`, `HYPE`
+- **Estabilidade em background:** `hadAppPause = false` em **226/226** registros (100% estável)
+- **Total de registros no JSON:** 226 (29 `CLOSED`, 1 `EXECUTED` em aberto `#226 BTC SHORT` score `-31`, `-$0,48`; 5 `EXPIRED`; 8 `REPLACED`; **183 `SIGNAL_INVALIDATED`** concentrados em `HYPE` `#37`–`#219`)
+
+### Delta vs Relatório #1 (Acumulado e Recorte Limpo pós-`M1`–`M4`)
+| Métrica | Relatório #1 (pré-M1..M4) | Relatório #2 Acumulado (`#1..#225`) | **Relatório #2 Limpo (`#34..#225`, M0–M4)** | Delta Limpo vs #1 |
+|---|---:|---:|---:|---:|
+| Trades fechados | 21 | 29 | **6** (3W / 3L) | — |
+| Win Rate | 33,33% | 34,48% | **50,00%** | **+16,67 pp** |
+| Net PnL | -$24,05 | -$30,10 | **-$0,82** | +$23,23 |
+| Lucro bruto / Prejuízo bruto | +$10,27 / -$34,33 | +$16,60 / -$46,70 | **+$6,33 / -$7,15** | — |
+| Ganho médio / Perda média | +$1,47 / -$2,45 | +$1,66 / -$2,46 | **+$2,11 / -$2,38** | +$0,64 / +$0,07 |
+| **Payoff / R:R realizado** | **0,60** | 0,68 | **0,89** | **+0,29** |
+| Profit Factor | 0,30 | 0,36 | **0,89** | **+0,59** |
+| Expectancy por trade | -$1,15 | -$1,04 | **-$0,14** | **+$1,01** |
+| Avg MFE / Avg MAE | +0,53% / -0,51% | +0,54% / -0,50% | **+0,70% / -0,27%** | **+0,17 pp / +0,24 pp** |
+| Devoluções `MFE >= 0,90%` | 3 (-$9,36) | 3 (-$9,36, todas antigas) | **0** | **-3 (eliminadas)** |
+| Rajadas pós-stop na mesma moeda | 1 (3 stops em 8 min) | 1 (antiga) | **0** | **-1 (eliminada)** |
+
+### Quebras Analíticas (Recorte Limpo pós-`M1`–`M4`: `#34`–`#225`, n=6)
+
+#### 1. Tempo até execução (`executedAt - openedAt`)
+| Tipo de preenchimento | Acumulado (n=29) | Limpo pós-`M1`–`M4` (n=6) |
+|---|---|---|
+| Instantânea (`< 1s`) | 20 trades, 50,0% WR, -$2,74 | **6 trades, 50,0% WR, -$0,82** |
+| Atrasada (`>= 1s`) | 9 trades, 0,0% WR, -$27,36 *(todas pré-M1)* | **0 trades** |
+
+#### 2. Score de entrada (`|score|`)
+| Faixa (pós-`M2`) | Trades | Vitórias | Win Rate | Net PnL |
+|---|---:|---:|---:|---:|
+| `|score| == 30` (novo piso) | 5 | 3 | 60,0% | +$2,57 |
+| `|score| > 30` (`#36 BTC`, score 36) | 1 | 0 | 0,0% | -$3,39 |
+
+#### 3. Por moeda (Limpo pós-`M1`–`M4` vs Acumulado)
+| Moeda | Limpo (n=6) | Acumulado (n=29) |
+|---|---|---|
+| BTC | 3 trades, 1W (33,3%), -$4,45 | 9 trades, 3W (33,3%), -$13,51 |
+| ETH | 0 trades | 6 trades, 1W (16,7%), -$8,58 |
+| HYPE | 2 trades, 1W (50,0%), **+$2,42** | 2 trades, 1W (50,0%), **+$2,42** |
+| SOL | 1 trade, 1W (100,0%), **+$1,21** | 12 trades, 5W (41,7%), -$10,43 |
+
+#### 4. Por direção
+| Direção | Limpo pós-`M1`–`M4` (n=6) | Acumulado (n=29) |
+|---|---|---|
+| LONG | 4 trades, 1W (25,0%), **-$3,29** | 23 trades, 7W (30,4%), **-$33,74** |
+| SHORT | 2 trades, 2W (**100,0%**), **+$2,47** | 6 trades, 3W (**50,0%**), **+$3,64** |
+
+#### 5. Por motivo de fechamento (Limpo pós-`M1`–`M4`)
+| Motivo | Trades | Net PnL | Detalhes |
+|---|---:|---:|---|
+| `SL_FULL` | 3 | -$7,15 | `#34 BTC` (-$2,32, MAE **-0,28%**), `#36 BTC` (-$3,39, MAE **-0,50%**), `#220 HYPE` (-$1,44, MAE **-0,39%**) |
+| `TP1_BE` | 1 | +$1,26 | `#223 BTC SHORT` (MFE +1,08%, MAE -0,07%) |
+| `TP1_TRAILING` | 1 | +$1,21 | `#224 SOL SHORT` (MFE +1,08%, MAE -0,23%) |
+| `TP2` | 1 | +$3,86 | `#225 HYPE LONG` (MFE +1,20%, MAE -0,14%) |
+
+### Novos Problemas / Bugs Diagnosticados (Relatório #2)
+- **P6 — Loop crítico de `SIGNAL_INVALIDATED` em `HYPE` (`#37`–`#219` = 183 cancelamentos em 73s):** entre `17:03:46Z` e `17:04:59Z`, o motor armou e cancelou a mesma ordem `HYPE LONG` a cada 20ms–500ms. Causa raiz em `SimBotEngine`: `evaluateSetupWithReason` arma a ordem sem validar se o preço atual já violou o `stopLossPrice` (nem se `calculatePositionSizing` consegue dimensionar a posição), e `evaluateArmedTick` cancela imediatamente sem cooldown (e também rejeita `signal.hasConflict` no fill atrasado mesmo no perfil `ADVANCED`, que permite `hasConflict` ao armar).
+- **P7 — `minStopDistancePct` (`0,60%`) furado no preço real de fill:** todos os **3 stops pós-`M1`–`M4`** fecharam com MAE abaixo de `0,60%` (`-0,28%`, `-0,50%`, `-0,39%`). Causa raiz em `SimBotEngine.isSetupGeometryValid`: a regra mede `|entryTriggerPrice - stopLossPrice|`, mas quando o preço spot já está dentro da zona/abaixo do trigger no momento do fill instantâneo, a distância real `|fillPrice - stopLossPrice|` encolhe para `0,28%`–`0,50%`, tomando stop em ruído normal de `15m`.
+- **P8 — Assimetria direcional (`LONG` contra-tendência):** tanto no acumulado (`LONG` 30,4% WR / `-$33,74` vs `SHORT` 50,0% WR / `+$3,64`) quanto no pós-`M1`–`M4` (`LONG` 25% WR / `-$3,29` vs `SHORT` 100% WR / `+$2,47`), o motor continua comprando repiques curtos no `15m` sem confirmar a tendência maior (`1h`).
+
+### Novos Itens de Backlog (Pós-Relatório #2)
+- [x] **M5 — Validar distância mínima de stop (`>= 0,60%`) em relação ao `currentPriceUsd`/`fillPrice` real** *(aplicado em 2026-12-21 em `SimBotEngine`: `isSetupGeometryValid` valida distância real contra `currentPriceUsd` em fills imediatos e rejeita stop já violado; `evaluateArmedTick` cancela com `SIGNAL_INVALIDATED` se o fill real deixar `< 0,60%` de stop)*
+- [x] **M6 — Corrigir loop `SIGNAL_INVALIDATED`:** *(aplicado em 2026-12-21 em `SimBotEngine` e `SimBotSessionManager`: `armTrade` valida geometria e dimensionamento contra o spot real em fill imediato, fill atrasado do `ADVANCED` alinha regra de `hasConflict` para entradas a favor da tendência, e `SimBotSessionManager` aplica cooldown de `60s` por moeda após `SIGNAL_INVALIDATED`)*
+- [x] **M7 — Adicionar filtro de macrotendência `1h` derivado dos 240 candles de `15m` do `MarketStreamHub`** *(aplicado em 2026-12-21 em `TradingConfluenceSetupModels`, `TradingConfluenceSetupBuilder`, `TradingConfluenceCalculator`, `SimBotModels`, `SimBotMarketCoordinator` e `SimBotEngine`: reamostragem local `15m → 1h` com `EMA(9)/EMA(21)` sem chamadas extras de rede, headwind de `25%` contra a tendência `1h` na confluência, bloqueio contra-tendência no `CONSERVATIVE` e exigência de `minScore + 15` (`45`) sem conflito no `MODERATE`/`ADVANCED`)*
+- [x] **M8 — Calibração de Payoff e R:R líquido pós-taxas (`0,20%` ida e volta):** *(aplicado em 2026-12-21 em `TradingConfluenceSetupBuilder`, `SimBotModels` e `SimBotEngine`: validação obrigatória de `R:R líquido` descontando taxas (`1,25` Conservador / `1,15` Moderado / `1,10` Avançado) tanto ao armar quanto no fill; piso mínimo de stop elevado de `0,60%` → `0,80%`; parcial de `TP1` elevada para `65%/35%` no Avançado/Conservador e `60%/40%` no Moderado; fills favoráveis preservam `TP1`/`TP2` estruturais sem encurtar alvos)*
 
 ---
 

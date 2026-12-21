@@ -1140,7 +1140,7 @@
         "know-simbot",
         "know-alerts-work"
       ],
-      "content_hash": "97ca88770007f6ca",
+      "content_hash": "559cc124f2af6e3d",
       "sections": [
         {
           "heading": "Direct Blockchain Clients (`:data:onchain`)",
@@ -1164,7 +1164,7 @@
           "level": 2,
           "start_line": 31,
           "end_line": 39,
-          "char_count": 799
+          "char_count": 1138
         },
         {
           "heading": "See Also",
@@ -1312,7 +1312,7 @@
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "4a7a747bc8e69186",
+      "content_hash": "8ca568011b9e0567",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1327,31 +1327,31 @@
           "anchor": "risk-profile-matrix-simbotprofilematrix-in-simbotmodelskt",
           "level": 2,
           "start_line": 24,
-          "end_line": 39,
-          "char_count": 937
+          "end_line": 41,
+          "char_count": 1155
         },
         {
-          "heading": "Session Lifecycle & Background Continuity",
-          "anchor": "session-lifecycle-background-continuity",
+          "heading": "Execution Guards & Session Lifecycle",
+          "anchor": "execution-guards-session-lifecycle",
           "level": 2,
-          "start_line": 40,
-          "end_line": 45,
-          "char_count": 583
+          "start_line": 42,
+          "end_line": 50,
+          "char_count": 1752
         },
         {
           "heading": "Historical Calibration Log",
           "anchor": "historical-calibration-log",
           "level": 2,
-          "start_line": 46,
-          "end_line": 49,
+          "start_line": 51,
+          "end_line": 54,
           "char_count": 215
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 50,
-          "end_line": 53,
+          "start_line": 55,
+          "end_line": 58,
           "char_count": 162
         }
       ]

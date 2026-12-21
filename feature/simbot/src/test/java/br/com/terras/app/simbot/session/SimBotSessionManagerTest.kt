@@ -5,6 +5,12 @@ import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotPauseReason
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimConfluenceSignalInput
+import br.com.terras.app.simbot.domain.SimPillarSnapshot
+import br.com.terras.app.simbot.domain.SimSetupCandidateInput
+import br.com.terras.app.simbot.domain.SimTradeCloseReason
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import br.com.terras.app.simbot.domain.SimTradeStatus
 import br.com.terras.app.simbot.domain.SimulatedLedgerEntry
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import br.com.terras.app.simbot.domain.SimulatedTradeEvent
@@ -21,6 +27,8 @@ class SimBotSessionManagerTest {
 
     private class FakeSimBotRepository(initial: SimBotAccount? = null) : SimBotRepository {
         val accountFlow = MutableStateFlow(initial)
+        val trades = mutableListOf<SimulatedTrade>()
+        private var nextTradeId = 1L
         var markedOpenTradesPausedCount = 0
 
         override fun observeAccount(): Flow<SimBotAccount?> = accountFlow
@@ -29,13 +37,22 @@ class SimBotSessionManagerTest {
             accountFlow.value = account
         }
 
-        override fun observeAllTrades(): Flow<List<SimulatedTrade>> = flowOf(emptyList())
-        override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> = flowOf(emptyList())
-        override fun observeActiveTrades(): Flow<List<SimulatedTrade>> = flowOf(emptyList())
-        override suspend fun getActiveTrades(): List<SimulatedTrade> = emptyList()
-        override suspend fun getTradeById(id: Long): SimulatedTrade? = null
-        override suspend fun getLastClosedTimestampForCoin(coinId: String): Long? = null
-        override suspend fun updateTrade(trade: SimulatedTrade) = Unit
+        override fun observeAllTrades(): Flow<List<SimulatedTrade>> = flowOf(trades.toList())
+        override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
+            flowOf(trades.filter { it.coinId == coinId })
+        override fun observeActiveTrades(): Flow<List<SimulatedTrade>> =
+            flowOf(trades.filter { it.status.isActive })
+        override suspend fun getActiveTrades(): List<SimulatedTrade> =
+            trades.filter { it.status.isActive }
+        override suspend fun getTradeById(id: Long): SimulatedTrade? =
+            trades.firstOrNull { it.id == id }
+        override suspend fun getLastClosedTimestampForCoin(coinId: String): Long? =
+            trades.filter { it.coinId == coinId && it.status == SimTradeStatus.CLOSED }
+                .maxOfOrNull { it.closedAtMillis ?: 0L }
+        override suspend fun updateTrade(trade: SimulatedTrade) {
+            val idx = trades.indexOfFirst { it.id == trade.id }
+            if (idx >= 0) trades[idx] = trade
+        }
         override suspend fun markOpenTradesHadAppPause() {
             markedOpenTradesPausedCount++
         }
@@ -50,7 +67,15 @@ class SimBotSessionManagerTest {
             isNewTrade: Boolean
         ): Long {
             accountFlow.value = account
-            return 1L
+            return if (isNewTrade) {
+                val id = nextTradeId++
+                trades.add(trade.copy(id = id))
+                id
+            } else {
+                val idx = trades.indexOfFirst { it.id == trade.id }
+                if (idx >= 0) trades[idx] = trade else trades.add(trade)
+                trade.id
+            }
         }
 
         override suspend fun resetSession(
@@ -59,6 +84,7 @@ class SimBotSessionManagerTest {
             keepReportHistory: Boolean
         ) {
             accountFlow.value = newAccount
+            trades.clear()
         }
     }
 
@@ -120,4 +146,70 @@ class SimBotSessionManagerTest {
         assertTrue(manager.resumeIfAutoPaused())
         assertEquals(SimBotAccountStatus.ACTIVE, repo.accountFlow.value?.status)
     }
+
+    @Test
+    fun `M6 enforces 60s cooldown after SIGNAL_INVALIDATED to stop rapid re-arming loops`() = runBlocking {
+        val repo = FakeSimBotRepository()
+        val manager = SimBotSessionManager(repo)
+        manager.activateBot(initialEquityUsd = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+
+        fun hypeSignal(price: Double, score: Int, ts: Long) = SimConfluenceSignalInput(
+            coinId = "hyperliquid",
+            coinSymbol = "HYPE",
+            coinName = "Hyperliquid",
+            coinImageUrl = "",
+            currentPriceUsd = price,
+            timestampMillis = ts,
+            horizon = "SHORT_TERM",
+            score = score,
+            verdict = "BUY",
+            agreementPercent = 75,
+            marketRegime = "TRENDING_UP",
+            atrPercent = 1.2,
+            vwapPrice = 39.8,
+            smartAlerts = emptyList(),
+            pillars = listOf(SimPillarSnapshot("TECHNICAL", true, score, 30, 30)),
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.LONG,
+                    status = "READY",
+                    entryLow = 39.90,
+                    entryHigh = 40.10,
+                    entryTriggerPrice = 40.00,
+                    stopLossPrice = 39.60, // 1.0% SL from trigger
+                    target1Price = 40.80,
+                    target2Price = 41.40,
+                    riskRewardRatio = 2.0,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            ),
+            hasConflict = false,
+            isLoadingInitial = false,
+            higherTimeframeTrend = "BULLISH"
+        )
+
+        // 1. Arms cleanly when spot = 40.20 (above trigger 40.00)
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 10_000L))
+        assertEquals(1, repo.trades.size)
+        assertEquals(SimTradeStatus.ARMED, repo.trades.single().status)
+
+        // 2. Price gaps to 39.75 (only 0.38% from SL 39.60 < 0.60% M5 floor) -> cancelled as SIGNAL_INVALIDATED
+        //    and MUST NOT immediately re-arm in the same tick or subsequent ticks for 60s
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 39.75, score = 40, ts = 11_000L))
+        assertEquals(1, repo.trades.size)
+        assertEquals(SimTradeStatus.CANCELLED, repo.trades.single().status)
+        assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, repo.trades.single().closeReason)
+
+        // 3. Even if spot recovers to 40.20 just 10 seconds later (< 60s cooldown), still blocked
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 21_000L))
+        assertEquals(1, repo.trades.size)
+
+        // 4. After 60s cooldown expires (11_000 + 60_000 = 71_000), eligible signal can arm again
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 71_500L))
+        assertEquals(2, repo.trades.size)
+        assertEquals(SimTradeStatus.ARMED, repo.trades.last().status)
+    }
 }
+

@@ -82,12 +82,23 @@ object SimBotEngine {
         if (lastClosedAtMillis != null && (nowMillis - lastClosedAtMillis) < requiredCooldownMillis) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.COOLDOWN_ACTIVE)
         }
-        // Minimum absolute confluence score magnitude
-        if (abs(signal.score) < spec.minScore) {
+        // Minimum absolute confluence score magnitude (with M7 1h higher-timeframe counter-trend guard)
+        val isCounterTrendHtf =
+            (signal.higherTimeframeTrend.equals("BEARISH", ignoreCase = true) && signal.score > 0) ||
+                (signal.higherTimeframeTrend.equals("BULLISH", ignoreCase = true) && signal.score < 0)
+        if (isCounterTrendHtf && spec.blockCounterTrendHtf) {
+            return SimSetupEvaluation(skipReason = SimSetupSkipReason.CONFLICT_DETECTED)
+        }
+        val effectiveMinScore = if (isCounterTrendHtf) {
+            spec.minScore + spec.counterTrendMinScoreBoost
+        } else {
+            spec.minScore
+        }
+        if (abs(signal.score) < effectiveMinScore) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.SCORE_BELOW_MIN)
         }
-        // Avoid conflicting signals for Conservative/Moderate
-        if (signal.hasConflict && profile != SimBotRiskProfile.ADVANCED) {
+        // Avoid conflicting signals for Conservative/Moderate, and always reject conflicting counter-trend entries
+        if (signal.hasConflict && (profile != SimBotRiskProfile.ADVANCED || isCounterTrendHtf)) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.CONFLICT_DETECTED)
         }
         // Block setups when profile-forbidden smart alerts are active
@@ -131,10 +142,36 @@ object SimBotEngine {
         }
 
         val geometryMatched = rrMatched.filter { setup ->
-            isSetupGeometryValid(setup, spec.minStopDistancePct)
+            isSetupGeometryValid(
+                setup = setup,
+                minStopDistancePct = spec.minStopDistancePct,
+                currentPriceUsd = signal.currentPriceUsd
+            )
         }
         if (geometryMatched.isEmpty()) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.INVALID_GEOMETRY)
+        }
+
+        // M8: Validate net R:R after round-trip fees (2 * feeRate) against effective entry price
+        val netRrMatched = geometryMatched.filter { setup ->
+            val fillsImmediately = signal.currentPriceUsd.isFinite() && signal.currentPriceUsd > 0.0 &&
+                isPriceInImmediateFillRegion(
+                    direction = setup.direction,
+                    price = signal.currentPriceUsd,
+                    entryLow = setup.entryLow,
+                    entryHigh = setup.entryHigh,
+                    entryTriggerPrice = setup.entryTriggerPrice
+                )
+            val effectiveEntry = if (fillsImmediately) signal.currentPriceUsd else setup.entryTriggerPrice
+            calculateNetRiskReward(
+                entryPrice = effectiveEntry,
+                stopLossPrice = setup.stopLossPrice,
+                target1Price = setup.target1Price,
+                feeRate = spec.feeRate
+            ) >= spec.minNetRiskReward
+        }
+        if (netRrMatched.isEmpty()) {
+            return SimSetupEvaluation(skipReason = SimSetupSkipReason.RR_BELOW_MIN)
         }
 
         val maxEntryDistancePct = calculateMaxEntryDistancePct(
@@ -143,7 +180,7 @@ object SimBotEngine {
             marketRegime = signal.marketRegime,
             smartAlerts = signal.smartAlerts
         )
-        val distanceMatched = geometryMatched.filter { setup ->
+        val distanceMatched = netRrMatched.filter { setup ->
             val distancePct = (abs(setup.entryTriggerPrice - signal.currentPriceUsd) / signal.currentPriceUsd) * 100.0
             distancePct <= maxEntryDistancePct
         }
@@ -291,9 +328,25 @@ object SimBotEngine {
         return max(0.6, safeAtr * spec.maxEntryDistanceAtrMultiple * volatilityScale).coerceAtMost(cap)
     }
 
+    private fun isPriceInImmediateFillRegion(
+        direction: SimTradeDirection,
+        price: Double,
+        entryLow: Double,
+        entryHigh: Double,
+        entryTriggerPrice: Double
+    ): Boolean {
+        val inZone = price >= min(entryLow, entryHigh) && price <= max(entryLow, entryHigh)
+        val crossedTrigger = when (direction) {
+            SimTradeDirection.LONG -> price <= entryTriggerPrice
+            SimTradeDirection.SHORT -> price >= entryTriggerPrice
+        }
+        return inZone || crossedTrigger
+    }
+
     private fun isSetupGeometryValid(
         setup: SimSetupCandidateInput,
-        minStopDistancePct: Double = 0.0
+        minStopDistancePct: Double = 0.0,
+        currentPriceUsd: Double = Double.NaN
     ): Boolean {
         if (
             !setup.entryTriggerPrice.isFinite() || setup.entryTriggerPrice <= 0.0 ||
@@ -303,11 +356,7 @@ object SimBotEngine {
         ) {
             return false
         }
-        val stopDistancePct = (abs(setup.entryTriggerPrice - setup.stopLossPrice) / setup.entryTriggerPrice) * 100.0
-        if (minStopDistancePct > 0.0 && stopDistancePct < minStopDistancePct) {
-            return false
-        }
-        return when (setup.direction) {
+        val basicOrderValid = when (setup.direction) {
             SimTradeDirection.LONG ->
                 setup.stopLossPrice < setup.entryTriggerPrice &&
                     setup.target1Price > setup.entryTriggerPrice &&
@@ -317,6 +366,66 @@ object SimBotEngine {
                     setup.target1Price < setup.entryTriggerPrice &&
                     setup.target2Price <= setup.target1Price
         }
+        if (!basicOrderValid) return false
+
+        val plannedStopDistancePct = (abs(setup.entryTriggerPrice - setup.stopLossPrice) / setup.entryTriggerPrice) * 100.0
+        if (minStopDistancePct > 0.0 && plannedStopDistancePct + 1e-6 < minStopDistancePct) {
+            return false
+        }
+
+        // M5 & M6: Reject setups whose stop is already violated by live spot or whose immediate fill
+        // price leaves less than minStopDistancePct to the structural stop loss.
+        if (currentPriceUsd.isFinite() && currentPriceUsd > 0.0) {
+            val stopAlreadyViolated = when (setup.direction) {
+                SimTradeDirection.LONG -> currentPriceUsd <= setup.stopLossPrice
+                SimTradeDirection.SHORT -> currentPriceUsd >= setup.stopLossPrice
+            }
+            if (stopAlreadyViolated) return false
+
+            val fillsImmediately = isPriceInImmediateFillRegion(
+                direction = setup.direction,
+                price = currentPriceUsd,
+                entryLow = setup.entryLow,
+                entryHigh = setup.entryHigh,
+                entryTriggerPrice = setup.entryTriggerPrice
+            )
+            if (fillsImmediately && minStopDistancePct > 0.0) {
+                val immediateStopDistancePct =
+                    (abs(currentPriceUsd - setup.stopLossPrice) / currentPriceUsd) * 100.0
+                if (immediateStopDistancePct + 1e-6 < minStopDistancePct) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * Net Risk/Reward ratio at TP1 after round-trip trading fees (entry + exit = 2 * [feeRate]).
+     * Losses grow by round-trip fees while TP1 gains shrink by round-trip fees, preventing
+     * tight stops from passing nominal R:R while carrying negative real payoff.
+     */
+    fun calculateNetRiskReward(
+        entryPrice: Double,
+        stopLossPrice: Double,
+        target1Price: Double,
+        feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE
+    ): Double {
+        if (
+            !entryPrice.isFinite() || entryPrice <= 0.0 ||
+            !stopLossPrice.isFinite() || stopLossPrice <= 0.0 ||
+            !target1Price.isFinite() || target1Price <= 0.0
+        ) {
+            return 0.0
+        }
+        val safeFee = feeRate.coerceAtLeast(0.0)
+        val roundTripFeePct = safeFee * 2.0
+        val grossRiskPct = abs(entryPrice - stopLossPrice) / entryPrice
+        val grossRewardPct = abs(target1Price - entryPrice) / entryPrice
+        val netLossPct = grossRiskPct + roundTripFeePct
+        if (netLossPct <= 1e-6) return 0.0
+        val netRewardPct = (grossRewardPct - roundTripFeePct).coerceAtLeast(0.0)
+        return netRewardPct / netLossPct
     }
 
     /**
@@ -373,15 +482,27 @@ object SimBotEngine {
         setup: SimSetupCandidateInput,
         nowMillis: Long
     ): SimEngineTransitionResult? {
+        val spec = SimBotProfileMatrix.specFor(account.profile)
+        // M5 & M6: Ensure geometry & sizing are valid at live spot too when an order would fill immediately
+        if (!isSetupGeometryValid(setup, spec.minStopDistancePct, signal.currentPriceUsd)) {
+            return null
+        }
+        val fillsImmediately = signal.currentPriceUsd.isFinite() && signal.currentPriceUsd > 0.0 &&
+            isPriceInImmediateFillRegion(
+                direction = setup.direction,
+                price = signal.currentPriceUsd,
+                entryLow = setup.entryLow,
+                entryHigh = setup.entryHigh,
+                entryTriggerPrice = setup.entryTriggerPrice
+            )
+        val sizingEntryPrice = if (fillsImmediately) signal.currentPriceUsd else setup.entryTriggerPrice
         val sizing = calculatePositionSizing(
             equityUsd = account.totalRealizedEquityUsd,
             availableCashUsd = account.cashAvailableUsd,
             profile = account.profile,
-            entryPrice = setup.entryTriggerPrice,
+            entryPrice = sizingEntryPrice,
             stopLossPrice = setup.stopLossPrice
         ) ?: return null
-
-        val spec = SimBotProfileMatrix.specFor(account.profile)
         val vwapDistPct = signal.vwapPrice
             ?.takeIf { it.isFinite() && it > 0.0 }
             ?.let { ((signal.currentPriceUsd - it) / it) * 100.0 }
@@ -730,22 +851,32 @@ object SimBotEngine {
         }
 
         // Revalidate confluence on delayed fills (>= 1s) so stale pending orders never execute after signal reversal/decay
+        val spec = SimBotProfileMatrix.specFor(trade.profile)
         val isDelayedFill = (nowMillis - trade.createdAtMillis) >= ARMED_FILL_REVALIDATION_MIN_AGE_MILLIS
         if (isDelayedFill && signal != null && !signal.isLoadingInitial) {
-            val spec = SimBotProfileMatrix.specFor(trade.profile)
             val directionMatches = when (trade.direction) {
                 SimTradeDirection.LONG -> signal.score > 0
                 SimTradeDirection.SHORT -> signal.score < 0
+            }
+            val isCounterTrendHtf =
+                (signal.higherTimeframeTrend.equals("BEARISH", ignoreCase = true) && trade.direction == SimTradeDirection.LONG) ||
+                    (signal.higherTimeframeTrend.equals("BULLISH", ignoreCase = true) && trade.direction == SimTradeDirection.SHORT)
+            val effectiveMinScore = if (isCounterTrendHtf) {
+                spec.minScore + spec.counterTrendMinScoreBoost
+            } else {
+                spec.minScore
             }
             val blockedAlert = signal.smartAlerts.firstOrNull { it in spec.blockedAlerts }
             val invalidReason: String? = when {
                 !directionMatches ->
                     "Ordem armada cancelada no gatilho: direção da confluência virou (Score ${signal.score})"
-                abs(signal.score) < spec.minScore ->
-                    "Ordem armada cancelada no gatilho: score caiu para ${signal.score} (mín. ±${spec.minScore})"
+                isCounterTrendHtf && spec.blockCounterTrendHtf ->
+                    "Ordem armada cancelada no gatilho: contra-tendência no 1h (${signal.higherTimeframeTrend})"
+                abs(signal.score) < effectiveMinScore ->
+                    "Ordem armada cancelada no gatilho: score caiu para ${signal.score} (mín. ±$effectiveMinScore)"
                 blockedAlert != null ->
                     "Ordem armada cancelada no gatilho: alerta bloqueado ($blockedAlert)"
-                signal.hasConflict ->
+                signal.hasConflict && (trade.profile != SimBotRiskProfile.ADVANCED || isCounterTrendHtf) ->
                     "Ordem armada cancelada no gatilho: conflito entre pilares de confluência"
                 else -> null
             }
@@ -770,6 +901,31 @@ object SimBotEngine {
                     )
                 )
             }
+        }
+
+        // M5: Enforce minimum real stop distance at actual fill price so fills deep inside the zone
+        // never open with a micro stop (< minStopDistancePct) vulnerable to 15m noise
+        val actualStopDistancePct = (abs(price - trade.initialStopLossPrice) / price) * 100.0
+        if (spec.minStopDistancePct > 0.0 && actualStopDistancePct + 1e-6 < spec.minStopDistancePct) {
+            return SimEngineTransitionResult(
+                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedTrade = trade.copy(
+                    status = SimTradeStatus.CANCELLED,
+                    closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
+                    closePrice = price,
+                    closedAtMillis = nowMillis,
+                    lastObservedPrice = price
+                ),
+                events = listOf(
+                    SimulatedTradeEvent(
+                        tradeId = trade.id,
+                        type = SimTradeEventType.CANCELLED,
+                        price = price,
+                        detail = "Ordem armada cancelada no gatilho: stop real muito curto (${String.format(java.util.Locale.US, "%.2f", actualStopDistancePct)}% < ${String.format(java.util.Locale.US, "%.2f", spec.minStopDistancePct)}%)",
+                        timestampMillis = nowMillis
+                    )
+                )
+            )
         }
 
         // Re-check sizing against current available cash so we never go negative
@@ -800,6 +956,34 @@ object SimBotEngine {
         )
 
         val (recalTp1, recalTp2, recalRr) = recalibrateTargetsForFill(trade = trade, fillPrice = price)
+        // M8: Reject execution if adverse fill gap compressed net R:R after fees below profile floor
+        val actualNetRr = calculateNetRiskReward(
+            entryPrice = price,
+            stopLossPrice = trade.initialStopLossPrice,
+            target1Price = recalTp1,
+            feeRate = feeRate
+        )
+        if (spec.minNetRiskReward > 0.0 && actualNetRr < spec.minNetRiskReward) {
+            return SimEngineTransitionResult(
+                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedTrade = trade.copy(
+                    status = SimTradeStatus.CANCELLED,
+                    closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
+                    closePrice = price,
+                    closedAtMillis = nowMillis,
+                    lastObservedPrice = price
+                ),
+                events = listOf(
+                    SimulatedTradeEvent(
+                        tradeId = trade.id,
+                        type = SimTradeEventType.CANCELLED,
+                        price = price,
+                        detail = "Ordem armada cancelada no gatilho: R:R líquido pós-taxas baixo (${String.format(java.util.Locale.US, "%.2f", actualNetRr)} < ${String.format(java.util.Locale.US, "%.2f", spec.minNetRiskReward)})",
+                        timestampMillis = nowMillis
+                    )
+                )
+            )
+        }
         val entryFee = sizing.notionalUsd * feeRate
         val updatedAccount = account.copy(
             cashAvailableUsd = (account.cashAvailableUsd - sizing.notionalUsd - entryFee).coerceAtLeast(0.0),
@@ -873,9 +1057,11 @@ object SimBotEngine {
     }
 
     /**
-     * When actual fill price deviates meaningfully (>= 0.20%) from the planned trigger price
-     * (e.g., filled inside the zone or on a gap), recalibrate TP1/TP2 proportionally to preserve
-     * the planned R:R relative to the structural Stop Loss without unrealistically stretching targets.
+     * When actual fill price deviates meaningfully (>= 0.20%) from the planned trigger price:
+     * - Favorable fill (actualRisk <= plannedRisk): keep the original structural TP1/TP2 intact
+     *   so better fills improve realized R:R instead of compressing profit targets toward entry.
+     * - Unfavorable fill (actualRisk > plannedRisk): recalibrate TP1/TP2 proportionally (capped
+     *   at ±2.5% from structural targets) to preserve R:R without unrealistic target stretching.
      */
     private fun recalibrateTargetsForFill(
         trade: SimulatedTrade,
@@ -898,6 +1084,12 @@ object SimBotEngine {
         }
         if (!validSideOfStop || plannedRisk <= plannedEntry * 1e-5 || actualRisk <= fillPrice * 1e-5) {
             return Triple(trade.target1Price, trade.target2Price, trade.plannedRiskReward)
+        }
+
+        // M8: Never pull structural TP1/TP2 closer to entry on a favorable fill
+        if (actualRisk <= plannedRisk) {
+            val improvedRr = (abs(trade.target1Price - fillPrice) / actualRisk).coerceAtLeast(0.1)
+            return Triple(trade.target1Price, trade.target2Price, improvedRr)
         }
 
         val plannedTp1R = (abs(trade.target1Price - plannedEntry) / plannedRisk).coerceAtLeast(1.0)

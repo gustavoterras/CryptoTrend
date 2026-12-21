@@ -138,6 +138,7 @@ class SimBotMarketCoordinator @Inject constructor(
                 verdict = result.verdict.name,
                 agreementPercent = result.agreementPercent,
                 marketRegime = result.entryPlan.marketRegime.name,
+                higherTimeframeTrend = result.entryPlan.higherTimeframeTrend.name,
                 atrPercent = result.entryPlan.atrPercent,
                 vwapPrice = result.entryPlan.vwapPrice,
                 smartAlerts = result.entryPlan.smartAlerts.map { it.name },

@@ -35,7 +35,7 @@ Use this reference when modifying on-chain readers, Order Book depth, Whale Rada
 - Calibrated signal thresholds:
   - `BUY` / `SELL` begins at `±18` (`±22` with hysteresis).
   - `STRONG_BUY` / `STRONG_SELL` begins at `±55` (`±58` with hysteresis).
-- `TradingConfluenceSetupBuilder` derives actionable trade setups (entry, SL, TP1, TP2) enforcing `MIN_ACCEPTABLE_RR = 1.30`, consumed by both the Analysis UI and `SimBotEngine`.
+- `TradingConfluenceSetupBuilder` derives actionable trade setups (entry, SL `>= 0.80%` buffer, TP1, TP2) enforcing both gross `MIN_ACCEPTABLE_RR = 1.30` and fee-adjusted `MIN_ACCEPTABLE_NET_RR = 1.10` (after `0.20%` round-trip fees), and resamples confirmed `15m` candles locally into `1h` closes (`EMA(9)/EMA(21)`, `HigherTimeframeTrend`: `BULLISH`/`BEARISH`/`NEUTRAL`) with zero extra network calls; `TradingConfluenceCalculator` applies a `25%` counter-trend headwind when the `15m` signal opposes the `1h` trend.
 - `ConfluenceTimelineTracker` tracks historical score transitions; `ConfluenceAlertEvaluator` triggers background confluence alerts.
 
 ## See Also
