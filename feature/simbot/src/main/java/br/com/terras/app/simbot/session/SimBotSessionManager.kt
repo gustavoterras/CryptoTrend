@@ -471,13 +471,18 @@ class SimBotSessionManager @Inject constructor(
             }
 
             // 3. If eligible, automatically arm a new setup for this coin using active profile rules
-            val lastClosedAt = repository.getLastClosedTimestampForCoin(signal.coinId)
+            val lastClosedTrade = repository.getLastClosedTradeForCoin(signal.coinId)
+            val lastClosedAt = lastClosedTrade?.closedAtMillis
+                ?: repository.getLastClosedTimestampForCoin(signal.coinId)
+            val lastClosedWasStopLoss = lastClosedTrade?.closeReason ==
+                br.com.terras.app.simbot.domain.SimTradeCloseReason.SL_FULL
             val evaluation = SimBotEngine.evaluateSetupWithReason(
                 signal = signal,
                 profile = currentAccount.profile,
                 activeTrades = currentActiveTrades,
                 lastClosedAtMillis = lastClosedAt,
-                nowMillis = now
+                nowMillis = now,
+                lastClosedWasStopLoss = lastClosedWasStopLoss
             )
             val chosenSetup = evaluation.setup
             if (chosenSetup == null) {

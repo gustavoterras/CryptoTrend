@@ -8,10 +8,15 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
 import br.com.terras.app.cryptotrend.MainActivity
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.market.model.MarketCoinTarget
@@ -49,6 +54,7 @@ class SimBotForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
+    private var cachedLargeIcon: Bitmap? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,7 +73,8 @@ class SimBotForegroundService : Service() {
         // ForegroundServiceDidNotStartInTimeException, even if the bot pauses moments later.
         val initialNotification = buildNotification(
             trackedCoins = simBotSessionManager.trackedCoins.value,
-            activeTrades = simBotSessionManager.activeTrades.value
+            activeTrades = simBotSessionManager.activeTrades.value,
+            startedAtMillis = simBotSessionManager.account.value?.lastActiveAtMillis
         )
         val startedForeground = runCatching {
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -110,19 +117,39 @@ class SimBotForegroundService : Service() {
             combine(
                 simBotSessionManager.isBotActive,
                 simBotSessionManager.trackedCoins,
-                simBotSessionManager.activeTrades
-            ) { active, tracked, trades ->
-                Triple(active, tracked, trades)
-            }.collect { (active, tracked, trades) ->
-                if (!active) {
+                simBotSessionManager.activeTrades,
+                simBotSessionManager.account
+            ) { active, tracked, trades, account ->
+                NotificationSnapshot(
+                    isActive = active,
+                    trackedCoins = tracked,
+                    activeTrades = trades,
+                    startedAtMillis = account?.lastActiveAtMillis
+                )
+            }.collect { snapshot ->
+                if (!snapshot.isActive) {
                     stopSelfSafely()
                     return@collect
                 }
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                manager?.notify(NOTIFICATION_ID, buildNotification(tracked, trades))
+                manager?.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(
+                        trackedCoins = snapshot.trackedCoins,
+                        activeTrades = snapshot.activeTrades,
+                        startedAtMillis = snapshot.startedAtMillis
+                    )
+                )
             }
         }
     }
+
+    private data class NotificationSnapshot(
+        val isActive: Boolean,
+        val trackedCoins: List<MarketCoinTarget>,
+        val activeTrades: List<SimulatedTrade>,
+        val startedAtMillis: Long?
+    )
 
     private fun stopSelfSafely() {
         simBotSessionManager.setBackgroundServiceActive(false)
@@ -132,24 +159,33 @@ class SimBotForegroundService : Service() {
 
     private fun ensureChannel() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        // Clean up legacy low-importance channel that hid the status bar icon on several OEMs.
+        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.simbot_fgs_channel_name),
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = getString(R.string.simbot_fgs_channel_description)
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.createNotificationChannel(channel)
     }
 
     private fun buildNotification(
         trackedCoins: List<MarketCoinTarget>,
-        activeTrades: List<SimulatedTrade>
+        activeTrades: List<SimulatedTrade>,
+        startedAtMillis: Long?
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_SIMBOT, true)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             this,
@@ -168,15 +204,14 @@ class SimBotForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val symbolsText = trackedCoins
+        val distinctSymbols = trackedCoins
             .mapNotNull { coin ->
                 coin.symbol.trim().uppercase(Locale.US).ifEmpty {
                     coin.coinId.trim().uppercase(Locale.US).ifEmpty { null }
                 }
             }
             .distinct()
-            .take(3)
-            .joinToString(", ")
+        val symbolsText = distinctSymbols.take(3).joinToString(", ")
 
         val contentText = when {
             symbolsText.isNotEmpty() && activeTrades.isNotEmpty() -> {
@@ -194,15 +229,33 @@ class SimBotForegroundService : Service() {
             }
         }
 
+        val subText = when {
+            activeTrades.isNotEmpty() -> getString(R.string.simbot_fgs_subtext_active_trades, activeTrades.size)
+            distinctSymbols.isNotEmpty() -> getString(R.string.simbot_fgs_subtext_monitoring, distinctSymbols.size)
+            else -> null
+        }
+
+        val chronometerBase = startedAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sim_bot_24dp)
+            .setLargeIcon(getOrCreateLargeIcon())
+            .setColor(STATUS_ACCENT_COLOR)
             .setContentTitle(getString(R.string.simbot_fgs_notification_title))
             .setContentText(contentText)
+            .apply {
+                if (subText != null) setSubText(subText)
+            }
+            .setShowWhen(true)
+            .setWhen(chronometerBase)
+            .setUsesChronometer(true)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentPendingIntent)
             .addAction(
                 0,
@@ -212,12 +265,29 @@ class SimBotForegroundService : Service() {
             .build()
     }
 
+    private fun getOrCreateLargeIcon(): Bitmap? {
+        cachedLargeIcon?.let { return it }
+        val baseDrawable = ContextCompat.getDrawable(this, R.drawable.ic_sim_bot_24dp) ?: return null
+        val drawable = DrawableCompat.wrap(baseDrawable.mutate())
+        DrawableCompat.setTint(drawable, STATUS_ACCENT_COLOR)
+        val sizePx = (48f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val inset = (sizePx * 0.08f).toInt()
+        drawable.setBounds(inset, inset, sizePx - inset, sizePx - inset)
+        drawable.draw(canvas)
+        cachedLargeIcon = bitmap
+        return bitmap
+    }
+
     companion object {
-        const val CHANNEL_ID = "simbot_active_channel"
+        private const val LEGACY_CHANNEL_ID = "simbot_active_channel"
+        const val CHANNEL_ID = "simbot_active_channel_v2"
         const val NOTIFICATION_ID = 4107
         const val ACTION_START_BOT = "br.com.terras.app.cryptotrend.simbot.ACTION_START"
         const val ACTION_PAUSE_BOT = "br.com.terras.app.cryptotrend.simbot.ACTION_PAUSE"
         private const val REQUEST_CODE_OPEN_APP = 4108
         private const val REQUEST_CODE_PAUSE_BOT = 4109
+        private val STATUS_ACCENT_COLOR = Color.parseColor("#FBBF24")
     }
 }

@@ -201,19 +201,29 @@ class SimBotEngineTest {
             SimBotEngine.selectEligibleSetup(buy35, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L)
         )
 
-        // Score 24 (early BUY signal): rejected by Moderate (>=30), accepted by Advanced (>=20)
-        val buy24 = longSignal(score = 24, rr = 1.32)
+        // Score 29: rejected by both Moderate (>=30) and calibrated Advanced (>=30)
+        val buy29 = longSignal(score = 29, rr = 1.32)
         assertEquals(
             SimSetupSkipReason.SCORE_BELOW_MIN,
-            SimBotEngine.evaluateSetupWithReason(buy24, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
+            SimBotEngine.evaluateSetupWithReason(buy29, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
+        )
+        assertEquals(
+            SimSetupSkipReason.SCORE_BELOW_MIN,
+            SimBotEngine.evaluateSetupWithReason(buy29, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L).skipReason
+        )
+        // Score 32 with RR 1.32: rejected by Moderate (RR < 1.4), accepted by Advanced (score >= 30, RR >= 1.3)
+        val buy32 = longSignal(score = 32, rr = 1.32)
+        assertEquals(
+            SimSetupSkipReason.RR_BELOW_MIN,
+            SimBotEngine.evaluateSetupWithReason(buy32, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
         )
         assertNotNull(
-            SimBotEngine.selectEligibleSetup(buy24, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)
+            SimBotEngine.selectEligibleSetup(buy32, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)
         )
     }
 
     @Test
-    fun `advanced profile allows conditional setups and small real-balance accounts arm orders`() {
+    fun `advanced profile rejects conditional setups after M2 calibration and small real-balance accounts arm orders`() {
         val conditionalSignal = longSignal(score = 38, rr = 1.4).copy(
             setups = listOf(
                 SimSetupCandidateInput(
@@ -236,8 +246,9 @@ class SimBotEngineTest {
             SimSetupSkipReason.NO_ELIGIBLE_STATUS,
             SimBotEngine.evaluateSetupWithReason(conditionalSignal, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
         )
-        assertNotNull(
-            SimBotEngine.selectEligibleSetup(conditionalSignal, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)
+        assertEquals(
+            SimSetupSkipReason.NO_ELIGIBLE_STATUS,
+            SimBotEngine.evaluateSetupWithReason(conditionalSignal, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L).skipReason
         )
 
         // Small $30 equity pulled from real coin balance should still arm under Conservative ($7.50 notional >= $1.00 floor)
@@ -1349,7 +1360,7 @@ class SimBotEngineTest {
     @Test
     fun `pre-TP1 5-pillar defense ignores noise or conflicting signals and protects on confirmed confluence reversal`() {
         val account0 = sampleAccount(profile = SimBotRiskProfile.MODERATE)
-        // Exact user scenario: SHORT executed at $46,892, TP1 at $45,856 (2.21%), SL at $47,600
+        // Sub-0.80% MFE scenario: SHORT at $46,892, TP1 at $46,400 (1.05%), SL at $47,250 (0.76%)
         val shortBase = shortSignal(score = -70, price = 46_892.0).copy(
             coinId = "bitcoin",
             coinSymbol = "BTC",
@@ -1363,10 +1374,10 @@ class SimBotEngineTest {
                     entryLow = 46_850.0,
                     entryHigh = 46_930.0,
                     entryTriggerPrice = 46_892.0,
-                    stopLossPrice = 47_600.0,
-                    target1Price = 45_856.0,
-                    target2Price = 44_900.0,
-                    riskRewardRatio = 1.46,
+                    stopLossPrice = 47_250.0,
+                    target1Price = 46_400.0,
+                    target2Price = 45_900.0,
+                    riskRewardRatio = 1.37,
                     anchor = "VWAP",
                     isRecommended = true
                 )
@@ -1375,10 +1386,10 @@ class SimBotEngineTest {
         val armed = SimBotEngine.armTrade(account0, shortBase, shortBase.setups.first(), 1_000L)!!
         val opened = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 46_892.0, 2_000L)!!
 
-        // 1) Price drops to $46,200 (66.8% of the way to TP1 $45,856) while 5-pillar confluence stays bearish (-35):
-        //    Stop Loss MUST stay intact at $47,600!
+        // 1) Price drops to $46,560 (~0.71% MFE < 0.80% profit lock, 67.5% of the way to TP1) while confluence stays bearish (-35):
+        //    Stop Loss MUST stay intact at $47,250!
         val stillBearishSignal = shortBase.copy(
-            currentPriceUsd = 46_200.0,
+            currentPriceUsd = 46_560.0,
             score = -35,
             agreementPercent = 72,
             hasConflict = false
@@ -1386,17 +1397,17 @@ class SimBotEngineTest {
         val afterDip = SimBotEngine.onPriceTick(
             account = opened.updatedAccount,
             trade = opened.updatedTrade,
-            currentPrice = 46_200.0,
+            currentPrice = 46_560.0,
             nowMillis = 30_000L,
             signal = stillBearishSignal,
             adverseFlowSustained = true
         )!!
-        assertEquals(47_600.0, afterDip.updatedTrade.currentStopLossPrice, 0.01)
+        assertEquals(47_250.0, afterDip.updatedTrade.currentStopLossPrice, 0.01)
         assertTrue(afterDip.events.isEmpty())
 
         // 2) Unsustained 1-tick flip (adverseFlowSustained = false) MUST NOT move stop yet
         val reversedConfluenceSignal = shortBase.copy(
-            currentPriceUsd = 46_350.0,
+            currentPriceUsd = 46_600.0,
             score = 32,
             verdict = "BUY",
             agreementPercent = 70,
@@ -1405,21 +1416,21 @@ class SimBotEngineTest {
         val unsustained = SimBotEngine.onPriceTick(
             account = afterDip.updatedAccount,
             trade = afterDip.updatedTrade,
-            currentPrice = 46_350.0,
+            currentPrice = 46_600.0,
             nowMillis = 40_000L,
             signal = reversedConfluenceSignal,
             adverseFlowSustained = false
         )
         if (unsustained != null) {
-            assertEquals(47_600.0, unsustained.updatedTrade.currentStopLossPrice, 0.01)
+            assertEquals(47_250.0, unsustained.updatedTrade.currentStopLossPrice, 0.01)
         }
 
-        // 3) Sustained 5-pillar confluence reversal (score +32, 70% agreement, no conflict) after reaching $46,200:
-        //    Stop moves defensively to fee-safe Break-Even (~$46,774.77)
+        // 3) Sustained 5-pillar confluence reversal (score +32, 70% agreement, no conflict) after reaching 67.5% to TP1:
+        //    Stop moves defensively to fee-safe Break-Even
         val defended = SimBotEngine.onPriceTick(
             account = afterDip.updatedAccount,
             trade = afterDip.updatedTrade,
-            currentPrice = 46_400.0,
+            currentPrice = 46_650.0,
             nowMillis = 75_000L,
             signal = reversedConfluenceSignal,
             adverseFlowSustained = true
@@ -1427,7 +1438,7 @@ class SimBotEngineTest {
         val expectedBe = SimBotEngine.calculateBreakEvenStopPrice(
             direction = SimTradeDirection.SHORT,
             avgEntryPrice = 46_892.0,
-            target1Price = 45_856.0,
+            target1Price = 46_400.0,
             feeRate = SIM_BOT_DEFAULT_FEE_RATE
         )
         assertEquals(expectedBe, defended.updatedTrade.currentStopLossPrice, 0.01)
@@ -1452,22 +1463,39 @@ class SimBotEngineTest {
     @Test
     fun `pre-TP1 5-pillar defense rejects conflicting, weak, or low-agreement signals to avoid whipsaw stops`() {
         val account0 = sampleAccount(profile = SimBotRiskProfile.MODERATE)
-        val shortBase = shortSignal(score = -70, price = 100.0)
+        // Entry 100.0, SL 101.2 (1.2%), TP1 99.0 (1.0%), dip to 99.35 (0.65% MFE < 0.80% lock, 65% to TP1)
+        val shortBase = shortSignal(score = -70, price = 100.0).copy(
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.SHORT,
+                    status = "READY",
+                    entryLow = 99.9,
+                    entryHigh = 100.1,
+                    entryTriggerPrice = 100.0,
+                    stopLossPrice = 101.2,
+                    target1Price = 99.0,
+                    target2Price = 98.0,
+                    riskRewardRatio = 1.4,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            )
+        )
         val armed = SimBotEngine.armTrade(account0, shortBase, shortBase.setups.first(), 1_000L)!!
-        val opened = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 101.0, 2_000L)!!
-        // Record 70% progress toward TP1 ($96 -> 5.0 span, 3.5 gain -> $97.5)
-        val afterDip = SimBotEngine.onPriceTick(opened.updatedAccount, opened.updatedTrade, 97.5, 3_000L)!!
+        val opened = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 100.0, 2_000L)!!
+        val afterDip = SimBotEngine.onPriceTick(opened.updatedAccount, opened.updatedTrade, 99.35, 3_000L)!!
 
         // Conflicting pillars (hasConflict = true) -> rejected
-        val conflicting = shortBase.copy(currentPriceUsd = 98.5, score = 40, agreementPercent = 75, hasConflict = true)
+        val conflicting = shortBase.copy(currentPriceUsd = 99.5, score = 40, agreementPercent = 75, hasConflict = true)
         assertTrue(!SimBotEngine.isConfluenceReversedAgainstTrade(afterDip.updatedTrade, conflicting))
 
         // Weak opposite score (+15 < 25) -> rejected
-        val weak = shortBase.copy(currentPriceUsd = 98.5, score = 15, agreementPercent = 75, hasConflict = false)
+        val weak = shortBase.copy(currentPriceUsd = 99.5, score = 15, agreementPercent = 75, hasConflict = false)
         assertTrue(!SimBotEngine.isConfluenceReversedAgainstTrade(afterDip.updatedTrade, weak))
 
         // Low agreement across pillars (50% < 60%) -> rejected
-        val lowAgreement = shortBase.copy(currentPriceUsd = 98.5, score = 35, agreementPercent = 50, hasConflict = false)
+        val lowAgreement = shortBase.copy(currentPriceUsd = 99.5, score = 35, agreementPercent = 50, hasConflict = false)
         assertTrue(!SimBotEngine.isConfluenceReversedAgainstTrade(afterDip.updatedTrade, lowAgreement))
 
         // None of these should alter Stop Loss
@@ -1475,11 +1503,178 @@ class SimBotEngineTest {
             SimBotEngine.onPriceTick(
                 account = afterDip.updatedAccount,
                 trade = afterDip.updatedTrade,
-                currentPrice = 98.5,
+                currentPrice = 99.5,
                 nowMillis = 60_000L,
                 signal = conflicting,
                 adverseFlowSustained = true
             )
+        )
+    }
+
+    @Test
+    fun `M1 cancels delayed armed fill when signal flips or decays below minScore and expires ADVANCED orders in 20m`() {
+        val account0 = sampleAccount(profile = SimBotRiskProfile.ADVANCED)
+        val signal = longSignal(score = 36, price = 100.0).copy(atrPercent = 1.0)
+        val armed = SimBotEngine.armTrade(account0, signal, signal.setups.first(), 10_000L)!!
+
+        // ADVANCED expiration is calibrated to 20 minutes
+        assertEquals(20L * 60L * 1000L, armed.updatedTrade.expiresAtMillis - armed.updatedTrade.createdAtMillis)
+
+        // Delayed fill (>= 1s) with flipped score -> CANCELLED (SIGNAL_INVALIDATED)
+        val flipped = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 99.0,
+            nowMillis = 15_000L,
+            signal = signal.copy(score = -18, currentPriceUsd = 99.0)
+        )!!
+        assertEquals(SimTradeStatus.CANCELLED, flipped.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, flipped.updatedTrade.closeReason)
+
+        // Delayed fill with score dropped below minScore (22 < 30) -> CANCELLED
+        val decayed = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 99.0,
+            nowMillis = 15_000L,
+            signal = signal.copy(score = 22, currentPriceUsd = 99.0)
+        )!!
+        assertEquals(SimTradeStatus.CANCELLED, decayed.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, decayed.updatedTrade.closeReason)
+
+        // Delayed fill with healthy score (>= 30, same direction, no conflict) -> EXECUTED
+        val valid = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 99.0,
+            nowMillis = 15_000L,
+            signal = signal.copy(score = 34, currentPriceUsd = 99.0)
+        )!!
+        assertEquals(SimTradeStatus.OPEN, valid.updatedTrade.status)
+
+        // Instant fill (< 1s) executes even if score briefly ticks down
+        val instant = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 99.0,
+            nowMillis = 10_500L,
+            signal = signal.copy(score = 22, currentPriceUsd = 99.0)
+        )!!
+        assertEquals(SimTradeStatus.OPEN, instant.updatedTrade.status)
+    }
+
+    @Test
+    fun `M3 enforces 15m post-SL_FULL cooldown on ADVANCED and rejects micro stops tighter than 0_60pct`() {
+        val signal = longSignal(score = 35, price = 100.0).copy(atrPercent = 1.0)
+        val closedAt = 100_000L
+
+        // Normal close (win/BE): after 4 min (> 3m cooldown) -> allowed
+        assertNotNull(
+            SimBotEngine.selectEligibleSetup(
+                signal = signal,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = emptyList(),
+                lastClosedAtMillis = closedAt,
+                nowMillis = closedAt + 4L * 60L * 1000L,
+                lastClosedWasStopLoss = false
+            )
+        )
+
+        // SL_FULL close: after 4 min (< 15m stopLossCooldown) -> blocked with COOLDOWN_ACTIVE
+        assertEquals(
+            SimSetupSkipReason.COOLDOWN_ACTIVE,
+            SimBotEngine.evaluateSetupWithReason(
+                signal = signal,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = emptyList(),
+                lastClosedAtMillis = closedAt,
+                nowMillis = closedAt + 4L * 60L * 1000L,
+                lastClosedWasStopLoss = true
+            ).skipReason
+        )
+        // After 16 min (> 15m stopLossCooldown) -> allowed
+        assertNotNull(
+            SimBotEngine.selectEligibleSetup(
+                signal = signal,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = emptyList(),
+                lastClosedAtMillis = closedAt,
+                nowMillis = closedAt + 16L * 60L * 1000L,
+                lastClosedWasStopLoss = true
+            )
+        )
+
+        // Micro stop (0.35% < 0.60% floor) -> rejected with INVALID_GEOMETRY
+        val microStopSignal = signal.copy(
+            setups = listOf(
+                signal.setups.first().copy(
+                    entryLow = 99.8,
+                    entryHigh = 100.0,
+                    entryTriggerPrice = 99.9,
+                    stopLossPrice = 99.55, // 0.35% stop distance
+                    target1Price = 100.5,
+                    target2Price = 101.0,
+                    riskRewardRatio = 1.7
+                )
+            )
+        )
+        assertEquals(
+            SimSetupSkipReason.INVALID_GEOMETRY,
+            SimBotEngine.evaluateSetupWithReason(
+                signal = microStopSignal,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = emptyList(),
+                lastClosedAtMillis = null,
+                nowMillis = closedAt + 20L * 60L * 1000L
+            ).skipReason
+        )
+    }
+
+    @Test
+    fun `M4 locks fee-safe positive break-even at 0_80pct MFE and trails stop further at 1_15pct MFE`() {
+        val account0 = sampleAccount(profile = SimBotRiskProfile.ADVANCED)
+        val signal = longSignal(score = 40, price = 100.0).copy(
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.LONG,
+                    status = "READY",
+                    entryLow = 99.9,
+                    entryHigh = 100.1,
+                    entryTriggerPrice = 100.0,
+                    stopLossPrice = 98.8, // 1.2% SL
+                    target1Price = 102.0, // 2.0% TP1
+                    target2Price = 104.0,
+                    riskRewardRatio = 1.67,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            )
+        )
+        val armed = SimBotEngine.armTrade(account0, signal, signal.setups.first(), 1_000L)!!
+        val opened = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 100.0, 2_000L)!!
+
+        // Reach +0.90% MFE ($100.90) without any confluence reversal -> moves stop to fee-safe positive BE ($100.30)
+        val lockedBe = SimBotEngine.onPriceTick(opened.updatedAccount, opened.updatedTrade, 100.90, 3_000L)!!
+        assertEquals(100.30, lockedBe.updatedTrade.currentStopLossPrice, 0.01)
+        assertTrue(lockedBe.events.any { it.type == SimTradeEventType.PRE_TP1_DEFENSE_STOP_MOVED })
+
+        // Extend to +1.30% MFE ($101.30) -> trails stop higher monotonically (~$100.585)
+        val trailed = SimBotEngine.onPriceTick(lockedBe.updatedAccount, lockedBe.updatedTrade, 101.30, 4_000L)!!
+        assertTrue(
+            "Expected trailing stop (${trailed.updatedTrade.currentStopLossPrice}) > BE (100.30)",
+            trailed.updatedTrade.currentStopLossPrice > 100.35
+        )
+        assertTrue(trailed.events.any { it.type == SimTradeEventType.TRAILING_STOP_MOVED })
+
+        // Reversal back to locked stop exits with DEFENSIVE_BE and positive net PnL after round-trip fees
+        val stopLevel = trailed.updatedTrade.currentStopLossPrice
+        val closed = SimBotEngine.onPriceTick(trailed.updatedAccount, trailed.updatedTrade, stopLevel, 5_000L)!!
+        assertEquals(SimTradeStatus.CLOSED, closed.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.DEFENSIVE_BE, closed.updatedTrade.closeReason)
+        assertTrue(
+            "Expected net PnL > 0 after round-trip fees, got ${closed.updatedTrade.realizedPnlUsd}",
+            closed.updatedTrade.realizedPnlUsd > 0.0
         )
     }
 }

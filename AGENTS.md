@@ -56,3 +56,8 @@ Follow these rules on every feature, screen, or refactor in this repository.
     3. `.navigationBarsPadding()` and `.imePadding()` **before** `.verticalScroll(rememberScrollState())` (so the scroll viewport stops cleanly above the gesture bar and keyboard instead of clipping/leaking).
     4. `.padding(horizontal = 20.dp)` and `.padding(bottom = AppBottomSpacing.BottomActionPadding)`.
 
+## 8. SimBot Calibration Log (Mandatory)
+- **Before analyzing any new SimBot report JSON**, ALWAYS read `/docs/simbot-calibration-log.md` first using `view_file`.
+- Compare the new report side-by-side against the previous baseline(s) using the same breakdowns (instant `<1s` vs delayed `>=1s` fills, `|score|` floor vs above, coin, direction, close reason, realized R:R `avgWin / |avgLoss|`, `MFE >= 0.90%` reversals, post-stop bursts, and `hadAppPause`).
+- Track which calibration items (`M0`, `M1`, ...) were active during each run.
+- Append every new report and its comparison deltas to `/docs/simbot-calibration-log.md`, and mark improvement items `[x]` only after they are actually implemented in code.

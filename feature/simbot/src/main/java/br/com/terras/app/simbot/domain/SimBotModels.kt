@@ -32,6 +32,8 @@ data class SimBotProfileSpec(
     val blockedAlerts: Set<String>,
     val expirationMillis: Long,
     val cooldownMillis: Long,
+    val stopLossCooldownMillis: Long,
+    val minStopDistancePct: Double = 0.60,
     val maxEntryDistanceAtrMultiple: Double,
     val maxEntryDistancePctCap: Double,
     val highVolMaxEntryDistancePctCap: Double,
@@ -46,6 +48,8 @@ data class SimBotProfileSpec(
     val trailingActivationProgress: Double,
     val trailingAtrMultiple: Double,
     val preTp1DefenseMinProgress: Double,
+    val profitLockActivationMfePct: Double = 0.80,
+    val profitLockTrailingStartMfePct: Double = 1.15,
     val feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE,
     val moveStopToBreakEvenAfterTp1: Boolean = true
 )
@@ -78,6 +82,8 @@ object SimBotProfileMatrix {
             ),
             expirationMillis = 4L * 60L * 60L * 1000L, // 4h intraday limit
             cooldownMillis = 15L * 60L * 1000L,
+            stopLossCooldownMillis = 30L * 60L * 1000L,
+            minStopDistancePct = 0.60,
             maxEntryDistanceAtrMultiple = 1.4,
             maxEntryDistancePctCap = 2.0,
             highVolMaxEntryDistancePctCap = 3.5,
@@ -91,7 +97,9 @@ object SimBotProfileMatrix {
             dipReentryMinScore = 60,
             trailingActivationProgress = 0.35,
             trailingAtrMultiple = 0.90,
-            preTp1DefenseMinProgress = 0.50
+            preTp1DefenseMinProgress = 0.50,
+            profitLockActivationMfePct = 0.75,
+            profitLockTrailingStartMfePct = 1.10
         ),
         SimBotRiskProfile.MODERATE to SimBotProfileSpec(
             profile = SimBotRiskProfile.MODERATE,
@@ -111,6 +119,8 @@ object SimBotProfileMatrix {
             ),
             expirationMillis = 2L * 60L * 60L * 1000L, // 2h short-term limit
             cooldownMillis = 8L * 60L * 1000L,
+            stopLossCooldownMillis = 20L * 60L * 1000L,
+            minStopDistancePct = 0.60,
             maxEntryDistanceAtrMultiple = 1.2,
             maxEntryDistancePctCap = 1.8,
             highVolMaxEntryDistancePctCap = 3.0,
@@ -124,12 +134,14 @@ object SimBotProfileMatrix {
             dipReentryMinScore = 50,
             trailingActivationProgress = 0.45,
             trailingAtrMultiple = 1.10,
-            preTp1DefenseMinProgress = 0.55
+            preTp1DefenseMinProgress = 0.55,
+            profitLockActivationMfePct = 0.80,
+            profitLockTrailingStartMfePct = 1.15
         ),
         SimBotRiskProfile.ADVANCED to SimBotProfileSpec(
             profile = SimBotRiskProfile.ADVANCED,
             riskPerTradePct = 0.02, // 2.0%
-            minScore = 20,
+            minScore = 30,
             minRiskReward = 1.3,
             tp1Fraction = 0.40,
             tp2Fraction = 0.60,
@@ -137,10 +149,12 @@ object SimBotProfileMatrix {
             maxActiveTradesPerCoin = 3,
             maxExposurePct = 0.50,
             allowBreakout = true,
-            allowConditionalStatus = true,
+            allowConditionalStatus = false,
             blockedAlerts = setOf("SPOOFING_RISK"),
-            expirationMillis = 60L * 60L * 1000L, // 1h short-term active limit
+            expirationMillis = 20L * 60L * 1000L, // 20m limit to prevent stale delayed fills
             cooldownMillis = 3L * 60L * 1000L,
+            stopLossCooldownMillis = 15L * 60L * 1000L,
+            minStopDistancePct = 0.60,
             maxEntryDistanceAtrMultiple = 1.0,
             maxEntryDistancePctCap = 1.4,
             highVolMaxEntryDistancePctCap = 2.5,
@@ -154,7 +168,9 @@ object SimBotProfileMatrix {
             dipReentryMinScore = 45,
             trailingActivationProgress = 0.50,
             trailingAtrMultiple = 1.30,
-            preTp1DefenseMinProgress = 0.60
+            preTp1DefenseMinProgress = 0.60,
+            profitLockActivationMfePct = 0.80,
+            profitLockTrailingStartMfePct = 1.15
         )
     )
 

@@ -34,7 +34,9 @@ import br.com.terras.app.simbot.presentation.SimCalibrationReportScreen
 fun NavigationGraph(
     navController: NavHostController,
     analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
-    rewardedAdController: RewardedAdController = NoOpRewardedAdController
+    rewardedAdController: RewardedAdController = NoOpRewardedAdController,
+    openSimBotRequest: Boolean = false,
+    onConsumeOpenSimBotRequest: () -> Unit = {}
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     var lastTrackedScreen by remember { mutableStateOf<String?>(null) }
@@ -42,6 +44,20 @@ fun NavigationGraph(
     val gateAiWithAd: (() -> Unit) -> Unit = remember(rewardedAdController) {
         { onUnlocked ->
             rewardedAdController.showForAiAnalysis(onRewardGranted = onUnlocked)
+        }
+    }
+
+    LaunchedEffect(openSimBotRequest) {
+        if (openSimBotRequest) {
+            pendingPortfolioSimulatedTab = true
+            navController.navigate(Screen.Portfolio) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onConsumeOpenSimBotRequest()
         }
     }
 

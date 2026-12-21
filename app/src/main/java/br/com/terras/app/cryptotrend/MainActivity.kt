@@ -1,8 +1,10 @@
 package br.com.terras.app.cryptotrend
 
+import android.Manifest
 import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -11,8 +13,10 @@ import android.view.animation.PathInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -69,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.animation.doOnEnd
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private var isFirstFrameReady = false
     private var startSplashEntrance by mutableStateOf(false)
     private var pendingAlertCoinId by mutableStateOf<String?>(null)
+    private var pendingOpenSimBot by mutableStateOf(false)
     private val settingsViewModel: AppSettingsViewModel by viewModels()
 
     @javax.inject.Inject
@@ -155,6 +161,7 @@ class MainActivity : ComponentActivity() {
         (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
         configureAppCheck(this, intent)
         pendingAlertCoinId = extractAlertCoinId(intent)
+        pendingOpenSimBot = extractOpenSimBot(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -164,6 +171,11 @@ class MainActivity : ComponentActivity() {
             val activeAlertsCount by settingsViewModel.activeAlertsCount.collectAsStateWithLifecycle()
             val isLoadingRewardedAd by rewardedAdController.isLoadingAd.collectAsStateWithLifecycle()
             val isSimBotActive by simBotSessionManager.isBotActive.collectAsStateWithLifecycle()
+
+            var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { /* Foreground service already handles granted/denied gracefully. */ }
 
             DisposableEffect(isSimBotActive) {
                 if (isSimBotActive) {
@@ -195,6 +207,26 @@ class MainActivity : ComponentActivity() {
                     kotlinx.coroutines.delay(350L)
                     if (!startSplashEntrance) {
                         startSplashEntrance = true
+                    }
+                }
+
+                // Request POST_NOTIFICATIONS on Android 13+ when the bot starts so the status-bar
+                // icon beside the notch stays visible outside the app.
+                LaunchedEffect(isSimBotActive, showSplash) {
+                    if (
+                        isSimBotActive &&
+                        !showSplash &&
+                        !hasRequestedNotificationPermission &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            hasRequestedNotificationPermission = true
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
                     }
                 }
 
@@ -243,6 +275,8 @@ class MainActivity : ComponentActivity() {
                             showSplash = showSplash,
                             pendingAlertCoinId = pendingAlertCoinId,
                             onConsumePendingAlertCoinId = { pendingAlertCoinId = null },
+                            pendingOpenSimBot = pendingOpenSimBot,
+                            onConsumePendingOpenSimBot = { pendingOpenSimBot = false },
                             settingsState = settingsState,
                             activeAlertsCount = activeAlertsCount,
                             onSelectThemeMode = settingsViewModel::setThemeMode,
@@ -311,16 +345,24 @@ class MainActivity : ComponentActivity() {
         extractAlertCoinId(intent)?.let { coinId ->
             pendingAlertCoinId = coinId
         }
+        if (extractOpenSimBot(intent)) {
+            pendingOpenSimBot = true
+        }
     }
 
     private fun extractAlertCoinId(intent: Intent?): String? =
         intent?.getStringExtra(EXTRA_ALERT_COIN_ID)?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun extractOpenSimBot(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_OPEN_SIMBOT, false) == true
 
     @Composable
     fun MainScreenView(
         showSplash: Boolean = false,
         pendingAlertCoinId: String? = null,
         onConsumePendingAlertCoinId: () -> Unit = {},
+        pendingOpenSimBot: Boolean = false,
+        onConsumePendingOpenSimBot: () -> Unit = {},
         settingsState: AppSettingsState = AppSettingsState(),
         activeAlertsCount: Int = 0,
         onSelectThemeMode: (AppThemeMode) -> Unit = {},
@@ -472,6 +514,15 @@ class MainActivity : ComponentActivity() {
                 },
                 LocalLiquidGlassBackdrop provides liquidGlassBackdrop
             ) {
+                var localOpenSimBotRequest by remember { mutableStateOf(false) }
+
+                LaunchedEffect(pendingOpenSimBot, showSplash) {
+                    if (pendingOpenSimBot && !showSplash) {
+                        localOpenSimBotRequest = true
+                        onConsumePendingOpenSimBot()
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -488,7 +539,9 @@ class MainActivity : ComponentActivity() {
                         NavigationGraph(
                             navController = navController,
                             analyticsTracker = analyticsTracker,
-                            rewardedAdController = rewardedAdController
+                            rewardedAdController = rewardedAdController,
+                            openSimBotRequest = localOpenSimBotRequest,
+                            onConsumeOpenSimBotRequest = { localOpenSimBotRequest = false }
                         )
                     }
 
@@ -579,5 +632,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ALERT_COIN_ID = "extra_alert_coin_id"
+        const val EXTRA_OPEN_SIMBOT = "extra_open_simbot"
     }
 }

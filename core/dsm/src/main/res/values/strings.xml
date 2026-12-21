@@ -1202,7 +1202,7 @@
     <string name="simbot_reset_dialog_keep_history">Keep past trades in the calibration report</string>
     <string name="simbot_reset_dialog_confirm">Apply</string>
     <string name="simbot_reset_dialog_cancel">Cancel</string>
-    <string name="simbot_report_title">Calibration Report</string>
+    <string name="simbot_report_title">Report</string>
     <string name="simbot_report_empty_title">No closed simulated trades yet</string>
     <string name="simbot_report_empty_subtitle">Run the bot in real time and close trades to unlock equity curves and pillar diagnostics.</string>
     <string name="simbot_report_equity_curve">Equity curve</string>
@@ -1237,9 +1237,11 @@
     <string name="simbot_duration_min">%1$dm</string>
     <string name="simbot_fgs_channel_name">Active simulation bot</string>
     <string name="simbot_fgs_channel_description">Keeps real-time market monitoring active while the simulation bot is running.</string>
-    <string name="simbot_fgs_notification_title">Simulation bot active</string>
+    <string name="simbot_fgs_notification_title">The bot is working for you</string>
     <string name="simbot_fgs_notification_monitoring">Monitoring %1$s in real time</string>
     <string name="simbot_fgs_notification_monitoring_with_trades">Monitoring %1$s • %2$d active</string>
     <string name="simbot_fgs_notification_idle">Connected to real-time market feed</string>
     <string name="simbot_fgs_action_pause">Pause</string>
+    <string name="simbot_fgs_subtext_active_trades">%1$d active</string>
+    <string name="simbot_fgs_subtext_monitoring">%1$d coins</string>
 </resources>
