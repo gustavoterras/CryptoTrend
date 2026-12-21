@@ -12,7 +12,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -86,9 +88,18 @@ class SimBotForegroundService : Service() {
         }.isSuccess
 
         if (!startedForeground) {
+            Log.w(TAG, "Failed to promote SimBotForegroundService to foreground")
             simBotSessionManager.setBackgroundServiceActive(false)
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        // Explicitly re-post so Android 13+/14 immediately displays the status-bar icon after permission grant or refresh.
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        runCatching {
+            manager?.notify(NOTIFICATION_ID, initialNotification)
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to post SimBot notification", error)
         }
 
         simBotSessionManager.setBackgroundServiceActive(true)
@@ -159,9 +170,11 @@ class SimBotForegroundService : Service() {
 
     private fun ensureChannel() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        // Clean up legacy low-importance channel that hid the status bar icon on several OEMs.
-        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        // Clean up legacy channels so devices never inherit a muted/hidden status-bar icon config.
+        LEGACY_CHANNEL_IDS.forEach { legacyId ->
+            if (manager.getNotificationChannel(legacyId) != null) {
+                manager.deleteNotificationChannel(legacyId)
+            }
         }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
@@ -237,6 +250,11 @@ class SimBotForegroundService : Service() {
 
         val chronometerBase = startedAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
 
+        val liveUpdateExtras = Bundle().apply {
+            // Official AOSP Notification.EXTRA_REQUEST_PROMOTED_ONGOING (Android 16/17 Live Updates chip)
+            putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sim_bot_24dp)
             .setLargeIcon(getOrCreateLargeIcon())
@@ -250,12 +268,12 @@ class SimBotForegroundService : Service() {
             .setWhen(chronometerBase)
             .setUsesChronometer(true)
             .setOngoing(true)
-            .setSilent(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addExtras(liveUpdateExtras)
             .setContentIntent(contentPendingIntent)
             .addAction(
                 0,
@@ -281,13 +299,19 @@ class SimBotForegroundService : Service() {
     }
 
     companion object {
-        private const val LEGACY_CHANNEL_ID = "simbot_active_channel"
-        const val CHANNEL_ID = "simbot_active_channel_v2"
+        private const val TAG = "SimBotFgs"
+        private val LEGACY_CHANNEL_IDS = listOf(
+            "simbot_active_channel",
+            "simbot_active_channel_v2"
+        )
+        const val CHANNEL_ID = "simbot_active_channel_v3"
         const val NOTIFICATION_ID = 4107
         const val ACTION_START_BOT = "br.com.terras.app.cryptotrend.simbot.ACTION_START"
+        const val ACTION_REFRESH_NOTIFICATION = "br.com.terras.app.cryptotrend.simbot.ACTION_REFRESH"
         const val ACTION_PAUSE_BOT = "br.com.terras.app.cryptotrend.simbot.ACTION_PAUSE"
         private const val REQUEST_CODE_OPEN_APP = 4108
         private const val REQUEST_CODE_PAUSE_BOT = 4109
+        private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
         private val STATUS_ACCENT_COLOR = Color.parseColor("#FBBF24")
     }
 }

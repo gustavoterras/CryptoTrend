@@ -45,16 +45,24 @@ class SimBotServiceController @Inject constructor(
     fun syncIfNeeded() {
         simBotMarketCoordinator.ensureStarted()
         if (simBotSessionManager.isBotActive.value) {
-            startForegroundServiceSafe()
+            startForegroundServiceSafe(SimBotForegroundService.ACTION_START_BOT)
         }
     }
 
-    private fun startForegroundServiceSafe() {
+    fun refreshNotification() {
+        if (simBotSessionManager.isBotActive.value) {
+            startForegroundServiceSafe(SimBotForegroundService.ACTION_REFRESH_NOTIFICATION)
+        }
+    }
+
+    private fun startForegroundServiceSafe(action: String = SimBotForegroundService.ACTION_START_BOT) {
         val intent = Intent(context, SimBotForegroundService::class.java).apply {
-            action = SimBotForegroundService.ACTION_START_BOT
+            this.action = action
         }
         val started = runCatching {
             ContextCompat.startForegroundService(context, intent)
+        }.onFailure { error ->
+            android.util.Log.w("SimBotServiceCtrl", "Failed to start SimBotForegroundService ($action)", error)
         }.isSuccess
 
         simBotSessionManager.setBackgroundServiceActive(started)

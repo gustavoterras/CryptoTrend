@@ -175,7 +175,11 @@ class MainActivity : ComponentActivity() {
             var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
-            ) { /* Foreground service already handles granted/denied gracefully. */ }
+            ) { granted ->
+                if (granted) {
+                    simBotServiceController.refreshNotification()
+                }
+            }
 
             DisposableEffect(isSimBotActive) {
                 if (isSimBotActive) {
@@ -330,6 +334,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
+        simBotServiceController.refreshNotification()
     }
 
     override fun onStop() {
