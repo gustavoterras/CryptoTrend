@@ -126,9 +126,9 @@ import kotlin.math.sqrt
 object ChartIndicatorPalette {
     fun lineColor(role: IndicatorLineRole, isDark: Boolean): Color {
         return when (role) {
-            IndicatorLineRole.FAST -> if (isDark) Color(0xFFF5B731) else Color(0xFFD97706)
+            IndicatorLineRole.FAST -> if (isDark) Color(0xFFFFD028) else Color(0xFFF5B700)
             IndicatorLineRole.SLOW -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
-            IndicatorLineRole.BOLL_UPPER -> if (isDark) Color(0xFFF5B731) else Color(0xFFD97706)
+            IndicatorLineRole.BOLL_UPPER -> if (isDark) Color(0xFFFFD028) else Color(0xFFF5B700)
             IndicatorLineRole.BOLL_MIDDLE -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
             IndicatorLineRole.BOLL_LOWER -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
             IndicatorLineRole.VWAP -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
@@ -984,7 +984,7 @@ fun ChartIndicatorReadoutStrip(
 ) {
     val isDark = LocalIsDarkTheme.current
     val unavailableLabel = stringResource(R.string.chart_indicator_unavailable_value)
-    val upVolColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val upVolColor = if (isDark) Color(0xFF4BFF7A) else Color(0xFF00C853)
     val downVolColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
 
     var lastOverlayData by remember { mutableStateOf(overlayData) }

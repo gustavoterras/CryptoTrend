@@ -413,6 +413,6 @@ class SimBotForegroundService : Service() {
         private const val CHIP_ROTATION_INTERVAL_MS = 6_000L
         private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
         private const val EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText"
-        private val STATUS_ACCENT_COLOR = Color.parseColor("#FBBF24")
+        private val STATUS_ACCENT_COLOR = Color.parseColor("#FFD028")
     }
 }

@@ -48,10 +48,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,20 +86,20 @@ data class AllocationSlice(
 )
 
 private val DarkPortfolioChartPalette = listOf(
-    Color(0xFF1ED788),
-    Color(0xFFFBBF24),
+    Color(0xFF4BFF7A),
+    Color(0xFFFFD028),
     Color(0xFF38BDF8),
     Color(0xFFA78BFA),
-    Color(0xFFFB7185),
+    Color(0xFFFF5A52),
     Color(0xFF94A3B8)
 )
 
 private val LightPortfolioChartPalette = listOf(
-    Color(0xFF0D8756),
-    Color(0xFFF59E0B),
+    Color(0xFF00C853),
+    Color(0xFFF5B700),
     Color(0xFF0284C7),
     Color(0xFF7C3AED),
-    Color(0xFFE11D48),
+    Color(0xFFE04838),
     Color(0xFF64748B)
 )
 
@@ -125,9 +131,19 @@ fun AllocationDonutChart(
     val selectedSlice = remember(slices, selectedSliceId) {
         slices.firstOrNull { it.id == selectedSliceId }
     }
+    val isDark = LocalIsDarkTheme.current
     val trackColor = MaterialTheme.colorScheme.outlineVariant
     val latestSelectedSliceId by rememberUpdatedState(selectedSliceId)
     val latestOnSelectSlice by rememberUpdatedState(onSelectSlice)
+    val glowBlurPx = with(LocalDensity.current) { 8.dp.toPx() }
+    val glowPaint = remember(glowBlurPx) {
+        Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+            maskFilter = BlurMaskFilter(glowBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
 
     val sliceAngles = remember(slices) {
         val totalPct = slices.sumOf { it.percentage.toDouble() }.coerceAtLeast(0.0001)
@@ -239,6 +255,8 @@ fun AllocationDonutChart(
                         y = (size.height - arcDiameter) / 2f
                     )
                     val arcSize = Size(arcDiameter, arcDiameter)
+                    val arcRight = topLeft.x + arcSize.width
+                    val arcBottom = topLeft.y + arcSize.height
 
                     drawArc(
                         color = trackColor.copy(alpha = 0.45f),
@@ -255,6 +273,8 @@ fun AllocationDonutChart(
 
                     for (index in sliceAngles.indices) {
                         val slice = sliceAngles[index].first
+                        val isSelected = selectedSliceId == slice.id
+                        val hasSelection = selectedSliceId != null
                         val startDeg = animatedStartAngleStates[index].value
                         val animatedSweep = animatedSweepAngleStates[index].value * progress
                         val drawnSweep = (animatedSweep - gapDegrees).coerceAtLeast(
@@ -262,9 +282,35 @@ fun AllocationDonutChart(
                         )
                         if (drawnSweep > 0f) {
                             val strokeWidthPx = animatedStrokeWidthStates[index].value.toPx()
+                            val sliceAlpha = animatedAlphaStates[index].value
+                            val arcStart = -90f + startDeg + gapDegrees / 2f
+
+                            if (!hasSelection || isSelected) {
+                                val glowAlpha = when {
+                                    isSelected -> if (isDark) 0.72f else 0.40f
+                                    else -> if (isDark) 0.42f else 0.22f
+                                }
+                                val glowColorArgb = slice.color.copy(alpha = glowAlpha * sliceAlpha).toArgb()
+                                val glowStrokePx = strokeWidthPx * 1.25f
+                                drawIntoCanvas { canvas ->
+                                    glowPaint.strokeWidth = glowStrokePx
+                                    glowPaint.color = glowColorArgb
+                                    canvas.nativeCanvas.drawArc(
+                                        topLeft.x,
+                                        topLeft.y,
+                                        arcRight,
+                                        arcBottom,
+                                        arcStart,
+                                        drawnSweep,
+                                        false,
+                                        glowPaint
+                                    )
+                                }
+                            }
+
                             drawArc(
-                                color = slice.color.copy(alpha = animatedAlphaStates[index].value),
-                                startAngle = -90f + startDeg + gapDegrees / 2f,
+                                color = slice.color.copy(alpha = sliceAlpha),
+                                startAngle = arcStart,
                                 sweepAngle = drawnSweep,
                                 useCenter = false,
                                 topLeft = topLeft,

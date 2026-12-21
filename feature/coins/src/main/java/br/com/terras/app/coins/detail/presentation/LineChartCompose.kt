@@ -120,7 +120,7 @@ fun LineChartCompose(
     }
 
     val isDark = LocalIsDarkTheme.current
-    val effectiveUpColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val effectiveUpColor = if (isDark) Color(0xFF4BFF7A) else Color(0xFF00C853)
     val effectiveDownColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
     val effectivePointFillColor = pointFillColor ?: colorScheme.primary
@@ -863,6 +863,16 @@ fun LineChartCompose(
                         ),
                         startY = paddingTop,
                         endY = gradientBottom
+                    )
+                )
+
+                drawPath(
+                    path = strokePath,
+                    color = graphColor.copy(alpha = if (isDark) 0.28f else 0.14f),
+                    style = Stroke(
+                        width = 6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
                     )
                 )
 

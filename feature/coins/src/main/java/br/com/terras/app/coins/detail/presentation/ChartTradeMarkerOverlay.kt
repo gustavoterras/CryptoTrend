@@ -77,7 +77,7 @@ data class PositionedChartTradeMarker(
 )
 
 internal fun buyMarkerColor(isDark: Boolean): Color =
-    if (isDark) Color(0xFF1ED788) else Color(0xFF0D8756)
+    if (isDark) Color(0xFF4BFF7A) else Color(0xFF00A846)
 
 internal fun sellMarkerColor(isDark: Boolean): Color =
     if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)

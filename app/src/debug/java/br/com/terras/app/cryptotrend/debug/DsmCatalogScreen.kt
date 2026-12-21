@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 
 private enum class CatalogCategory(val labelResId: Int) {
     ALL(R.string.dsm_cat_all),
+    NEON_PALETTE(R.string.dsm_cat_neon_palette),
     LIQUID_GLASS(R.string.dsm_cat_liquid_glass),
     TOKENS(R.string.dsm_cat_tokens),
     NAVIGATION(R.string.dsm_cat_navigation),
@@ -78,7 +79,18 @@ fun DsmCatalogScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var selectedCategory by rememberSaveable { mutableStateOf(CatalogCategory.ALL) }
+    var selectedNeonPalette by rememberSaveable { mutableStateOf(NeonPaletteOption.CURRENT) }
+    var applyNeonAcrossCatalog by rememberSaveable { mutableStateOf(false) }
     var showWebViewPreview by rememberSaveable { mutableStateOf(false) }
+
+    val baseScheme = MaterialTheme.colorScheme
+    val previewScheme = remember(baseScheme, selectedNeonPalette, applyNeonAcrossCatalog, isDarkTheme) {
+        if (applyNeonAcrossCatalog) {
+            baseScheme.withNeonPalette(selectedNeonPalette, isDarkTheme)
+        } else {
+            baseScheme
+        }
+    }
 
     if (showWebViewPreview) {
         BackHandler { showWebViewPreview = false }
@@ -111,6 +123,11 @@ fun DsmCatalogScreen(
         return
     }
 
+    MaterialTheme(
+        colorScheme = previewScheme,
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes
+    ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -218,6 +235,7 @@ fun DsmCatalogScreen(
             }
         }
     ) { innerPadding ->
+        val showNeon = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.NEON_PALETTE
         val showLiquidGlass = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.LIQUID_GLASS
         val showTokens = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.TOKENS
         val showNav = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.NAVIGATION
@@ -232,6 +250,28 @@ fun DsmCatalogScreen(
             contentPadding = PaddingValues(top = 18.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            if (showNeon) {
+                item(key = "neon_palette_lab") {
+                    NeonPaletteLabSection(
+                        selectedPalette = selectedNeonPalette,
+                        onSelectPalette = { selectedNeonPalette = it },
+                        applyAcrossCatalog = applyNeonAcrossCatalog,
+                        onToggleApplyAcrossCatalog = { applyNeonAcrossCatalog = !applyNeonAcrossCatalog },
+                        onCardTapped = { label ->
+                            coroutineScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.dsm_snack_coin_clicked, label)
+                                )
+                            }
+                        }
+                    )
+                }
+                if (showLiquidGlass || showTokens || showNav || showControls || showCharts || showLists) {
+                    item(key = "div_neon_palette") { CatalogDivider() }
+                }
+            }
+
             if (showLiquidGlass) {
                 item(key = "liquid_glass_models") {
                     LiquidGlassCatalogSection(
@@ -323,5 +363,6 @@ fun DsmCatalogScreen(
                 }
             }
         }
+    }
     }
 }

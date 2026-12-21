@@ -18,8 +18,8 @@ enum class TrendColor {
         get() {
             val isDark = LocalIsDarkTheme.current
             return when (this) {
-                UP -> if (isDark) Color(0xFF123829) else Color(0xFFD6F3E6)
-                DOWN -> if (isDark) Color(0xFF3B1818) else Color(0xFFFCE8E6)
+                UP -> if (isDark) Color(0xFF103A1E) else Color(0xFFD4FFE2)
+                DOWN -> if (isDark) Color(0xFF281214) else Color(0xFFFFF0EE)
                 FLAT -> MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.14f else 0.08f)
                 NONE -> Color.Transparent
             }
@@ -31,8 +31,8 @@ enum class TrendColor {
         get() {
             val isDark = LocalIsDarkTheme.current
             return when (this) {
-                UP -> if (isDark) Color(0xFF34E89E) else Color(0xFF076E44)
-                DOWN -> if (isDark) Color(0xFFFF7A6E) else Color(0xFFB92B1E)
+                UP -> if (isDark) Color(0xFF66FF8E) else Color(0xFF006128)
+                DOWN -> if (isDark) Color(0xFFFF8F88) else Color(0xFFC02D22)
                 FLAT, NONE -> MaterialTheme.colorScheme.onSurfaceVariant
             }
         }
@@ -43,8 +43,8 @@ enum class TrendColor {
         get() {
             val isDark = LocalIsDarkTheme.current
             return when (this) {
-                UP -> if (isDark) Color(0xFF34E89E) else Color(0xFF0D8756)
-                DOWN -> if (isDark) Color(0xFFFF7A6E) else Color(0xFFC93527)
+                UP -> if (isDark) Color(0xFF4BFF7A) else Color(0xFF00A846)
+                DOWN -> if (isDark) Color(0xFFFF6B63) else Color(0xFFD93829)
                 FLAT -> MaterialTheme.colorScheme.onSurfaceVariant
                 NONE -> MaterialTheme.colorScheme.surface
             }

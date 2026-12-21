@@ -381,7 +381,7 @@ fun BarChartCompose(
 
     val isDark = LocalIsDarkTheme.current
     val simColorScheme = MaterialTheme.colorScheme
-    val effectiveUpColor = upColor ?: if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val effectiveUpColor = upColor ?: if (isDark) Color(0xFF4BFF7A) else Color(0xFF00C853)
     val effectiveDownColor = downColor ?: if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
     val effectiveGridLineColor = gridLineColor ?: if (isDark) Color(0x1FFFFFFF) else Color(0x140F172A)
     val markerHolder = remember { CandleMarkerPositionHolder() }
@@ -1504,7 +1504,7 @@ fun BarChartCompose(
                 val labelColor = Color(0xFF9CA3AF)
                 val valueColor = Color(0xFFF9FAFB)
                 val variationColor = if (currentCandle.isUp) {
-                    Color(0xFF22E588)
+                    Color(0xFF4BFF7A)
                 } else {
                     Color(0xFFFF6B63)
                 }

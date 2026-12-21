@@ -60,11 +60,11 @@ fun DrawScope.drawChartLiquidityWallsOverlay(
     )
     if (visibleWalls.isEmpty()) return
 
-    val bidLineBaseColor = if (isDark) Color(0xFF1ED788) else Color(0xFF12A86E)
+    val bidLineBaseColor = if (isDark) Color(0xFF4BFF7A) else Color(0xFF00C853)
     val askLineBaseColor = if (isDark) Color(0xFFFF5A52) else Color(0xFFE04838)
-    val bidBadgeFill = if (isDark) Color(0xFF0A241A) else Color(0xFFEBFBF3)
+    val bidBadgeFill = if (isDark) Color(0xFF103A1E) else Color(0xFFD4FFE2)
     val askBadgeFill = if (isDark) Color(0xFF281214) else Color(0xFFFFF0EE)
-    val bidBadgeTextColor = if (isDark) Color(0xFF63F2B0) else Color(0xFF0D7D51)
+    val bidBadgeTextColor = if (isDark) Color(0xFF66FF8E) else Color(0xFF006128)
     val askBadgeTextColor = if (isDark) Color(0xFFFF8F88) else Color(0xFFC02D22)
 
     val badgeInputs = ArrayList<WallBadgeInput>(visibleWalls.size)

@@ -6,12 +6,12 @@
     <color name="widget_preview_divider">#222930</color>
     <color name="widget_preview_text_primary">#F8FAFC</color>
     <color name="widget_preview_text_secondary">#94A3B8</color>
-    <color name="widget_preview_positive">#1ED788</color>
-    <color name="widget_preview_positive_container">#123829</color>
-    <color name="widget_preview_on_positive_container">#34E89E</color>
+    <color name="widget_preview_positive">#4BFF7A</color>
+    <color name="widget_preview_positive_container">#103A1E</color>
+    <color name="widget_preview_on_positive_container">#66FF8E</color>
     <color name="widget_preview_negative">#E04838</color>
     <color name="widget_preview_negative_container">#29E04838</color>
-    <color name="widget_preview_amber">#FBBF24</color>
-    <color name="widget_preview_amber_container">#29FBBF24</color>
+    <color name="widget_preview_amber">#FFD028</color>
+    <color name="widget_preview_amber_container">#29FFD028</color>
     <color name="widget_preview_slate">#64748B</color>
 </resources>

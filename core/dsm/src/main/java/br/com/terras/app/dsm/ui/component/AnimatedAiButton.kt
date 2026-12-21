@@ -131,14 +131,14 @@ fun AnimatedAiButton(
                 Color(0xFF2563EB),
                 Color(0xFF3B82F6),
                 Color(0xFF70D0EF),
-                Color(0xFFFFEA35)
+                Color(0xFFFFD028)
             )
         } else {
             listOf(
                 Color(0xFF1D4ED8),
                 Color(0xFF2563EB),
                 Color(0xFF0284C7),
-                Color(0xFFD97706)
+                Color(0xFFF5B700)
             )
         }
     }
@@ -146,15 +146,15 @@ fun AnimatedAiButton(
     val goldAccentColors = remember(isDark) {
         if (isDark) {
             listOf(
-                Color(0xFFFFFC00),
-                Color(0xFFFF9800),
+                Color(0xFFFFD028),
+                Color(0xFF4BFF7A),
                 Color(0xFF70D0EF),
                 Color(0xFF3B82F6)
             )
         } else {
             listOf(
-                Color(0xFFD97706),
-                Color(0xFFEA580C),
+                Color(0xFFF5B700),
+                Color(0xFF00C853),
                 Color(0xFF0284C7),
                 Color(0xFF1D4ED8)
             )
@@ -164,15 +164,15 @@ fun AnimatedAiButton(
     val accentGradientColors = remember(isDark) {
         if (isDark) {
             listOf(
-                Color(0xFF70D0EF),
+                Color(0xFF4BFF7A),
                 Color(0xFF3B82F6),
-                Color(0xFFFFEA35)
+                Color(0xFFFFD028)
             )
         } else {
             listOf(
-                Color(0xFF0284C7),
+                Color(0xFF00C853),
                 Color(0xFF1D4ED8),
-                Color(0xFFD97706)
+                Color(0xFFF5B700)
             )
         }
     }

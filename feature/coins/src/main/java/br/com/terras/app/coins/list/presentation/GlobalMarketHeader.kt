@@ -825,9 +825,9 @@ internal fun sentimentColor(
 ): Color = when (sentiment) {
     FearAndGreedSentiment.EXTREME_FEAR -> if (isDark) Color(0xFFFF6B63) else Color(0xFFD93829)
     FearAndGreedSentiment.FEAR -> if (isDark) Color(0xFFFF9F43) else Color(0xFFE66A00)
-    FearAndGreedSentiment.NEUTRAL -> if (isDark) Color(0xFFFACC15) else Color(0xFFB48200)
+    FearAndGreedSentiment.NEUTRAL -> if (isDark) Color(0xFFFFD028) else Color(0xFFD49A00)
     FearAndGreedSentiment.GREED -> if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A)
-    FearAndGreedSentiment.EXTREME_GREED -> if (isDark) Color(0xFF34E89E) else Color(0xFF0D8756)
+    FearAndGreedSentiment.EXTREME_GREED -> if (isDark) Color(0xFF4BFF7A) else Color(0xFF00A846)
 }
 
 @Composable

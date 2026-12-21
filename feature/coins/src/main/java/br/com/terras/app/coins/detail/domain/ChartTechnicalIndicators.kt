@@ -150,11 +150,11 @@ data class ChartIndicatorConfig(
         const val MAX_INDICATOR_LINES = 5
         const val MAX_WALL_ZONES = MAX_INDICATOR_LINES
 
-        const val COLOR_AMBER = 0xFFF5B731L
+        const val COLOR_AMBER = 0xFFFFD028L
         const val COLOR_PURPLE = 0xFFA78BFAL
         const val COLOR_SKY = 0xFF38BDF8L
         const val COLOR_ROSE = 0xFFFB7185L
-        const val COLOR_EMERALD = 0xFF34D399L
+        const val COLOR_EMERALD = 0xFF4BFF7AL
         const val COLOR_ORANGE = 0xFFFB923CL
         const val COLOR_INDIGO = 0xFF818CF8L
 

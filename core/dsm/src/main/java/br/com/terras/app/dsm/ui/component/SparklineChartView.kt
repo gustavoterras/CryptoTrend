@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 
 @Composable
 fun SparklineChartView(
@@ -27,6 +28,7 @@ fun SparklineChartView(
     modifier: Modifier = Modifier
 ) {
     if (prices.size < 2) return
+    val isDark = LocalIsDarkTheme.current
 
     val minVal = remember(prices) { prices.min() }
     val maxVal = remember(prices) { prices.max() }
@@ -69,19 +71,25 @@ fun SparklineChartView(
 
             val fillBrush = Brush.verticalGradient(
                 colors = listOf(
-                    lineColor.copy(alpha = 0.28f),
+                    lineColor.copy(alpha = if (isDark) 0.34f else 0.24f),
                     Color.Transparent
                 ),
                 startY = 0f,
                 endY = height
             )
+            val glowStroke = Stroke(
+                width = 4.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            val glowColor = lineColor.copy(alpha = if (isDark) 0.30f else 0.16f)
             val strokeStyle = Stroke(
-                width = 1.6.dp.toPx(),
+                width = 1.7.dp.toPx(),
                 cap = StrokeCap.Round
             )
 
             onDrawBehind {
                 drawPath(path = fillPath, brush = fillBrush)
+                drawPath(path = strokePath, color = glowColor, style = glowStroke)
                 drawPath(path = strokePath, color = lineColor, style = strokeStyle)
             }
         }
