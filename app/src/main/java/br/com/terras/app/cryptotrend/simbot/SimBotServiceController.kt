@@ -2,6 +2,7 @@ package br.com.terras.app.cryptotrend.simbot
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import br.com.terras.app.simbot.session.SimBotMarketCoordinator
 import br.com.terras.app.simbot.session.SimBotSessionManager
@@ -27,6 +28,9 @@ class SimBotServiceController @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val observing = AtomicBoolean(false)
 
+    @Volatile
+    private var lastStartDispatchUptimeMs: Long = 0L
+
     fun startObserving() {
         simBotMarketCoordinator.ensureStarted()
         if (!observing.compareAndSet(false, true)) return
@@ -44,9 +48,10 @@ class SimBotServiceController @Inject constructor(
 
     fun syncIfNeeded() {
         simBotMarketCoordinator.ensureStarted()
-        if (simBotSessionManager.isBotActive.value) {
-            startForegroundServiceSafe(SimBotForegroundService.ACTION_START_BOT)
-        }
+        if (!simBotSessionManager.isBotActive.value) return
+        val elapsed = SystemClock.uptimeMillis() - lastStartDispatchUptimeMs
+        if (lastStartDispatchUptimeMs != 0L && elapsed < START_DEDUPE_WINDOW_MS) return
+        startForegroundServiceSafe(SimBotForegroundService.ACTION_START_BOT)
     }
 
     fun refreshNotification() {
@@ -65,13 +70,21 @@ class SimBotServiceController @Inject constructor(
             android.util.Log.w("SimBotServiceCtrl", "Failed to start SimBotForegroundService ($action)", error)
         }.isSuccess
 
+        if (started) {
+            lastStartDispatchUptimeMs = SystemClock.uptimeMillis()
+        }
         simBotSessionManager.setBackgroundServiceActive(started)
     }
 
     private fun stopForegroundServiceSafe() {
+        lastStartDispatchUptimeMs = 0L
         simBotSessionManager.setBackgroundServiceActive(false)
         runCatching {
             context.stopService(Intent(context, SimBotForegroundService::class.java))
         }
+    }
+
+    companion object {
+        private const val START_DEDUPE_WINDOW_MS = 1_500L
     }
 }

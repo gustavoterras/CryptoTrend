@@ -1,6 +1,7 @@
 package br.com.terras.app.database.favorites
 
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,13 +20,18 @@ class FavoriteCoinsLocalRepositoryImpl @Inject constructor(
 
     override fun observeFavoriteIds(): Flow<List<String>> = dao.observeFavoriteIds()
 
-    override fun observeIsFavorite(coinId: String): Flow<Boolean> = dao.observeIsFavorite(coinId)
+    override fun observeIsFavorite(coinId: String): Flow<Boolean> =
+        dao.observeIsFavorite(normalizeId(coinId))
 
     override suspend fun toggleFavorite(coinId: String): Boolean {
-        val normalizedId = coinId.trim()
+        val rawTrimmed = coinId.trim()
+        val normalizedId = normalizeId(coinId)
         if (normalizedId.isEmpty()) return false
-        return if (dao.isFavorite(normalizedId)) {
-            dao.deleteFavoriteById(normalizedId)
+        val existsNormalized = dao.isFavorite(normalizedId)
+        val existsRaw = rawTrimmed != normalizedId && dao.isFavorite(rawTrimmed)
+        return if (existsNormalized || existsRaw) {
+            if (existsNormalized) dao.deleteFavoriteById(normalizedId)
+            if (existsRaw) dao.deleteFavoriteById(rawTrimmed)
             false
         } else {
             dao.insertFavorite(FavoriteCoinEntity(id = normalizedId))
@@ -34,16 +40,23 @@ class FavoriteCoinsLocalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addFavorite(coinId: String) {
-        val normalizedId = coinId.trim()
+        val normalizedId = normalizeId(coinId)
         if (normalizedId.isNotEmpty()) {
             dao.insertFavorite(FavoriteCoinEntity(id = normalizedId))
         }
     }
 
     override suspend fun removeFavorite(coinId: String) {
-        val normalizedId = coinId.trim()
+        val rawTrimmed = coinId.trim()
+        val normalizedId = normalizeId(coinId)
         if (normalizedId.isNotEmpty()) {
             dao.deleteFavoriteById(normalizedId)
+            if (rawTrimmed != normalizedId) {
+                dao.deleteFavoriteById(rawTrimmed)
+            }
         }
     }
+
+    private fun normalizeId(coinId: String): String =
+        coinId.trim().lowercase(Locale.US)
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -171,7 +173,7 @@ private fun FavoritesContentBody(
                         )
                     }
                 }
-                is Error -> OnFavoritesEmpty()
+                is Error -> OnFavoritesError(onRetry = onRefresh)
             }
         }
     }
@@ -268,6 +270,42 @@ private fun OnFavoritesEmpty() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.56f),
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+private fun OnFavoritesError(onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 96.dp)
+            .testTag("favorites_error_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.favorites_error_message),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("favorites_retry_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_retry),
+                    color = MaterialTheme.colorScheme.scrim,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

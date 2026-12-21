@@ -138,4 +138,56 @@ class FavoritesRepositoryImplTest {
         Assert.assertEquals(Result.success(expected), result)
         coVerify(exactly = 0) { services.getCoinsByIds(any()) }
     }
+
+    @Test
+    fun `WHEN API fails THEN falls back to cached coins_market page`() = runBlocking {
+        val bitcoin = mockCoinsResponseStub.copy(id = "bitcoin", symbol = "btc", price = 410_000.0)
+        cacheStore.putSnapshot(
+            cacheKey = "coins_market:page_1:brl",
+            category = "coins_market",
+            currency = "brl",
+            payloadJson = cacheStore.encodePayload(listOf(bitcoin)),
+            fetchedAtMillis = cacheStore.nowMillis,
+            priceUpdatedAtMillis = cacheStore.nowMillis
+        )
+        coEvery { services.getCoinsByIds("bitcoin") } throws RuntimeException("HTTP 429")
+
+        val result = repository.getCoinsByIds(listOf("Bitcoin"))
+
+        Assert.assertEquals(Result.success(listOf(bitcoin)), result)
+        coVerify(exactly = 1) { services.getCoinsByIds("bitcoin") }
+    }
+
+    @Test
+    fun `WHEN getCachedCoinsByIds misses favorites snapshot THEN returns coin from coins_market cache`() = runBlocking {
+        val solana = mockCoinsResponseStub.copy(id = "solana", symbol = "sol", price = 900.0)
+        cacheStore.putSnapshot(
+            cacheKey = "coins_market:page_1:brl",
+            category = "coins_market",
+            currency = "brl",
+            payloadJson = cacheStore.encodePayload(listOf(solana)),
+            fetchedAtMillis = cacheStore.nowMillis,
+            priceUpdatedAtMillis = cacheStore.nowMillis
+        )
+
+        val cached = repository.getCachedCoinsByIds(listOf("Solana"))
+
+        Assert.assertEquals(listOf(solana), cached)
+    }
+
+    @Test
+    fun `WHEN API call is cancelled THEN rethrows CancellationException`() = runBlocking {
+        coEvery {
+            services.getCoinsByIds("bitcoin")
+        } throws kotlinx.coroutines.CancellationException("cancelled")
+
+        var caughtCancellation = false
+        try {
+            repository.getCoinsByIds(listOf("bitcoin"))
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancellation = true
+        }
+
+        Assert.assertTrue(caughtCancellation)
+    }
 }

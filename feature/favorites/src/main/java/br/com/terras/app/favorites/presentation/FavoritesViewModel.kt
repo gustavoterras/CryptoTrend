@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -170,6 +171,9 @@ class FavoritesViewModel @Inject constructor(
         }
     }
 
+    private fun normalizeId(id: String): String =
+        id.trim().lowercase(Locale.US)
+
     private suspend fun fetchCoinsForIds(ids: List<String>, isRefresh: Boolean) {
         if (ids.isEmpty()) {
             cachedCoinsById = emptyMap()
@@ -178,15 +182,15 @@ class FavoritesViewModel @Inject constructor(
             return
         }
 
-        val immediateMemoryCached = ids.mapNotNull { cachedCoinsById[it] }
+        val immediateMemoryCached = ids.mapNotNull { cachedCoinsById[normalizeId(it)] }
         val effectiveCached = if (immediateMemoryCached.size == ids.size) {
             immediateMemoryCached
         } else {
             val diskCached = useCase.getCachedCoinsByIds(ids).orEmpty()
             if (diskCached.isNotEmpty()) {
-                val diskById = diskCached.associateBy { it.id }
+                val diskById = diskCached.associateBy { normalizeId(it.id) }
                 cachedCoinsById = diskById + cachedCoinsById
-                ids.mapNotNull { cachedCoinsById[it] }
+                ids.mapNotNull { cachedCoinsById[normalizeId(it)] }
             } else {
                 immediateMemoryCached
             }
@@ -216,18 +220,27 @@ class FavoritesViewModel @Inject constructor(
                 }
             }
             .onSuccess { resultCoins ->
-                val resultById = resultCoins.associateBy { it.id }
+                val resultById = resultCoins.associateBy { normalizeId(it.id) }
                 cachedCoinsById = cachedCoinsById + resultById
-                val orderedCoins = ids.mapNotNull { resultById[it] }
-                tickerTargetsFlow.value = orderedCoins.map { FavoriteTickerTarget(it.id, it.symbol) }
-                _coins.update { FavoritesState.Success(orderedCoins) }
+                val orderedCoins = ids.mapNotNull { id ->
+                    val key = normalizeId(id)
+                    resultById[key] ?: cachedCoinsById[key]
+                }
+                if (orderedCoins.isEmpty()) {
+                    tickerTargetsFlow.value = emptyList()
+                    _coins.update { FavoritesState.Error }
+                } else {
+                    tickerTargetsFlow.value = orderedCoins.map { FavoriteTickerTarget(it.id, it.symbol) }
+                    _coins.update { FavoritesState.Success(orderedCoins) }
+                }
             }
     }
 
     private fun applyLiveTicker(ticker: FavoriteLiveTicker) {
         val currentState = _coins.value as? FavoritesState.Success ?: return
-        val targetCoin = cachedCoinsById[ticker.coinId]
-            ?: currentState.coinsList.firstOrNull { it.id == ticker.coinId }
+        val key = normalizeId(ticker.coinId)
+        val targetCoin = cachedCoinsById[key]
+            ?: currentState.coinsList.firstOrNull { normalizeId(it.id) == key }
             ?: return
 
         val updatedPrice = ticker.price
@@ -244,12 +257,12 @@ class FavoritesViewModel @Inject constructor(
             }
         )
 
-        cachedCoinsById = cachedCoinsById + (updatedCoin.id to updatedCoin)
+        cachedCoinsById = cachedCoinsById + (normalizeId(updatedCoin.id) to updatedCoin)
         _coins.update { state ->
             if (state is FavoritesState.Success) {
                 state.copy(
                     coinsList = state.coinsList.map { coin ->
-                        if (coin.id == updatedCoin.id) updatedCoin else coin
+                        if (normalizeId(coin.id) == key) updatedCoin else coin
                     }
                 )
             } else {

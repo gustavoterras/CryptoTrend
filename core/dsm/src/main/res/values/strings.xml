@@ -74,6 +74,7 @@
     <!-- Favorites -->
     <string name="favorites_empty_message">Your favorites will appear here</string>
     <string name="favorites_empty_avatar_cd">No favorite cryptocurrencies yet</string>
+    <string name="favorites_error_message">Couldn\'t load your favorites right now</string>
 
     <!-- Detail Screen -->
     <string name="detail_added_favorite">%1$s added to favorites</string>

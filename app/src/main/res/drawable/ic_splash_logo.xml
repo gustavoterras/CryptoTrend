@@ -10,6 +10,6 @@
     <item
         android:width="112dp"
         android:height="112dp"
-        android:drawable="@drawable/crypto_trend_icon_1795270968907"
+        android:drawable="@drawable/splash_logo_icon"
         android:gravity="center" />
 </layer-list>

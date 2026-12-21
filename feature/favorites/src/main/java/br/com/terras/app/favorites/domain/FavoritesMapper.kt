@@ -31,7 +31,7 @@ class FavoritesMapperImpl @Inject constructor() : FavoritesMapper {
                 rawVolume = rawVolume,
                 rawPrice = it.price,
                 rawPriceChangePercentage = it.priceChangePercentage,
-                sparklinePrices = it.sparklineIn7d?.price.orEmpty().downsampleSparkline()
+                sparklinePrices = it.sparklineIn7d?.price?.filterNotNull().orEmpty().downsampleSparkline()
             )
         }
     }

@@ -18,5 +18,5 @@ data class CoinsResponse(
 
 @Serializable
 data class SparklineResponse(
-    @SerialName("price") val price: List<Double> = emptyList()
+    @SerialName("price") val price: List<Double?> = emptyList()
 )

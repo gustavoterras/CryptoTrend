@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private var startSplashEntrance by mutableStateOf(false)
     private var pendingAlertCoinId by mutableStateOf<String?>(null)
     private var pendingOpenSimBot by mutableStateOf(false)
+    private var lastKnownNotificationPermissionGranted: Boolean? = null
     private val settingsViewModel: AppSettingsViewModel by viewModels()
 
     @javax.inject.Inject
@@ -176,6 +177,7 @@ class MainActivity : ComponentActivity() {
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
+                lastKnownNotificationPermissionGranted = granted
                 if (granted) {
                     simBotServiceController.refreshNotification()
                 }
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
                 activeQuoteCurrency = settingsState.currency.code
             ) {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+                var mountMainContent by rememberSaveable { mutableStateOf(!showSplash) }
                 val useLightSystemBars = !showSplash && !isDarkTheme
 
                 LaunchedEffect(Unit) {
@@ -275,24 +278,26 @@ class MainActivity : ComponentActivity() {
 
                 CompositionLocalProvider(LocalFullScreenOverlayHost provides fullScreenOverlayHost) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        MainScreenView(
-                            showSplash = showSplash,
-                            pendingAlertCoinId = pendingAlertCoinId,
-                            onConsumePendingAlertCoinId = { pendingAlertCoinId = null },
-                            pendingOpenSimBot = pendingOpenSimBot,
-                            onConsumePendingOpenSimBot = { pendingOpenSimBot = false },
-                            settingsState = settingsState,
-                            activeAlertsCount = activeAlertsCount,
-                            onSelectThemeMode = settingsViewModel::setThemeMode,
-                            onSelectLanguage = { language ->
-                                settingsViewModel.setLanguage(language) {
-                                    this@MainActivity.recreate()
-                                }
-                            },
-                            onSelectCurrency = settingsViewModel::setCurrency,
-                            analyticsTracker = analyticsTracker,
-                            rewardedAdController = rewardedAdController
-                        )
+                        if (mountMainContent) {
+                            MainScreenView(
+                                showSplash = showSplash,
+                                pendingAlertCoinId = pendingAlertCoinId,
+                                onConsumePendingAlertCoinId = { pendingAlertCoinId = null },
+                                pendingOpenSimBot = pendingOpenSimBot,
+                                onConsumePendingOpenSimBot = { pendingOpenSimBot = false },
+                                settingsState = settingsState,
+                                activeAlertsCount = activeAlertsCount,
+                                onSelectThemeMode = settingsViewModel::setThemeMode,
+                                onSelectLanguage = { language ->
+                                    settingsViewModel.setLanguage(language) {
+                                        this@MainActivity.recreate()
+                                    }
+                                },
+                                onSelectCurrency = settingsViewModel::setCurrency,
+                                analyticsTracker = analyticsTracker,
+                                rewardedAdController = rewardedAdController
+                            )
+                        }
 
                         fullScreenOverlayHost.content?.invoke()
 
@@ -316,7 +321,11 @@ class MainActivity : ComponentActivity() {
                         ) {
                             SplashScreen(
                                 startEntrance = startSplashEntrance,
-                                onSplashFinished = { showSplash = false }
+                                onEntranceSettled = { mountMainContent = true },
+                                onSplashFinished = {
+                                    mountMainContent = true
+                                    showSplash = false
+                                }
                             )
                         }
                     }
@@ -334,7 +343,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (rewardedAdController as? AdMobRewardedAdController)?.attachActivity(this)
-        simBotServiceController.refreshNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            val previouslyGranted = lastKnownNotificationPermissionGranted
+            lastKnownNotificationPermissionGranted = granted
+            if (previouslyGranted == false && granted) {
+                simBotServiceController.refreshNotification()
+            }
+        }
     }
 
     override fun onStop() {
@@ -435,8 +454,9 @@ class MainActivity : ComponentActivity() {
         }
 
         val liquidGlassBackdrop = rememberLiquidGlassBackdropState()
-        LaunchedEffect(currentDestination?.route, showBottomBar) {
-            if (showBottomBar) {
+        val isBackdropCaptureEnabled = showBottomBar && !showSplash
+        LaunchedEffect(currentDestination?.route, isBackdropCaptureEnabled) {
+            if (isBackdropCaptureEnabled) {
                 withFrameNanos { }
                 liquidGlassBackdrop.notifyBackdropChanged()
             }
@@ -538,7 +558,7 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .liquidGlassBackdropSource(
                                 state = liquidGlassBackdrop,
-                                enabled = showBottomBar
+                                enabled = isBackdropCaptureEnabled
                             )
                     ) {
                         NavigationGraph(
