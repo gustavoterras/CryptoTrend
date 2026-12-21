@@ -23,6 +23,8 @@ import br.com.terras.app.cryptotrend.MainActivity
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotPauseReason
+import br.com.terras.app.simbot.domain.SimBotProfileMatrix
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import br.com.terras.app.simbot.session.SimBotMarketCoordinator
 import br.com.terras.app.simbot.session.SimBotSessionManager
@@ -32,10 +34,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.abs
 
 /**
  * Thin Android Foreground Service (`foregroundServiceType="dataSync"`) that keeps
@@ -56,6 +61,9 @@ class SimBotForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
+    private var rotationJob: Job? = null
+    private var latestSnapshot: NotificationSnapshot? = null
+    private var rotationStep: Int = 0
     private var cachedLargeIcon: Bitmap? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,11 +81,16 @@ class SimBotForegroundService : Service() {
 
         // Always promote to foreground immediately so Android never raises
         // ForegroundServiceDidNotStartInTimeException, even if the bot pauses moments later.
-        val initialNotification = buildNotification(
+        val initialAccount = simBotSessionManager.account.value
+        val initialSnapshot = NotificationSnapshot(
+            isActive = simBotSessionManager.isBotActive.value,
             trackedCoins = simBotSessionManager.trackedCoins.value,
             activeTrades = simBotSessionManager.activeTrades.value,
-            startedAtMillis = simBotSessionManager.account.value?.lastActiveAtMillis
+            startedAtMillis = initialAccount?.lastActiveAtMillis,
+            profile = initialAccount?.profile ?: SimBotRiskProfile.MODERATE
         )
+        latestSnapshot = initialSnapshot
+        val initialNotification = buildNotification(initialSnapshot, currentChipMode(initialSnapshot))
         val startedForeground = runCatching {
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -94,17 +107,13 @@ class SimBotForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        // Explicitly re-post so Android 13+/14 immediately displays the status-bar icon after permission grant or refresh.
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        runCatching {
-            manager?.notify(NOTIFICATION_ID, initialNotification)
-        }.onFailure { error ->
-            Log.w(TAG, "Failed to post SimBot notification", error)
-        }
+        // Explicitly re-post so Android 13+/14+ immediately displays the status-bar icon/chip after permission grant or refresh.
+        postNotification(initialNotification)
 
         simBotSessionManager.setBackgroundServiceActive(true)
         simBotMarketCoordinator.ensureStarted()
         observeBotState()
+        startChipRotation()
         return START_STICKY
     }
 
@@ -117,6 +126,7 @@ class SimBotForegroundService : Service() {
 
     override fun onDestroy() {
         simBotSessionManager.setBackgroundServiceActive(false)
+        rotationJob?.cancel()
         stateObserverJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -135,34 +145,72 @@ class SimBotForegroundService : Service() {
                     isActive = active,
                     trackedCoins = tracked,
                     activeTrades = trades,
-                    startedAtMillis = account?.lastActiveAtMillis
+                    startedAtMillis = account?.lastActiveAtMillis,
+                    profile = account?.profile ?: SimBotRiskProfile.MODERATE
                 )
             }.collect { snapshot ->
+                latestSnapshot = snapshot
                 if (!snapshot.isActive) {
                     stopSelfSafely()
                     return@collect
                 }
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                manager?.notify(
-                    NOTIFICATION_ID,
-                    buildNotification(
-                        trackedCoins = snapshot.trackedCoins,
-                        activeTrades = snapshot.activeTrades,
-                        startedAtMillis = snapshot.startedAtMillis
-                    )
-                )
+                postNotification(buildNotification(snapshot, currentChipMode(snapshot)))
             }
         }
+    }
+
+    private fun startChipRotation() {
+        if (rotationJob?.isActive == true) return
+        rotationJob = serviceScope.launch {
+            while (isActive) {
+                delay(CHIP_ROTATION_INTERVAL_MS)
+                val snapshot = latestSnapshot ?: continue
+                if (!snapshot.isActive) continue
+                rotationStep++
+                postNotification(buildNotification(snapshot, currentChipMode(snapshot)))
+            }
+        }
+    }
+
+    private fun postNotification(notification: Notification) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        runCatching {
+            manager?.notify(NOTIFICATION_ID, notification)
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to post SimBot notification", error)
+        }
+    }
+
+    private enum class ChipMode {
+        PNL,
+        TIMER,
+        ACTIVE_TRADES,
+        MONITORING
+    }
+
+    private fun currentChipMode(snapshot: NotificationSnapshot): ChipMode {
+        val hasOpenPositions = snapshot.activeTrades.any { it.status.isPositionOpen }
+        val hasActiveTrades = snapshot.activeTrades.isNotEmpty()
+        val hasTrackedCoins = snapshot.trackedCoins.isNotEmpty()
+        val modes = when {
+            hasOpenPositions -> listOf(ChipMode.PNL, ChipMode.TIMER, ChipMode.ACTIVE_TRADES)
+            hasActiveTrades -> listOf(ChipMode.TIMER, ChipMode.ACTIVE_TRADES)
+            hasTrackedCoins -> listOf(ChipMode.TIMER, ChipMode.MONITORING)
+            else -> listOf(ChipMode.TIMER)
+        }
+        return modes[rotationStep % modes.size]
     }
 
     private data class NotificationSnapshot(
         val isActive: Boolean,
         val trackedCoins: List<MarketCoinTarget>,
         val activeTrades: List<SimulatedTrade>,
-        val startedAtMillis: Long?
+        val startedAtMillis: Long?,
+        val profile: SimBotRiskProfile
     )
 
     private fun stopSelfSafely() {
+        rotationJob?.cancel()
         simBotSessionManager.setBackgroundServiceActive(false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -192,9 +240,8 @@ class SimBotForegroundService : Service() {
     }
 
     private fun buildNotification(
-        trackedCoins: List<MarketCoinTarget>,
-        activeTrades: List<SimulatedTrade>,
-        startedAtMillis: Long?
+        snapshot: NotificationSnapshot,
+        chipMode: ChipMode
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -217,7 +264,7 @@ class SimBotForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val distinctSymbols = trackedCoins
+        val distinctSymbols = snapshot.trackedCoins
             .mapNotNull { coin ->
                 coin.symbol.trim().uppercase(Locale.US).ifEmpty {
                     coin.coinId.trim().uppercase(Locale.US).ifEmpty { null }
@@ -227,11 +274,11 @@ class SimBotForegroundService : Service() {
         val symbolsText = distinctSymbols.take(3).joinToString(", ")
 
         val contentText = when {
-            symbolsText.isNotEmpty() && activeTrades.isNotEmpty() -> {
+            symbolsText.isNotEmpty() && snapshot.activeTrades.isNotEmpty() -> {
                 getString(
                     R.string.simbot_fgs_notification_monitoring_with_trades,
                     symbolsText,
-                    activeTrades.size
+                    snapshot.activeTrades.size
                 )
             }
             symbolsText.isNotEmpty() -> {
@@ -242,17 +289,43 @@ class SimBotForegroundService : Service() {
             }
         }
 
+        val totalOpenPnlUsd = snapshot.activeTrades
+            .filter { it.status.isPositionOpen }
+            .sumOf { trade ->
+                val livePrice = simBotSessionManager.latestPriceFor(trade.coinId) ?: trade.lastObservedPrice
+                trade.unrealizedPnlUsd(livePrice)
+            }
+        val maxPositions = SimBotProfileMatrix.specFor(snapshot.profile).maxConcurrentPositions
+        val profileLabel = getString(profileLabelRes(snapshot.profile))
+        val metricsLine = getString(
+            R.string.simbot_fgs_expanded_metrics,
+            formatExpandedPnl(totalOpenPnlUsd),
+            snapshot.activeTrades.size,
+            maxPositions,
+            profileLabel
+        )
+        val expandedText = "$contentText\n$metricsLine"
+
         val subText = when {
-            activeTrades.isNotEmpty() -> getString(R.string.simbot_fgs_subtext_active_trades, activeTrades.size)
+            snapshot.activeTrades.isNotEmpty() -> getString(R.string.simbot_fgs_subtext_active_trades, snapshot.activeTrades.size)
             distinctSymbols.isNotEmpty() -> getString(R.string.simbot_fgs_subtext_monitoring, distinctSymbols.size)
-            else -> null
+            else -> profileLabel
         }
 
-        val chronometerBase = startedAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val chronometerBase = snapshot.startedAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val shortChipText: String? = when (chipMode) {
+            ChipMode.PNL -> formatChipPnl(totalOpenPnlUsd)
+            ChipMode.ACTIVE_TRADES -> getString(R.string.simbot_fgs_chip_active_trades, snapshot.activeTrades.size)
+            ChipMode.MONITORING -> getString(R.string.simbot_fgs_chip_monitoring, distinctSymbols.size)
+            ChipMode.TIMER -> null // Let Android 16/17 render the live Chronometer inside the notch chip
+        }
 
         val liveUpdateExtras = Bundle().apply {
             // Official AOSP Notification.EXTRA_REQUEST_PROMOTED_ONGOING (Android 16/17 Live Updates chip)
             putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+            if (shortChipText != null) {
+                putCharSequence(EXTRA_SHORT_CRITICAL_TEXT, shortChipText)
+            }
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -261,9 +334,8 @@ class SimBotForegroundService : Service() {
             .setColor(STATUS_ACCENT_COLOR)
             .setContentTitle(getString(R.string.simbot_fgs_notification_title))
             .setContentText(contentText)
-            .apply {
-                if (subText != null) setSubText(subText)
-            }
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+            .setSubText(subText)
             .setShowWhen(true)
             .setWhen(chronometerBase)
             .setUsesChronometer(true)
@@ -281,6 +353,33 @@ class SimBotForegroundService : Service() {
                 pausePendingIntent
             )
             .build()
+    }
+
+    private fun profileLabelRes(profile: SimBotRiskProfile): Int = when (profile) {
+        SimBotRiskProfile.CONSERVATIVE -> R.string.simbot_profile_conservative
+        SimBotRiskProfile.MODERATE -> R.string.simbot_profile_moderate
+        SimBotRiskProfile.ADVANCED -> R.string.simbot_profile_advanced
+    }
+
+    /**
+     * Strictly compact (<= 7 chars) so Android 16/17 keeps the text visible inside the 96dp status chip.
+     */
+    private fun formatChipPnl(pnlUsd: Double): String {
+        val absVal = abs(pnlUsd)
+        if (!pnlUsd.isFinite() || absVal < 0.05) return "$0.0"
+        val sign = if (pnlUsd > 0.0) "+" else "-"
+        return when {
+            absVal >= 1_000.0 -> String.format(Locale.US, "%s$%.1fk", sign, absVal / 1_000.0)
+            absVal >= 100.0 -> String.format(Locale.US, "%s$%.0f", sign, absVal)
+            else -> String.format(Locale.US, "%s$%.1f", sign, absVal)
+        }
+    }
+
+    private fun formatExpandedPnl(pnlUsd: Double): String {
+        val absVal = abs(pnlUsd)
+        if (!pnlUsd.isFinite() || absVal < 0.005) return "$0.00"
+        val sign = if (pnlUsd > 0.0) "+" else "-"
+        return String.format(Locale.US, "%s$%.2f", sign, absVal)
     }
 
     private fun getOrCreateLargeIcon(): Bitmap? {
@@ -311,7 +410,9 @@ class SimBotForegroundService : Service() {
         const val ACTION_PAUSE_BOT = "br.com.terras.app.cryptotrend.simbot.ACTION_PAUSE"
         private const val REQUEST_CODE_OPEN_APP = 4108
         private const val REQUEST_CODE_PAUSE_BOT = 4109
+        private const val CHIP_ROTATION_INTERVAL_MS = 6_000L
         private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+        private const val EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText"
         private val STATUS_ACCENT_COLOR = Color.parseColor("#FBBF24")
     }
 }

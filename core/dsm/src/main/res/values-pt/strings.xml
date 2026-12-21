@@ -1124,7 +1124,7 @@
     <string name="simbot_profile_moderate">Moderado</string>
     <string name="simbot_profile_moderate_sub">1,0% risco · Score ≥ 30 · 2 ordens/cripto</string>
     <string name="simbot_profile_advanced">Avançado</string>
-    <string name="simbot_profile_advanced_sub">2,0% risco · Score ≥ 20 · 3 ordens/cripto</string>
+    <string name="simbot_profile_advanced_sub">2,0% risco · Score ≥ 30 · 3 ordens/cripto</string>
     <string name="simbot_profile_rules_title">Regras definidas pelo bot</string>
     <string name="simbot_profile_rules_summary">Risco %1$s · R:R mín %2$s · TP1 %3$d%% / TP2 %4$d%% · Máx %5$d abertas</string>
     <string name="simbot_action_start">Iniciar Bot</string>
@@ -1244,4 +1244,7 @@
     <string name="simbot_fgs_action_pause">Pausar</string>
     <string name="simbot_fgs_subtext_active_trades">%1$d ativas</string>
     <string name="simbot_fgs_subtext_monitoring">%1$d moedas</string>
+    <string name="simbot_fgs_chip_active_trades">%1$d atv</string>
+    <string name="simbot_fgs_chip_monitoring">%1$d on</string>
+    <string name="simbot_fgs_expanded_metrics">PnL aberto: %1$s  •  Posições: %2$d/%3$d  •  %4$s</string>
 </resources>
