@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 
 private enum class CatalogCategory(val labelResId: Int) {
     ALL(R.string.dsm_cat_all),
+    LIQUID_GLASS(R.string.dsm_cat_liquid_glass),
     TOKENS(R.string.dsm_cat_tokens),
     NAVIGATION(R.string.dsm_cat_navigation),
     CONTROLS(R.string.dsm_cat_controls),
@@ -217,6 +218,7 @@ fun DsmCatalogScreen(
             }
         }
     ) { innerPadding ->
+        val showLiquidGlass = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.LIQUID_GLASS
         val showTokens = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.TOKENS
         val showNav = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.NAVIGATION
         val showControls = selectedCategory == CatalogCategory.ALL || selectedCategory == CatalogCategory.CONTROLS
@@ -230,6 +232,24 @@ fun DsmCatalogScreen(
             contentPadding = PaddingValues(top = 18.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            if (showLiquidGlass) {
+                item(key = "liquid_glass_models") {
+                    LiquidGlassCatalogSection(
+                        onCardTapped = { label ->
+                            coroutineScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.dsm_snack_coin_clicked, label)
+                                )
+                            }
+                        }
+                    )
+                }
+                if (showTokens || showNav || showControls || showCharts || showLists) {
+                    item(key = "div_liquid_glass") { CatalogDivider() }
+                }
+            }
+
             if (showTokens) {
                 item(key = "colors") { ColorTokensCatalogSection() }
                 item(key = "div_colors") { CatalogDivider() }

@@ -308,6 +308,7 @@ private class LiquidGlassEffectCache {
     var lastLensRadius: Float = Float.NaN
     var lastLensZoom: Float = Float.NaN
     var lastIsDark: Boolean? = null
+    var lastCornerRadiusPx: Float = Float.NaN
 
     var cachedBlurEffect: RenderEffect? = null
     var cachedFinalEffect: RenderEffect? = null
@@ -327,6 +328,7 @@ fun Modifier.liquidGlassSurface(
     baseTint: Color,
     accentTint: Color,
     blurRadius: Dp = 18.dp,
+    cornerRadius: Dp? = null,
     lensCenterXProvider: () -> Float = { -1f },
     lensRadiusProvider: () -> Float = { 0f },
     lensZoomProvider: () -> Float = { 1f }
@@ -361,7 +363,8 @@ fun Modifier.liquidGlassSurface(
         .drawWithCache {
             val blurPx = blurRadius.toPx().coerceAtLeast(1f)
             val padPx = ceil(blurPx).toInt().coerceIn(8, 64)
-            val cornerRadiusPx = size.height / 2f
+            val cornerRadiusPx = (cornerRadius?.toPx() ?: (size.height / 2f))
+                .coerceIn(0f, (minOf(size.width, size.height) * 0.5f).coerceAtLeast(0f))
             val borderWidthPx = 1.25.dp.toPx()
             val innerHairlinePx = 0.75.dp.toPx()
             val innerHairlineStroke = Stroke(width = innerHairlinePx)
@@ -443,6 +446,7 @@ fun Modifier.liquidGlassSurface(
                         sourceWindowOffset = backdropState.sourceWindowOffset,
                         targetWindowOffset = targetWindowOffset,
                         pillSize = size,
+                        cornerRadiusPx = cornerRadiusPx,
                         blurPx = blurPx,
                         padPx = padPx,
                         isDark = isDark,
@@ -516,6 +520,7 @@ private fun drawLiveRefractedBackdrop(
     sourceWindowOffset: Offset,
     targetWindowOffset: Offset,
     pillSize: Size,
+    cornerRadiusPx: Float,
     blurPx: Float,
     padPx: Int,
     isDark: Boolean,
@@ -575,6 +580,7 @@ private fun drawLiveRefractedBackdrop(
     val lensChanged = blurChanged ||
         cache.cachedFinalEffect == null ||
         cache.lastIsDark != isDark ||
+        abs(cache.lastCornerRadiusPx - cornerRadiusPx) > 0.5f ||
         abs(cache.lastLensCenterX - lensCenterX) > 0.5f ||
         abs(cache.lastLensRadius - lensRadius) > 0.5f ||
         abs(cache.lastLensZoom - lensZoom) > 0.01f
@@ -584,7 +590,7 @@ private fun drawLiveRefractedBackdrop(
             runCatching {
                 runtimeShader.setFloatUniform("pillOrigin", padPx.toFloat(), padPx.toFloat())
                 runtimeShader.setFloatUniform("pillSize", pillSize.width, pillSize.height)
-                runtimeShader.setFloatUniform("cornerRadius", pillSize.height * 0.5f)
+                runtimeShader.setFloatUniform("cornerRadius", cornerRadiusPx)
                 runtimeShader.setFloatUniform(
                     "lensCenter",
                     if (lensCenterX >= 0f) padPx + lensCenterX else -1000f,
@@ -604,6 +610,7 @@ private fun drawLiveRefractedBackdrop(
         effectNode.setRenderEffect(renderEffect)
         cache.cachedFinalEffect = renderEffect
         cache.lastIsDark = isDark
+        cache.lastCornerRadiusPx = cornerRadiusPx
         cache.lastLensCenterX = lensCenterX
         cache.lastLensRadius = lensRadius
         cache.lastLensZoom = lensZoom
