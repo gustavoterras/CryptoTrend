@@ -27,6 +27,7 @@ related_ids: ["know-architecture-modules", "rule-arch-nav-i18n", "chk-android-re
 ## Jetpack Glance Home Screen Widgets (`:app/.../widget/`)
 
 - **4 Widgets**: `PortfolioWidget`, `SingleCoinWidget`, `FavoritesWidget`, and `SimBotWidget`, configured via `WidgetConfigActivity`.
+- **Manifest & Discovery**: All 4 `GlanceAppWidgetReceiver` declarations in `app/src/main/AndroidManifest.xml` MUST set `android:exported="true"` (with `APPWIDGET_UPDATE` intent filter) so launchers/widget pickers on Android 12–17+ can discover and update them. All 4 `app/src/main/res/xml/widget_*_info.xml` declare `android:widgetCategory="home_screen|keyguard"` to appear on both home screen and lock screen/hub pickers.
 - **Pipeline**: `WidgetRefreshWorker` + `WidgetSyncCoordinator` -> `WidgetRefreshEngine` -> `WidgetMarketBatchFetcher` + `WidgetDomainLogic` -> `WidgetSnapshotStore`.
 - **Visuals**: `WidgetTheme`, `WidgetCommonComponents`, `SparklineBitmapRenderer`, `WidgetCoinIconCache`; preview XML colors live in `app/src/main/res/values/colors_widget_preview.xml` and `values-night/colors_widget_preview.xml` (synced to Lime + Gold + original `#E04838` red).
 
@@ -42,6 +43,7 @@ related_ids: ["know-architecture-modules", "rule-arch-nav-i18n", "chk-android-re
 4. **No `BlurMaskFilter` Allocation Per Frame**: Cache `Paint` + `BlurMaskFilter` via `remember(blurPx)` outside `Canvas { ... }`.
 5. **Portuguese Resource Folder**: Always edit `values-pt/strings.xml`, **never** `values-pt-rBR/`.
 6. **No `local.properties` / No `adb`**: Container uses `ANDROID_SDK_ROOT` and has no emulator/ADB; verify via `./gradlew` unit tests and compilation only.
+7. **Glance Widget Receiver Export**: Never set `android:exported="false"` on `GlanceAppWidgetReceiver` entries in `AndroidManifest.xml` — launchers/Android 17 widget pickers hide or fail to communicate with non-exported widget receivers.
 
 ## See Also
 

@@ -472,7 +472,7 @@
         "rule-arch-nav-i18n",
         "chk-android-review"
       ],
-      "content_hash": "250626bef2ab556b",
+      "content_hash": "de8d16fbee650ee1",
       "sections": [
         {
           "heading": "Runtime AI Layer (Passive Code Reference)",
@@ -487,31 +487,31 @@
           "anchor": "jetpack-glance-home-screen-widgets-appwidget",
           "level": 2,
           "start_line": 26,
-          "end_line": 31,
-          "char_count": 640
+          "end_line": 32,
+          "char_count": 1064
         },
         {
           "heading": "Hardened WebView (`WebViewScreen.kt` & `WebViewUrlValidator`)",
           "anchor": "hardened-webview-webviewscreenkt-webviewurlvalidator",
           "level": 2,
-          "start_line": 32,
-          "end_line": 35,
+          "start_line": 33,
+          "end_line": 36,
           "char_count": 319
         },
         {
           "heading": "Verified Repository Gotchas (Avoid Repeating These!)",
           "anchor": "verified-repository-gotchas-avoid-repeating-these",
           "level": 2,
-          "start_line": 36,
-          "end_line": 44,
-          "char_count": 1128
+          "start_line": 37,
+          "end_line": 46,
+          "char_count": 1367
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 45,
-          "end_line": 48,
+          "start_line": 47,
+          "end_line": 50,
           "char_count": 148
         }
       ]

@@ -46,7 +46,7 @@
 
         <receiver
             android:name=".widget.widgets.PortfolioWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_portfolio_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -58,7 +58,7 @@
 
         <receiver
             android:name=".widget.widgets.FavoritesWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_favorites_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -70,7 +70,7 @@
 
         <receiver
             android:name=".widget.widgets.SingleCoinWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_single_coin_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -82,7 +82,7 @@
 
         <receiver
             android:name=".widget.widgets.SimBotWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_simbot_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
