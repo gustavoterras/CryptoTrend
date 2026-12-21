@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Glance ActionCallback instances are instantiated via reflection using no-arg constructors.
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { public <init>(); }

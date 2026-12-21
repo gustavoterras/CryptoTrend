@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private var startSplashEntrance by mutableStateOf(false)
     private var pendingAlertCoinId by mutableStateOf<String?>(null)
     private var pendingOpenSimBot by mutableStateOf(false)
+    private var pendingOpenPortfolio by mutableStateOf(false)
     private var lastKnownNotificationPermissionGranted: Boolean? = null
     private val settingsViewModel: AppSettingsViewModel by viewModels()
 
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         pendingAlertCoinId = extractAlertCoinId(intent)
         pendingOpenSimBot = extractOpenSimBot(intent)
+        pendingOpenPortfolio = extractOpenPortfolio(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -285,6 +287,8 @@ class MainActivity : ComponentActivity() {
                                 onConsumePendingAlertCoinId = { pendingAlertCoinId = null },
                                 pendingOpenSimBot = pendingOpenSimBot,
                                 onConsumePendingOpenSimBot = { pendingOpenSimBot = false },
+                                pendingOpenPortfolio = pendingOpenPortfolio,
+                                onConsumePendingOpenPortfolio = { pendingOpenPortfolio = false },
                                 settingsState = settingsState,
                                 activeAlertsCount = activeAlertsCount,
                                 onSelectThemeMode = settingsViewModel::setThemeMode,
@@ -372,6 +376,9 @@ class MainActivity : ComponentActivity() {
         if (extractOpenSimBot(intent)) {
             pendingOpenSimBot = true
         }
+        if (extractOpenPortfolio(intent)) {
+            pendingOpenPortfolio = true
+        }
     }
 
     private fun extractAlertCoinId(intent: Intent?): String? =
@@ -380,6 +387,9 @@ class MainActivity : ComponentActivity() {
     private fun extractOpenSimBot(intent: Intent?): Boolean =
         intent?.getBooleanExtra(EXTRA_OPEN_SIMBOT, false) == true
 
+    private fun extractOpenPortfolio(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_OPEN_PORTFOLIO, false) == true
+
     @Composable
     fun MainScreenView(
         showSplash: Boolean = false,
@@ -387,6 +397,8 @@ class MainActivity : ComponentActivity() {
         onConsumePendingAlertCoinId: () -> Unit = {},
         pendingOpenSimBot: Boolean = false,
         onConsumePendingOpenSimBot: () -> Unit = {},
+        pendingOpenPortfolio: Boolean = false,
+        onConsumePendingOpenPortfolio: () -> Unit = {},
         settingsState: AppSettingsState = AppSettingsState(),
         activeAlertsCount: Int = 0,
         onSelectThemeMode: (AppThemeMode) -> Unit = {},
@@ -540,11 +552,18 @@ class MainActivity : ComponentActivity() {
                 LocalLiquidGlassBackdrop provides liquidGlassBackdrop
             ) {
                 var localOpenSimBotRequest by remember { mutableStateOf(false) }
+                var localOpenPortfolioRequest by remember { mutableStateOf(false) }
 
                 LaunchedEffect(pendingOpenSimBot, showSplash) {
                     if (pendingOpenSimBot && !showSplash) {
                         localOpenSimBotRequest = true
                         onConsumePendingOpenSimBot()
+                    }
+                }
+                LaunchedEffect(pendingOpenPortfolio, showSplash) {
+                    if (pendingOpenPortfolio && !showSplash) {
+                        localOpenPortfolioRequest = true
+                        onConsumePendingOpenPortfolio()
                     }
                 }
 
@@ -566,7 +585,9 @@ class MainActivity : ComponentActivity() {
                             analyticsTracker = analyticsTracker,
                             rewardedAdController = rewardedAdController,
                             openSimBotRequest = localOpenSimBotRequest,
-                            onConsumeOpenSimBotRequest = { localOpenSimBotRequest = false }
+                            onConsumeOpenSimBotRequest = { localOpenSimBotRequest = false },
+                            openPortfolioRequest = localOpenPortfolioRequest,
+                            onConsumeOpenPortfolioRequest = { localOpenPortfolioRequest = false }
                         )
                     }
 
@@ -658,5 +679,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ALERT_COIN_ID = "extra_alert_coin_id"
         const val EXTRA_OPEN_SIMBOT = "extra_open_simbot"
+        const val EXTRA_OPEN_PORTFOLIO = "extra_open_portfolio"
     }
 }

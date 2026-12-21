@@ -88,9 +88,13 @@ object AppSettingsRuntime {
     @Volatile
     var activeLanguage: AppLanguage? = null
 
+    @Volatile
+    var activeThemeMode: AppThemeMode = AppThemeMode.SYSTEM
+
     fun syncFromState(state: AppSettingsState) {
         activeCurrency = state.currency
         activeLanguage = state.language
+        activeThemeMode = state.themeMode
     }
 
     fun applyLanguageToProcess(language: AppLanguage) {

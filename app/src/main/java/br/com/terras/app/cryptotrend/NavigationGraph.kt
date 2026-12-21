@@ -36,7 +36,9 @@ fun NavigationGraph(
     analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
     rewardedAdController: RewardedAdController = NoOpRewardedAdController,
     openSimBotRequest: Boolean = false,
-    onConsumeOpenSimBotRequest: () -> Unit = {}
+    onConsumeOpenSimBotRequest: () -> Unit = {},
+    openPortfolioRequest: Boolean = false,
+    onConsumeOpenPortfolioRequest: () -> Unit = {}
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     var lastTrackedScreen by remember { mutableStateOf<String?>(null) }
@@ -58,6 +60,20 @@ fun NavigationGraph(
                 restoreState = true
             }
             onConsumeOpenSimBotRequest()
+        }
+    }
+
+    LaunchedEffect(openPortfolioRequest) {
+        if (openPortfolioRequest) {
+            pendingPortfolioSimulatedTab = false
+            navController.navigate(Screen.Portfolio) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onConsumeOpenPortfolioRequest()
         }
     }
 

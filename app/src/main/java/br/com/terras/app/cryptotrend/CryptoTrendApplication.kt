@@ -8,6 +8,7 @@ import br.com.terras.app.cryptotrend.ads.AdMobInitializer
 import br.com.terras.app.cryptotrend.ads.AdMobRewardedAdController
 import br.com.terras.app.cryptotrend.alerts.PriceAlertNotificationHelper
 import br.com.terras.app.cryptotrend.simbot.SimBotServiceController
+import br.com.terras.app.cryptotrend.widget.worker.WidgetSyncCoordinator
 import br.com.terras.app.database.alerts.PriceAlertLocalRepository
 import br.com.terras.app.database.alerts.PriceAlertScheduler
 import dagger.hilt.android.HiltAndroidApp
@@ -35,6 +36,9 @@ class CryptoTrendApplication : Application() {
     @Inject
     lateinit var simBotServiceController: SimBotServiceController
 
+    @Inject
+    lateinit var widgetSyncCoordinator: WidgetSyncCoordinator
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun attachBaseContext(base: Context) {
@@ -51,6 +55,7 @@ class CryptoTrendApplication : Application() {
         notificationHelper.ensureChannel()
         rewardedAdController.registerLifecycleCallbacks()
         simBotServiceController.startObserving()
+        widgetSyncCoordinator.startObserving()
         applicationScope.launch {
             AdMobInitializer.initialize(this@CryptoTrendApplication) { initialized ->
                 if (initialized) {
