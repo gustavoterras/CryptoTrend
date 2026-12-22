@@ -411,7 +411,7 @@ fun PortfolioScreenContent(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             StickyHeaderView(
-                title = null,
+                title = stringResource(R.string.nav_portfolio),
                 centerContent = {
                     PortfolioModeSwitcher(
                         isSimulated = isSimulatedTab,
@@ -461,10 +461,6 @@ fun PortfolioScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                AnimatedAiButton(
-                                    onClick = onOpenAiAnalysis,
-                                    testTag = "portfolio_ai_analysis_button"
-                                )
                                 IconButton(
                                     onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
                                     modifier = Modifier
@@ -490,6 +486,10 @@ fun PortfolioScreenContent(
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
+                                AnimatedAiButton(
+                                    onClick = onOpenAiAnalysis,
+                                    testTag = "portfolio_ai_analysis_button"
+                                )
                             }
                         }
                     }

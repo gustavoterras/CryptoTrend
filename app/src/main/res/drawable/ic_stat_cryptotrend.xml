@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome status-bar notification icon matching the new CryptoTrend emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.26,20.40 A9.2,9.2 0 1,0 4.75,17.66 L5.38,17.15 L8.87,11.82 L10.71,13.84 L13.66,9.98 L15.68,12.18 L19.18,7.22"
+        android:strokeWidth="1.85"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M19.18,7.22 m-1.65,0 a1.65,1.65 0 1,0 3.30,0 a1.65,1.65 0 1,0 -3.30,0" />
+</vector>

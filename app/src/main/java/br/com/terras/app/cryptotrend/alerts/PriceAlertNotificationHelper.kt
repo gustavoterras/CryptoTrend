@@ -8,6 +8,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,6 +20,7 @@ import br.com.terras.app.market.analysis.TradingVerdict
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.MainActivity
+import br.com.terras.app.cryptotrend.R as AppR
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.database.alerts.ConfluenceAlertCondition
 import br.com.terras.app.database.alerts.ConfluenceAlertRecord
@@ -90,7 +94,9 @@ class PriceAlertNotificationHelper @Inject constructor(
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notifications_active_24dp)
+            .setSmallIcon(AppR.drawable.ic_stat_cryptotrend)
+            .setLargeIcon(createBrandLargeIcon())
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -153,7 +159,9 @@ class PriceAlertNotificationHelper @Inject constructor(
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notifications_active_24dp)
+            .setSmallIcon(AppR.drawable.ic_stat_cryptotrend)
+            .setLargeIcon(createBrandLargeIcon())
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -166,8 +174,19 @@ class PriceAlertNotificationHelper @Inject constructor(
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
 
+    private fun createBrandLargeIcon(): Bitmap? {
+        val drawable = ContextCompat.getDrawable(context, AppR.drawable.ic_brand_emblem) ?: return null
+        val sizePx = (48f * context.resources.displayMetrics.density).toInt().coerceAtLeast(96)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(canvas)
+        return bitmap
+    }
+
     companion object {
         const val CHANNEL_ID = "cryptotrend_price_alerts"
         private const val CONFLUENCE_NOTIFICATION_ID_OFFSET = 1_000_000
+        private val NOTIFICATION_ACCENT_COLOR = Color.parseColor("#00D65B")
     }
 }
