@@ -558,15 +558,17 @@ private fun SimAccountSummaryHeader(
                 Text(
                     text = when {
                         isActive -> stringResource(R.string.simbot_status_active_live)
+                        account.pauseReason == SimBotPauseReason.DAILY_LOSS_LIMIT ->
+                            stringResource(R.string.simbot_status_paused_daily_limit)
                         account.pauseReason == SimBotPauseReason.APP_CLOSED ->
                             stringResource(R.string.simbot_status_paused_app_closed)
                         else -> stringResource(R.string.simbot_status_paused)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.scrim
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isActive -> MaterialTheme.colorScheme.scrim
+                        account.pauseReason == SimBotPauseReason.DAILY_LOSS_LIMIT -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
                 val monitoredSymbols = remember(trackedCoins) {
@@ -1114,8 +1116,13 @@ private fun SimActiveTradeRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val qtyLabel = if (trade.status == SimTradeStatus.ARMED && trade.reservedMarginUsd > 0.0) {
+                    "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)} · ${formatUsd(trade.reservedMarginUsd)}"
+                } else {
+                    "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)}"
+                }
                 Text(
-                    text = "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)}",
+                    text = qtyLabel,
                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

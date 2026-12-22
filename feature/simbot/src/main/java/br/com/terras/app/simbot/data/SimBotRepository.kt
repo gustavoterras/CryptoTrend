@@ -32,6 +32,7 @@ interface SimBotRepository {
     suspend fun getTradeById(id: Long): SimulatedTrade?
     suspend fun getLastClosedTimestampForCoin(coinId: String): Long?
     suspend fun getLastClosedTradeForCoin(coinId: String): SimulatedTrade? = null
+    suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTrade> = emptyList()
     suspend fun updateTrade(trade: SimulatedTrade)
     suspend fun markOpenTradesHadAppPause()
 
@@ -90,6 +91,9 @@ class SimBotRepositoryImpl @Inject constructor(
 
     override suspend fun getLastClosedTradeForCoin(coinId: String): SimulatedTrade? =
         dao.getLastClosedTradeForCoin(coinId)?.toDomain()
+
+    override suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTrade> =
+        dao.getClosedTradesSince(sinceMillis).map { it.toDomain() }
 
     override suspend fun updateTrade(trade: SimulatedTrade) {
         dao.updateTrade(trade.toEntity())

@@ -118,6 +118,7 @@ internal fun SimTradeCloseReason.shortLabel(): String = when (this) {
     SimTradeCloseReason.TP1_SL -> "TP1 + SL"
     SimTradeCloseReason.SL_FULL -> "SL"
     SimTradeCloseReason.MANUAL -> "MANUAL"
+    SimTradeCloseReason.EMERGENCY_CLOSE -> "EMERG"
     SimTradeCloseReason.EXPIRED -> "EXPIRED"
     SimTradeCloseReason.SIGNAL_INVALIDATED -> "INVALID"
     SimTradeCloseReason.REPLACED -> "RENEWED"

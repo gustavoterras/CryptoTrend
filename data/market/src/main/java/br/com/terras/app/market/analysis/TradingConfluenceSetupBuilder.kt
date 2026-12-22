@@ -706,7 +706,7 @@ internal object TradingConfluenceSetupBuilder {
 
         val pullbackCenter = min(support.price, spot * 0.996)
         val pullbackLow = (pullbackCenter - bandHalf).coerceAtLeast(spot * 0.80)
-        val pullbackHigh = min(pullbackCenter + bandHalf, spot * 0.998).coerceAtLeast(pullbackLow)
+        val pullbackHigh = min(pullbackCenter + bandHalf, spot * 0.999).coerceAtLeast(pullbackLow)
         val pullbackTrigger = (pullbackLow + pullbackHigh) / 2.0
         val pullbackStopBuffer = max(atr * 1.1, pullbackCenter * 0.008)
         val pullbackStop = (pullbackLow - pullbackStopBuffer).coerceAtLeast(spot * 0.65)
@@ -841,7 +841,7 @@ internal object TradingConfluenceSetupBuilder {
         val hasShortTrap = ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts
 
         val rallyCenter = max(resistance.price, spot * 1.004)
-        val rallyLow = max(rallyCenter - bandHalf, spot * 1.002)
+        val rallyLow = max(rallyCenter - bandHalf, spot * 1.001)
         val rallyHigh = (rallyCenter + bandHalf).coerceAtLeast(rallyLow)
         val rallyTrigger = (rallyLow + rallyHigh) / 2.0
         val rallyStopBuffer = max(atr * 1.1, rallyCenter * 0.008)

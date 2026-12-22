@@ -10,7 +10,7 @@ triggers: ["editing amount/equity input fields", "modifying SimBot setup, lifecy
 summary: Enforces empty numeric inputs with placeholders, profile-driven SimBot defaults without extra knobs, automatic screen-on/auto-pause, and mandatory calibration log checks.
 last_verified: 2026-12-21
 source_of_truth: ["docs/simbot-calibration-log.md", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt"]
-related_ids: ["know-simbot", "wf-simbot-report", "rule-charts-overlays"]
+related_ids: ["know-simbot", "wf-simbot-report", "rule-charts-overlays", "chk-simbot-compliance"]
 ---
 
 # Minimal Configuration, Free Numeric Inputs, and SimBot Operational Rules
@@ -35,5 +35,6 @@ Read this rule before changing user numeric inputs, SimBot configuration flows, 
 
 ## See Also
 
+- [SimBot Cross-Layer Rules and Confluence Compliance Audit](../checklists/simbot-rules-compliance.md)
 - [SimBot Domain and Lifecycle Knowledge](../knowledge/simbot-domain-lifecycle.md)
 - [Analyze SimBot Report Workflow](../workflows/analyze-simbot-report.md)

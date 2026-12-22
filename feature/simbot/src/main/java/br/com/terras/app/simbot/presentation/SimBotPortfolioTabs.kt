@@ -50,6 +50,7 @@ import br.com.terras.app.simbot.domain.SimulatedTrade
 import java.util.Locale
 
 private const val CASH_SLICE_ID = "__simbot_cash__"
+private const val ORDERS_SLICE_ID = "__simbot_pending_orders__"
 
 internal fun LazyListScope.simBotAssetsTabItems(
     account: SimBotAccount,
@@ -128,10 +129,24 @@ private fun SimBotAllocationSection(
     latestPriceFor: (String) -> Double?
 ) {
     val palette = portfolioChartPalette()
+    val ordersSliceColor = MaterialTheme.colorScheme.inversePrimary
     val cashLabel = stringResource(R.string.simbot_allocation_cash_label)
     val cashSymbol = stringResource(R.string.simbot_allocation_cash_symbol)
+    val ordersLabel = stringResource(R.string.simbot_allocation_orders_label)
+    val ordersSymbol = stringResource(R.string.simbot_allocation_orders_symbol)
 
-    val slices = remember(account.cashAvailableUsd, openPositions, totalEquity, palette, cashLabel, cashSymbol) {
+    val slices = remember(
+        account.cashAvailableUsd,
+        account.reservedMarginUsd,
+        openPositions,
+        totalEquity,
+        palette,
+        ordersSliceColor,
+        cashLabel,
+        cashSymbol,
+        ordersLabel,
+        ordersSymbol
+    ) {
         if (palette.isEmpty()) return@remember emptyList<AllocationSlice>()
         val safeTotal = totalEquity.coerceAtLeast(0.01)
         val built = mutableListOf<AllocationSlice>()
@@ -150,8 +165,10 @@ private fun SimBotAllocationSection(
             .sortedByDescending { it.third }
 
         val assetSum = grouped.sumOf { it.third }
+        val openPositionsMargin = openPositions.sumOf { it.reservedMarginUsd.coerceAtLeast(0.0) }
+        val pendingOrdersMargin = (account.reservedMarginUsd - openPositionsMargin).coerceAtLeast(0.0)
         val cashValue = account.cashAvailableUsd.coerceAtLeast(0.0)
-        val denominator = (assetSum + cashValue).coerceAtLeast(safeTotal)
+        val denominator = (assetSum + pendingOrdersMargin + cashValue).coerceAtLeast(safeTotal)
 
         grouped.take(5).forEachIndexed { idx, (coinId, sample, value) ->
             val pct = (value / denominator) * 100.0
@@ -164,6 +181,20 @@ private fun SimBotAllocationSection(
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = palette[idx % palette.size],
                 rawValue = value
+            )
+        }
+
+        if (pendingOrdersMargin > 0.01) {
+            val pct = (pendingOrdersMargin / denominator) * 100.0
+            built += AllocationSlice(
+                id = ORDERS_SLICE_ID,
+                symbol = ordersSymbol,
+                label = ordersLabel,
+                valueText = formatUsd(pendingOrdersMargin),
+                percentage = pct.toFloat(),
+                percentageText = String.format(Locale.US, "%.1f%%", pct),
+                color = ordersSliceColor,
+                rawValue = pendingOrdersMargin
             )
         }
 

@@ -12,6 +12,7 @@ Read the relevant rule file(s) **before** creating or modifying code:
 | Any `ModalBottomSheet`, insets, touch targets, top bars, or typography | [`docs/rag/rules/sheets-layout-a11y.md`](docs/rag/rules/sheets-layout-a11y.md) |
 | Price charts, technical indicators, Canvas glows, or trading overlays | [`docs/rag/rules/charts-and-overlays.md`](docs/rag/rules/charts-and-overlays.md) |
 | Numeric inputs, SimBot controls/lifecycle, or SimBot report JSON analysis | [`docs/rag/rules/inputs-and-simbot-controls.md`](docs/rag/rules/inputs-and-simbot-controls.md) |
+| Any SimBot rule, setup builder, engine, or session orchestrator change | [`docs/rag/checklists/simbot-rules-compliance.md`](docs/rag/checklists/simbot-rules-compliance.md) |
 | Modules, Gradle, navigation routes, EN/PT strings, protected files, or build verification | [`docs/rag/rules/architecture-nav-i18n-protected.md`](docs/rag/rules/architecture-nav-i18n-protected.md) |
 
 ## Knowledge Hub & Fast Retrieval

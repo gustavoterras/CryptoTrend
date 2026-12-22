@@ -30,6 +30,9 @@ data class SimBotProfileSpec(
     val maxExposurePct: Double,
     val allowBreakout: Boolean,
     val allowConditionalStatus: Boolean = false,
+    val allowMarketMomentumEntry: Boolean = false,
+    val marketEntryMinScore: Int = Int.MAX_VALUE,
+    val delayedFillScoreHysteresis: Int = 5,
     val blockedAlerts: Set<String>,
     val expirationMillis: Long,
     val cooldownMillis: Long,
@@ -53,6 +56,7 @@ data class SimBotProfileSpec(
     val preTp1DefenseMinProgress: Double,
     val profitLockActivationMfePct: Double = 0.80,
     val profitLockTrailingStartMfePct: Double = 1.15,
+    val maxDailyLossPct: Double = 3.5,
     val feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE,
     val moveStopToBreakEvenAfterTp1: Boolean = true
 )
@@ -78,6 +82,9 @@ object SimBotProfileMatrix {
             maxExposurePct = 0.25,
             allowBreakout = false,
             allowConditionalStatus = false,
+            allowMarketMomentumEntry = false,
+            marketEntryMinScore = Int.MAX_VALUE,
+            delayedFillScoreHysteresis = 5,
             blockedAlerts = setOf(
                 "SPOOFING_RISK",
                 "SHORT_TRAP_RISK",
@@ -105,7 +112,8 @@ object SimBotProfileMatrix {
             trailingAtrMultiple = 0.90,
             preTp1DefenseMinProgress = 0.50,
             profitLockActivationMfePct = 0.75,
-            profitLockTrailingStartMfePct = 1.10
+            profitLockTrailingStartMfePct = 1.10,
+            maxDailyLossPct = 2.0
         ),
         SimBotRiskProfile.MODERATE to SimBotProfileSpec(
             profile = SimBotRiskProfile.MODERATE,
@@ -120,6 +128,9 @@ object SimBotProfileMatrix {
             maxExposurePct = 0.35,
             allowBreakout = true,
             allowConditionalStatus = false,
+            allowMarketMomentumEntry = true,
+            marketEntryMinScore = 40,
+            delayedFillScoreHysteresis = 5,
             blockedAlerts = setOf(
                 "SPOOFING_RISK",
                 "SHORT_TRAP_RISK"
@@ -145,7 +156,8 @@ object SimBotProfileMatrix {
             trailingAtrMultiple = 1.10,
             preTp1DefenseMinProgress = 0.55,
             profitLockActivationMfePct = 0.80,
-            profitLockTrailingStartMfePct = 1.15
+            profitLockTrailingStartMfePct = 1.15,
+            maxDailyLossPct = 3.5
         ),
         SimBotRiskProfile.ADVANCED to SimBotProfileSpec(
             profile = SimBotRiskProfile.ADVANCED,
@@ -160,8 +172,11 @@ object SimBotProfileMatrix {
             maxExposurePct = 0.50,
             allowBreakout = true,
             allowConditionalStatus = false,
+            allowMarketMomentumEntry = true,
+            marketEntryMinScore = 35,
+            delayedFillScoreHysteresis = 5,
             blockedAlerts = setOf("SPOOFING_RISK"),
-            expirationMillis = 20L * 60L * 1000L, // 20m limit to prevent stale delayed fills
+            expirationMillis = 45L * 60L * 1000L, // 45m (3x 15m candles), guarded by fill revalidation
             cooldownMillis = 3L * 60L * 1000L,
             stopLossCooldownMillis = 15L * 60L * 1000L,
             minStopDistancePct = 0.80,
@@ -182,7 +197,8 @@ object SimBotProfileMatrix {
             trailingAtrMultiple = 1.30,
             preTp1DefenseMinProgress = 0.60,
             profitLockActivationMfePct = 0.80,
-            profitLockTrailingStartMfePct = 1.15
+            profitLockTrailingStartMfePct = 1.15,
+            maxDailyLossPct = 6.0
         )
     )
 
@@ -205,7 +221,9 @@ enum class SimSetupSkipReason {
     RR_BELOW_MIN,
     INVALID_GEOMETRY,
     ENTRY_TOO_FAR,
-    ORDER_TOO_SMALL
+    ORDER_TOO_SMALL,
+    SHORT_NOT_SUPPORTED_ON_SPOT,
+    DAILY_LOSS_LIMIT_REACHED
 }
 
 enum class SimBotAccountStatus {
@@ -222,7 +240,8 @@ enum class SimBotPauseReason {
     NONE,
     USER,
     APP_CLOSED,
-    INTERRUPTED;
+    INTERRUPTED,
+    DAILY_LOSS_LIMIT;
 
     companion object {
         fun fromStorage(raw: String): SimBotPauseReason =
@@ -269,6 +288,7 @@ enum class SimTradeCloseReason {
     TP1_SL,
     SL_FULL,
     MANUAL,
+    EMERGENCY_CLOSE,
     EXPIRED,
     SIGNAL_INVALIDATED,
     REPLACED;
@@ -331,7 +351,7 @@ data class SimPillarSnapshot(
  * without creating any circular dependency between modules.
  */
 data class SimSetupCandidateInput(
-    val style: String, // "CONSERVATIVE_PULLBACK" | "BREAKOUT_MOMENTUM"
+    val style: String, // "CONSERVATIVE_PULLBACK" | "BREAKOUT_MOMENTUM" | "MARKET_MOMENTUM"
     val direction: SimTradeDirection,
     val status: String, // "READY" | "CONDITIONAL" | "WAIT"
     val entryLow: Double,
@@ -513,5 +533,6 @@ sealed interface SimBotNotificationEvent {
     data class TradeOpened(val symbol: String, val direction: SimTradeDirection, val entryPrice: Double) : SimBotNotificationEvent
     data class TradeTp1Hit(val symbol: String, val price: Double, val pnlUsd: Double) : SimBotNotificationEvent
     data class TradeClosed(val symbol: String, val reason: SimTradeCloseReason, val pnlUsd: Double) : SimBotNotificationEvent
+    data class DailyLossLimitReached(val dailyLossPct: Double, val limitPct: Double) : SimBotNotificationEvent
     data object BotPausedOnAppClose : SimBotNotificationEvent
 }

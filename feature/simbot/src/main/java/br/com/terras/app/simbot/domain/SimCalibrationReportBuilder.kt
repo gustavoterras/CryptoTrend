@@ -306,7 +306,8 @@ object SimCalibrationReportBuilder {
             val closedJson = t.closedAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
             sb.append(
                 "    {\"id\":${t.id},\"coin\":\"${t.coinSymbol}\",\"profile\":\"${t.profile.storageKey}\"," +
-                    "\"direction\":\"${t.direction.name}\",\"status\":\"${exportStatusLabel(t.status)}\"," +
+                    "\"direction\":\"${t.direction.name}\",\"style\":\"${t.setupStyle}\"," +
+                    "\"regime\":\"${t.entryMarketRegime}\",\"status\":\"${exportStatusLabel(t.status)}\"," +
                     "\"openedAt\":\"$openedIso\",\"openedAtMillis\":${t.createdAtMillis}," +
                     "\"executedAt\":$executedJson,\"executedAtMillis\":${t.enteredAtMillis ?: "null"}," +
                     "\"closedAt\":$closedJson,\"closedAtMillis\":${t.closedAtMillis ?: "null"}," +

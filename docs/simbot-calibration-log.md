@@ -1,6 +1,8 @@
 # SimBot — Histórico de Relatórios e Calibração
 
 > **Regra obrigatória:** antes de analisar qualquer novo relatório JSON do bot, **leia este arquivo inteiro** para comparar os KPIs, validar o impacto das mudanças aplicadas e registrar o novo relatório ao final deste documento.
+>
+> **Glossário de termos técnicos:** consulte [`docs/simbot-glossary.md`](./simbot-glossary.md) para explicações em linguagem simples dos regimes, métricas e alertas citados abaixo.
 
 ---
 
@@ -11,6 +13,7 @@
 | **#1** | 2026-12-20 15:30 → 2026-12-21 11:05 | `ADVANCED` | BTC, ETH, SOL | Parte `1D+5m` (pré-fix) / `15m` | 21 | 33,33% | -$24,05 | -2,41% | 0,30 | -$1,15 | 2,84% | +0,53% | -0,51% | 14 (50% WR, -$1,92) | 7 (0% WR, -$22,14) | 0 / 32 (false) |
 | **#2 (Acum.)** | 2026-12-20 15:30 → 2026-12-21 22:02 | `ADVANCED` | BTC, ETH, SOL, HYPE | Acum. (#1–#32 pré-M1..M4 + #34–#226 `15m` pós-M1..M4) | 29 | 34,48% | -$30,10 | -3,01% | 0,36 | -$1,04 | 4,07% | +0,54% | -0,50% | 20 (50% WR, -$2,74) | 9 (0% WR, -$27,36) | 0 / 226 (false) |
 | **#2 (Limpo pós-M1..M4)** | 2026-12-21 15:04 → 2026-12-21 22:02 | `ADVANCED` | BTC, SOL, HYPE | `15m` puro (`M0`–`M4` ativos) | 6 | **50,00%** | **-$0,82** | -0,08% | **0,89** | -$0,14 | — | **+0,70%** | **-0,27%** | 6 (50% WR, -$0,82) | 0 (—) | 0 / 193 (false) |
+| **#3 (Limpo pós-M5..M8)** | 2026-12-22 00:24 → 2026-12-22 10:49 | `ADVANCED` | BTC, ETH, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M8` ativos) | **1** *(5,6% fill rate)* | 0,00% *(n=1)* | -$6,77 | -0,68% | 0,00 *(n=1)* | -$6,77 | 0,68% | +0,50% | -1,16% | **0** | 1 (0% WR, -$6,77, 55s) | 0 / 18 (false) |
 
 ---
 
@@ -180,6 +183,58 @@
 - [x] **M6 — Corrigir loop `SIGNAL_INVALIDATED`:** *(aplicado em 2026-12-21 em `SimBotEngine` e `SimBotSessionManager`: `armTrade` valida geometria e dimensionamento contra o spot real em fill imediato, fill atrasado do `ADVANCED` alinha regra de `hasConflict` para entradas a favor da tendência, e `SimBotSessionManager` aplica cooldown de `60s` por moeda após `SIGNAL_INVALIDATED`)*
 - [x] **M7 — Adicionar filtro de macrotendência `1h` derivado dos 240 candles de `15m` do `MarketStreamHub`** *(aplicado em 2026-12-21 em `TradingConfluenceSetupModels`, `TradingConfluenceSetupBuilder`, `TradingConfluenceCalculator`, `SimBotModels`, `SimBotMarketCoordinator` e `SimBotEngine`: reamostragem local `15m → 1h` com `EMA(9)/EMA(21)` sem chamadas extras de rede, headwind de `25%` contra a tendência `1h` na confluência, bloqueio contra-tendência no `CONSERVATIVE` e exigência de `minScore + 15` (`45`) sem conflito no `MODERATE`/`ADVANCED`)*
 - [x] **M8 — Calibração de Payoff e R:R líquido pós-taxas (`0,20%` ida e volta):** *(aplicado em 2026-12-21 em `TradingConfluenceSetupBuilder`, `SimBotModels` e `SimBotEngine`: validação obrigatória de `R:R líquido` descontando taxas (`1,25` Conservador / `1,15` Moderado / `1,10` Avançado) tanto ao armar quanto no fill; piso mínimo de stop elevado de `0,60%` → `0,80%`; parcial de `TP1` elevada para `65%/35%` no Avançado/Conservador e `60%/40%` no Moderado; fills favoráveis preservam `TP1`/`TP2` estruturais sem encurtar alvos)*
+
+---
+
+## Relatório #3 — Primeira Rodada Limpa Pós-`M5`–`M8` (2026-12-22)
+
+### Metadados da Execução
+- **Janela observada:** `2026-12-22T00:24:59Z` → `2026-12-22T10:49:59Z` (~10h25 contínuas em conta limpa pós-reset, IDs `#1`–`#18`)
+- **Itens do backlog ativos:** **`M0` + `M1` + `M2` + `M3` + `M4` + `M5` + `M6` + `M7` + `M8`**
+- **Perfil:** `ADVANCED` (`minScore = 30`, `minRiskReward = 1.3`, `minNetRiskReward = 1.10`, `minStopDistancePct = 0.80%`, `allowConditionalStatus = false`, `expirationMillis = 20m`, `stopLossCooldownMillis = 15m`, `SIGNAL_INVALIDATED` cooldown `60s`, filtro HTF `1h` ativo com `+15` pts contra-tendência)
+- **Moedas observadas nos registros:** `BTC` (9), `ETH` (5), `NEAR` (3), `SOL` (1)
+- **Estabilidade em background:** `hadAppPause = false` em **18/18** registros (100% estável)
+- **Total de registros no JSON:** **18** — apenas **1 `CLOSED`** (**5,6%** de conversão), **9 `EXPIRED`** (50,0%, todas em exatos `20m00s`), **5 `SIGNAL_INVALIDATED`** (27,8%, duração `2m45s`–`19m23s`), **3 `REPLACED`** (16,7%, duração `2m57s`–`4m00s`), **0 em aberto**
+
+### Delta vs Relatórios Anteriores
+| Métrica | #1 Baseline (n=21) | #2 Limpo M0–M4 (n=6) | **#3 Limpo M0–M8 (n=1)** | Leitura |
+|---|---:|---:|---:|---|
+| Trades fechados | 21 | 6 | **1** *(amostra insuficiente)* | Taxa de fill despencou para **5,6%** (`1/18`) |
+| Win Rate | 33,33% | 50,00% | 0,00% *(0W / 1L)* | Sem significância estatística com `n = 1` |
+| Net PnL | -$24,05 | -$0,82 | -$6,77 (-0,68%) | Sizing correto (`~50%` exposição × `1,16%` SL + `0,20%` taxas) |
+| Payoff / R:R realizado | 0,60 | 0,89 | — *(0 vitórias)* | Não mensurável com `n = 1` |
+| Avg MFE / Avg MAE | +0,53% / -0,51% | +0,70% / -0,27% | +0,50% / **-1,16%** | **M5/M8 confirmados:** zero micro-stops `< 0,80%` |
+| Fills instantâneos (`< 1s`) | 14 (67%) | **6 (100%)** | **0 (0%)** | **Sinal de alerta (`P9`):** fills imediatos sumiram |
+| Fills atrasados (`>= 1s`) | 7 (0% WR) | 0 | **1** (`#4 SOL`, delay `55,2s`) | Único fill ocorreu em pullback rápido |
+| Loop `SIGNAL_INVALIDATED` | 0 | **183 em 73s** | **0** *(5 normais em 10h25)* | **M6 confirmado:** loop 100% eliminado |
+| Devoluções `MFE >= 0,90%` | 3 (-$9,36) | 0 | **0** | Proteção intacta |
+| Rajadas pós-stop | 1 (3 em 8m) | 0 | **0** | Cooldown intacto |
+
+### Quebras Analíticas (Relatório #3)
+
+#### 1. Funil de Execução das 18 Ordens Armadas
+| Status / Motivo | Quantidade | % | Moedas / Detalhes |
+|---|---:|---:|---|
+| `CLOSED` (`SL_FULL`) | **1** | 5,6% | `#4 SOL LONG` (score `+30`, delay `55,2s`, duração `2h48m`, MFE `+0,50%`, MAE `-1,16%`, `-$6,77`) |
+| `EXPIRED` (`20m00s`) | **9** | **50,0%** | `BTC` (`#13,#14,#15,#18`), `ETH` (`#6,#7,#8`), `NEAR` (`#5,#11`) — nunca tocaram a entrada |
+| `SIGNAL_INVALIDATED` | **5** | 27,8% | `BTC` (`#1` 5m57s, `#2` 6m59s, `#3` 19m23s), `ETH` (`#9` 18m50s, `#12` 2m45s) |
+| `REPLACED` | **3** | 16,7% | `NEAR` (`#10` 3m22s), `BTC` (`#16` 2m57s, `#17` 4m00s) |
+
+#### 2. Quebras Padrão (`n = 1` fechado)
+- **Instantânea (`< 1s`) vs Atrasada (`>= 1s`):** `0` instantâneas / `1` atrasada (`#4 SOL LONG`, `55,2s`, `-$6,77`).
+- **Score de entrada (`|score|`):** `1` no piso `|score| == 30` (`#4 SOL`, `-$6,77`) / `0` acima de `30`. *(Nas 17 não-executadas: `7` com `|score| == 30` e `10` com `|score|` entre `31` e `39`.)*
+- **Por moeda (executadas / armadas):** `SOL` 1/1 (`-$6,77`), `BTC` 0/9, `ETH` 0/5, `NEAR` 0/3.
+- **Por direção (executadas / armadas):** `LONG` 1/12 (`-$6,77`), `SHORT` 0/6.
+- **Por motivo de fechamento:** `SL_FULL` = 1 (`-$6,77`).
+
+### Novos Problemas Diagnosticados (Relatório #3)
+- **P9 — `BREAKOUT_MOMENTUM` bloqueado silenciosamente após `M5`/`M8` (semântica de gatilho invertida):** no `SimBotEngine`, `isPriceInImmediateFillRegion` e `crossedTrigger` tratam toda ordem `LONG` como limite (`price <= entryTriggerPrice`) e toda `SHORT` como limite (`price >= entryTriggerPrice`). Como `BREAKOUT_MOMENTUM LONG` coloca `breakTrigger` acima do spot (`spot * 1.004`) e `breakStop` em `~spot * 0.995` (`-0,50%` do spot), o motor tenta preenchê-lo imediatamente no spot e o rejeita por `immediateStopDistancePct (0,50%) < minStopDistancePct (0,80%)`. Além de zerar os fills imediatos, um breakout real deveria disparar apenas ao **romper** o gatilho (`price >= trigger` no LONG / `price <= trigger` no SHORT).
+- **P10 — Estrangulamento de preenchimento no `CONSERVATIVE_PULLBACK` (`94,4%` das ordens sem fill):** com `pullbackHigh <= spot * 0.998` / `pullbackCenter <= spot * 0.996` (`-0,4%` a `-1,0%` longe do preço), a expiração curta de **`20m`** (`1,33` candle de `15m`) expirou **50% das ordens (`9/18`)** antes de o recuo acontecer. E quando o recuo finalmente chegava minutos depois, o próprio pullback derrubava o score de curto prazo abaixo de `30` (zero histerese), causando parte dos `5` cancelamentos por `SIGNAL_INVALIDATED`.
+
+### Novos Itens de Backlog (Pós-Relatório #3)
+- [x] **M9 — Corrigir semântica de gatilho `BREAKOUT_MOMENTUM` (stop-entry vs limit-entry):** *(aplicado em 2026-12-22 em `SimBotEngine`: `isPriceInImmediateFillRegion`, `evaluateArmedTrade` e `evaluateArmedOrderRenewal` diferenciam `BREAKOUT_MOMENTUM` de `CONSERVATIVE_PULLBACK`, fazendo breakouts dispararem apenas no rompimento real `price >= trigger` no LONG / `price <= trigger` no SHORT, sem falso fill imediato no spot e preservando stop `>= 0,80%` no gatilho)*
+- [x] **M10 — Calibrar conversão de `CONSERVATIVE_PULLBACK` para candles de `15m`:** *(aplicado em 2026-12-22 em `SimBotModels`, `SimBotEngine` e `TradingConfluenceSetupBuilder`: `ADVANCED.expirationMillis` elevado de `20m` → `45m`; histerese de `5` pontos na revalidação de fill atrasado `delayedFillScoreHysteresis = 5` mantendo direção e `1h` alinhados; limite da zona de pullback aproximado para `0,10%` do spot `0.999`/`1.001` quando o suporte/resistência já está junto ao preço)*
+- [x] **M11 — Regra disciplinada de Entrada a Mercado (`MARKET_MOMENTUM`):** *(aplicado em 2026-12-22 em `SimBotModels` e `SimBotEngine`: nos perfis `ADVANCED` (`score >= 35`) e `MODERATE` (`score >= 40`), setups `READY` novos alinhados ao `1h`, sem conflito, em regime direcional `TRENDING_UP`/`TRENDING_DOWN`/`SQUEEZE_BREAKOUT`, sem alertas de exaustão/armadilha (`OVEREXTENDED_*`, `SPOOFING_RISK`, `SHORT_TRAP_RISK`) e com stop `>= 0,80%` + `R:R líquido` válidos no preço spot são promovidos para `MARKET_MOMENTUM` com execução imediata; `CONSERVATIVE` segue 100% em pullback)*
 
 ---
 

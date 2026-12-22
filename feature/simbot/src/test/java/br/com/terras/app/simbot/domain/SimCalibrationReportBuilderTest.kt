@@ -101,6 +101,8 @@ class SimCalibrationReportBuilderTest {
 
         val json = SimCalibrationReportBuilder.exportJson(report)
         assertTrue(json.contains("\"totalClosedTrades\": 3"))
+        assertTrue(json.contains("\"style\":\"CONSERVATIVE_PULLBACK\""))
+        assertTrue(json.contains("\"regime\":\"TRENDING_UP\""))
         assertTrue(json.contains("\"openedAt\":\"1970-01-01T00:00:01Z\""))
         assertTrue(json.contains("\"executedAt\":\"1970-01-01T00:00:01Z\""))
         assertTrue(json.contains("\"closedAt\":\"1970-01-01T00:10:01Z\""))

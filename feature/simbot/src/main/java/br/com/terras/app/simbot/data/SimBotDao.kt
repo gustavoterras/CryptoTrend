@@ -41,6 +41,9 @@ interface SimBotDao {
     @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND closedAtMillis IS NOT NULL AND status = 'CLOSED' ORDER BY closedAtMillis DESC LIMIT 1")
     suspend fun getLastClosedTradeForCoin(coinId: String): SimulatedTradeEntity?
 
+    @Query("SELECT * FROM sim_trades WHERE status = 'CLOSED' AND isArchivedSession = 0 AND closedAtMillis >= :sinceMillis ORDER BY closedAtMillis ASC")
+    suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTradeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrade(trade: SimulatedTradeEntity): Long
 

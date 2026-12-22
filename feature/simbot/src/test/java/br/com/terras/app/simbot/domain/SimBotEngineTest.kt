@@ -181,8 +181,22 @@ class SimBotEngineTest {
 
     @Test
     fun `calibrated profile thresholds accept real confluence BUY ranges`() {
-        // Conservative rejects breakout even with high score, Moderate accepts it
-        val breakout = longSignal(score = 52, style = "BREAKOUT_MOMENTUM")
+        // Conservative rejects breakout even with high score, Moderate accepts realistic breakout above spot
+        val breakout = longSignal(score = 52, price = 100.0, style = "BREAKOUT_MOMENTUM").let { base ->
+            base.copy(
+                setups = listOf(
+                    base.setups.first().copy(
+                        entryLow = 100.4,
+                        entryHigh = 100.7,
+                        entryTriggerPrice = 100.5,
+                        stopLossPrice = 99.5,
+                        target1Price = 102.5,
+                        target2Price = 104.0,
+                        riskRewardRatio = 2.0
+                    )
+                )
+            )
+        }
         assertEquals(
             SimSetupSkipReason.STYLE_NOT_ALLOWED,
             SimBotEngine.evaluateSetupWithReason(breakout, SimBotRiskProfile.CONSERVATIVE, emptyList(), null, 2_000L).skipReason
@@ -304,7 +318,7 @@ class SimBotEngineTest {
     @Test
     fun `short lifecycle profits when price falls and exits at break-even after TP1`() {
         val account0 = sampleAccount(profile = SimBotRiskProfile.MODERATE)
-        val signal = shortSignal(score = -75, price = 100.0)
+        val signal = shortSignal(score = -35, price = 100.0)
         val setup = SimBotEngine.selectEligibleSetup(signal, account0.profile, emptyList(), null, 1_000L)!!
         val armed = SimBotEngine.armTrade(account0, signal, setup, 1_000L)!!
 
@@ -1519,13 +1533,13 @@ class SimBotEngineTest {
     }
 
     @Test
-    fun `M1 cancels delayed armed fill when signal flips or decays below minScore and expires ADVANCED orders in 20m`() {
+    fun `M1 and M10 cancel delayed armed fill on flip or deep decay beyond hysteresis and expire ADVANCED orders in 45m`() {
         val account0 = sampleAccount(profile = SimBotRiskProfile.ADVANCED)
         val signal = longSignal(score = 36, price = 100.0).copy(atrPercent = 1.0)
         val armed = SimBotEngine.armTrade(account0, signal, signal.setups.first(), 10_000L)!!
 
-        // ADVANCED expiration is calibrated to 20 minutes
-        assertEquals(20L * 60L * 1000L, armed.updatedTrade.expiresAtMillis - armed.updatedTrade.createdAtMillis)
+        // M10: ADVANCED expiration is calibrated to 45 minutes (3x 15m candles, guarded by fill revalidation)
+        assertEquals(45L * 60L * 1000L, armed.updatedTrade.expiresAtMillis - armed.updatedTrade.createdAtMillis)
 
         // Delayed fill (>= 1s) with flipped score -> CANCELLED (SIGNAL_INVALIDATED)
         val flipped = SimBotEngine.onPriceTick(
@@ -1538,7 +1552,7 @@ class SimBotEngineTest {
         assertEquals(SimTradeStatus.CANCELLED, flipped.updatedTrade.status)
         assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, flipped.updatedTrade.closeReason)
 
-        // Delayed fill with score dropped below minScore (22 < 30) -> CANCELLED
+        // Delayed fill with score dropped below hysteresis floor (22 < 25 = 30 - 5) -> CANCELLED
         val decayed = SimBotEngine.onPriceTick(
             account = armed.updatedAccount,
             trade = armed.updatedTrade,
@@ -1548,6 +1562,16 @@ class SimBotEngineTest {
         )!!
         assertEquals(SimTradeStatus.CANCELLED, decayed.updatedTrade.status)
         assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, decayed.updatedTrade.closeReason)
+
+        // M10: Delayed fill within 5-point pullback hysteresis (26 >= 25, same direction, no conflict) -> EXECUTED
+        val mildCooling = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 99.0,
+            nowMillis = 15_000L,
+            signal = signal.copy(score = 26, currentPriceUsd = 99.0)
+        )!!
+        assertEquals(SimTradeStatus.OPEN, mildCooling.updatedTrade.status)
 
         // Delayed fill with healthy score (>= 30, same direction, no conflict) -> EXECUTED
         val valid = SimBotEngine.onPriceTick(
@@ -1947,6 +1971,287 @@ class SimBotEngineTest {
             "Expected M8 TP1_BE win > $3.50 on $500 notional, got ${beClosed.updatedTrade.realizedPnlUsd}",
             beClosed.updatedTrade.realizedPnlUsd > 3.50
         )
+    }
+
+    @Test
+    fun `M9 breakout uses stop-entry semantics without false immediate fill at spot`() {
+        // Real breakout geometry from Report #3: spot=100.0, trigger=100.4 (+0.4%), SL=99.5 (-0.90% from trigger, only -0.50% from spot)
+        val longBreakoutSignal = longSignal(score = 32, price = 100.0, style = "BREAKOUT_MOMENTUM").copy(
+            marketRegime = "TRENDING_UP",
+            higherTimeframeTrend = "BULLISH",
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "BREAKOUT_MOMENTUM",
+                    direction = SimTradeDirection.LONG,
+                    status = "READY",
+                    entryLow = 100.3,
+                    entryHigh = 100.6,
+                    entryTriggerPrice = 100.4,
+                    stopLossPrice = 99.5,
+                    target1Price = 102.0,
+                    target2Price = 103.5,
+                    riskRewardRatio = 1.78,
+                    anchor = "EMA_BAND",
+                    isRecommended = true
+                )
+            )
+        )
+        // Must NOT be rejected by M5/M8 spot stop distance (0.50%) because breakout waits for 100.4
+        val selected = SimBotEngine.selectEligibleSetup(
+            signal = longBreakoutSignal,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )
+        assertNotNull(selected)
+        assertEquals(SimBotEngine.STYLE_BREAKOUT_MOMENTUM, selected!!.style)
+
+        val account0 = sampleAccount(equity = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        val armed = SimBotEngine.armTrade(account0, longBreakoutSignal, selected, 2_000L)!!
+        assertEquals(SimTradeStatus.ARMED, armed.updatedTrade.status)
+
+        // Price below breakout trigger (100.0 and 100.35 inside entryLow) MUST NOT trigger early
+        assertNull(
+            SimBotEngine.onPriceTick(
+                account = armed.updatedAccount,
+                trade = armed.updatedTrade,
+                currentPrice = 100.0,
+                nowMillis = 3_000L,
+                signal = longBreakoutSignal
+            )
+        )
+        assertNull(
+            SimBotEngine.onPriceTick(
+                account = armed.updatedAccount,
+                trade = armed.updatedTrade,
+                currentPrice = 100.35,
+                nowMillis = 4_000L,
+                signal = longBreakoutSignal.copy(currentPriceUsd = 100.35)
+            )
+        )
+
+        // Price breaks upward past 100.4 -> executes cleanly with real stop >= 0.80%
+        val filled = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 100.45,
+            nowMillis = 5_000L,
+            signal = longBreakoutSignal.copy(currentPriceUsd = 100.45)
+        )!!
+        assertEquals(SimTradeStatus.OPEN, filled.updatedTrade.status)
+        assertEquals(100.45, filled.updatedTrade.avgEntryPrice, 0.0001)
+
+        // Symmetric check for SHORT breakdown: spot=100.0, trigger=99.6, SL=100.5
+        val shortBreakoutSignal = shortSignal(score = -32, price = 100.0).copy(
+            marketRegime = "TRENDING_DOWN",
+            higherTimeframeTrend = "BEARISH",
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "BREAKOUT_MOMENTUM",
+                    direction = SimTradeDirection.SHORT,
+                    status = "READY",
+                    entryLow = 99.4,
+                    entryHigh = 99.7,
+                    entryTriggerPrice = 99.6,
+                    stopLossPrice = 100.5,
+                    target1Price = 98.0,
+                    target2Price = 96.5,
+                    riskRewardRatio = 1.78,
+                    anchor = "EMA_BAND",
+                    isRecommended = true
+                )
+            )
+        )
+        val shortSelected = SimBotEngine.selectEligibleSetup(
+            signal = shortBreakoutSignal,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        val shortArmed = SimBotEngine.armTrade(account0, shortBreakoutSignal, shortSelected, 2_000L)!!
+        assertNull(
+            SimBotEngine.onPriceTick(
+                account = shortArmed.updatedAccount,
+                trade = shortArmed.updatedTrade,
+                currentPrice = 99.65,
+                nowMillis = 3_000L,
+                signal = shortBreakoutSignal.copy(currentPriceUsd = 99.65)
+            )
+        )
+        val shortFilled = SimBotEngine.onPriceTick(
+            account = shortArmed.updatedAccount,
+            trade = shortArmed.updatedTrade,
+            currentPrice = 99.55,
+            nowMillis = 4_000L,
+            signal = shortBreakoutSignal.copy(currentPriceUsd = 99.55)
+        )!!
+        assertEquals(SimTradeStatus.OPEN, shortFilled.updatedTrade.status)
+        assertEquals(99.55, shortFilled.updatedTrade.avgEntryPrice, 0.0001)
+    }
+
+    @Test
+    fun `M11 promotes aligned strong-momentum setups to MARKET_MOMENTUM and gates risky conditions`() {
+        val basePullback = SimSetupCandidateInput(
+            style = "CONSERVATIVE_PULLBACK",
+            direction = SimTradeDirection.LONG,
+            status = "READY",
+            entryLow = 99.3,
+            entryHigh = 99.8,
+            entryTriggerPrice = 99.55,
+            stopLossPrice = 98.5, // 1.055% below pullback 99.55 and 1.50% below spot 100.0
+            target1Price = 103.0, // 3.00% above spot 100.0 -> spotGrossRR = 2.00, spotNetRR = 1.65
+            target2Price = 105.0,
+            riskRewardRatio = 3.29,
+            anchor = "VWAP",
+            isRecommended = true
+        )
+        val idealSignal = longSignal(score = 38, price = 100.0).copy(
+            marketRegime = "TRENDING_UP",
+            higherTimeframeTrend = "BULLISH",
+            hasConflict = false,
+            smartAlerts = emptyList(),
+            setups = listOf(basePullback)
+        )
+
+        // 1. ADVANCED with score 38 (>= 35), TRENDING_UP, aligned 1h, clean alerts -> promoted to MARKET_MOMENTUM at spot
+        val advancedChosen = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, advancedChosen.style)
+        assertEquals(100.0, advancedChosen.entryTriggerPrice, 0.0001)
+
+        // Armed MARKET_MOMENTUM executes immediately on next price tick
+        val account0 = sampleAccount(equity = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        val armed = SimBotEngine.armTrade(account0, idealSignal, advancedChosen, 2_000L)!!
+        val filled = SimBotEngine.onPriceTick(armed.updatedAccount, armed.updatedTrade, 100.05, 2_200L, signal = idealSignal)!!
+        assertEquals(SimTradeStatus.OPEN, filled.updatedTrade.status)
+        assertEquals(100.05, filled.updatedTrade.avgEntryPrice, 0.0001)
+
+        // 2. SQUEEZE_BREAKOUT also qualifies for MARKET_MOMENTUM on ADVANCED
+        val squeezeChosen = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(marketRegime = "SQUEEZE_BREAKOUT"),
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, squeezeChosen.style)
+
+        // 3. CONSERVATIVE never promotes to MARKET_MOMENTUM (stays CONSERVATIVE_PULLBACK)
+        val conservativeChosen = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 50),
+            profile = SimBotRiskProfile.CONSERVATIVE,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, conservativeChosen.style)
+
+        // 4. Score below market floor (32 < 35 ADVANCED, 38 < 40 MODERATE) stays pullback
+        val advLowScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 32),
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, advLowScore.style)
+        val modLowScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 38),
+            profile = SimBotRiskProfile.MODERATE,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, modLowScore.style)
+        val modHighScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 42),
+            profile = SimBotRiskProfile.MODERATE,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, modHighScore.style)
+
+        // 5. RANGING regime, OVEREXTENDED_BUY alert, pillar conflict, or counter-trend 1h block market promotion
+        assertEquals(
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            SimBotEngine.selectEligibleSetup(idealSignal.copy(marketRegime = "RANGING"), SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)!!.style
+        )
+        assertEquals(
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            SimBotEngine.selectEligibleSetup(idealSignal.copy(smartAlerts = listOf("OVEREXTENDED_BUY")), SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)!!.style
+        )
+        assertEquals(
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            SimBotEngine.selectEligibleSetup(idealSignal.copy(hasConflict = true), SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)!!.style
+        )
+        assertEquals(
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            SimBotEngine.selectEligibleSetup(
+                idealSignal.copy(score = 48, higherTimeframeTrend = "BEARISH"),
+                SimBotRiskProfile.ADVANCED,
+                emptyList(),
+                null,
+                2_000L
+            )!!.style
+        )
+
+        // 6. Hard barrier ceiling clamping TP1 (baseActualRr < 1.80) blocks market promotion when live-spot R:R is compressed
+        val compressedSpotRr = basePullback.copy(
+            entryLow = 99.3,
+            entryHigh = 99.5,
+            entryTriggerPrice = 99.4,
+            stopLossPrice = 98.6, // 0.805% below 99.4, 1.40% below spot 100.0
+            target1Price = 100.75, // Wall-clamped: 1.69R at pullback 99.4 (netRR=1.16), only 0.54R at spot 100.0
+            riskRewardRatio = 1.69
+        )
+        assertEquals(
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            SimBotEngine.selectEligibleSetup(
+                idealSignal.copy(setups = listOf(compressedSpotRr)),
+                SimBotRiskProfile.ADVANCED,
+                emptyList(),
+                null,
+                2_000L
+            )!!.style
+        )
+
+        // 7. When SQUEEZE_BREAKOUT recommends BREAKOUT_MOMENTUM (with tight 0.50% spot stop) alongside
+        //    a READY CONSERVATIVE_PULLBACK (1.50% structural stop), M11 still promotes using pullback structure
+        val tightRecommendedBreakout = SimSetupCandidateInput(
+            style = "BREAKOUT_MOMENTUM",
+            direction = SimTradeDirection.LONG,
+            status = "READY",
+            entryLow = 100.4,
+            entryHigh = 100.7,
+            entryTriggerPrice = 100.5,
+            stopLossPrice = 99.5, // 1.0% below breakout 100.5, but only 0.50% below spot 100.0
+            target1Price = 102.6,
+            target2Price = 104.2,
+            riskRewardRatio = 2.1,
+            anchor = "EMA_BAND",
+            isRecommended = true
+        )
+        val squeezeDualSetups = idealSignal.copy(
+            marketRegime = "SQUEEZE_BREAKOUT",
+            setups = listOf(basePullback.copy(isRecommended = false), tightRecommendedBreakout)
+        )
+        val dualPromoted = SimBotEngine.selectEligibleSetup(
+            signal = squeezeDualSetups,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, dualPromoted.style)
+        assertEquals(98.5, dualPromoted.stopLossPrice, 0.0001)
     }
 }
 

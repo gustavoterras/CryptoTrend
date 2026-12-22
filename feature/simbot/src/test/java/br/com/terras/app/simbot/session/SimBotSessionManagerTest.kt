@@ -190,26 +190,79 @@ class SimBotSessionManagerTest {
             higherTimeframeTrend = "BULLISH"
         )
 
-        // 1. Arms cleanly when spot = 40.20 (above trigger 40.00)
-        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 10_000L))
+        // 1. Arms cleanly as pullback (score 32 < M11 floor 35) when spot = 40.20 (above trigger 40.00)
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 32, ts = 10_000L))
         assertEquals(1, repo.trades.size)
         assertEquals(SimTradeStatus.ARMED, repo.trades.single().status)
 
-        // 2. Price gaps to 39.75 (only 0.38% from SL 39.60 < 0.60% M5 floor) -> cancelled as SIGNAL_INVALIDATED
+        // 2. Price gaps to 39.75 (only 0.38% from SL 39.60 < 0.80% M5 floor) -> cancelled as SIGNAL_INVALIDATED
         //    and MUST NOT immediately re-arm in the same tick or subsequent ticks for 60s
-        manager.onSignalAndPriceUpdate(hypeSignal(price = 39.75, score = 40, ts = 11_000L))
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 39.75, score = 32, ts = 11_000L))
         assertEquals(1, repo.trades.size)
         assertEquals(SimTradeStatus.CANCELLED, repo.trades.single().status)
         assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, repo.trades.single().closeReason)
 
         // 3. Even if spot recovers to 40.20 just 10 seconds later (< 60s cooldown), still blocked
-        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 21_000L))
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 32, ts = 21_000L))
         assertEquals(1, repo.trades.size)
 
         // 4. After 60s cooldown expires (11_000 + 60_000 = 71_000), eligible signal can arm again
-        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 40, ts = 71_500L))
+        manager.onSignalAndPriceUpdate(hypeSignal(price = 40.20, score = 32, ts = 71_500L))
         assertEquals(2, repo.trades.size)
         assertEquals(SimTradeStatus.ARMED, repo.trades.last().status)
+    }
+
+    @Test
+    fun `M11 executes eligible MARKET_MOMENTUM setup immediately on the same tick`() = runBlocking {
+        val repo = FakeSimBotRepository()
+        val manager = SimBotSessionManager(repo)
+        manager.activateBot(initialEquityUsd = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+
+        val strongTrendSignal = SimConfluenceSignalInput(
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            currentPriceUsd = 100.0,
+            timestampMillis = 10_000L,
+            horizon = "SHORT_TERM",
+            score = 38,
+            verdict = "BUY",
+            agreementPercent = 82,
+            marketRegime = "TRENDING_UP",
+            higherTimeframeTrend = "BULLISH",
+            atrPercent = 1.4,
+            vwapPrice = 99.6,
+            smartAlerts = emptyList(),
+            pillars = listOf(SimPillarSnapshot("TECHNICAL", true, 42, 30, 30)),
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.LONG,
+                    status = "READY",
+                    entryLow = 99.3,
+                    entryHigh = 99.8,
+                    entryTriggerPrice = 99.55,
+                    stopLossPrice = 98.5,
+                    target1Price = 103.0,
+                    target2Price = 105.0,
+                    riskRewardRatio = 3.29,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            ),
+            hasConflict = false,
+            isLoadingInitial = false
+        )
+
+        // Single tick should arm and immediately fill MARKET_MOMENTUM -> OPEN at spot 100.0 + 5 bps friction (100.05)
+        manager.onSignalAndPriceUpdate(strongTrendSignal)
+        assertEquals(1, repo.trades.size)
+        val trade = repo.trades.single()
+        assertEquals(SimTradeStatus.OPEN, trade.status)
+        assertEquals("MARKET_MOMENTUM", trade.setupStyle)
+        assertEquals(100.05, trade.avgEntryPrice, 0.0001)
+        assertEquals(10_000L, trade.enteredAtMillis)
     }
 }
 

@@ -942,6 +942,11 @@ fun OnCoinDetailSuccess(
                     event.reason.name,
                     String.format(Locale.US, "%+.2f USD", event.pnlUsd)
                 )
+                is SimBotNotificationEvent.DailyLossLimitReached -> context.getString(
+                    R.string.simbot_snackbar_daily_loss_limit,
+                    String.format(Locale.US, "%.2f", event.dailyLossPct),
+                    String.format(Locale.US, "%.1f", event.limitPct)
+                )
                 SimBotNotificationEvent.BotPausedOnAppClose ->
                     context.getString(R.string.simbot_snackbar_paused_app_closed)
             }

@@ -895,6 +895,8 @@
     <string name="simbot_status_active_live">Active · Live</string>
     <string name="simbot_status_paused">Paused</string>
     <string name="simbot_status_paused_app_closed">Paused — app closed</string>
+    <string name="simbot_status_paused_daily_limit">Paused — daily loss limit reached</string>
+    <string name="simbot_snackbar_daily_loss_limit">Bot paused: daily loss -%1$s%% reached the %2$s%% safety limit.</string>
     <string name="simbot_sheet_title">Simulation Bot</string>
     <string name="simbot_sheet_subtitle">Runs in real time while the app stays open. Your screen stays on automatically while active.</string>
     <string name="simbot_field_initial_equity">Initial equity (USD)</string>
@@ -945,6 +947,8 @@
     <string name="simbot_subtab_history">History</string>
     <string name="simbot_allocation_cash_label">Free cash</string>
     <string name="simbot_allocation_cash_symbol">CASH</string>
+    <string name="simbot_allocation_orders_label">In open orders</string>
+    <string name="simbot_allocation_orders_symbol">ORDERS</string>
     <string name="simbot_empty_assets_tab">No open positions yet. Executed orders will appear here with their allocation.</string>
     <string name="simbot_empty_evolution_tab">Equity evolution will appear after the first closed simulated trade.</string>
     <string name="simbot_evolution_return">Return</string>

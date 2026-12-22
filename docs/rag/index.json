@@ -3,12 +3,12 @@
   "project": "CryptoTrend",
   "language": "en",
   "audience": "development-ai-agnostic",
-  "doc_count": 21,
+  "doc_count": 23,
   "counts_by_kind": {
     "rule": 5,
-    "knowledge": 10,
+    "knowledge": 11,
     "workflow": 3,
-    "checklist": 3
+    "checklist": 4
   },
   "documents": [
     {
@@ -234,9 +234,10 @@
       "related_ids": [
         "know-simbot",
         "wf-simbot-report",
-        "rule-charts-overlays"
+        "rule-charts-overlays",
+        "chk-simbot-compliance"
       ],
-      "content_hash": "ecab4cdf5f59a2b2",
+      "content_hash": "4126f301d8805748",
       "sections": [
         {
           "heading": "Free Inputs & Minimal Configuration",
@@ -259,8 +260,8 @@
           "anchor": "see-also",
           "level": 2,
           "start_line": 35,
-          "end_line": 38,
-          "char_count": 169
+          "end_line": 39,
+          "char_count": 272
         }
       ]
     },
@@ -1299,20 +1300,23 @@
         "editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"
       ],
       "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.",
-      "last_verified": "2026-12-21",
+      "last_verified": "2026-12-22",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
         "app/src/main/java/br/com/terras/app/cryptotrend/simbot/SimBotForegroundService.kt",
         "docs/simbot-calibration-log.md"
       ],
       "related_ids": [
         "rule-inputs-simbot",
         "rule-charts-overlays",
+        "know-simbot-exchange-readiness",
+        "chk-simbot-compliance",
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "8ca568011b9e0567",
+      "content_hash": "a5076e13e8634edb",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1327,32 +1331,148 @@
           "anchor": "risk-profile-matrix-simbotprofilematrix-in-simbotmodelskt",
           "level": 2,
           "start_line": 24,
-          "end_line": 41,
-          "char_count": 1155
+          "end_line": 43,
+          "char_count": 1374
         },
         {
           "heading": "Execution Guards & Session Lifecycle",
           "anchor": "execution-guards-session-lifecycle",
           "level": 2,
-          "start_line": 42,
-          "end_line": 50,
-          "char_count": 1752
+          "start_line": 44,
+          "end_line": 55,
+          "char_count": 3677
         },
         {
-          "heading": "Historical Calibration Log",
-          "anchor": "historical-calibration-log",
+          "heading": "Historical Calibration Log & Glossary",
+          "anchor": "historical-calibration-log-glossary",
           "level": 2,
-          "start_line": 51,
-          "end_line": 54,
-          "char_count": 215
+          "start_line": 56,
+          "end_line": 60,
+          "char_count": 344
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 55,
-          "end_line": 58,
-          "char_count": 162
+          "start_line": 61,
+          "end_line": 66,
+          "char_count": 371
+        }
+      ]
+    },
+    {
+      "id": "know-simbot-exchange-readiness",
+      "title": "SimBot Real-Exchange API Readiness and Market Compliance Architecture",
+      "kind": "knowledge",
+      "domain": "simbot",
+      "path": "docs/rag/knowledge/simbot-exchange-readiness.md",
+      "rel_path": "knowledge/simbot-exchange-readiness.md",
+      "modules": [
+        ":feature:simbot",
+        ":data:market",
+        ":app"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "exchange",
+        "api",
+        "binance",
+        "bybit",
+        "okx",
+        "coinbase",
+        "gateway",
+        "ticksize",
+        "stepsize",
+        "minnotional",
+        "dust",
+        "spread",
+        "slippage",
+        "maker",
+        "taker",
+        "reduce_only",
+        "kill_switch",
+        "daily_loss",
+        "idempotency",
+        "client_order_id",
+        "spot",
+        "futures",
+        "funding_rate",
+        "emergency_close"
+      ],
+      "triggers": [
+        "connecting SimBot to any real crypto exchange API",
+        "modifying ExchangeExecutionGateway, ExchangeExecutionConfig, or ExchangeSymbolFilters",
+        "auditing real-market execution realism, fees, slippage, or kill-switches"
+      ],
+      "summary": "Architecture specification and live-trading readiness contract for plugging any crypto exchange API into SimBot without rewriting SimBotEngine rules.",
+      "last_verified": "2026-12-22",
+      "source_of_truth": [
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt"
+      ],
+      "related_ids": [
+        "know-simbot",
+        "chk-simbot-compliance",
+        "rule-inputs-simbot"
+      ],
+      "content_hash": "c9373e33f7587b62",
+      "sections": [
+        {
+          "heading": "1. Decoupled Execution Boundary (`ExchangeExecutionGateway`)",
+          "anchor": "1-decoupled-execution-boundary-exchangeexecutiongateway",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 25,
+          "char_count": 956
+        },
+        {
+          "heading": "2. Exchange Symbol Filters & Anti-Dust Protection (`ExchangeSymbolFilters`)",
+          "anchor": "2-exchange-symbol-filters-anti-dust-protection-exchangesymbolfilters",
+          "level": 2,
+          "start_line": 26,
+          "end_line": 35,
+          "char_count": 1585
+        },
+        {
+          "heading": "3. Microstructure Realism (`ExchangeExecutionConfig`)",
+          "anchor": "3-microstructure-realism-exchangeexecutionconfig",
+          "level": 2,
+          "start_line": 36,
+          "end_line": 51,
+          "char_count": 1143
+        },
+        {
+          "heading": "4. Market Modes: Spot vs. Perpetual Futures (`ExchangeMarketMode`)",
+          "anchor": "4-market-modes-spot-vs-perpetual-futures-exchangemarketmode",
+          "level": 2,
+          "start_line": 52,
+          "end_line": 59,
+          "char_count": 772
+        },
+        {
+          "heading": "5. Server-Side Protection, Kill-Switches & Emergency Liquidation",
+          "anchor": "5-server-side-protection-kill-switches-emergency-liquidation",
+          "level": 2,
+          "start_line": 60,
+          "end_line": 69,
+          "char_count": 1327
+        },
+        {
+          "heading": "6. Live API Security, Rate-Limiting & Store Compliance (Pre-Launch Checklist)",
+          "anchor": "6-live-api-security-rate-limiting-store-compliance-pre-launch-checklist",
+          "level": 2,
+          "start_line": 70,
+          "end_line": 77,
+          "char_count": 719
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 78,
+          "end_line": 82,
+          "char_count": 341
         }
       ]
     },
@@ -1794,6 +1914,109 @@
           "start_line": 34,
           "end_line": 37,
           "char_count": 169
+        }
+      ]
+    },
+    {
+      "id": "chk-simbot-compliance",
+      "title": "SimBot Cross-Layer Rules and Confluence Compliance Audit",
+      "kind": "checklist",
+      "domain": "simbot",
+      "path": "docs/rag/checklists/simbot-rules-compliance.md",
+      "rel_path": "checklists/simbot-rules-compliance.md",
+      "modules": [
+        ":data:market",
+        ":feature:simbot",
+        ":feature:coins",
+        ":feature:portfolio"
+      ],
+      "scope_paths": [],
+      "keywords": [
+        "simbot",
+        "compliance",
+        "audit",
+        "invariants",
+        "breakout",
+        "pullback",
+        "market_momentum",
+        "htf",
+        "hysteresis",
+        "net_rr",
+        "cooldown",
+        "calibration",
+        "glossary"
+      ],
+      "triggers": [
+        "modifying any SimBot rule, threshold, or lifecycle handler",
+        "changing TradingConfluenceSetupBuilder or TradingConfluenceCalculator",
+        "auditing compliance across SimBot layers before completing a task"
+      ],
+      "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M11), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.",
+      "last_verified": "2026-12-22",
+      "source_of_truth": [
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt",
+        "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceSetupBuilder.kt",
+        "docs/simbot-calibration-log.md"
+      ],
+      "related_ids": [
+        "rule-inputs-simbot",
+        "know-simbot",
+        "know-simbot-exchange-readiness",
+        "wf-simbot-report",
+        "chk-build-tests",
+        "chk-android-review"
+      ],
+      "content_hash": "95007ae7cab32e55",
+      "sections": [
+        {
+          "heading": "Layer 1 — Signal & Setup Generation (`:data:market`)",
+          "anchor": "layer-1-signal-setup-generation-datamarket",
+          "level": 2,
+          "start_line": 18,
+          "end_line": 23,
+          "char_count": 789
+        },
+        {
+          "heading": "Layer 2 — Pure Engine Rules (`SimBotModels` & `SimBotEngine`)",
+          "anchor": "layer-2-pure-engine-rules-simbotmodels-simbotengine",
+          "level": 2,
+          "start_line": 24,
+          "end_line": 30,
+          "char_count": 1366
+        },
+        {
+          "heading": "Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)",
+          "anchor": "layer-3-real-time-orchestrator-simbotmarketcoordinator-simbotsessionmanager",
+          "level": 2,
+          "start_line": 31,
+          "end_line": 36,
+          "char_count": 700
+        },
+        {
+          "heading": "Layer 4 — Telemetry, Docs & End-to-End Verification",
+          "anchor": "layer-4-telemetry-docs-end-to-end-verification",
+          "level": 2,
+          "start_line": 37,
+          "end_line": 41,
+          "char_count": 664
+        },
+        {
+          "heading": "Layer 5 — Real-Exchange & Market Compliance (`ExchangeExecutionGateway`)",
+          "anchor": "layer-5-real-exchange-market-compliance-exchangeexecutiongateway",
+          "level": 2,
+          "start_line": 42,
+          "end_line": 49,
+          "char_count": 1369
+        },
+        {
+          "heading": "See Also",
+          "anchor": "see-also",
+          "level": 2,
+          "start_line": 50,
+          "end_line": 55,
+          "char_count": 405
         }
       ]
     },

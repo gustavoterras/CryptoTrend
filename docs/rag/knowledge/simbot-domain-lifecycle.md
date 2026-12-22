@@ -7,9 +7,9 @@ modules: [":feature:simbot", ":app", ":data:market", ":feature:portfolio", ":fea
 keywords: [simbot, trading, bot, conservative, moderate, advanced, profile, engine, foreground, service, notification, calibration, report, mfe, mae, tp1, tp2, sl, trailing]
 triggers: ["editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"]
 summary: Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.
-last_verified: 2026-12-21
-source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "app/src/main/java/br/com/terras/app/cryptotrend/simbot/SimBotForegroundService.kt", "docs/simbot-calibration-log.md"]
-related_ids: ["rule-inputs-simbot", "rule-charts-overlays", "wf-simbot-report", "know-onchain-whales"]
+last_verified: 2026-12-22
+source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt", "app/src/main/java/br/com/terras/app/cryptotrend/simbot/SimBotForegroundService.kt", "docs/simbot-calibration-log.md"]
+related_ids: ["rule-inputs-simbot", "rule-charts-overlays", "know-simbot-exchange-readiness", "chk-simbot-compliance", "wf-simbot-report", "know-onchain-whales"]
 ---
 
 # SimBot Simulated Trading Engine, Risk Profiles, Lifecycle, and Calibration
@@ -35,9 +35,11 @@ Defaults: `SIM_BOT_DEFAULT_FEE_RATE = 0.001` (0.10%/side, `0.20%` round-trip), `
 | Max concurrent / per coin | `2` / `1` | `3` / `2` | `5` / `3` |
 | Max exposure | `25%` | `35%` | `50%` |
 | `allowBreakout` / `allowConditional` | `false` / `false` | `true` / `false` | `true` / `false` |
-| Order expiration | `4h` | `2h` | `20m` |
+| `allowMarketMomentumEntry` / min score | `false` / — | `true` / `40` | `true` / `35` |
+| Order expiration / Delayed-fill hysteresis | `4h` / `5` pts | `2h` / `5` pts | `45m` / `5` pts |
 | Cooldown / Post-SL cooldown | `15m` / `30m` | `8m` / `20m` | `3m` / `15m` |
 | Profit-lock MFE / Trailing MFE | `0.75%` / `1.10%` | `0.80%` / `1.15%` | `0.80%` / `1.15%` |
+| Daily loss kill-switch (`maxDailyLossPct`) | `2.0%` | `3.5%` | `6.0%` |
 | Counter-trend `1h` HTF guard | Blocked | `minScore + 15` (`45`), no conflict | `minScore + 15` (`45`), no conflict |
 
 ## Execution Guards & Session Lifecycle
@@ -45,15 +47,21 @@ Defaults: `SIM_BOT_DEFAULT_FEE_RATE = 0.001` (0.10%/side, `0.20%` round-trip), `
 - **Real-Fill Stop & Anti-Churn Guards (`M5`/`M6`)**: `SimBotEngine` enforces `minStopDistancePct` (`>= 0.80%`) against both `entryTriggerPrice` and actual `currentPriceUsd`/`fillPrice` (rejecting already-breached stops and micro stops on immediate or gap fills), aligns `ADVANCED` delayed-fill conflict handling with arming rules for trend-aligned setups, and `SimBotSessionManager` applies a `60s` per-coin cooldown after `SIGNAL_INVALIDATED` to prevent rapid re-arm loops.
 - **Higher-Timeframe Trend Filter (`M7`)**: `SimBotMarketCoordinator` forwards `TradingEntryPlan.higherTimeframeTrend` (`1h` `EMA(9)/EMA(21)` resampled locally from `MarketStreamHub`'s `15m` candles) so `SimBotEngine` blocks or raises conviction requirements for counter-trend trades.
 - **Fee-Aware Payoff & Target Preservation (`M8`)**: `SimBotEngine.calculateNetRiskReward` validates net TP1 payoff after `0.20%` round-trip fees both when arming and on fill execution (`minNetRiskReward`), higher `TP1` partial fractions (`60%–65%`) improve `TP1_BE` realized payoff, and `recalibrateTargetsForFill` preserves structural `TP1`/`TP2` on favorable fills instead of compressing targets toward entry.
+- **Breakout Stop-Entry & Pullback Conversion (`M9`/`M10`)**: `SimBotEngine` distinguishes `BREAKOUT_MOMENTUM` (stop-entry: triggers on `price >= entryTriggerPrice` for LONG / `price <= entryTriggerPrice` for SHORT without false immediate spot fills) from `CONSERVATIVE_PULLBACK` (limit-entry). `ADVANCED` expiration is `45m` (3x `15m` candles), delayed fills allow `5`-point score hysteresis (`delayedFillScoreHysteresis`) while keeping direction and `1h` alignment intact, and `TradingConfluenceSetupBuilder` allows pullback zone edges up to `0.10%` from spot (`0.999` / `1.001`).
+- **Disciplined Market-Momentum Entry (`M11`)**: For fresh coin entries on `MODERATE` (`|score| >= 40`) and `ADVANCED` (`|score| >= 35`), `SimBotEngine` promotes `READY` setups to `MARKET_MOMENTUM` (executed synchronously on the same signal tick in `SimBotSessionManager` at live spot) only when aligned with `1h` HTF, zero pillar conflict, directional regime (`TRENDING_UP`/`TRENDING_DOWN`/`SQUEEZE_BREAKOUT`), zero exhaustion/trap alerts (`OVEREXTENDED_*`, `SPOOFING_RISK`, `SHORT_TRAP_RISK`), structural stop within `[0.80%, max(2.60%, 2.2 * ATR%) capped at 4.0%]` (preferring pullback support/resistance stop), and valid `minNetRiskReward` (recalibrating unobstructed `TP1`/`TP2` from live spot while preserving wall-clamped ceilings).
+- **Real-Exchange Compliance Layer (`ExchangeExecutionGateway`)**: `SimBotSessionManager` executes via `SimulatedExchangeExecutionGateway` (`ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT`), applying `tickSize`/`stepSize` rounding, anti-dust `TP1`/`TP2` splitting, `0.08%` maker / `0.10%` taker fees, bid-ask half-spread + market/stop slippage, idempotent `clientOrderId` submission, `reduceOnly = true` protective `SL`/`TP` sync, `SPOT_ONLY` short blocking, UTC daily loss kill-switch (`DAILY_LOSS_LIMIT`), and emergency market liquidation (`EMERGENCY_CLOSE`). See `know-simbot-exchange-readiness`.
 - `SimBotSessionManager` + `SimBotMarketCoordinator` subscribe to `MarketStreamHub` (pure `15m` candles + real-time ticks) and persist tracked coins in `SimBotTrackedCoinsStore`.
 - `SimBotForegroundService` (`:app`) keeps monitoring alive in background with a Live Update status chip (rotating every `6s`, Gold accent `#FFD028`, promoted ongoing extras, and one-tap Pause / Open App actions).
 - Calibration reports are built by `SimCalibrationReportBuilder` and displayed/exported in `SimCalibrationReportScreen` (`Screen.SimBotReport`).
 
-## Historical Calibration Log
+## Historical Calibration Log & Glossary
 
-- All run baselines, M0/M1... calibration items, and deltas live separately in `docs/simbot-calibration-log.md`. Always follow `wf-simbot-report` before evaluating any new JSON report.
+- All run baselines, M0/M1... calibration items, and deltas live in `docs/simbot-calibration-log.md`. Always follow `wf-simbot-report` before evaluating any new JSON report.
+- Plain-language Portuguese definitions for SimBot regimes, entry styles, metrics, and alerts live in `docs/simbot-glossary.md`.
 
 ## See Also
 
+- [SimBot Real-Exchange API Readiness and Market Compliance Architecture](./simbot-exchange-readiness.md)
+- [SimBot Cross-Layer Rules and Confluence Compliance Audit](../checklists/simbot-rules-compliance.md)
 - [Minimal Inputs and SimBot Rules](../rules/inputs-and-simbot-controls.md)
 - [Analyze SimBot Report Workflow](../workflows/analyze-simbot-report.md)

@@ -895,6 +895,8 @@
     <string name="simbot_status_active_live">Ativo · Ao vivo</string>
     <string name="simbot_status_paused">Pausado</string>
     <string name="simbot_status_paused_app_closed">Pausado — app fechado</string>
+    <string name="simbot_status_paused_daily_limit">Pausado — limite diário de perda atingido</string>
+    <string name="simbot_snackbar_daily_loss_limit">Bot pausado: perda diária de -%1$s%% atingiu o limite de proteção de %2$s%%.</string>
     <string name="simbot_sheet_title">Bot de Simulação</string>
     <string name="simbot_sheet_subtitle">Roda em tempo real enquanto o app estiver aberto. A tela permanece ligada automaticamente.</string>
     <string name="simbot_field_initial_equity">Patrimônio inicial (USD)</string>
@@ -945,6 +947,8 @@
     <string name="simbot_subtab_history">Histórico</string>
     <string name="simbot_allocation_cash_label">Caixa livre</string>
     <string name="simbot_allocation_cash_symbol">CAIXA</string>
+    <string name="simbot_allocation_orders_label">Em ordens abertas</string>
+    <string name="simbot_allocation_orders_symbol">ORDENS</string>
     <string name="simbot_empty_assets_tab">Nenhuma posição aberta ainda. Ordens executadas aparecerão aqui com sua alocação.</string>
     <string name="simbot_empty_evolution_tab">A evolução patrimonial aparecerá após o primeiro trade simulado fechado.</string>
     <string name="simbot_evolution_return">Retorno</string>

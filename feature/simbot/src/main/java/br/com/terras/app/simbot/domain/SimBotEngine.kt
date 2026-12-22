@@ -29,11 +29,35 @@ data class SimOrderRenewalResult(
     val armTransition: SimEngineTransitionResult
 )
 
+data class SimDailyLossKillSwitchStatus(
+    val isBreached: Boolean,
+    val dailyRealizedPnlUsd: Double,
+    val dailyLossPct: Double,
+    val limitPct: Double
+)
+
 /**
  * Pure, deterministic simulation engine for Long & Short confluence day trades.
  * Contains zero Android/Room dependencies so every rule is 100% unit-testable.
  */
 object SimBotEngine {
+
+    const val STYLE_CONSERVATIVE_PULLBACK = "CONSERVATIVE_PULLBACK"
+    const val STYLE_BREAKOUT_MOMENTUM = "BREAKOUT_MOMENTUM"
+    const val STYLE_MARKET_MOMENTUM = "MARKET_MOMENTUM"
+
+    private val MARKET_ENTRY_BLOCKED_ALERTS = setOf(
+        "OVEREXTENDED_BUY",
+        "OVEREXTENDED_SELL",
+        "SPOOFING_RISK",
+        "SHORT_TRAP_RISK"
+    )
+
+    private fun isBreakoutStyle(style: String): Boolean =
+        style.equals(STYLE_BREAKOUT_MOMENTUM, ignoreCase = true)
+
+    private fun isMarketStyle(style: String): Boolean =
+        style.equals(STYLE_MARKET_MOMENTUM, ignoreCase = true)
 
     fun selectEligibleSetup(
         signal: SimConfluenceSignalInput,
@@ -41,14 +65,16 @@ object SimBotEngine {
         activeTrades: List<SimulatedTrade>,
         lastClosedAtMillis: Long?,
         nowMillis: Long,
-        lastClosedWasStopLoss: Boolean = false
+        lastClosedWasStopLoss: Boolean = false,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY
     ): SimSetupCandidateInput? = evaluateSetupWithReason(
         signal = signal,
         profile = profile,
         activeTrades = activeTrades,
         lastClosedAtMillis = lastClosedAtMillis,
         nowMillis = nowMillis,
-        lastClosedWasStopLoss = lastClosedWasStopLoss
+        lastClosedWasStopLoss = lastClosedWasStopLoss,
+        executionConfig = executionConfig
     ).setup
 
     fun evaluateSetupWithReason(
@@ -57,7 +83,8 @@ object SimBotEngine {
         activeTrades: List<SimulatedTrade>,
         lastClosedAtMillis: Long?,
         nowMillis: Long,
-        lastClosedWasStopLoss: Boolean = false
+        lastClosedWasStopLoss: Boolean = false,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY
     ): SimSetupEvaluation {
         if (signal.isLoadingInitial || !signal.currentPriceUsd.isFinite() || signal.currentPriceUsd <= 0.0) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.NO_SETUPS)
@@ -119,7 +146,17 @@ object SimBotEngine {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.INVALID_GEOMETRY)
         }
 
-        val statusMatched = directionMatched.filter { setup ->
+        // Exchange venue capability gate: SPOT_ONLY venues cannot open native SHORT positions
+        val venueMatched = if (executionConfig.marketMode == ExchangeMarketMode.SPOT_ONLY) {
+            directionMatched.filter { it.direction == SimTradeDirection.LONG }
+        } else {
+            directionMatched
+        }
+        if (venueMatched.isEmpty()) {
+            return SimSetupEvaluation(skipReason = SimSetupSkipReason.SHORT_NOT_SUPPORTED_ON_SPOT)
+        }
+
+        val statusMatched = venueMatched.filter { setup ->
             setup.status.equals("READY", ignoreCase = true) ||
                 (spec.allowConditionalStatus && setup.status.equals("CONDITIONAL", ignoreCase = true))
         }
@@ -128,7 +165,7 @@ object SimBotEngine {
         }
 
         val styleMatched = statusMatched.filter { setup ->
-            spec.allowBreakout || setup.style.equals("CONSERVATIVE_PULLBACK", ignoreCase = true)
+            spec.allowBreakout || setup.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true)
         }
         if (styleMatched.isEmpty()) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.STYLE_NOT_ALLOWED)
@@ -152,22 +189,30 @@ object SimBotEngine {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.INVALID_GEOMETRY)
         }
 
-        // M8: Validate net R:R after round-trip fees (2 * feeRate) against effective entry price
+        // M8 + Exchange realism: Validate net R:R after maker/taker fees + expected aggressive friction
         val netRrMatched = geometryMatched.filter { setup ->
             val fillsImmediately = signal.currentPriceUsd.isFinite() && signal.currentPriceUsd > 0.0 &&
                 isPriceInImmediateFillRegion(
+                    style = setup.style,
                     direction = setup.direction,
                     price = signal.currentPriceUsd,
                     entryLow = setup.entryLow,
                     entryHigh = setup.entryHigh,
                     entryTriggerPrice = setup.entryTriggerPrice
                 )
+            val isAggressiveEntry = isMarketStyle(setup.style) || isBreakoutStyle(setup.style)
+            val entryFee = if (isAggressiveEntry) executionConfig.takerFeeRate else executionConfig.makerFeeRate
+            val entryFriction = if (isAggressiveEntry) executionConfig.marketFrictionRate else 0.0
             val effectiveEntry = if (fillsImmediately) signal.currentPriceUsd else setup.entryTriggerPrice
             calculateNetRiskReward(
                 entryPrice = effectiveEntry,
                 stopLossPrice = setup.stopLossPrice,
                 target1Price = setup.target1Price,
-                feeRate = spec.feeRate
+                feeRate = entryFee,
+                exitTpFeeRate = executionConfig.makerFeeRate,
+                exitSlFeeRate = executionConfig.takerFeeRate,
+                entryFrictionRate = entryFriction,
+                stopFrictionRate = executionConfig.stopFrictionRate
             ) >= spec.minNetRiskReward
         }
         if (netRrMatched.isEmpty()) {
@@ -248,13 +293,137 @@ object SimBotEngine {
             .sortedWith(
                 compareByDescending<SimSetupCandidateInput> { it.status.equals("READY", ignoreCase = true) }
                     .thenByDescending { it.isRecommended }
-                    .thenByDescending { it.style.equals("CONSERVATIVE_PULLBACK", ignoreCase = true) }
+                    .thenByDescending { it.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true) }
                     .thenBy { abs(it.entryTriggerPrice - signal.currentPriceUsd) }
                     .thenByDescending { it.riskRewardRatio }
             )
             .firstOrNull()
+            ?: return SimSetupEvaluation(skipReason = SimSetupSkipReason.NO_SETUPS)
 
-        return SimSetupEvaluation(setup = best)
+        // M11: Disciplined Market-Momentum entry promotion for fresh positions when trend,
+        // higher-timeframe alignment, strong confluence, clean alerts, and live-spot geometry all align.
+        // Prefer structural pullback candidates first because a live spot entry anchors its stop to
+        // support/resistance rather than an unbroken breakout retest level.
+        val marketBaseCandidates = buildList {
+            val pullbackPool = if (openOnCoin.isEmpty()) netRrMatched else scalingMatched
+            pullbackPool
+                .filter { it.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<SimSetupCandidateInput> { it.status.equals("READY", ignoreCase = true) }
+                        .thenBy { abs(it.entryTriggerPrice - signal.currentPriceUsd) }
+                        .thenByDescending { it.riskRewardRatio }
+                )
+                .forEach { add(it) }
+            if (none { it === best }) add(best)
+        }
+        val promotedMarket = marketBaseCandidates.firstNotNullOfOrNull { candidate ->
+            buildEligibleMarketMomentumCandidate(
+                baseSetup = candidate,
+                signal = signal,
+                spec = spec,
+                isCounterTrendHtf = isCounterTrendHtf,
+                openOnCoinEmpty = openOnCoin.isEmpty(),
+                executionConfig = executionConfig
+            )
+        }
+        return SimSetupEvaluation(setup = promotedMarket ?: best)
+    }
+
+    private const val MAX_MARKET_STOP_DISTANCE_PCT = 2.60
+    private const val UNOBSTRUCTED_BASE_RR_THRESHOLD = 1.80
+
+    private fun buildEligibleMarketMomentumCandidate(
+        baseSetup: SimSetupCandidateInput,
+        signal: SimConfluenceSignalInput,
+        spec: SimBotProfileSpec,
+        isCounterTrendHtf: Boolean,
+        openOnCoinEmpty: Boolean,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY
+    ): SimSetupCandidateInput? {
+        if (!spec.allowMarketMomentumEntry || !openOnCoinEmpty || isCounterTrendHtf) return null
+        if (signal.hasConflict) return null
+        if (abs(signal.score) < spec.marketEntryMinScore) return null
+        if (signal.smartAlerts.any { it in MARKET_ENTRY_BLOCKED_ALERTS }) return null
+        if (!baseSetup.status.equals("READY", ignoreCase = true)) return null
+
+        val regimeAligned = when (baseSetup.direction) {
+            SimTradeDirection.LONG ->
+                signal.marketRegime.equals("TRENDING_UP", ignoreCase = true) ||
+                    signal.marketRegime.equals("SQUEEZE_BREAKOUT", ignoreCase = true)
+            SimTradeDirection.SHORT ->
+                signal.marketRegime.equals("TRENDING_DOWN", ignoreCase = true) ||
+                    signal.marketRegime.equals("SQUEEZE_BREAKOUT", ignoreCase = true)
+        }
+        if (!regimeAligned) return null
+
+        val spot = signal.currentPriceUsd
+        val spotStopDist = abs(spot - baseSetup.stopLossPrice)
+        if (spotStopDist <= spot * 1e-6) return null
+        val spotStopPct = (spotStopDist / spot) * 100.0
+        val safeAtrPct = signal.atrPercent.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val maxMarketStopPct = max(MAX_MARKET_STOP_DISTANCE_PCT, safeAtrPct * 2.2).coerceAtMost(4.0)
+        // Guard against both micro-stops (< minStopDistancePct) and chasing too far from structural support/resistance
+        if (spotStopPct + 1e-6 < spec.minStopDistancePct || spotStopPct > maxMarketStopPct) {
+            return null
+        }
+
+        // Preserve hard barrier TP1 when base setup was clamped by a nearby wall (baseActualRr < 1.80);
+        // otherwise recalibrate TP1/TP2 from live spot so pullback-anchored targets don't artificially compress R:R.
+        val baseStopDist = abs(baseSetup.entryTriggerPrice - baseSetup.stopLossPrice)
+        val baseActualRr = if (baseStopDist > baseSetup.entryTriggerPrice * 1e-6) {
+            abs(baseSetup.target1Price - baseSetup.entryTriggerPrice) / baseStopDist
+        } else {
+            baseSetup.riskRewardRatio
+        }
+        val (marketTp1, marketTp2) = if (baseActualRr >= UNOBSTRUCTED_BASE_RR_THRESHOLD) {
+            val targetTp1R = min(baseActualRr, 1.85).coerceAtLeast(max(spec.minRiskReward, 1.55))
+            val targetTp2R = targetTp1R + 0.90
+            when (baseSetup.direction) {
+                SimTradeDirection.LONG -> {
+                    val tp1 = max(baseSetup.target1Price, spot + spotStopDist * targetTp1R)
+                    val tp2 = max(baseSetup.target2Price, max(spot + spotStopDist * targetTp2R, tp1 + spotStopDist * 0.5))
+                    tp1 to tp2
+                }
+                SimTradeDirection.SHORT -> {
+                    val tp1 = min(baseSetup.target1Price, (spot - spotStopDist * targetTp1R).coerceAtLeast(spot * 0.30))
+                    val tp2 = min(
+                        baseSetup.target2Price,
+                        min(spot - spotStopDist * targetTp2R, tp1 - spotStopDist * 0.5).coerceAtLeast(spot * 0.15)
+                    )
+                    tp1 to tp2
+                }
+            }
+        } else {
+            baseSetup.target1Price to baseSetup.target2Price
+        }
+
+        val spotTp1Dist = abs(marketTp1 - spot)
+        if (spotTp1Dist <= spot * 1e-6) return null
+        val spotGrossRr = spotTp1Dist / spotStopDist
+        if (spotGrossRr < spec.minRiskReward) return null
+
+        val marketCandidate = baseSetup.copy(
+            style = STYLE_MARKET_MOMENTUM,
+            entryLow = spot,
+            entryHigh = spot,
+            entryTriggerPrice = spot,
+            target1Price = marketTp1,
+            target2Price = marketTp2,
+            riskRewardRatio = spotGrossRr
+        )
+        if (!isSetupGeometryValid(marketCandidate, spec.minStopDistancePct, spot)) return null
+        val spotNetRr = calculateNetRiskReward(
+            entryPrice = spot,
+            stopLossPrice = marketCandidate.stopLossPrice,
+            target1Price = marketCandidate.target1Price,
+            feeRate = executionConfig.takerFeeRate,
+            exitTpFeeRate = executionConfig.makerFeeRate,
+            exitSlFeeRate = executionConfig.takerFeeRate,
+            entryFrictionRate = executionConfig.marketFrictionRate,
+            stopFrictionRate = executionConfig.stopFrictionRate
+        )
+        if (spotNetRr < spec.minNetRiskReward) return null
+        return marketCandidate
     }
 
     /**
@@ -329,12 +498,21 @@ object SimBotEngine {
     }
 
     private fun isPriceInImmediateFillRegion(
+        style: String,
         direction: SimTradeDirection,
         price: Double,
         entryLow: Double,
         entryHigh: Double,
         entryTriggerPrice: Double
     ): Boolean {
+        if (isMarketStyle(style)) return true
+        // M9: Breakout entries use stop-entry semantics (trigger only when price breaks through level)
+        if (isBreakoutStyle(style)) {
+            return when (direction) {
+                SimTradeDirection.LONG -> price >= entryTriggerPrice
+                SimTradeDirection.SHORT -> price <= entryTriggerPrice
+            }
+        }
         val inZone = price >= min(entryLow, entryHigh) && price <= max(entryLow, entryHigh)
         val crossedTrigger = when (direction) {
             SimTradeDirection.LONG -> price <= entryTriggerPrice
@@ -383,6 +561,7 @@ object SimBotEngine {
             if (stopAlreadyViolated) return false
 
             val fillsImmediately = isPriceInImmediateFillRegion(
+                style = setup.style,
                 direction = setup.direction,
                 price = currentPriceUsd,
                 entryLow = setup.entryLow,
@@ -401,15 +580,20 @@ object SimBotEngine {
     }
 
     /**
-     * Net Risk/Reward ratio at TP1 after round-trip trading fees (entry + exit = 2 * [feeRate]).
-     * Losses grow by round-trip fees while TP1 gains shrink by round-trip fees, preventing
-     * tight stops from passing nominal R:R while carrying negative real payoff.
+     * Net Risk/Reward ratio at TP1 after entry/exit trading fees and expected aggressive execution
+     * friction (spread + slippage). Defaults to symmetric round-trip fees with zero friction so
+     * existing pure tests remain exact while realistic exchange configs account for maker/taker
+     * asymmetry and stop/market slippage.
      */
     fun calculateNetRiskReward(
         entryPrice: Double,
         stopLossPrice: Double,
         target1Price: Double,
-        feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE
+        feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE,
+        exitTpFeeRate: Double = feeRate,
+        exitSlFeeRate: Double = feeRate,
+        entryFrictionRate: Double = 0.0,
+        stopFrictionRate: Double = 0.0
     ): Double {
         if (
             !entryPrice.isFinite() || entryPrice <= 0.0 ||
@@ -418,29 +602,34 @@ object SimBotEngine {
         ) {
             return 0.0
         }
-        val safeFee = feeRate.coerceAtLeast(0.0)
-        val roundTripFeePct = safeFee * 2.0
+        val safeEntryFee = feeRate.coerceAtLeast(0.0)
+        val safeTpFee = exitTpFeeRate.coerceAtLeast(0.0)
+        val safeSlFee = exitSlFeeRate.coerceAtLeast(0.0)
+        val safeEntryFriction = entryFrictionRate.coerceAtLeast(0.0)
+        val safeStopFriction = stopFrictionRate.coerceAtLeast(0.0)
         val grossRiskPct = abs(entryPrice - stopLossPrice) / entryPrice
         val grossRewardPct = abs(target1Price - entryPrice) / entryPrice
-        val netLossPct = grossRiskPct + roundTripFeePct
+        val netLossPct = grossRiskPct + safeEntryFee + safeSlFee + safeEntryFriction + safeStopFriction
         if (netLossPct <= 1e-6) return 0.0
-        val netRewardPct = (grossRewardPct - roundTripFeePct).coerceAtLeast(0.0)
+        val netRewardPct = (grossRewardPct - safeEntryFee - safeTpFee - safeEntryFriction).coerceAtLeast(0.0)
         return netRewardPct / netLossPct
     }
 
     /**
      * Risk-based position sizing anchored to current liquid cash ([availableCashUsd]):
      * qty = (availableCash * riskPerTradePct) / |entry - stopLoss|,
-     * capped by profile maxExposurePct * availableCash (e.g., 50% of remaining liquid on each
-     * sequential order under Advanced, 35% Moderate, 25% Conservative) and fee-adjusted cash.
-     * This guarantees sequential orders never exhaust 100% of the user's liquid balance.
+     * capped by profile maxExposurePct * availableCash and fee-adjusted cash.
+     * When [symbolFilters] is provided, floors quantity to exchange `stepSize` and verifies
+     * `minQty` and `minNotionalUsd` compliance.
      */
     fun calculatePositionSizing(
         equityUsd: Double,
         availableCashUsd: Double,
         profile: SimBotRiskProfile,
         entryPrice: Double,
-        stopLossPrice: Double
+        stopLossPrice: Double,
+        symbolFilters: ExchangeSymbolFilters? = null,
+        feeRate: Double = SimBotProfileMatrix.specFor(profile).feeRate
     ): SimPositionSizingResult? {
         if (
             !equityUsd.isFinite() || equityUsd <= 0.0 ||
@@ -454,25 +643,37 @@ object SimBotEngine {
         if (riskPerUnit <= entryPrice * 1e-6) return null
 
         val spec = SimBotProfileMatrix.specFor(profile)
+        val safeFeeRate = feeRate.coerceAtLeast(0.0)
         val liquidBaseUsd = min(equityUsd, availableCashUsd)
         val targetRiskUsd = liquidBaseUsd * spec.riskPerTradePct
         val rawQty = targetRiskUsd / riskPerUnit
         val rawNotional = rawQty * entryPrice
 
         // Reserve room for entry fee and cap each order to profile maxExposurePct of current liquid cash
-        val maxNotionalByCash = availableCashUsd / (1.0 + spec.feeRate)
+        val maxNotionalByCash = availableCashUsd / (1.0 + safeFeeRate)
         val maxNotionalByExposure = liquidBaseUsd * spec.maxExposurePct
         val cappedNotional = min(rawNotional, min(maxNotionalByCash, maxNotionalByExposure))
         // Scale dust floor down for small balances so sequential orders still arm proportionally
-        val minOrderUsd = if (liquidBaseUsd < 100.0) 1.0 else 10.0
+        val minOrderUsd = symbolFilters?.minNotionalUsd ?: if (liquidBaseUsd < 100.0) 1.0 else 10.0
         if (cappedNotional < minOrderUsd) return null
 
-        val finalQty = cappedNotional / entryPrice
+        val rawFinalQty = cappedNotional / entryPrice
+        val finalQty = if (symbolFilters != null) {
+            symbolFilters.roundQtyDown(rawFinalQty)
+        } else {
+            rawFinalQty
+        }
+        if (symbolFilters != null && !symbolFilters.isOrderQuantityValid(finalQty, entryPrice)) {
+            return null
+        }
+        val finalNotional = finalQty * entryPrice
+        if (finalNotional < minOrderUsd - 1e-6) return null
+
         val actualRiskUsd = finalQty * riskPerUnit
         return SimPositionSizingResult(
             riskAllocatedUsd = actualRiskUsd,
             quantity = finalQty,
-            notionalUsd = cappedNotional
+            notionalUsd = finalNotional
         )
     }
 
@@ -480,29 +681,52 @@ object SimBotEngine {
         account: SimBotAccount,
         signal: SimConfluenceSignalInput,
         setup: SimSetupCandidateInput,
-        nowMillis: Long
+        nowMillis: Long,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimEngineTransitionResult? {
         val spec = SimBotProfileMatrix.specFor(account.profile)
+        val activeFilters = resolveActiveFilters(
+            coinSymbol = signal.coinSymbol,
+            referencePrice = signal.currentPriceUsd,
+            equityUsd = account.totalRealizedEquityUsd,
+            executionConfig = executionConfig,
+            explicitFilters = symbolFilters
+        )
+        val normalizedSetup = quantizeSetupPrices(setup, activeFilters)
         // M5 & M6: Ensure geometry & sizing are valid at live spot too when an order would fill immediately
-        if (!isSetupGeometryValid(setup, spec.minStopDistancePct, signal.currentPriceUsd)) {
+        if (!isSetupGeometryValid(normalizedSetup, spec.minStopDistancePct, signal.currentPriceUsd)) {
             return null
         }
         val fillsImmediately = signal.currentPriceUsd.isFinite() && signal.currentPriceUsd > 0.0 &&
             isPriceInImmediateFillRegion(
-                direction = setup.direction,
+                style = normalizedSetup.style,
+                direction = normalizedSetup.direction,
                 price = signal.currentPriceUsd,
-                entryLow = setup.entryLow,
-                entryHigh = setup.entryHigh,
-                entryTriggerPrice = setup.entryTriggerPrice
+                entryLow = normalizedSetup.entryLow,
+                entryHigh = normalizedSetup.entryHigh,
+                entryTriggerPrice = normalizedSetup.entryTriggerPrice
             )
-        val sizingEntryPrice = if (fillsImmediately) signal.currentPriceUsd else setup.entryTriggerPrice
+        val isAggressiveEntry = isMarketStyle(normalizedSetup.style) || isBreakoutStyle(normalizedSetup.style)
+        val entryFeeRate = if (isAggressiveEntry) executionConfig.takerFeeRate else executionConfig.makerFeeRate
+        val sizingEntryPrice = if (fillsImmediately) signal.currentPriceUsd else normalizedSetup.entryTriggerPrice
         val sizing = calculatePositionSizing(
             equityUsd = account.totalRealizedEquityUsd,
             availableCashUsd = account.cashAvailableUsd,
             profile = account.profile,
             entryPrice = sizingEntryPrice,
-            stopLossPrice = setup.stopLossPrice
+            stopLossPrice = normalizedSetup.stopLossPrice,
+            symbolFilters = activeFilters,
+            feeRate = entryFeeRate
         ) ?: return null
+        val estimatedEntryFee = sizing.notionalUsd * entryFeeRate
+        val orderMarginLock = (sizing.notionalUsd + estimatedEntryFee)
+            .coerceAtMost(account.cashAvailableUsd)
+        val updatedAccount = account.copy(
+            cashAvailableUsd = (account.cashAvailableUsd - orderMarginLock).coerceAtLeast(0.0),
+            reservedMarginUsd = account.reservedMarginUsd + orderMarginLock,
+            updatedAtMillis = nowMillis
+        )
         val vwapDistPct = signal.vwapPrice
             ?.takeIf { it.isFinite() && it > 0.0 }
             ?.let { ((signal.currentPriceUsd - it) / it) * 100.0 }
@@ -514,24 +738,24 @@ object SimBotEngine {
             coinName = signal.coinName,
             coinImageUrl = signal.coinImageUrl,
             profile = account.profile,
-            direction = setup.direction,
+            direction = normalizedSetup.direction,
             status = SimTradeStatus.ARMED,
-            setupStyle = setup.style,
-            setupAnchor = setup.anchor,
+            setupStyle = normalizedSetup.style,
+            setupAnchor = normalizedSetup.anchor,
             horizon = signal.horizon,
-            entryLow = setup.entryLow,
-            entryHigh = setup.entryHigh,
-            entryTriggerPrice = setup.entryTriggerPrice,
-            avgEntryPrice = setup.entryTriggerPrice,
-            initialStopLossPrice = setup.stopLossPrice,
-            currentStopLossPrice = setup.stopLossPrice,
-            target1Price = setup.target1Price,
-            target2Price = setup.target2Price,
-            plannedRiskReward = setup.riskRewardRatio,
+            entryLow = normalizedSetup.entryLow,
+            entryHigh = normalizedSetup.entryHigh,
+            entryTriggerPrice = normalizedSetup.entryTriggerPrice,
+            avgEntryPrice = normalizedSetup.entryTriggerPrice,
+            initialStopLossPrice = normalizedSetup.stopLossPrice,
+            currentStopLossPrice = normalizedSetup.stopLossPrice,
+            target1Price = normalizedSetup.target1Price,
+            target2Price = normalizedSetup.target2Price,
+            plannedRiskReward = normalizedSetup.riskRewardRatio,
             riskAllocatedUsd = sizing.riskAllocatedUsd,
             initialQuantity = sizing.quantity,
             remainingQuantity = sizing.quantity,
-            reservedMarginUsd = 0.0, // Reserved on actual entry fill
+            reservedMarginUsd = orderMarginLock, // Locked immediately on arming (matches real exchange order margin hold)
             totalFeesUsd = 0.0,
             realizedPnlUsd = 0.0,
             closePrice = null,
@@ -568,7 +792,7 @@ object SimBotEngine {
         )
 
         return SimEngineTransitionResult(
-            updatedAccount = account.copy(updatedAtMillis = nowMillis),
+            updatedAccount = updatedAccount,
             updatedTrade = trade,
             ledgerEntries = emptyList(),
             events = listOf(event),
@@ -595,7 +819,9 @@ object SimBotEngine {
         existingTrade: SimulatedTrade,
         signal: SimConfluenceSignalInput,
         activeTrades: List<SimulatedTrade>,
-        nowMillis: Long
+        nowMillis: Long,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimOrderRenewalResult? {
         if (existingTrade.status != SimTradeStatus.ARMED) return null
         if (existingTrade.coinId != signal.coinId) return null
@@ -611,7 +837,8 @@ object SimBotEngine {
             profile = account.profile,
             activeTrades = otherActiveTrades,
             lastClosedAtMillis = null,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            executionConfig = executionConfig
         )
         val newSetup = freshEval.setup ?: return null
 
@@ -629,12 +856,24 @@ object SimBotEngine {
         val shiftPct = (abs(newSetup.entryTriggerPrice - oldEntry) / oldEntry) * 100.0
         val driftThresholdPct = max(spec.renewDriftMinPct, maxEntryDistancePct * 0.55)
 
+        if (isMarketStyle(existingTrade.setupStyle)) return null
+
         val isSameDirectionTrailing = newSetup.direction == existingTrade.direction &&
-            when (existingTrade.direction) {
-                SimTradeDirection.LONG ->
-                    spot > oldEntry && newSetup.entryTriggerPrice > oldEntry
-                SimTradeDirection.SHORT ->
-                    spot < oldEntry && newSetup.entryTriggerPrice < oldEntry
+            when {
+                isBreakoutStyle(existingTrade.setupStyle) && isBreakoutStyle(newSetup.style) ->
+                    when (existingTrade.direction) {
+                        SimTradeDirection.LONG ->
+                            spot < oldEntry && newSetup.entryTriggerPrice < oldEntry && newSetup.entryTriggerPrice > spot
+                        SimTradeDirection.SHORT ->
+                            spot > oldEntry && newSetup.entryTriggerPrice > oldEntry && newSetup.entryTriggerPrice < spot
+                    }
+                else ->
+                    when (existingTrade.direction) {
+                        SimTradeDirection.LONG ->
+                            spot > oldEntry && newSetup.entryTriggerPrice > oldEntry
+                        SimTradeDirection.SHORT ->
+                            spot < oldEntry && newSetup.entryTriggerPrice < oldEntry
+                    }
             } &&
             oldDistancePct >= driftThresholdPct &&
             newDistancePct < oldDistancePct &&
@@ -644,6 +883,9 @@ object SimBotEngine {
         // (or higher SHORT) support/resistance before execution without stacking duplicate pending orders.
         val prevSpot = existingTrade.lastObservedPrice
         val isPullbackBetterPrice = newSetup.direction == existingTrade.direction &&
+            !isBreakoutStyle(existingTrade.setupStyle) &&
+            !isBreakoutStyle(newSetup.style) &&
+            !isMarketStyle(newSetup.style) &&
             prevSpot.isFinite() && prevSpot > 0.0 &&
             when (existingTrade.direction) {
                 SimTradeDirection.LONG ->
@@ -653,21 +895,28 @@ object SimBotEngine {
             } &&
             shiftPct >= spec.renewShiftMinPct
 
+        val isMarketUpgrade = newSetup.direction == existingTrade.direction &&
+            isMarketStyle(newSetup.style)
+
         val isDirectionReversed = newSetup.direction != existingTrade.direction
 
-        if (!isSameDirectionTrailing && !isPullbackBetterPrice && !isDirectionReversed) return null
+        if (!isSameDirectionTrailing && !isPullbackBetterPrice && !isMarketUpgrade && !isDirectionReversed) return null
 
-        val cancelAccount = account.copy(updatedAtMillis = nowMillis)
+        val cancelAccount = releaseArmedReservation(account, existingTrade, nowMillis)
         val armedTransition = armTrade(
             account = cancelAccount,
             signal = signal,
             setup = newSetup,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            executionConfig = executionConfig,
+            symbolFilters = symbolFilters
         ) ?: return null
 
         val reasonDetail = when {
             isDirectionReversed ->
                 "Ordem renovada: direção invertida (${existingTrade.direction.name} → ${newSetup.direction.name}) · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
+            isMarketUpgrade ->
+                "Ordem promovida a mercado (momentum alinhado) · entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
             isPullbackBetterPrice ->
                 "Ordem renovada: recuo com melhor ponto de entrada · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
             else ->
@@ -677,6 +926,7 @@ object SimBotEngine {
             updatedAccount = cancelAccount,
             updatedTrade = existingTrade.copy(
                 status = SimTradeStatus.CANCELLED,
+                reservedMarginUsd = 0.0,
                 closeReason = SimTradeCloseReason.REPLACED,
                 closePrice = spot,
                 closedAtMillis = nowMillis,
@@ -711,11 +961,25 @@ object SimBotEngine {
         nowMillis: Long,
         feeRate: Double = SimBotProfileMatrix.specFor(trade.profile).feeRate,
         signal: SimConfluenceSignalInput? = null,
-        adverseFlowSustained: Boolean = true
+        adverseFlowSustained: Boolean = true,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimEngineTransitionResult? {
         if (!currentPrice.isFinite() || currentPrice <= 0.0 || !trade.status.isActive) {
             return null
         }
+
+        val spec = SimBotProfileMatrix.specFor(trade.profile)
+        val useCustomFeeOverride = abs(feeRate - spec.feeRate) > 1e-9
+        val effectiveMakerFee = if (useCustomFeeOverride) feeRate else executionConfig.makerFeeRate
+        val effectiveTakerFee = if (useCustomFeeOverride) feeRate else executionConfig.takerFeeRate
+        val activeFilters = resolveActiveFilters(
+            coinSymbol = trade.coinSymbol,
+            referencePrice = currentPrice,
+            equityUsd = account.totalRealizedEquityUsd,
+            executionConfig = executionConfig,
+            explicitFilters = symbolFilters
+        )
 
         return when (trade.status) {
             SimTradeStatus.ARMED -> evaluateArmedTrade(
@@ -723,19 +987,34 @@ object SimBotEngine {
                 trade = trade,
                 price = currentPrice,
                 nowMillis = nowMillis,
-                feeRate = feeRate,
-                signal = signal
+                makerFeeRate = effectiveMakerFee,
+                takerFeeRate = effectiveTakerFee,
+                signal = signal,
+                executionConfig = executionConfig,
+                symbolFilters = activeFilters
             )
             SimTradeStatus.OPEN -> evaluateOpenTrade(
                 account = account,
                 trade = trade,
                 price = currentPrice,
                 nowMillis = nowMillis,
-                feeRate = feeRate,
+                makerFeeRate = effectiveMakerFee,
+                takerFeeRate = effectiveTakerFee,
                 signal = signal,
-                adverseFlowSustained = adverseFlowSustained
+                adverseFlowSustained = adverseFlowSustained,
+                executionConfig = executionConfig,
+                symbolFilters = activeFilters
             )
-            SimTradeStatus.PARTIAL_TP1 -> evaluatePartialTp1Trade(account, trade, currentPrice, nowMillis, feeRate)
+            SimTradeStatus.PARTIAL_TP1 -> evaluatePartialTp1Trade(
+                account = account,
+                trade = trade,
+                price = currentPrice,
+                nowMillis = nowMillis,
+                makerFeeRate = effectiveMakerFee,
+                takerFeeRate = effectiveTakerFee,
+                executionConfig = executionConfig,
+                symbolFilters = activeFilters
+            )
             else -> null
         }
     }
@@ -747,15 +1026,19 @@ object SimBotEngine {
         trade: SimulatedTrade,
         price: Double,
         nowMillis: Long,
-        feeRate: Double,
-        signal: SimConfluenceSignalInput? = null
+        makerFeeRate: Double,
+        takerFeeRate: Double,
+        signal: SimConfluenceSignalInput? = null,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimEngineTransitionResult? {
         // Expire stale pending setup
         if (nowMillis >= trade.expiresAtMillis) {
             return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedAccount = releaseArmedReservation(account, trade, nowMillis),
                 updatedTrade = trade.copy(
                     status = SimTradeStatus.EXPIRED,
+                    reservedMarginUsd = 0.0,
                     closeReason = SimTradeCloseReason.EXPIRED,
                     closePrice = price,
                     closedAtMillis = nowMillis,
@@ -780,9 +1063,10 @@ object SimBotEngine {
         }
         if (invalidatedByStop) {
             return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedAccount = releaseArmedReservation(account, trade, nowMillis),
                 updatedTrade = trade.copy(
                     status = SimTradeStatus.CANCELLED,
+                    reservedMarginUsd = 0.0,
                     closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                     closePrice = price,
                     closedAtMillis = nowMillis,
@@ -809,15 +1093,23 @@ object SimBotEngine {
         )
         val runawayLimitPct = max(maxDistPct * 1.6, 2.5)
         val driftedPct = (abs(trade.entryTriggerPrice - price) / price) * 100.0
-        val ranAwayFromEntry = when (trade.direction) {
-            SimTradeDirection.LONG -> price > trade.entryTriggerPrice && driftedPct > runawayLimitPct
-            SimTradeDirection.SHORT -> price < trade.entryTriggerPrice && driftedPct > runawayLimitPct
+        val ranAwayFromEntry = when {
+            isMarketStyle(trade.setupStyle) -> false
+            isBreakoutStyle(trade.setupStyle) -> when (trade.direction) {
+                SimTradeDirection.LONG -> price < trade.entryTriggerPrice && driftedPct > runawayLimitPct
+                SimTradeDirection.SHORT -> price > trade.entryTriggerPrice && driftedPct > runawayLimitPct
+            }
+            else -> when (trade.direction) {
+                SimTradeDirection.LONG -> price > trade.entryTriggerPrice && driftedPct > runawayLimitPct
+                SimTradeDirection.SHORT -> price < trade.entryTriggerPrice && driftedPct > runawayLimitPct
+            }
         }
         if (ranAwayFromEntry) {
             return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedAccount = releaseArmedReservation(account, trade, nowMillis),
                 updatedTrade = trade.copy(
                     status = SimTradeStatus.CANCELLED,
+                    reservedMarginUsd = 0.0,
                     closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                     closePrice = price,
                     closedAtMillis = nowMillis,
@@ -835,18 +1127,30 @@ object SimBotEngine {
             )
         }
 
-        // Check entry fill condition (zone or trigger cross)
+        // Check entry fill condition (M9: stop-entry semantics for breakout, limit-entry for pullback, instant for market)
         val prevPrice = trade.lastObservedPrice
-        val inZone = price >= min(trade.entryLow, trade.entryHigh) &&
-            price <= max(trade.entryLow, trade.entryHigh)
-        val crossedTrigger = when (trade.direction) {
-            SimTradeDirection.LONG ->
-                price <= trade.entryTriggerPrice || (prevPrice > trade.entryTriggerPrice && price <= trade.entryTriggerPrice)
-            SimTradeDirection.SHORT ->
-                price >= trade.entryTriggerPrice || (prevPrice < trade.entryTriggerPrice && price >= trade.entryTriggerPrice)
+        val triggered = when {
+            isMarketStyle(trade.setupStyle) -> true
+            isBreakoutStyle(trade.setupStyle) -> when (trade.direction) {
+                SimTradeDirection.LONG ->
+                    price >= trade.entryTriggerPrice || (prevPrice < trade.entryTriggerPrice && price >= trade.entryTriggerPrice)
+                SimTradeDirection.SHORT ->
+                    price <= trade.entryTriggerPrice || (prevPrice > trade.entryTriggerPrice && price <= trade.entryTriggerPrice)
+            }
+            else -> {
+                val inZone = price >= min(trade.entryLow, trade.entryHigh) &&
+                    price <= max(trade.entryLow, trade.entryHigh)
+                val crossedTrigger = when (trade.direction) {
+                    SimTradeDirection.LONG ->
+                        price <= trade.entryTriggerPrice || (prevPrice > trade.entryTriggerPrice && price <= trade.entryTriggerPrice)
+                    SimTradeDirection.SHORT ->
+                        price >= trade.entryTriggerPrice || (prevPrice < trade.entryTriggerPrice && price >= trade.entryTriggerPrice)
+                }
+                inZone || crossedTrigger
+            }
         }
 
-        if (!inZone && !crossedTrigger) {
+        if (!triggered) {
             return null
         }
 
@@ -866,14 +1170,16 @@ object SimBotEngine {
             } else {
                 spec.minScore
             }
+            // M10: Allow small hysteresis (5 pts) on delayed fills so natural pullback cooling doesn't cancel valid entries
+            val revalidationMinScore = (effectiveMinScore - spec.delayedFillScoreHysteresis).coerceAtLeast(15)
             val blockedAlert = signal.smartAlerts.firstOrNull { it in spec.blockedAlerts }
             val invalidReason: String? = when {
                 !directionMatches ->
                     "Ordem armada cancelada no gatilho: direção da confluência virou (Score ${signal.score})"
                 isCounterTrendHtf && spec.blockCounterTrendHtf ->
                     "Ordem armada cancelada no gatilho: contra-tendência no 1h (${signal.higherTimeframeTrend})"
-                abs(signal.score) < effectiveMinScore ->
-                    "Ordem armada cancelada no gatilho: score caiu para ${signal.score} (mín. ±$effectiveMinScore)"
+                abs(signal.score) < revalidationMinScore ->
+                    "Ordem armada cancelada no gatilho: score caiu para ${signal.score} (mín. ±$revalidationMinScore)"
                 blockedAlert != null ->
                     "Ordem armada cancelada no gatilho: alerta bloqueado ($blockedAlert)"
                 signal.hasConflict && (trade.profile != SimBotRiskProfile.ADVANCED || isCounterTrendHtf) ->
@@ -882,9 +1188,10 @@ object SimBotEngine {
             }
             if (invalidReason != null) {
                 return SimEngineTransitionResult(
-                    updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                    updatedAccount = releaseArmedReservation(account, trade, nowMillis),
                     updatedTrade = trade.copy(
                         status = SimTradeStatus.CANCELLED,
+                        reservedMarginUsd = 0.0,
                         closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                         closePrice = price,
                         closedAtMillis = nowMillis,
@@ -903,14 +1210,32 @@ object SimBotEngine {
             }
         }
 
+        // Exchange realism: apply adverse half-spread + market slippage on aggressive fills
+        // (MARKET_MOMENTUM & BREAKOUT_MOMENTUM stop-entries); resting pullback limits use maker fee.
+        val isAggressiveEntry = isMarketStyle(trade.setupStyle) || isBreakoutStyle(trade.setupStyle)
+        val entryFeeRate = if (isAggressiveEntry) takerFeeRate else makerFeeRate
+        val fillPrice = if (isAggressiveEntry && executionConfig.marketFrictionRate > 0.0) {
+            ExchangeExecutionMath.applyAdverseFriction(
+                referencePrice = price,
+                side = ExchangeExecutionMath.entrySideFor(trade.direction),
+                frictionRate = executionConfig.marketFrictionRate,
+                filters = symbolFilters
+            )
+        } else if (symbolFilters != null) {
+            symbolFilters.roundPrice(price)
+        } else {
+            price
+        }
+
         // M5: Enforce minimum real stop distance at actual fill price so fills deep inside the zone
         // never open with a micro stop (< minStopDistancePct) vulnerable to 15m noise
-        val actualStopDistancePct = (abs(price - trade.initialStopLossPrice) / price) * 100.0
+        val actualStopDistancePct = (abs(fillPrice - trade.initialStopLossPrice) / fillPrice) * 100.0
         if (spec.minStopDistancePct > 0.0 && actualStopDistancePct + 1e-6 < spec.minStopDistancePct) {
             return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedAccount = releaseArmedReservation(account, trade, nowMillis),
                 updatedTrade = trade.copy(
                     status = SimTradeStatus.CANCELLED,
+                    reservedMarginUsd = 0.0,
                     closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                     closePrice = price,
                     closedAtMillis = nowMillis,
@@ -928,17 +1253,35 @@ object SimBotEngine {
             )
         }
 
-        // Re-check sizing against current available cash so we never go negative
-        val sizing = calculatePositionSizing(
-            equityUsd = account.totalRealizedEquityUsd,
-            availableCashUsd = account.cashAvailableUsd,
-            profile = trade.profile,
-            entryPrice = price,
-            stopLossPrice = trade.initialStopLossPrice
-        ) ?: return SimEngineTransitionResult(
-            updatedAccount = account.copy(updatedAtMillis = nowMillis),
+        // Release this order's own locked collateral into the settlement pool, then settle its
+        // committed quantity (real exchange order-book semantics). Legacy rows with 0 reserved
+        // margin fall back to fresh position sizing for seamless backwards compatibility.
+        val settlementAccount = releaseArmedReservation(account, trade, nowMillis)
+        val sizing = if (trade.reservedMarginUsd > 0.0 && trade.initialQuantity > 0.0) {
+            settleCommittedOrderSizing(
+                committedQty = trade.initialQuantity,
+                availableCashUsd = settlementAccount.cashAvailableUsd,
+                equityUsd = settlementAccount.totalRealizedEquityUsd,
+                fillPrice = fillPrice,
+                stopLossPrice = trade.initialStopLossPrice,
+                symbolFilters = symbolFilters,
+                feeRate = entryFeeRate
+            )
+        } else {
+            calculatePositionSizing(
+                equityUsd = settlementAccount.totalRealizedEquityUsd,
+                availableCashUsd = settlementAccount.cashAvailableUsd,
+                profile = trade.profile,
+                entryPrice = fillPrice,
+                stopLossPrice = trade.initialStopLossPrice,
+                symbolFilters = symbolFilters,
+                feeRate = entryFeeRate
+            )
+        } ?: return SimEngineTransitionResult(
+            updatedAccount = settlementAccount,
             updatedTrade = trade.copy(
                 status = SimTradeStatus.CANCELLED,
+                reservedMarginUsd = 0.0,
                 closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                 closePrice = price,
                 closedAtMillis = nowMillis,
@@ -955,19 +1298,26 @@ object SimBotEngine {
             )
         )
 
-        val (recalTp1, recalTp2, recalRr) = recalibrateTargetsForFill(trade = trade, fillPrice = price)
+        val (rawRecalTp1, rawRecalTp2, recalRr) = recalibrateTargetsForFill(trade = trade, fillPrice = fillPrice)
+        val recalTp1 = symbolFilters?.roundPrice(rawRecalTp1) ?: rawRecalTp1
+        val recalTp2 = symbolFilters?.roundPrice(rawRecalTp2) ?: rawRecalTp2
         // M8: Reject execution if adverse fill gap compressed net R:R after fees below profile floor
         val actualNetRr = calculateNetRiskReward(
-            entryPrice = price,
+            entryPrice = fillPrice,
             stopLossPrice = trade.initialStopLossPrice,
             target1Price = recalTp1,
-            feeRate = feeRate
+            feeRate = entryFeeRate,
+            exitTpFeeRate = makerFeeRate,
+            exitSlFeeRate = takerFeeRate,
+            entryFrictionRate = 0.0, // already baked into fillPrice
+            stopFrictionRate = executionConfig.stopFrictionRate
         )
         if (spec.minNetRiskReward > 0.0 && actualNetRr < spec.minNetRiskReward) {
             return SimEngineTransitionResult(
-                updatedAccount = account.copy(updatedAtMillis = nowMillis),
+                updatedAccount = settlementAccount,
                 updatedTrade = trade.copy(
                     status = SimTradeStatus.CANCELLED,
+                    reservedMarginUsd = 0.0,
                     closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
                     closePrice = price,
                     closedAtMillis = nowMillis,
@@ -984,16 +1334,16 @@ object SimBotEngine {
                 )
             )
         }
-        val entryFee = sizing.notionalUsd * feeRate
-        val updatedAccount = account.copy(
-            cashAvailableUsd = (account.cashAvailableUsd - sizing.notionalUsd - entryFee).coerceAtLeast(0.0),
-            reservedMarginUsd = account.reservedMarginUsd + sizing.notionalUsd,
-            realizedPnlUsd = account.realizedPnlUsd - entryFee,
+        val entryFee = sizing.notionalUsd * entryFeeRate
+        val updatedAccount = settlementAccount.copy(
+            cashAvailableUsd = (settlementAccount.cashAvailableUsd - sizing.notionalUsd - entryFee).coerceAtLeast(0.0),
+            reservedMarginUsd = settlementAccount.reservedMarginUsd + sizing.notionalUsd,
+            realizedPnlUsd = settlementAccount.realizedPnlUsd - entryFee,
             updatedAtMillis = nowMillis
         )
         val updatedTrade = trade.copy(
             status = SimTradeStatus.OPEN,
-            avgEntryPrice = price,
+            avgEntryPrice = fillPrice,
             target1Price = recalTp1,
             target2Price = recalTp2,
             plannedRiskReward = recalRr,
@@ -1013,6 +1363,7 @@ object SimBotEngine {
         } else {
             SimLedgerEntryType.OPEN_SHORT
         }
+        val liquidityTag = if (isAggressiveEntry) "TAKER" else "MAKER"
         val ledger = SimulatedLedgerEntry(
             tradeId = trade.id,
             coinId = trade.coinId,
@@ -1020,18 +1371,18 @@ object SimBotEngine {
             type = ledgerType,
             direction = trade.direction,
             quantity = sizing.quantity,
-            unitPrice = price,
+            unitPrice = fillPrice,
             notionalUsd = sizing.notionalUsd,
             feeUsd = entryFee,
             realizedPnlUsd = -entryFee,
             timestampMillis = nowMillis,
-            note = "Entrada ${trade.profile.storageKey} (Score ${trade.entryScore})"
+            note = "Entrada ${trade.profile.storageKey} $liquidityTag (Score ${trade.entryScore})"
         )
         val event = SimulatedTradeEvent(
             tradeId = trade.id,
             type = SimTradeEventType.ENTRY_FILLED,
-            price = price,
-            detail = "Executado ${trade.direction.name} qty=${sizing.quantity}",
+            price = fillPrice,
+            detail = "Executado ${trade.direction.name} $liquidityTag qty=${sizing.quantity}",
             timestampMillis = nowMillis
         )
         val stopSide = if (trade.direction == SimTradeDirection.LONG) "SELL STOP" else "BUY STOP"
@@ -1039,7 +1390,7 @@ object SimBotEngine {
             tradeId = trade.id,
             type = SimTradeEventType.STOP_ORDER_CREATED,
             price = trade.initialStopLossPrice,
-            detail = "Ordem $stopSide criada em $${formatTinyUsd(trade.initialStopLossPrice)} (qty=${sizing.quantity})",
+            detail = "Ordem $stopSide reduce-only criada em $${formatTinyUsd(trade.initialStopLossPrice)} (qty=${sizing.quantity})",
             timestampMillis = nowMillis
         )
 
@@ -1051,7 +1402,7 @@ object SimBotEngine {
             notification = SimBotNotificationEvent.TradeOpened(
                 symbol = trade.coinSymbol,
                 direction = trade.direction,
-                entryPrice = price
+                entryPrice = fillPrice
             )
         )
     }
@@ -1128,11 +1479,12 @@ object SimBotEngine {
         direction: SimTradeDirection,
         avgEntryPrice: Double,
         target1Price: Double,
-        feeRate: Double
+        feeRate: Double,
+        stopFrictionRate: Double = 0.0
     ): Double {
         if (!avgEntryPrice.isFinite() || avgEntryPrice <= 0.0) return avgEntryPrice
-        // 3x single-side feeRate (0.30% at 0.10%/side) covers 0.20% round-trip fees with +0.10% slippage buffer
-        val feeBufferPct = (feeRate * 3.0).coerceAtLeast(0.002)
+        // 3x single-side feeRate (0.30% at 0.10%/side) + expected stop slippage covers fees without net loss
+        val feeBufferPct = (feeRate * 3.0 + stopFrictionRate.coerceAtLeast(0.0)).coerceAtLeast(0.002)
         val tp1Span = abs(target1Price - avgEntryPrice)
         val maxAllowedOffset = tp1Span * 0.25
         val offset = min(avgEntryPrice * feeBufferPct, maxAllowedOffset)
@@ -1327,9 +1679,12 @@ object SimBotEngine {
         trade: SimulatedTrade,
         price: Double,
         nowMillis: Long,
-        feeRate: Double,
+        makerFeeRate: Double,
+        takerFeeRate: Double,
         signal: SimConfluenceSignalInput? = null,
-        adverseFlowSustained: Boolean = true
+        adverseFlowSustained: Boolean = true,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimEngineTransitionResult? {
         val (newMfe, newMae) = updatedExcursions(trade, price)
         val hitStop = when (trade.direction) {
@@ -1351,18 +1706,29 @@ object SimBotEngine {
                 direction = trade.direction,
                 avgEntryPrice = trade.avgEntryPrice,
                 target1Price = trade.target1Price,
-                feeRate = feeRate
+                feeRate = takerFeeRate,
+                stopFrictionRate = executionConfig.stopFrictionRate
             )
             val isDefensiveBe = when (trade.direction) {
                 SimTradeDirection.LONG -> trade.currentStopLossPrice >= beStop - trade.avgEntryPrice * 1e-4
                 SimTradeDirection.SHORT -> trade.currentStopLossPrice <= beStop + trade.avgEntryPrice * 1e-4
             }
+            val slExitPrice = if (executionConfig.stopFrictionRate > 0.0) {
+                ExchangeExecutionMath.applyAdverseFriction(
+                    referencePrice = price,
+                    side = ExchangeExecutionMath.exitSideFor(trade.direction),
+                    frictionRate = executionConfig.stopFrictionRate,
+                    filters = symbolFilters
+                )
+            } else {
+                price
+            }
             return closeRemaining(
                 account = account,
                 trade = trade.copy(mfePct = newMfe, maePct = newMae),
-                exitPrice = price,
+                exitPrice = slExitPrice,
                 nowMillis = nowMillis,
-                feeRate = feeRate,
+                feeRate = takerFeeRate,
                 reason = if (isDefensiveBe) SimTradeCloseReason.DEFENSIVE_BE else SimTradeCloseReason.SL_FULL,
                 eventType = if (isDefensiveBe) SimTradeEventType.BREAK_EVEN_HIT else SimTradeEventType.STOP_LOSS_HIT,
                 eventDetail = if (isDefensiveBe) {
@@ -1374,22 +1740,37 @@ object SimBotEngine {
         }
 
         if (hitTp1) {
-            // Resting limit TP order fills at target1Price (prevents inflating simulated profit on tick gaps)
+            // Resting limit TP order fills at target1Price with maker fee + anti-dust quantity split
             val tp1ExecutionPrice = trade.target1Price
-            val closeQty = (trade.initialQuantity * trade.tp1Fraction).coerceAtMost(trade.remainingQuantity)
-            val remainingQty = (trade.remainingQuantity - closeQty).coerceAtLeast(0.0)
-            val entryMarginReleased = trade.reservedMarginUsd * (closeQty / trade.initialQuantity.coerceAtLeast(1e-12))
+            val (closeQty, remainingQty) = if (symbolFilters != null) {
+                symbolFilters.sanitizeTp1Split(
+                    totalQty = trade.remainingQuantity,
+                    desiredTp1Fraction = trade.tp1Fraction,
+                    tp1Price = tp1ExecutionPrice,
+                    tp2Price = trade.target2Price
+                )
+            } else {
+                val qty = (trade.initialQuantity * trade.tp1Fraction).coerceAtMost(trade.remainingQuantity)
+                qty to (trade.remainingQuantity - qty).coerceAtLeast(0.0)
+            }
+            val entryMarginReleased = if (remainingQty <= 1e-10) {
+                trade.reservedMarginUsd
+            } else {
+                trade.reservedMarginUsd * (closeQty / trade.remainingQuantity.coerceAtLeast(1e-12))
+            }
             val exitNotional = closeQty * tp1ExecutionPrice
-            val exitFee = exitNotional * feeRate
+            val exitFee = exitNotional * makerFeeRate
             val grossPnl = computePnl(trade.direction, trade.avgEntryPrice, tp1ExecutionPrice, closeQty)
             val netPnl = grossPnl - exitFee
             val newStop = if (SimBotProfileMatrix.specFor(trade.profile).moveStopToBreakEvenAfterTp1) {
-                calculateBreakEvenStopPrice(
+                val rawBe = calculateBreakEvenStopPrice(
                     direction = trade.direction,
                     avgEntryPrice = trade.avgEntryPrice,
                     target1Price = trade.target1Price,
-                    feeRate = feeRate
+                    feeRate = takerFeeRate,
+                    stopFrictionRate = executionConfig.stopFrictionRate
                 )
+                symbolFilters?.roundPrice(rawBe) ?: rawBe
             } else {
                 trade.currentStopLossPrice
             }
@@ -1401,7 +1782,7 @@ object SimBotEngine {
                 updatedAtMillis = nowMillis
             )
 
-            // If TP1 consumed 100% (safety guard), close fully
+            // If TP1 consumed 100% (safety guard or anti-dust consolidation), close fully
             val newStatus = if (remainingQty <= 1e-10) SimTradeStatus.CLOSED else SimTradeStatus.PARTIAL_TP1
             val updatedTrade = trade.copy(
                 status = newStatus,
@@ -1455,7 +1836,7 @@ object SimBotEngine {
                     trade = updatedTrade,
                     exitPrice = trade.target2Price,
                     nowMillis = nowMillis,
-                    feeRate = feeRate,
+                    feeRate = makerFeeRate,
                     reason = SimTradeCloseReason.TP2,
                     eventType = SimTradeEventType.TP2_HIT,
                     eventDetail = "Alvo 2 atingido no mesmo movimento — posição encerrada"
@@ -1511,10 +1892,11 @@ object SimBotEngine {
             trade = trade,
             price = price,
             newMfePct = newMfe,
-            feeRate = feeRate
+            feeRate = takerFeeRate
         )
         if (profitLock != null) {
-            val (newStop, eventType, detail) = profitLock
+            val (rawStop, eventType, detail) = profitLock
+            val newStop = symbolFilters?.roundPrice(rawStop) ?: rawStop
             return SimEngineTransitionResult(
                 updatedAccount = account.copy(updatedAtMillis = nowMillis),
                 updatedTrade = trade.copy(
@@ -1543,10 +1925,11 @@ object SimBotEngine {
             newMfePct = newMfe,
             signal = signal,
             adverseFlowSustained = adverseFlowSustained,
-            feeRate = feeRate
+            feeRate = takerFeeRate
         )
         if (defensiveStop != null) {
-            val (newStop, detail) = defensiveStop
+            val (rawStop, detail) = defensiveStop
+            val newStop = symbolFilters?.roundPrice(rawStop) ?: rawStop
             return SimEngineTransitionResult(
                 updatedAccount = account.copy(updatedAtMillis = nowMillis),
                 updatedTrade = trade.copy(
@@ -1589,7 +1972,10 @@ object SimBotEngine {
         trade: SimulatedTrade,
         price: Double,
         nowMillis: Long,
-        feeRate: Double
+        makerFeeRate: Double,
+        takerFeeRate: Double,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        symbolFilters: ExchangeSymbolFilters? = null
     ): SimEngineTransitionResult? {
         val (newMfe, newMae) = updatedExcursions(trade, price)
         val hitStop = when (trade.direction) {
@@ -1606,7 +1992,8 @@ object SimBotEngine {
                 direction = trade.direction,
                 avgEntryPrice = trade.avgEntryPrice,
                 target1Price = trade.target1Price,
-                feeRate = feeRate
+                feeRate = takerFeeRate,
+                stopFrictionRate = executionConfig.stopFrictionRate
             )
             val isTrailingProfitStop = when (trade.direction) {
                 SimTradeDirection.LONG -> trade.currentStopLossPrice > beStop + trade.avgEntryPrice * 1e-5
@@ -1631,12 +2018,22 @@ object SimBotEngine {
                 isBreakEven -> "Saída restante no Break-Even (taxas cobertas) após TP1"
                 else -> "Stop atingido após TP1"
             }
+            val slExitPrice = if (executionConfig.stopFrictionRate > 0.0) {
+                ExchangeExecutionMath.applyAdverseFriction(
+                    referencePrice = price,
+                    side = ExchangeExecutionMath.exitSideFor(trade.direction),
+                    frictionRate = executionConfig.stopFrictionRate,
+                    filters = symbolFilters
+                )
+            } else {
+                price
+            }
             return closeRemaining(
                 account = account,
                 trade = trade.copy(mfePct = newMfe, maePct = newMae),
-                exitPrice = price,
+                exitPrice = slExitPrice,
                 nowMillis = nowMillis,
-                feeRate = feeRate,
+                feeRate = takerFeeRate,
                 reason = reason,
                 eventType = eventType,
                 eventDetail = eventDetail
@@ -1644,13 +2041,13 @@ object SimBotEngine {
         }
 
         if (hitTp2) {
-            // Resting limit TP2 order fills at target2Price (no artificial gap profit inflation)
+            // Resting limit TP2 order fills at target2Price with maker fee
             return closeRemaining(
                 account = account,
                 trade = trade.copy(mfePct = newMfe, maePct = newMae),
                 exitPrice = trade.target2Price,
                 nowMillis = nowMillis,
-                feeRate = feeRate,
+                feeRate = makerFeeRate,
                 reason = SimTradeCloseReason.TP2,
                 eventType = SimTradeEventType.TP2_HIT,
                 eventDetail = "Alvo 2 atingido — posição encerrada"
@@ -1658,7 +2055,8 @@ object SimBotEngine {
         }
 
         // Progressive monotonic Trailing Stop once price advances sufficiently past TP1 toward TP2
-        val trailingStop = calculateTrailingStopCandidate(trade = trade, price = price)
+        val rawTrailingStop = calculateTrailingStopCandidate(trade = trade, price = price)
+        val trailingStop = rawTrailingStop?.let { symbolFilters?.roundPrice(it) ?: it }
         if (trailingStop != null) {
             return SimEngineTransitionResult(
                 updatedAccount = account.copy(updatedAtMillis = nowMillis),
@@ -1710,9 +2108,10 @@ object SimBotEngine {
     ): SimEngineTransitionResult? {
         if (trade.status != SimTradeStatus.ARMED) return null
         return SimEngineTransitionResult(
-            updatedAccount = account.copy(updatedAtMillis = nowMillis),
+            updatedAccount = releaseArmedReservation(account, trade, nowMillis),
             updatedTrade = trade.copy(
                 status = SimTradeStatus.CANCELLED,
+                reservedMarginUsd = 0.0,
                 closeReason = SimTradeCloseReason.MANUAL,
                 closePrice = exitPrice,
                 closedAtMillis = nowMillis,
@@ -1728,6 +2127,194 @@ object SimBotEngine {
                 )
             )
         )
+    }
+
+    /**
+     * Explicit real-exchange emergency market liquidation for an already-open position
+     * ([SimTradeStatus.OPEN] or [SimTradeStatus.PARTIAL_TP1]). Kept distinct from routine
+     * [closeTradeManually] (which only cancels pending [SimTradeStatus.ARMED] orders).
+     */
+    fun emergencyClosePosition(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        marketPrice: Double,
+        nowMillis: Long,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT,
+        symbolFilters: ExchangeSymbolFilters? = null
+    ): SimEngineTransitionResult? {
+        if (!trade.status.isPositionOpen || !marketPrice.isFinite() || marketPrice <= 0.0) {
+            return null
+        }
+        val activeFilters = resolveActiveFilters(
+            coinSymbol = trade.coinSymbol,
+            referencePrice = marketPrice,
+            equityUsd = account.totalRealizedEquityUsd,
+            executionConfig = executionConfig,
+            explicitFilters = symbolFilters
+        )
+        val exitPrice = if (executionConfig.marketFrictionRate > 0.0) {
+            ExchangeExecutionMath.applyAdverseFriction(
+                referencePrice = marketPrice,
+                side = ExchangeExecutionMath.exitSideFor(trade.direction),
+                frictionRate = executionConfig.marketFrictionRate,
+                filters = activeFilters
+            )
+        } else {
+            marketPrice
+        }
+        val (newMfe, newMae) = updatedExcursions(trade, marketPrice)
+        return closeRemaining(
+            account = account,
+            trade = trade.copy(mfePct = newMfe, maePct = newMae),
+            exitPrice = exitPrice,
+            nowMillis = nowMillis,
+            feeRate = executionConfig.takerFeeRate,
+            reason = SimTradeCloseReason.EMERGENCY_CLOSE,
+            eventType = SimTradeEventType.MANUAL_CLOSE,
+            eventDetail = "Fechamento de emergência a mercado (reduce-only)"
+        )
+    }
+
+    /**
+     * Real-market Daily Drawdown Kill-Switch: sums realized PnL of all non-archived closed trades
+     * within the current UTC day and checks whether daily loss reached [SimBotProfileSpec.maxDailyLossPct].
+     */
+    fun evaluateDailyLossKillSwitch(
+        account: SimBotAccount,
+        allTrades: List<SimulatedTrade>,
+        nowMillis: Long,
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT
+    ): SimDailyLossKillSwitchStatus {
+        val spec = SimBotProfileMatrix.specFor(account.profile)
+        if (!executionConfig.enableDailyLossKillSwitch || spec.maxDailyLossPct <= 0.0) {
+            return SimDailyLossKillSwitchStatus(
+                isBreached = false,
+                dailyRealizedPnlUsd = 0.0,
+                dailyLossPct = 0.0,
+                limitPct = spec.maxDailyLossPct
+            )
+        }
+        val utcDayMillis = 24L * 60L * 60L * 1000L
+        val utcDayStart = (nowMillis / utcDayMillis) * utcDayMillis
+        val dailyRealizedPnl = allTrades
+            .asSequence()
+            .filter { !it.isArchivedSession && it.status == SimTradeStatus.CLOSED }
+            .filter { trade ->
+                val closedAt = trade.closedAtMillis ?: return@filter false
+                closedAt in utcDayStart..nowMillis
+            }
+            .sumOf { it.realizedPnlUsd }
+        val dayStartEquity = (account.totalRealizedEquityUsd - dailyRealizedPnl)
+            .coerceAtLeast(account.initialEquityUsd)
+            .coerceAtLeast(1.0)
+        val dailyLossPct = if (dailyRealizedPnl < 0.0) {
+            (-dailyRealizedPnl / dayStartEquity) * 100.0
+        } else {
+            0.0
+        }
+        return SimDailyLossKillSwitchStatus(
+            isBreached = dailyLossPct + 1e-6 >= spec.maxDailyLossPct,
+            dailyRealizedPnlUsd = dailyRealizedPnl,
+            dailyLossPct = dailyLossPct,
+            limitPct = spec.maxDailyLossPct
+        )
+    }
+
+    private fun releaseArmedReservation(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        nowMillis: Long
+    ): SimBotAccount {
+        val locked = trade.reservedMarginUsd.coerceAtLeast(0.0)
+        if (locked <= 0.0) return account.copy(updatedAtMillis = nowMillis)
+        val releasable = min(locked, account.reservedMarginUsd.coerceAtLeast(0.0))
+        return account.copy(
+            cashAvailableUsd = account.cashAvailableUsd + releasable,
+            reservedMarginUsd = (account.reservedMarginUsd - releasable).coerceAtLeast(0.0),
+            updatedAtMillis = nowMillis
+        )
+    }
+
+    private fun settleCommittedOrderSizing(
+        committedQty: Double,
+        availableCashUsd: Double,
+        equityUsd: Double,
+        fillPrice: Double,
+        stopLossPrice: Double,
+        symbolFilters: ExchangeSymbolFilters?,
+        feeRate: Double
+    ): SimPositionSizingResult? {
+        if (
+            !committedQty.isFinite() || committedQty <= 0.0 ||
+            !availableCashUsd.isFinite() || availableCashUsd <= 0.0 ||
+            !fillPrice.isFinite() || fillPrice <= 0.0 ||
+            !stopLossPrice.isFinite() || stopLossPrice <= 0.0
+        ) {
+            return null
+        }
+        val riskPerUnit = abs(fillPrice - stopLossPrice)
+        if (riskPerUnit <= fillPrice * 1e-6) return null
+
+        val safeFeeRate = feeRate.coerceAtLeast(0.0)
+        val minOrderUsd = symbolFilters?.minNotionalUsd ?: if (min(equityUsd, availableCashUsd) < 100.0) 1.0 else 10.0
+        val quantizedCommitted = symbolFilters?.roundQtyDown(committedQty) ?: committedQty
+        val neededCash = quantizedCommitted * fillPrice * (1.0 + safeFeeRate)
+        val finalQty = if (neededCash <= availableCashUsd + 1e-6) {
+            quantizedCommitted
+        } else {
+            val affordableQty = availableCashUsd / (fillPrice * (1.0 + safeFeeRate))
+            symbolFilters?.roundQtyDown(affordableQty) ?: affordableQty
+        }
+        if (finalQty <= 0.0) return null
+        if (symbolFilters != null && !symbolFilters.isOrderQuantityValid(finalQty, fillPrice)) {
+            return null
+        }
+        val finalNotional = finalQty * fillPrice
+        if (finalNotional < minOrderUsd - 1e-6) return null
+
+        return SimPositionSizingResult(
+            riskAllocatedUsd = finalQty * riskPerUnit,
+            quantity = finalQty,
+            notionalUsd = finalNotional
+        )
+    }
+
+    private fun resolveActiveFilters(
+        coinSymbol: String,
+        referencePrice: Double,
+        equityUsd: Double,
+        executionConfig: ExchangeExecutionConfig,
+        explicitFilters: ExchangeSymbolFilters?
+    ): ExchangeSymbolFilters? {
+        if (explicitFilters != null) return explicitFilters
+        if (!executionConfig.enforceSymbolFilters) return null
+        return ExchangeSymbolCatalog.defaultFiltersFor(
+            coinSymbol = coinSymbol,
+            referencePrice = referencePrice,
+            availableEquityUsd = equityUsd
+        )
+    }
+
+    private fun quantizeSetupPrices(
+        setup: SimSetupCandidateInput,
+        filters: ExchangeSymbolFilters?
+    ): SimSetupCandidateInput {
+        if (filters == null) return setup
+        val qTrigger = filters.roundPrice(setup.entryTriggerPrice)
+        val qLow = filters.roundPrice(setup.entryLow)
+        val qHigh = filters.roundPrice(setup.entryHigh)
+        val qSl = filters.roundPrice(setup.stopLossPrice)
+        val qTp1 = filters.roundPrice(setup.target1Price)
+        val qTp2 = filters.roundPrice(setup.target2Price)
+        val quantized = setup.copy(
+            entryLow = min(qLow, qHigh),
+            entryHigh = max(qLow, qHigh),
+            entryTriggerPrice = qTrigger,
+            stopLossPrice = qSl,
+            target1Price = qTp1,
+            target2Price = qTp2
+        )
+        return if (isSetupGeometryValid(quantized)) quantized else setup
     }
 
     private fun closeRemaining(
