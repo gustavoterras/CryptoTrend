@@ -277,7 +277,7 @@
     <!-- AI Analysis (Firebase AI Logic) -->
     <string name="ai_button_label">AI</string>
     <string name="ai_button_cd">Analyze with AI</string>
-    <string name="ai_badge_gemini">Gemini AI</string>
+    <string name="ai_badge_gemini">AI</string>
     <string name="ai_error_title">Unable to complete AI analysis</string>
 
     <string name="ai_chart_sheet_title">AI Chart Analysis</string>
@@ -543,7 +543,7 @@
     <string name="watchonly_empty_verified_balances">No verified balances above US$ 0.10 were found on the queried networks.</string>
     <string name="watchonly_cache_badge">In-memory cache (10m)</string>
     <string name="watchonly_qr_unavailable">QR scanner unavailable on this device. You can paste the public address instead.</string>
-    <string name="watchonly_ai_loading">Generating educational on-chain diagnostic with Gemini…</string>
+    <string name="watchonly_ai_loading">Generating educational on-chain diagnostic with AI…</string>
     <string name="watchonly_ai_score_label">Diversification</string>
     <string name="watchonly_ai_section_concentration">Asset concentration</string>
     <string name="watchonly_ai_section_omnichain">Omnichain distribution (L1 vs L2)</string>
@@ -850,6 +850,8 @@
     <string name="drawer_menu_subtitle">Customize alerts, theme, language &amp; currency</string>
     <string name="drawer_alerts_title">Price &amp; Signal Alerts</string>
     <string name="drawer_alerts_open_cd">Open price and signal alerts</string>
+    <string name="drawer_onboarding_title">Onboarding</string>
+    <string name="drawer_onboarding_open_cd">Replay app introduction</string>
     <string name="drawer_section_appearance">Appearance</string>
     <string name="drawer_theme_system">System</string>
     <string name="drawer_theme_light">Light</string>
@@ -1106,4 +1108,48 @@
     <string name="widget_config_coin_loading">Loading coins…</string>
     <string name="widget_config_coin_empty">No matching coins found.</string>
     <string name="widget_config_favorite_badge">Favorite</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Get started</string>
+    <string name="onboarding_enable_notifications">Enable notifications</string>
+    <string name="onboarding_not_now">Not now</string>
+    <string name="onboarding_notifications_enabled_badge">Notifications enabled</string>
+    <string name="onboarding_page_indicator_cd">Step %1$d of %2$d</string>
+
+    <string name="onboarding_brand_eyebrow">CRYPTO TREND</string>
+    <string name="onboarding_brand_title">Decide with method,\nnot on impulse.</string>
+    <string name="onboarding_brand_subtitle">We built a clean workspace that turns volatility into objective reading — so every move follows a plan.</string>
+    <string name="onboarding_brand_hero_cd">Animated CryptoTrend emblem with orbital ring, ascending trend line, and glowing peak dot</string>
+
+    <string name="onboarding_market_eyebrow">TECHNICAL VIEW</string>
+    <string name="onboarding_market_title">The whole chart\nat your fingertips</string>
+    <string name="onboarding_market_subtitle">Interactive candles, volume, order book depth, and confluence signals ready to explore.</string>
+    <string name="onboarding_market_hero_cd">Animated candlestick, volume, and trend curve market chart</string>
+
+    <string name="onboarding_ai_eyebrow">AI ANALYSIS</string>
+    <string name="onboarding_ai_title">A second opinion\nin seconds</string>
+    <string name="onboarding_ai_subtitle">Ask the AI about any coin or review how balanced your holdings really are.</string>
+    <string name="onboarding_ai_hero_cd">Animated AI scanner analyzing a price chart and portfolio allocation ring</string>
+    <string name="onboarding_ai_benefit_chart_title">Chart diagnostic</string>
+    <string name="onboarding_ai_benefit_chart_desc">Support, resistance, momentum, and tailored Day Trade setups.</string>
+    <string name="onboarding_ai_benefit_portfolio_title">Portfolio health</string>
+    <string name="onboarding_ai_benefit_portfolio_desc">Diversification score, concentration warnings, and rebalance simulation.</string>
+
+    <string name="onboarding_simbot_eyebrow">SIMBOT</string>
+    <string name="onboarding_simbot_title">Test strategies\nwithout real risk</string>
+    <string name="onboarding_simbot_subtitle">Paper-trade with realistic Stop Loss, auto targets, and dedicated margin lock per order.</string>
+    <string name="onboarding_simbot_hero_cd">Animated simulated trading bot illustration</string>
+
+    <string name="onboarding_notif_eyebrow">NOTIFICATIONS</string>
+    <string name="onboarding_notif_title">Close the app.\nWe keep watch.</string>
+    <string name="onboarding_notif_subtitle">Turn on alerts so you hear when something matters while you go about your day.</string>
+    <string name="onboarding_notif_hero_cd">Animated notification bell illustration</string>
+    <string name="onboarding_notif_benefit_price_title">Price targets</string>
+    <string name="onboarding_notif_benefit_price_desc">Know the moment a coin touches your chosen level.</string>
+    <string name="onboarding_notif_benefit_confluence_title">Momentum shifts</string>
+    <string name="onboarding_notif_benefit_confluence_desc">Flag strong trend reversals and unusual flow.</string>
+    <string name="onboarding_notif_benefit_simbot_title">SimBot updates</string>
+    <string name="onboarding_notif_benefit_simbot_desc">Follow simulated fills and exits from your lock screen.</string>
 </resources>

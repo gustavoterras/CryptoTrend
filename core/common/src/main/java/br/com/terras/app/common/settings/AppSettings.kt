@@ -78,7 +78,8 @@ data class AppSettingsState(
     val language: AppLanguage = AppLanguage.fromLocale(Locale.getDefault()),
     val currency: AppCurrency = AppCurrency.fromLocale(Locale.getDefault()),
     val selectedChartDays: Int = DEFAULT_CHART_DAYS,
-    val chartType: AppChartType = AppChartType.LINE
+    val chartType: AppChartType = AppChartType.LINE,
+    val onboardingCompleted: Boolean = false
 )
 
 object AppSettingsRuntime {
@@ -121,6 +122,7 @@ object AppSettingsBootCache {
     private const val KEY_CURRENCY = "app_currency"
     private const val KEY_CHART_DAYS = "selected_chart_days"
     private const val KEY_CHART_TYPE = "selected_chart_type"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 
     fun readOrSeed(context: Context): AppSettingsState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -137,13 +139,16 @@ object AppSettingsBootCache {
             DEFAULT_CHART_DAYS
         }
         val storedChartType = prefs.getString(KEY_CHART_TYPE, null)
+        val hasOnboardingCompleted = prefs.contains(KEY_ONBOARDING_COMPLETED)
+        val storedOnboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
 
         val resolved = AppSettingsState(
             themeMode = AppThemeMode.fromStorage(storedTheme),
             language = AppLanguage.fromStorage(storedLang, systemLocale),
             currency = AppCurrency.fromStorage(storedCurrency, systemLocale),
             selectedChartDays = storedChartDays,
-            chartType = AppChartType.fromStorage(storedChartType)
+            chartType = AppChartType.fromStorage(storedChartType),
+            onboardingCompleted = storedOnboardingCompleted
         )
 
         if (
@@ -151,7 +156,8 @@ object AppSettingsBootCache {
             storedLang == null ||
             storedCurrency == null ||
             !hasStoredChartDays ||
-            storedChartType == null
+            storedChartType == null ||
+            !hasOnboardingCompleted
         ) {
             prefs.edit()
                 .putString(KEY_THEME, resolved.themeMode.storageKey)
@@ -159,6 +165,7 @@ object AppSettingsBootCache {
                 .putString(KEY_CURRENCY, resolved.currency.storageKey)
                 .putInt(KEY_CHART_DAYS, resolved.selectedChartDays)
                 .putString(KEY_CHART_TYPE, resolved.chartType.storageKey)
+                .putBoolean(KEY_ONBOARDING_COMPLETED, resolved.onboardingCompleted)
                 .apply()
         }
 
@@ -173,6 +180,7 @@ object AppSettingsBootCache {
             .putString(KEY_CURRENCY, state.currency.storageKey)
             .putInt(KEY_CHART_DAYS, state.selectedChartDays)
             .putString(KEY_CHART_TYPE, state.chartType.storageKey)
+            .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)
             .apply()
     }
 }

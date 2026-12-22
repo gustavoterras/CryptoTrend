@@ -63,4 +63,11 @@ class AppSettingsViewModel @Inject constructor(
             onApplied()
         }
     }
+
+    fun completeOnboarding() {
+        if (settingsState.value.onboardingCompleted) return
+        viewModelScope.launch {
+            settingsRepository.setOnboardingCompleted(true)
+        }
+    }
 }

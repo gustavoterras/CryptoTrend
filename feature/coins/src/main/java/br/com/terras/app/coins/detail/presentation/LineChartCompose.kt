@@ -937,7 +937,7 @@ fun LineChartCompose(
                     )
                 }
 
-                if (simBotOverlay?.activeTrade != null) {
+                if (simBotOverlay != null && (simBotOverlay.activeTrades.isNotEmpty() || simBotOverlay.activeTrade != null)) {
                     drawChartSimBotOverlay(
                         simBotOverlay = simBotOverlay,
                         minVisiblePrice = displayMin,

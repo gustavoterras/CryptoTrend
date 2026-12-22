@@ -28,7 +28,6 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +53,6 @@ import br.com.terras.app.dsm.ui.component.SegmentedControlSize
 import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
-import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
 
 @Composable
 fun SettingsDrawerSheet(
@@ -65,7 +63,8 @@ fun SettingsDrawerSheet(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectCurrency: (AppCurrency) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenOnboarding: () -> Unit = {}
 ) {
     ModalDrawerSheet(
         modifier = modifier
@@ -91,9 +90,23 @@ fun SettingsDrawerSheet(
         ) {
             DrawerHeader(onCloseDrawer = onCloseDrawer)
 
-            DrawerAlertsRow(
-                onClick = onNavigateToAlerts
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                DrawerNavigationRow(
+                    iconRes = R.drawable.ic_notifications_active_24dp,
+                    title = stringResource(R.string.drawer_alerts_title),
+                    contentDescription = stringResource(R.string.drawer_alerts_open_cd),
+                    testTag = "settings_drawer_alerts_item",
+                    onClick = onNavigateToAlerts
+                )
+
+                DrawerNavigationRow(
+                    iconRes = R.drawable.ic_help_outline_24dp,
+                    title = stringResource(R.string.drawer_onboarding_title),
+                    contentDescription = stringResource(R.string.drawer_onboarding_open_cd),
+                    testTag = "settings_drawer_onboarding_item",
+                    onClick = onOpenOnboarding
+                )
+            }
 
             HorizontalDivider(
                 thickness = 1.dp,
@@ -262,32 +275,34 @@ private fun DrawerSectionLabel(
 }
 
 @Composable
-private fun DrawerAlertsRow(
+private fun DrawerNavigationRow(
+    iconRes: Int,
+    title: String,
+    contentDescription: String,
+    testTag: String,
     onClick: () -> Unit
 ) {
-    val openCd = stringResource(R.string.drawer_alerts_open_cd)
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = openCd }
-            .testTag("settings_drawer_alerts_item")
+            .semantics { this.contentDescription = contentDescription }
+            .testTag(testTag)
             .padding(horizontal = 0.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start)
     ) {
         Icon(
-            painter = painterResource(id = R.drawable.ic_notifications_active_24dp),
+            painter = painterResource(id = iconRes),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.scrim,
             modifier = Modifier.size(20.dp)
         )
 
         Text(
-            text = stringResource(R.string.drawer_alerts_title),
+            text = title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.surface,
@@ -323,7 +338,7 @@ private fun <T> DrawerSegmentedOptionsRow(
     SegmentedControl(
         items = options.map { it.label },
         defaultSelectedItemIndex = selectedIndex,
-        size = SegmentedControlSize.LARGE,
+        size = SegmentedControlSize.MEDIUM,
         style = SegmentedControlStyle.CONTAINED,
         equalWidth = true,
         chipHorizontalPadding = 8.dp,

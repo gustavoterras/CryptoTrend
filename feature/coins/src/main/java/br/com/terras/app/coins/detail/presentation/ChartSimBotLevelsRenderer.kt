@@ -51,52 +51,59 @@ internal data class SimBotBadgePlacement(
  * - Once open (OPEN / PARTIAL_TP1): entry (avgEntryPrice), SL, TP1 (only if not hit yet), and TP2.
  */
 internal fun resolveSimBotChartLevels(overlay: SimBotChartOverlay?): List<SimBotChartLevel> {
-    val active = overlay?.activeTrade ?: return emptyList()
-    val isPositionOpen = active.status.isPositionOpen
-    val entryPrice = if (isPositionOpen && active.avgEntryPrice > 0.0) {
-        active.avgEntryPrice
-    } else {
-        active.entryTriggerPrice
-    }
+    if (overlay == null) return emptyList()
+    val trades = overlay.activeTrades.ifEmpty { listOfNotNull(overlay.activeTrade) }
+    if (trades.isEmpty()) return emptyList()
+    val showOrderIndex = trades.size > 1
 
-    val levels = ArrayList<SimBotChartLevel>(4)
-    if (entryPrice.isFinite() && entryPrice > 0.0) {
-        levels.add(
-            SimBotChartLevel(
-                kind = SimBotLevelKind.ENTRY,
-                label = active.direction.name,
-                priceUsd = entryPrice
-            )
-        )
-    }
+    val levels = ArrayList<SimBotChartLevel>(trades.size * 4)
+    trades.forEachIndexed { index, active ->
+        val prefix = if (showOrderIndex) "#${index + 1} " else ""
+        val isPositionOpen = active.status.isPositionOpen
+        val entryPrice = if (isPositionOpen && active.avgEntryPrice > 0.0) {
+            active.avgEntryPrice
+        } else {
+            active.entryTriggerPrice
+        }
 
-    if (isPositionOpen) {
-        if (active.currentStopLossPrice.isFinite() && active.currentStopLossPrice > 0.0) {
+        if (entryPrice.isFinite() && entryPrice > 0.0) {
             levels.add(
                 SimBotChartLevel(
-                    kind = SimBotLevelKind.STOP_LOSS,
-                    label = "SL",
-                    priceUsd = active.currentStopLossPrice
+                    kind = SimBotLevelKind.ENTRY,
+                    label = "${prefix}${active.direction.name}",
+                    priceUsd = entryPrice
                 )
             )
         }
-        if (!active.tp1Hit && active.target1Price.isFinite() && active.target1Price > 0.0) {
-            levels.add(
-                SimBotChartLevel(
-                    kind = SimBotLevelKind.TARGET_1,
-                    label = "TP1",
-                    priceUsd = active.target1Price
+
+        if (isPositionOpen) {
+            if (active.currentStopLossPrice.isFinite() && active.currentStopLossPrice > 0.0) {
+                levels.add(
+                    SimBotChartLevel(
+                        kind = SimBotLevelKind.STOP_LOSS,
+                        label = "${prefix}SL",
+                        priceUsd = active.currentStopLossPrice
+                    )
                 )
-            )
-        }
-        if (active.target2Price.isFinite() && active.target2Price > 0.0) {
-            levels.add(
-                SimBotChartLevel(
-                    kind = SimBotLevelKind.TARGET_2,
-                    label = "TP2",
-                    priceUsd = active.target2Price
+            }
+            if (!active.tp1Hit && active.target1Price.isFinite() && active.target1Price > 0.0) {
+                levels.add(
+                    SimBotChartLevel(
+                        kind = SimBotLevelKind.TARGET_1,
+                        label = "${prefix}TP1",
+                        priceUsd = active.target1Price
+                    )
                 )
-            )
+            }
+            if (active.target2Price.isFinite() && active.target2Price > 0.0) {
+                levels.add(
+                    SimBotChartLevel(
+                        kind = SimBotLevelKind.TARGET_2,
+                        label = "${prefix}TP2",
+                        priceUsd = active.target2Price
+                    )
+                )
+            }
         }
     }
     return levels

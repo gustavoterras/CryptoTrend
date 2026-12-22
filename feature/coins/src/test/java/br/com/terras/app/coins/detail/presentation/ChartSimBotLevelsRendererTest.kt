@@ -159,4 +159,36 @@ class ChartSimBotLevelsRendererTest {
         assertTrue(placements[1].badgeCenterY - placements[0].badgeCenterY >= 19.9f)
         assertTrue(placements[2].badgeCenterY - placements[1].badgeCenterY >= 19.9f)
     }
+
+    @Test
+    fun `WHEN multiple active orders exist for same coin THEN resolves all orders with indexed labels and per-order visibility`() {
+        val openOrder = sampleTrade(
+            status = SimTradeStatus.OPEN,
+            direction = SimTradeDirection.LONG,
+            avgEntry = 70_050.0,
+            sl = 68_500.0,
+            tp1 = 71_500.0,
+            tp2 = 73_500.0,
+            tp1Hit = true
+        )
+        val armedOrder = sampleTrade(
+            status = SimTradeStatus.ARMED,
+            direction = SimTradeDirection.SHORT,
+            entryTrigger = 72_200.0,
+            avgEntry = 0.0
+        )
+        val overlay = SimBotChartOverlay(
+            activeTrade = openOrder,
+            activeTrades = listOf(openOrder, armedOrder)
+        )
+
+        val levels = resolveSimBotChartLevels(overlay)
+
+        assertEquals(
+            listOf("#1 LONG", "#1 SL", "#1 TP2", "#2 SHORT"),
+            levels.map { it.label }
+        )
+        assertEquals(70_050.0, levels[0].priceUsd, 0.001)
+        assertEquals(72_200.0, levels[3].priceUsd, 0.001)
+    }
 }

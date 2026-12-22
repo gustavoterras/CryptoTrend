@@ -517,6 +517,7 @@ data class SimBotChartMarker(
 
 data class SimBotChartOverlay(
     val activeTrade: SimulatedTrade? = null,
+    val activeTrades: List<SimulatedTrade> = listOfNotNull(activeTrade),
     val markers: List<SimBotChartMarker> = emptyList(),
     val isBotActive: Boolean = false,
     val lastSkipReason: SimSetupSkipReason? = null

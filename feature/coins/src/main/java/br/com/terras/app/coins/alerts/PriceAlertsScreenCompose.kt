@@ -348,7 +348,7 @@ internal fun PriceAlertsScreenContent(
                             stringResource(R.string.alert_manager_tab_confluence, confluenceAlerts.size)
                         ),
                         defaultSelectedItemIndex = filterTabs.indexOf(selectedFilter).coerceAtLeast(0),
-                        size = SegmentedControlSize.LARGE,
+                        size = SegmentedControlSize.MEDIUM,
                         style = SegmentedControlStyle.CONTAINED,
                         equalWidth = true,
                         chipHorizontalPadding = 8.dp,
@@ -1074,7 +1074,7 @@ private fun EditPriceAlertSheet(
                         "▼ ${stringResource(R.string.alert_direction_below)}"
                     ),
                     defaultSelectedItemIndex = directions.indexOf(selectedDirection).coerceAtLeast(0),
-                    size = SegmentedControlSize.LARGE,
+                    size = SegmentedControlSize.MEDIUM,
                     style = SegmentedControlStyle.CONTAINED,
                     equalWidth = true,
                     itemTestTags = listOf(

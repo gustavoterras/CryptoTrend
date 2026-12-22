@@ -472,7 +472,7 @@ fun PriceAlertQuickSheet(
                     stringResource(R.string.alert_mode_confluence)
                 ),
                 defaultSelectedItemIndex = modes.indexOf(activeMode).coerceAtLeast(0),
-                size = SegmentedControlSize.LARGE,
+                size = SegmentedControlSize.MEDIUM,
                 style = SegmentedControlStyle.CONTAINED,
                 equalWidth = true,
                 itemTestTags = modes.map { "quick_alert_mode_${it.name.lowercase(Locale.US)}" },

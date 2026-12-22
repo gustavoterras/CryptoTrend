@@ -45,9 +45,9 @@ fun SimBotChartOverlay(
     maxChartPrice: Double,
     modifier: Modifier = Modifier
 ) {
-    val active = overlay.activeTrade
+    val trades = overlay.activeTrades.ifEmpty { listOfNotNull(overlay.activeTrade) }
     val markers = overlay.markers
-    if (active == null && markers.isEmpty()) return
+    if (trades.isEmpty() && markers.isEmpty()) return
 
     val entryColor = MaterialTheme.colorScheme.inversePrimary
     val stopColor = MaterialTheme.colorScheme.error
@@ -57,12 +57,7 @@ fun SimBotChartOverlay(
         val safeMin = minChartPrice.takeIf { it.isFinite() && it > 0.0 } ?: return@Box
         val safeMax = maxChartPrice.takeIf { it.isFinite() && it > safeMin } ?: return@Box
         val range = safeMax - safeMin
-
-        val isPositionOpen = active?.status?.isPositionOpen == true
-        val showTp1 = isPositionOpen && active?.tp1Hit == false
-        val displayEntryPrice = active?.let {
-            if (it.status.isPositionOpen && it.avgEntryPrice > 0.0) it.avgEntryPrice else it.entryTriggerPrice
-        }
+        val showOrderIndex = trades.size > 1
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
@@ -71,7 +66,16 @@ fun SimBotChartOverlay(
                 return size.height * (1f - frac)
             }
 
-            if (active != null && displayEntryPrice != null) {
+            trades.forEach { active ->
+                val isPositionOpen = active.status.isPositionOpen
+                val showTp1 = isPositionOpen && !active.tp1Hit
+                val displayEntryPrice = if (isPositionOpen && active.avgEntryPrice > 0.0) {
+                    active.avgEntryPrice
+                } else {
+                    active.entryTriggerPrice
+                }
+                if (!displayEntryPrice.isFinite() || displayEntryPrice <= 0.0) return@forEach
+
                 val yEntry = priceToY(displayEntryPrice)
                 drawLine(
                     color = entryColor.copy(alpha = 0.85f),
@@ -114,32 +118,46 @@ fun SimBotChartOverlay(
         }
 
         // Compact pill legend: only entry trigger while ARMED; SL/TP shown once position is executed
-        if (active != null && displayEntryPrice != null) {
-            Row(
+        if (trades.isNotEmpty()) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(start = 6.dp, top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                SimLevelTag(
-                    label = "${active.direction.name} ${formatSimPrice(displayEntryPrice)}",
-                    color = entryColor
-                )
-                if (isPositionOpen) {
-                    SimLevelTag(
-                        label = "SL ${formatSimPrice(active.currentStopLossPrice)}",
-                        color = stopColor
-                    )
-                    if (showTp1) {
-                        SimLevelTag(
-                            label = "TP1 ${formatSimPrice(active.target1Price)}",
-                            color = targetColor
-                        )
+                trades.forEachIndexed { index, active ->
+                    val prefix = if (showOrderIndex) "#${index + 1} " else ""
+                    val isPositionOpen = active.status.isPositionOpen
+                    val showTp1 = isPositionOpen && !active.tp1Hit
+                    val displayEntryPrice = if (isPositionOpen && active.avgEntryPrice > 0.0) {
+                        active.avgEntryPrice
+                    } else {
+                        active.entryTriggerPrice
                     }
-                    SimLevelTag(
-                        label = "TP2 ${formatSimPrice(active.target2Price)}",
-                        color = targetColor
-                    )
+                    if (!displayEntryPrice.isFinite() || displayEntryPrice <= 0.0) return@forEachIndexed
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SimLevelTag(
+                            label = "$prefix${active.direction.name} ${formatSimPrice(displayEntryPrice)}",
+                            color = entryColor
+                        )
+                        if (isPositionOpen) {
+                            SimLevelTag(
+                                label = "${prefix}SL ${formatSimPrice(active.currentStopLossPrice)}",
+                                color = stopColor
+                            )
+                            if (showTp1) {
+                                SimLevelTag(
+                                    label = "${prefix}TP1 ${formatSimPrice(active.target1Price)}",
+                                    color = targetColor
+                                )
+                            }
+                            SimLevelTag(
+                                label = "${prefix}TP2 ${formatSimPrice(active.target2Price)}",
+                                color = targetColor
+                            )
+                        }
+                    }
                 }
             }
         }

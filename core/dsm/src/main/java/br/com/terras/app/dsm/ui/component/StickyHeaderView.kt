@@ -1,7 +1,10 @@
 package br.com.terras.app.dsm.ui.component
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,12 +22,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -36,13 +39,6 @@ import androidx.compose.ui.unit.dp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
-import com.airbnb.lottie.LottieProperty
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.rememberLottieAnimatable
-import com.airbnb.lottie.compose.rememberLottieComposition
-import com.airbnb.lottie.compose.rememberLottieDynamicProperties
-import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 
 val LocalOpenSettingsDrawer = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalIsDrawerOpen = staticCompositionLocalOf { false }
@@ -58,7 +54,8 @@ val LocalOnMenuIconAnimationCompleted = staticCompositionLocalOf<() -> Unit> { {
 
 private val StickyHeaderHeight = 60.dp
 private val StickyHeaderLogoTouchSize = 48.dp
-private val StickyHeaderMenuVisualSize = 30.dp
+private val StickyHeaderMenuVisualSize = 36.dp
+private const val MENU_TO_LOGO_DURATION_MS = 2_850
 
 @Composable
 fun StickyHeaderView(
@@ -74,49 +71,37 @@ fun StickyHeaderView(
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
         label = "menuIconScale"
     )
-    val menuComposition by rememberLottieComposition(
-        LottieCompositionSpec.RawRes(R.raw.menu_chart_hamburger)
-    )
     val menuAnimationState = LocalMenuIconAnimationState.current
     val onMenuAnimationCompleted = LocalOnMenuIconAnimationCompleted.current
-    val lottieAnimatable = rememberLottieAnimatable()
+    val menuProgress = remember {
+        Animatable(
+            if (!animateMenuEntrance || menuAnimationState == MenuIconAnimationState.Completed) 1f else 0f
+        )
+    }
 
-    LaunchedEffect(menuComposition, animateMenuEntrance, menuAnimationState) {
-        val composition = menuComposition ?: return@LaunchedEffect
+    LaunchedEffect(animateMenuEntrance, menuAnimationState) {
         if (!animateMenuEntrance || menuAnimationState == MenuIconAnimationState.Completed) {
-            lottieAnimatable.snapTo(composition = composition, progress = 1f)
+            menuProgress.snapTo(1f)
             return@LaunchedEffect
         }
         if (menuAnimationState == MenuIconAnimationState.Waiting) {
-            lottieAnimatable.snapTo(composition = composition, progress = 0f)
+            menuProgress.snapTo(0f)
             return@LaunchedEffect
         }
         try {
-            lottieAnimatable.snapTo(composition = composition, progress = 0f)
-            lottieAnimatable.animate(
-                composition = composition,
-                iterations = 1,
-                initialProgress = 0f
+            menuProgress.snapTo(0f)
+            menuProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = MENU_TO_LOGO_DURATION_MS,
+                    easing = LinearEasing
+                )
             )
         } finally {
             onMenuAnimationCompleted()
         }
     }
 
-    val barColorArgb = MaterialTheme.colorScheme.surface.toArgb()
-    val trendLineColorArgb = MaterialTheme.colorScheme.scrim.toArgb()
-    val menuDynamicProperties = rememberLottieDynamicProperties(
-        rememberLottieDynamicProperty(
-            property = LottieProperty.COLOR,
-            value = barColorArgb,
-            keyPath = arrayOf("**", "ChartBarFill")
-        ),
-        rememberLottieDynamicProperty(
-            property = LottieProperty.STROKE_COLOR,
-            value = trendLineColorArgb,
-            keyPath = arrayOf("**", "TrendLineStroke")
-        )
-    )
     val openMenuContentDescription = stringResource(R.string.drawer_menu_open_cd)
 
     val logoContainerModifier = Modifier
@@ -142,16 +127,15 @@ fun StickyHeaderView(
                 modifier = logoContainerModifier,
                 contentAlignment = Alignment.Center
             ) {
-                LottieAnimation(
-                    composition = menuComposition,
+                NeonMenuToLogoIcon(
                     progress = {
                         when {
                             !animateMenuEntrance || menuAnimationState == MenuIconAnimationState.Completed -> 1f
                             menuAnimationState == MenuIconAnimationState.Waiting -> 0f
-                            else -> lottieAnimatable.progress
+                            else -> menuProgress.value
                         }
                     },
-                    dynamicProperties = menuDynamicProperties,
+                    strokeWidth = 2.4.dp,
                     modifier = Modifier
                         .size(StickyHeaderMenuVisualSize)
                         .graphicsLayer {

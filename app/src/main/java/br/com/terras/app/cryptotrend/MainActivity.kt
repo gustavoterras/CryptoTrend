@@ -94,6 +94,7 @@ import br.com.terras.app.common.settings.AppThemeMode
 import br.com.terras.app.cryptotrend.ads.AdMobRewardedAdController
 import br.com.terras.app.cryptotrend.ai.configureAppCheck
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.cryptotrend.onboarding.OnboardingScreen
 import br.com.terras.app.cryptotrend.settings.AppSettingsViewModel
 import br.com.terras.app.cryptotrend.settings.SettingsDrawerSheet
 import br.com.terras.app.cryptotrend.splash.SplashScreen
@@ -207,7 +208,8 @@ class MainActivity : ComponentActivity() {
                 activeQuoteCurrency = settingsState.currency.code
             ) {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
-                var mountMainContent by rememberSaveable { mutableStateOf(!showSplash) }
+                var showOnboarding by rememberSaveable { mutableStateOf(!settingsState.onboardingCompleted) }
+                var mountMainContent by rememberSaveable { mutableStateOf(!showSplash && !showOnboarding) }
                 val useLightSystemBars = !showSplash && !isDarkTheme
 
                 LaunchedEffect(Unit) {
@@ -221,10 +223,11 @@ class MainActivity : ComponentActivity() {
 
                 // Request POST_NOTIFICATIONS on Android 13+ when the bot starts so the status-bar
                 // icon beside the notch stays visible outside the app.
-                LaunchedEffect(isSimBotActive, showSplash) {
+                LaunchedEffect(isSimBotActive, showSplash, showOnboarding) {
                     if (
                         isSimBotActive &&
                         !showSplash &&
+                        !showOnboarding &&
                         !hasRequestedNotificationPermission &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     ) {
@@ -298,6 +301,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onSelectCurrency = settingsViewModel::setCurrency,
+                                onOpenOnboarding = { showOnboarding = true },
                                 analyticsTracker = analyticsTracker,
                                 rewardedAdController = rewardedAdController
                             )
@@ -306,7 +310,7 @@ class MainActivity : ComponentActivity() {
                         fullScreenOverlayHost.content?.invoke()
 
                         AnimatedVisibility(
-                            visible = isLoadingRewardedAd && !showSplash,
+                            visible = isLoadingRewardedAd && !showSplash && !showOnboarding,
                             enter = fadeIn(animationSpec = tween(durationMillis = 160)),
                             exit = fadeOut(animationSpec = tween(durationMillis = 160))
                         ) {
@@ -314,20 +318,59 @@ class MainActivity : ComponentActivity() {
                         }
 
                         AnimatedVisibility(
+                            visible = showOnboarding,
+                            enter = if (showSplash) {
+                                EnterTransition.None
+                            } else {
+                                fadeIn(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+                            },
+                            exit = fadeOut(
+                                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                            ) + scaleOut(
+                                targetScale = 1.03f,
+                                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                            )
+                        ) {
+                            OnboardingScreen(
+                                onFinished = { granted ->
+                                    lastKnownNotificationPermissionGranted = granted
+                                    hasRequestedNotificationPermission = true
+                                    if (granted) {
+                                        simBotServiceController.refreshNotification()
+                                    }
+                                    settingsViewModel.completeOnboarding()
+                                    mountMainContent = true
+                                    showOnboarding = false
+                                }
+                            )
+                        }
+
+                        AnimatedVisibility(
                             visible = showSplash,
                             enter = EnterTransition.None,
-                            exit = fadeOut(
-                                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-                            ) + scaleOut(
-                                targetScale = 1.04f,
-                                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
-                            )
+                            exit = if (showOnboarding) {
+                                // Seamless emerald-to-emerald dissolve straight into Onboarding page 0
+                                fadeOut(animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing))
+                            } else {
+                                fadeOut(
+                                    animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                                ) + scaleOut(
+                                    targetScale = 1.04f,
+                                    animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                                )
+                            }
                         ) {
                             SplashScreen(
                                 startEntrance = startSplashEntrance,
-                                onEntranceSettled = { mountMainContent = true },
+                                onEntranceSettled = {
+                                    if (!showOnboarding) {
+                                        mountMainContent = true
+                                    }
+                                },
                                 onSplashFinished = {
-                                    mountMainContent = true
+                                    if (!showOnboarding) {
+                                        mountMainContent = true
+                                    }
                                     showSplash = false
                                 }
                             )
@@ -404,6 +447,7 @@ class MainActivity : ComponentActivity() {
         onSelectThemeMode: (AppThemeMode) -> Unit = {},
         onSelectLanguage: (AppLanguage) -> Unit = {},
         onSelectCurrency: (br.com.terras.app.common.settings.AppCurrency) -> Unit = {},
+        onOpenOnboarding: () -> Unit = {},
         analyticsTracker: AnalyticsTracker = NoOpAnalyticsTracker,
         rewardedAdController: RewardedAdController = NoOpRewardedAdController
     ) {
@@ -538,7 +582,13 @@ class MainActivity : ComponentActivity() {
                             onSelectLanguage(language)
                         }
                     },
-                    onSelectCurrency = onSelectCurrency
+                    onSelectCurrency = onSelectCurrency,
+                    onOpenOnboarding = {
+                        scope.launch {
+                            drawerState.close()
+                            onOpenOnboarding()
+                        }
+                    }
                 )
             }
         ) {

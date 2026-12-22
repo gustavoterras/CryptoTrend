@@ -1,12 +1,13 @@
 package br.com.terras.app.cryptotrend.splash
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,14 +39,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.cryptotrend.R
 import br.com.terras.app.cryptotrend.core.dsm.R as DsmR
+import br.com.terras.app.cryptotrend.onboarding.buildNeonLogoPath
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import kotlinx.coroutines.delay
@@ -63,31 +74,32 @@ private val SpaceGroteskDisplayFont = FontFamily(
 
 private val SmoothDecelerateEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-// Choreographed splash timeline in milliseconds (single Animatable clock = zero per-frame recompositions)
 private const val AMBIENT_START_MS = 0f
 private const val AMBIENT_DURATION_MS = 700f
 
-private const val LIFT_START_MS = 80f
-private const val LIFT_DURATION_MS = 520f
-private const val HALO_DURATION_MS = 600f
+private const val LIFT_START_MS = 140f
+private const val LIFT_DURATION_MS = 560f
+private const val LOGO_DRAW_START_MS = 0f
+private const val LOGO_DRAW_DURATION_MS = 760f
+private const val HALO_DURATION_MS = 720f
 
-private const val CRYPTO_WORD_START_MS = 220f
-private const val CRYPTO_STAGGER_MS = 38f
+private const val CRYPTO_WORD_START_MS = 320f
+private const val CRYPTO_STAGGER_MS = 36f
 
-private const val TREND_WORD_START_MS = 400f
-private const val TREND_STAGGER_MS = 44f
+private const val TREND_WORD_START_MS = 500f
+private const val TREND_STAGGER_MS = 42f
 
 private const val LETTER_ALPHA_DURATION_MS = 260f
 private const val LETTER_MOTION_DURATION_MS = 360f
 
-private const val UNDERLINE_START_MS = 700f
-private const val UNDERLINE_DURATION_MS = 480f
+private const val UNDERLINE_START_MS = 760f
+private const val UNDERLINE_DURATION_MS = 460f
 
-private const val TAGLINE_START_MS = 860f
-private const val TAGLINE_DURATION_MS = 420f
+private const val TAGLINE_START_MS = 900f
+private const val TAGLINE_DURATION_MS = 380f
 
-private const val ENTRANCE_SETTLED_MS = 1_280f
-private const val POST_SETTLE_HOLD_MS = 600L
+private const val ENTRANCE_SETTLED_MS = 1_320f
+private const val POST_SETTLE_HOLD_MS = 580L
 
 @Composable
 fun SplashScreen(
@@ -96,36 +108,60 @@ fun SplashScreen(
     startEntrance: Boolean = true,
     onEntranceSettled: () -> Unit = {}
 ) {
-    // Matches exact icon asset background (#0C7D52) for a zero-seam OS splash handoff
-    val iconBrandGreen = Color(0xFF0C7D52)
-    val deepEdgeEmerald = Color(0xFF074B32)
-    val emeraldRingAccent = Color(0xFF4BFF7A)
-    val brightMintWordAccent = Color(0xFF7BFF9C)
-    val goldAccent = Color(0xFFFFD028)
-    val primaryTextColor = Color.White
-    val mutedTextColor = Color.White.copy(alpha = 0.86f)
+    val bgColor = MaterialTheme.colorScheme.background
+    val isLight = bgColor.luminance() > 0.5f
+    val limeAccent = MaterialTheme.colorScheme.scrim
+    val trendWordAccent = if (isLight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.scrim
+    val goldAccent = MaterialTheme.colorScheme.inversePrimary
+    val primaryTextColor = MaterialTheme.colorScheme.surface
+    val mutedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val logoCd = stringResource(DsmR.string.splash_logo_content_description)
 
     val latestOnSplashFinished by rememberUpdatedState(onSplashFinished)
     val latestOnEntranceSettled by rememberUpdatedState(onEntranceSettled)
 
-    // Single timeline driver in milliseconds; read exclusively inside graphicsLayer/Canvas draw lambdas.
     val timelineMs = remember { Animatable(0f) }
-    // Distance (in px) from dead-center OS splash position to final resting position; computed once on layout.
     val logoStartOffsetY = remember { FloatArray(1) }
 
-    val ambientGradientBrush = remember(iconBrandGreen, deepEdgeEmerald) {
+    val density = LocalDensity.current
+    val outerGlowBlurPx = with(density) { 14.dp.toPx() }
+    val innerGlowBlurPx = with(density) { 5.dp.toPx() }
+    val outerGlowPaint = remember(outerGlowBlurPx) {
+        Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(outerGlowBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    val innerGlowPaint = remember(innerGlowBlurPx) {
+        Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(innerGlowBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+
+    val fullLogoPath = remember { Path() }
+    val partialLogoPath = remember { Path() }
+    val logoMeasure = remember { PathMeasure() }
+
+    val ambientGradientBrush = remember(limeAccent, goldAccent, isLight) {
         Brush.radialGradient(
-            0.0f to iconBrandGreen,
-            0.45f to iconBrandGreen,
-            1.0f to deepEdgeEmerald.copy(alpha = 0.85f)
+            0.0f to limeAccent.copy(alpha = if (isLight) 0.09f else 0.15f),
+            0.48f to goldAccent.copy(alpha = if (isLight) 0.04f else 0.06f),
+            1.0f to Color.Transparent
         )
     }
 
-    val underlineBrush = remember(brightMintWordAccent, emeraldRingAccent, goldAccent) {
+    val underlineBrush = remember(trendWordAccent, limeAccent, goldAccent) {
         Brush.horizontalGradient(
             colors = listOf(
-                brightMintWordAccent.copy(alpha = 0.25f),
-                emeraldRingAccent,
+                trendWordAccent.copy(alpha = 0.25f),
+                limeAccent,
                 goldAccent
             )
         )
@@ -140,7 +176,6 @@ fun SplashScreen(
                 easing = LinearEasing
             )
         )
-        // Signal the host to warm up the main UI during the calm static hold window.
         latestOnEntranceSettled()
         delay(POST_SETTLE_HOLD_MS)
         latestOnSplashFinished()
@@ -149,7 +184,7 @@ fun SplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(iconBrandGreen)
+            .background(bgColor)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -157,7 +192,6 @@ fun SplashScreen(
             )
             .testTag("splash_screen")
     ) {
-        // Soft peripheral depth vignette keeping the center 100% matched to #0C7D52
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -168,7 +202,6 @@ fun SplashScreen(
                 .background(ambientGradientBrush)
         )
 
-        // Static layout: items are placed ONCE at their final positions and moved solely via GPU graphicsLayer.
         Layout(
             modifier = Modifier
                 .fillMaxSize()
@@ -177,42 +210,99 @@ fun SplashScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(144.dp)
+                        .size(160.dp)
                         .graphicsLayer {
                             val raw = normalizedProgress(timelineMs.value, LIFT_START_MS, LIFT_DURATION_MS)
                             val eased = SmoothDecelerateEasing.transform(raw)
                             translationY = logoStartOffsetY[0] * (1f - eased)
                         }
                 ) {
-                    // Subtle expanding orbital pulse matching the emblem's mint ring
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val rawPulse = normalizedProgress(timelineMs.value, LIFT_START_MS, HALO_DURATION_MS)
-                        val pulse = SmoothDecelerateEasing.transform(rawPulse)
-                        if (pulse > 0.01f && pulse < 0.99f) {
-                            val ringAlpha = (1f - pulse) * 0.35f
-                            val ringRadius = (size.minDimension * 0.27f) * (1f + 0.42f * pulse)
-                            drawCircle(
-                                color = emeraldRingAccent.copy(alpha = ringAlpha),
-                                radius = ringRadius,
-                                style = Stroke(width = 2.dp.toPx())
+                    // Self-drawing neon glowing CryptoTrend monogram matching Onboarding Page 0
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .semantics { contentDescription = logoCd }
+                            .testTag("splash_logo_image")
+                    ) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val radius = size.minDimension * 0.30f
+
+                        val drawRaw = normalizedProgress(timelineMs.value, LOGO_DRAW_START_MS, LOGO_DRAW_DURATION_MS)
+                        val drawT = SmoothDecelerateEasing.transform(drawRaw)
+
+                        // Soft expanding halo pulse right as the peak draws in
+                        val pulseRaw = normalizedProgress(timelineMs.value, LOGO_DRAW_DURATION_MS * 0.65f, HALO_DURATION_MS)
+                        val pulse = SmoothDecelerateEasing.transform(pulseRaw)
+
+                        val peakPt = buildNeonLogoPath(center, radius, fullLogoPath)
+                        logoMeasure.setPath(fullLogoPath, false)
+                        val totalLen = logoMeasure.length
+
+                        // Very faint ghost guide underneath
+                        drawPath(
+                            path = fullLogoPath,
+                            color = limeAccent.copy(alpha = if (isLight) 0.12f else 0.14f),
+                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        if (totalLen > 1f && drawT > 0.01f) {
+                            val stopD = totalLen * drawT
+                            partialLogoPath.reset()
+                            logoMeasure.getSegment(0f, stopD, partialLogoPath, true)
+                            val tipPt = logoMeasure.getPosition(stopD)
+
+                            val strokePx = 3.4.dp.toPx()
+                            val neonBrush = Brush.linearGradient(
+                                colors = listOf(trendWordAccent, limeAccent, goldAccent),
+                                start = Offset(center.x - radius, center.y + radius * 0.6f),
+                                end = peakPt
                             )
+
+                            drawIntoCanvas { canvas ->
+                                outerGlowPaint.strokeWidth = strokePx * 2.2f
+                                outerGlowPaint.color = limeAccent.copy(alpha = if (isLight) 0.28f else 0.50f).toArgb()
+                                canvas.nativeCanvas.drawPath(partialLogoPath.asAndroidPath(), outerGlowPaint)
+
+                                innerGlowPaint.strokeWidth = strokePx * 1.15f
+                                innerGlowPaint.color = goldAccent.copy(alpha = if (isLight) 0.22f else 0.42f).toArgb()
+                                canvas.nativeCanvas.drawPath(partialLogoPath.asAndroidPath(), innerGlowPaint)
+                            }
+
+                            drawPath(
+                                path = partialLogoPath,
+                                brush = neonBrush,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+
+                            // Thin incandescent white inner core in dark mode
+                            if (!isLight) {
+                                drawPath(
+                                    path = partialLogoPath,
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
+
+                            // Glowing riding bead at the live drawing tip
+                            if (pulse > 0.01f && pulse < 0.99f) {
+                                drawCircle(
+                                    color = goldAccent.copy(alpha = (1f - pulse) * 0.48f),
+                                    radius = 7.dp.toPx() + pulse * 17.dp.toPx(),
+                                    center = peakPt
+                                )
+                            }
+                            drawCircle(
+                                color = goldAccent.copy(alpha = if (isLight) 0.34f else 0.50f),
+                                radius = 8.5.dp.toPx(),
+                                center = tipPt
+                            )
+                            drawCircle(color = goldAccent, radius = 3.8.dp.toPx(), center = tipPt)
+                            drawCircle(color = Color.White, radius = 1.6.dp.toPx(), center = tipPt)
                         }
                     }
-
-                    Image(
-                        painter = painterResource(id = R.drawable.splash_logo_icon),
-                        contentDescription = stringResource(DsmR.string.splash_logo_content_description),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(112.dp)
-                            .clip(CircleShape)
-                            .testTag("splash_logo_image")
-                    )
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -230,7 +320,7 @@ fun SplashScreen(
                             word = "Trend",
                             timelineMs = { timelineMs.value },
                             wordStartMs = TREND_WORD_START_MS,
-                            color = brightMintWordAccent,
+                            color = trendWordAccent,
                             staggerMs = TREND_STAGGER_MS
                         )
                     }
@@ -292,7 +382,7 @@ fun SplashScreen(
             val logoBoxPlaceable = measurables[0].measure(looseConstraints)
             val textPlaceable = measurables[1].measure(looseConstraints)
 
-            val logoVisualHeight = 112.dp.roundToPx()
+            val logoVisualHeight = 122.dp.roundToPx()
             val insetPx = (logoBoxPlaceable.height - logoVisualHeight) / 2
             val gapPx = 18.dp.roundToPx()
             val groupHeight = logoVisualHeight + gapPx + textPlaceable.height
@@ -333,7 +423,7 @@ fun SplashScreen(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(emeraldRingAccent)
+                    .background(limeAccent)
             )
             Text(
                 text = stringResource(DsmR.string.splash_live_badge),

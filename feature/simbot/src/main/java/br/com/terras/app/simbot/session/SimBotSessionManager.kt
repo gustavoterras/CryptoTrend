@@ -155,13 +155,21 @@ class SimBotSessionManager @Inject constructor(
         lastSkipReasonByCoin
     ) { trades, active, skipReasons ->
         val currentSessionTrades = trades.filter { !it.isArchivedSession }
-        val activeTrade = currentSessionTrades.firstOrNull { it.status.isActive }
+        val activeTrades = currentSessionTrades
+            .filter { it.status.isActive }
+            .sortedWith(
+                compareByDescending<SimulatedTrade> { it.status.isPositionOpen }
+                    .thenBy { it.createdAtMillis }
+                    .thenBy { it.id }
+            )
+        val activeTrade = activeTrades.firstOrNull()
         val markers = buildChartMarkers(currentSessionTrades)
         SimBotChartOverlay(
             activeTrade = activeTrade,
+            activeTrades = activeTrades,
             markers = markers,
             isBotActive = active,
-            lastSkipReason = if (activeTrade == null) skipReasons[coinId] else null
+            lastSkipReason = if (activeTrades.isEmpty()) skipReasons[coinId] else null
         )
     }
 
