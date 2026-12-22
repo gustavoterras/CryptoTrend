@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.terras.app.cryptotrend.R
 import br.com.terras.app.cryptotrend.core.dsm.R as DsmR
+import br.com.terras.app.cryptotrend.onboarding.ParallaxAmbientBackdrop
 import br.com.terras.app.cryptotrend.onboarding.buildNeonLogoPath
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
@@ -124,8 +125,8 @@ fun SplashScreen(
     val logoStartOffsetY = remember { FloatArray(1) }
 
     val density = LocalDensity.current
-    val outerGlowBlurPx = with(density) { 14.dp.toPx() }
-    val innerGlowBlurPx = with(density) { 5.dp.toPx() }
+    val outerGlowBlurPx = with(density) { 12.dp.toPx() }
+    val innerGlowBlurPx = with(density) { 4.dp.toPx() }
     val outerGlowPaint = remember(outerGlowBlurPx) {
         Paint().apply {
             isAntiAlias = true
@@ -148,14 +149,6 @@ fun SplashScreen(
     val fullLogoPath = remember { Path() }
     val partialLogoPath = remember { Path() }
     val logoMeasure = remember { PathMeasure() }
-
-    val ambientGradientBrush = remember(limeAccent, goldAccent, isLight) {
-        Brush.radialGradient(
-            0.0f to limeAccent.copy(alpha = if (isLight) 0.09f else 0.15f),
-            0.48f to goldAccent.copy(alpha = if (isLight) 0.04f else 0.06f),
-            1.0f to Color.Transparent
-        )
-    }
 
     val underlineBrush = remember(trendWordAccent, limeAccent, goldAccent) {
         Brush.horizontalGradient(
@@ -192,14 +185,15 @@ fun SplashScreen(
             )
             .testTag("splash_screen")
     ) {
-        Box(
+        // Exact same 4-layer theme-native backdrop as Onboarding Page 0 (position = 0f)
+        ParallaxAmbientBackdrop(
+            pagerPositionProvider = { 0f },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val t = normalizedProgress(timelineMs.value, AMBIENT_START_MS, AMBIENT_DURATION_MS)
                     alpha = FastOutSlowInEasing.transform(t)
                 }
-                .background(ambientGradientBrush)
         )
 
         Layout(
@@ -242,7 +236,7 @@ fun SplashScreen(
                         drawPath(
                             path = fullLogoPath,
                             color = limeAccent.copy(alpha = if (isLight) 0.12f else 0.14f),
-                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
 
                         if (totalLen > 1f && drawT > 0.01f) {
@@ -251,7 +245,7 @@ fun SplashScreen(
                             logoMeasure.getSegment(0f, stopD, partialLogoPath, true)
                             val tipPt = logoMeasure.getPosition(stopD)
 
-                            val strokePx = 3.4.dp.toPx()
+                            val strokePx = 2.4.dp.toPx()
                             val neonBrush = Brush.linearGradient(
                                 colors = listOf(trendWordAccent, limeAccent, goldAccent),
                                 start = Offset(center.x - radius, center.y + radius * 0.6f),
@@ -279,7 +273,7 @@ fun SplashScreen(
                                 drawPath(
                                     path = partialLogoPath,
                                     color = Color.White.copy(alpha = 0.62f),
-                                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                    style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
                             }
 
@@ -287,17 +281,17 @@ fun SplashScreen(
                             if (pulse > 0.01f && pulse < 0.99f) {
                                 drawCircle(
                                     color = goldAccent.copy(alpha = (1f - pulse) * 0.48f),
-                                    radius = 7.dp.toPx() + pulse * 17.dp.toPx(),
+                                    radius = 5.5.dp.toPx() + pulse * 17.dp.toPx(),
                                     center = peakPt
                                 )
                             }
                             drawCircle(
                                 color = goldAccent.copy(alpha = if (isLight) 0.34f else 0.50f),
-                                radius = 8.5.dp.toPx(),
+                                radius = 7.dp.toPx(),
                                 center = tipPt
                             )
-                            drawCircle(color = goldAccent, radius = 3.8.dp.toPx(), center = tipPt)
-                            drawCircle(color = Color.White, radius = 1.6.dp.toPx(), center = tipPt)
+                            drawCircle(color = goldAccent, radius = 3.0.dp.toPx(), center = tipPt)
+                            drawCircle(color = Color.White, radius = 1.25.dp.toPx(), center = tipPt)
                         }
                     }
                 }

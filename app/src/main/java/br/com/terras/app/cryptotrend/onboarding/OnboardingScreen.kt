@@ -78,7 +78,7 @@ private const val PAGE_MARKET = 1
 private const val PAGE_AI = 2
 private const val PAGE_SIMBOT = 3
 private val OnboardingPageScrollSpec = tween<Float>(
-    durationMillis = 1500,
+    durationMillis = 2000,
     easing = CubicBezierEasing(0.35f, 0.0f, 0.15f, 1.0f)
 )
 

@@ -135,7 +135,7 @@ fun StickyHeaderView(
                             else -> menuProgress.value
                         }
                     },
-                    strokeWidth = 2.4.dp,
+                    strokeWidth = 1.65.dp,
                     modifier = Modifier
                         .size(StickyHeaderMenuVisualSize)
                         .graphicsLayer {

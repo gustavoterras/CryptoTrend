@@ -46,7 +46,7 @@ private val NeonMenuEaseInOut = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
 fun NeonMenuToLogoIcon(
     progress: () -> Float,
     modifier: Modifier = Modifier,
-    strokeWidth: Dp = 2.4.dp
+    strokeWidth: Dp = 1.65.dp
 ) {
     val bgColor = MaterialTheme.colorScheme.background
     val isLight = bgColor.luminance() > 0.5f

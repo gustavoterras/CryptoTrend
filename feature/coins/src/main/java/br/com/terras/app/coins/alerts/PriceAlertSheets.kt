@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -365,8 +366,8 @@ fun PriceAlertQuickSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeMode by remember(initialMode) { mutableStateOf(initialMode) }
 
-    // Price alert state
-    var selectedDirection by remember(initialSuggestedDirection, currentPrice, initialSuggestedTargetPrice) {
+    // Price alert state — snapshot once per coin/suggestion so live price ticks never overwrite user input
+    var selectedDirection by remember(coinSymbol, initialSuggestedDirection, initialSuggestedTargetPrice) {
         val defaultDir = initialSuggestedDirection ?: when {
             initialSuggestedTargetPrice != null && currentPrice > 0.0 && initialSuggestedTargetPrice < currentPrice ->
                 PriceAlertDirection.BELOW
@@ -374,7 +375,7 @@ fun PriceAlertQuickSheet(
         }
         mutableStateOf(defaultDir)
     }
-    var targetPriceInput by remember(currentPrice, initialSuggestedTargetPrice) {
+    var targetPriceInput by remember(coinSymbol, initialSuggestedTargetPrice) {
         val suggested = initialSuggestedTargetPrice?.takeIf { it.isFinite() && it > 0.0 }
             ?: if (currentPrice > 0.0) currentPrice * 1.05 else 0.0
         mutableStateOf(formatEditableTargetPrice(suggested))
@@ -557,7 +558,7 @@ fun PriceAlertQuickSheet(
                     )
                 }
 
-                // Target price input
+                // Target price input with manual refresh button matching Add Transaction
                 RippleTextField(
                     value = targetPriceInput,
                     onValueChange = { updated ->
@@ -566,6 +567,25 @@ fun PriceAlertQuickSheet(
                     },
                     label = stringResource(R.string.alert_target_price_label, quoteCurrencyCode),
                     placeholder = stringResource(R.string.alert_target_price_placeholder),
+                    trailingIcon = if (currentPrice > 0.0) {
+                        {
+                            IconButton(
+                                onClick = {
+                                    targetPriceInput = formatEditableTargetPrice(currentPrice)
+                                    showValidationError = false
+                                },
+                                modifier = Modifier.testTag("alert_use_current_price_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.tx_use_current_price_cd),
+                                    tint = MaterialTheme.colorScheme.scrim
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     isError = showValidationError,
                     errorMessage = stringResource(R.string.alert_error_invalid_price),
                     helperText = distancePercent?.let {

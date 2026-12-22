@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1099,6 +1100,25 @@ private fun EditPriceAlertSheet(
                     effectiveCurrency.uppercase(Locale.US)
                 ),
                 placeholder = stringResource(R.string.alert_target_price_placeholder),
+                trailingIcon = if (currentSpotPrice != null && currentSpotPrice > 0.0) {
+                    {
+                        IconButton(
+                            onClick = {
+                                targetPriceInput = formatEditableTargetPrice(currentSpotPrice)
+                                showValidationError = false
+                            },
+                            modifier = Modifier.testTag("edit_alert_use_current_price_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.tx_use_current_price_cd),
+                                tint = MaterialTheme.colorScheme.scrim
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
                 isError = showValidationError,
                 errorMessage = stringResource(R.string.alert_error_invalid_price),
                 helperText = distancePercent?.let {

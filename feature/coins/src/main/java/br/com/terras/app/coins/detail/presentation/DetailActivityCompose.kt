@@ -1093,16 +1093,6 @@ fun OnCoinDetailSuccess(
                         }
                     )
 
-                    AnimatedAiButton(
-                        onClick = {
-                            onRequestAiAccess {
-                                showAiChartSheet = true
-                                onAnalyzeChartWithAi(isBarChart)
-                            }
-                        },
-                        testTag = "detail_ai_chart_button"
-                    )
-
                     AnimatedFavoriteButton(
                         isFavorite = isFavorite,
                         onToggle = {
@@ -1126,6 +1116,16 @@ fun OnCoinDetailSuccess(
                             quickAlertInitialMode = QuickAlertMode.PRICE
                             showPriceAlertSheet = true
                         }
+                    )
+
+                    AnimatedAiButton(
+                        onClick = {
+                            onRequestAiAccess {
+                                showAiChartSheet = true
+                                onAnalyzeChartWithAi(isBarChart)
+                            }
+                        },
+                        testTag = "detail_ai_chart_button"
                     )
                 }
             }

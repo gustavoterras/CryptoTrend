@@ -118,14 +118,14 @@ internal fun OnCoinDetailLoading(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        repeat(3) {
+                        repeat(4) { index ->
                             Box(
                                 modifier = Modifier.size(48.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(if (index == 3) 26.dp else 22.dp)
                                         .clip(CircleShape)
                                         .background(brush)
                                 )
