@@ -207,8 +207,13 @@ class ExchangeComplianceTest {
         val exitLedger = slClosed.ledgerEntries.single()
         assertEquals(exitLedger.notionalUsd * cfg.takerFeeRate, exitLedger.feeUsd, 0.0001)
 
-        // 2. MARKET_MOMENTUM entry applies adverse market friction (half-spread + market slippage) + TAKER fee
-        val mktSig = signal(score = 50, price = 100.0, entryTrigger = 99.0, sl = 97.5, tp1 = 104.5, tp2 = 109.0)
+        // 2. M13: Wide stop (> 1.80% from spot) must NOT promote to MARKET_MOMENTUM (falls back to pullback)
+        val wideStopSig = signal(score = 50, price = 100.0, entryTrigger = 99.2, sl = 97.5, tp1 = 104.5, tp2 = 109.0)
+        val wideStopSetup = SimBotEngine.selectEligibleSetup(wideStopSig, acc0.profile, emptyList(), null, 10_000L, executionConfig = cfg)!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, wideStopSetup.style)
+
+        // 3. MARKET_MOMENTUM entry with tight structural stop (<= 1.80%) applies adverse market friction + TAKER fee
+        val mktSig = signal(score = 50, price = 100.0, entryTrigger = 99.3, sl = 98.5, tp1 = 103.5, tp2 = 106.5)
         val mktSetup = SimBotEngine.selectEligibleSetup(mktSig, acc0.profile, emptyList(), null, 10_000L, executionConfig = cfg)!!
         assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, mktSetup.style)
         val mktArmed = SimBotEngine.armTrade(acc0, mktSig, mktSetup, 10_000L, executionConfig = cfg)!!
@@ -227,6 +232,34 @@ class ExchangeComplianceTest {
             mktOpened.updatedTrade.reservedMarginUsd * cfg.takerFeeRate,
             mktOpened.updatedTrade.totalFeesUsd,
             0.0001
+        )
+
+        // 4. M14: Pre-TP1 MFE profit lock under realistic friction moves SL to ~0.42% buffer and closes as DEFENSIVE_BE with net PnL > 0
+        val entry = mktOpened.updatedTrade.avgEntryPrice
+        val locked = SimBotEngine.onPriceTick(
+            account = mktOpened.updatedAccount,
+            trade = mktOpened.updatedTrade,
+            currentPrice = entry * 1.010, // +1.00% MFE >= 0.80% activation, still below TP1
+            nowMillis = 15_000L,
+            executionConfig = cfg
+        )!!
+        assertTrue(
+            "M14 BE stop (${locked.updatedTrade.currentStopLossPrice}) must cover taker fees + stop friction (> +0.37%)",
+            locked.updatedTrade.currentStopLossPrice >= entry * 1.0038
+        )
+        // Reversal with slight tick overshoot (-0.04% below locked stop) still closes DEFENSIVE_BE with positive net PnL
+        val beClosed = SimBotEngine.onPriceTick(
+            account = locked.updatedAccount,
+            trade = locked.updatedTrade,
+            currentPrice = locked.updatedTrade.currentStopLossPrice * 0.9996,
+            nowMillis = 20_000L,
+            executionConfig = cfg
+        )!!
+        assertEquals(SimTradeStatus.CLOSED, beClosed.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.DEFENSIVE_BE, beClosed.updatedTrade.closeReason)
+        assertTrue(
+            "M14 DEFENSIVE_BE under realistic fees+slippage must finish net positive, got ${beClosed.updatedTrade.realizedPnlUsd}",
+            beClosed.updatedTrade.realizedPnlUsd > 0.0
         )
     }
 

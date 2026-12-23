@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 
 @Composable
@@ -32,7 +33,7 @@ fun FeedsItemShimmerCompose(
     val brush = ShimmerEffect()
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
-        contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(top = topPadding, bottom = 112.dp),
         modifier = Modifier.testTag("feeds_list_skeleton")
     ) {
         items(count = 3) { index ->
@@ -40,7 +41,12 @@ fun FeedsItemShimmerCompose(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(
+                            start = 18.dp,
+                            end = 18.dp,
+                            top = if (index == 0) AppTopSpacing.ContentTopPadding else 14.dp,
+                            bottom = 14.dp
+                        ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(

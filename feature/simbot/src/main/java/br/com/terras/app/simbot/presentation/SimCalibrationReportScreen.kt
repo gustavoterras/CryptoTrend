@@ -55,6 +55,7 @@ import br.com.terras.app.dsm.ui.component.OptionChipGroup
 import br.com.terras.app.dsm.ui.component.OptionChipItem
 import br.com.terras.app.dsm.ui.component.OptionChipLayout
 import br.com.terras.app.dsm.ui.component.OptionChipSize
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.simbot.domain.SimBreakdownRow
 import br.com.terras.app.simbot.domain.SimEquityPoint
@@ -161,8 +162,10 @@ fun SimCalibrationReportScreen(
                 .padding(top = innerPadding.calculateTopPadding())
                 .testTag("simbot_report_list"),
             contentPadding = PaddingValues(
-                horizontal = 16.dp,
-                vertical = 12.dp
+                start = 16.dp,
+                end = 16.dp,
+                top = AppTopSpacing.ContentTopPadding,
+                bottom = 12.dp
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally

@@ -111,6 +111,7 @@ import br.com.terras.app.dsm.ui.component.liquidGlassScrollSync
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.component.rememberLiquidGlassBackdropState
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.dsm.ui.theme.MoneyFontFamily
@@ -461,6 +462,10 @@ fun PortfolioScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
+                                AnimatedAiButton(
+                                    onClick = onOpenAiAnalysis,
+                                    testTag = "portfolio_ai_analysis_button"
+                                )
                                 IconButton(
                                     onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
                                     modifier = Modifier
@@ -486,10 +491,6 @@ fun PortfolioScreenContent(
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
-                                AnimatedAiButton(
-                                    onClick = onOpenAiAnalysis,
-                                    testTag = "portfolio_ai_analysis_button"
-                                )
                             }
                         }
                     }
@@ -683,14 +684,19 @@ private fun PortfolioLoadingView(topPadding: Dp) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = topPadding + 6.dp, bottom = 116.dp)
+            .padding(top = topPadding, bottom = 116.dp)
             .testTag("portfolio_loading_skeleton")
     ) {
         // PortfolioSummaryHeader skeleton
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = AppTopSpacing.ContentTopPadding,
+                    bottom = 14.dp
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
@@ -973,7 +979,7 @@ private fun PortfolioEmptyView(
             .padding(
                 start = 20.dp,
                 end = 20.dp,
-                top = topPadding + 8.dp,
+                top = topPadding + AppTopSpacing.ContentTopPadding,
                 bottom = effectiveBottomPadding
             ),
         contentAlignment = Alignment.TopCenter
@@ -1188,7 +1194,7 @@ private fun PortfolioSuccessContent(
             .fillMaxSize()
             .testTag("portfolio_content_list"),
         contentPadding = PaddingValues(
-            top = topPadding + 6.dp,
+            top = topPadding,
             bottom = 116.dp
         )
     ) {
@@ -1448,52 +1454,43 @@ private fun PortfolioSummaryHeader(
         else -> 36.sp
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
-            .testTag("portfolio_summary_card"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag("portfolio_summary_card")
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = AppTopSpacing.ContentTopPadding,
+                    bottom = 14.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = stringResource(R.string.portfolio_summary_total_balance),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 44.dp)
                 )
-                IconButton(
-                    onClick = onOpenComparison,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("portfolio_topbar_compare_btn")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
-                        contentDescription = stringResource(R.string.portfolio_shortcut_compare_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                OdometerText(
+                    text = displayedBalance,
+                    rawValue = if (isPrivacyMode) null else summary.totalValue,
+                    animateChanges = !isPrivacyMode,
+                    style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
+                    fontSize = balanceFontSize,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            OdometerText(
-                text = displayedBalance,
-                rawValue = if (isPrivacyMode) null else summary.totalValue,
-                animateChanges = !isPrivacyMode,
-                style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
-                fontSize = balanceFontSize,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1562,6 +1559,23 @@ private fun PortfolioSummaryHeader(
                     valueColor = summary.realizedPnLTrend.textColor
                 )
             }
+        }
+        }
+
+        IconButton(
+            onClick = onOpenComparison,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 4.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag("portfolio_topbar_compare_btn")
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_swap_vert_24dp),
+                contentDescription = stringResource(R.string.portfolio_shortcut_compare_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

@@ -14,6 +14,7 @@
 | **#2 (Acum.)** | 2026-12-20 15:30 → 2026-12-21 22:02 | `ADVANCED` | BTC, ETH, SOL, HYPE | Acum. (#1–#32 pré-M1..M4 + #34–#226 `15m` pós-M1..M4) | 29 | 34,48% | -$30,10 | -3,01% | 0,36 | -$1,04 | 4,07% | +0,54% | -0,50% | 20 (50% WR, -$2,74) | 9 (0% WR, -$27,36) | 0 / 226 (false) |
 | **#2 (Limpo pós-M1..M4)** | 2026-12-21 15:04 → 2026-12-21 22:02 | `ADVANCED` | BTC, SOL, HYPE | `15m` puro (`M0`–`M4` ativos) | 6 | **50,00%** | **-$0,82** | -0,08% | **0,89** | -$0,14 | — | **+0,70%** | **-0,27%** | 6 (50% WR, -$0,82) | 0 (—) | 0 / 193 (false) |
 | **#3 (Limpo pós-M5..M8)** | 2026-12-22 00:24 → 2026-12-22 10:49 | `ADVANCED` | BTC, ETH, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M8` ativos) | **1** *(5,6% fill rate)* | 0,00% *(n=1)* | -$6,77 | -0,68% | 0,00 *(n=1)* | -$6,77 | 0,68% | +0,50% | -1,16% | **0** | 1 (0% WR, -$6,77, 55s) | 0 / 18 (false) |
+| **#4 (Limpo pós-M9..M11)** | 2026-12-22 12:36 → 2026-12-23 10:15 | `ADVANCED` | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M11` + fricção realista) | **9** *(21,2% fill incl. 2 abertos)* | 11,11% *(1W / 8L)* | -$15,86 | -1,59% | 0,49 | -$1,76 | 2,60% | **+0,78%** | -1,37% | 6 (16,7% WR, -$9,76) | 3 (0% WR, -$6,09) | 0 / 52 (false) |
 
 ---
 
@@ -235,6 +236,106 @@
 - [x] **M9 — Corrigir semântica de gatilho `BREAKOUT_MOMENTUM` (stop-entry vs limit-entry):** *(aplicado em 2026-12-22 em `SimBotEngine`: `isPriceInImmediateFillRegion`, `evaluateArmedTrade` e `evaluateArmedOrderRenewal` diferenciam `BREAKOUT_MOMENTUM` de `CONSERVATIVE_PULLBACK`, fazendo breakouts dispararem apenas no rompimento real `price >= trigger` no LONG / `price <= trigger` no SHORT, sem falso fill imediato no spot e preservando stop `>= 0,80%` no gatilho)*
 - [x] **M10 — Calibrar conversão de `CONSERVATIVE_PULLBACK` para candles de `15m`:** *(aplicado em 2026-12-22 em `SimBotModels`, `SimBotEngine` e `TradingConfluenceSetupBuilder`: `ADVANCED.expirationMillis` elevado de `20m` → `45m`; histerese de `5` pontos na revalidação de fill atrasado `delayedFillScoreHysteresis = 5` mantendo direção e `1h` alinhados; limite da zona de pullback aproximado para `0,10%` do spot `0.999`/`1.001` quando o suporte/resistência já está junto ao preço)*
 - [x] **M11 — Regra disciplinada de Entrada a Mercado (`MARKET_MOMENTUM`):** *(aplicado em 2026-12-22 em `SimBotModels` e `SimBotEngine`: nos perfis `ADVANCED` (`score >= 35`) e `MODERATE` (`score >= 40`), setups `READY` novos alinhados ao `1h`, sem conflito, em regime direcional `TRENDING_UP`/`TRENDING_DOWN`/`SQUEEZE_BREAKOUT`, sem alertas de exaustão/armadilha (`OVEREXTENDED_*`, `SPOOFING_RISK`, `SHORT_TRAP_RISK`) e com stop `>= 0,80%` + `R:R líquido` válidos no preço spot são promovidos para `MARKET_MOMENTUM` com execução imediata; `CONSERVATIVE` segue 100% em pullback)*
+
+---
+
+## Relatório #4 — Primeira Rodada Limpa Pós-`M9`–`M11` (2026-12-22 → 2026-12-23)
+
+### Metadados da Execução
+- **Janela observada:** `2026-12-22T12:36:19Z` → `2026-12-23T10:15:55Z` (~21h40 contínuas em conta limpa pós-reset, IDs `#1`–`#52`)
+- **Itens do backlog ativos:** **`M0` + `M1` + `M2` + `M3` + `M4` + `M5` + `M6` + `M7` + `M8` + `M9` + `M10` + `M11`** *(mais `ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT`: taxas maker/taker + slippage/spread realistas)*
+- **Perfil:** `ADVANCED` (`minScore = 30`, `marketEntryMinScore = 35`, `minStopDistancePct = 0.80%`, `minNetRiskReward = 1.10`, `expirationMillis = 45m`, `delayedFillScoreHysteresis = 5`, `stopLossCooldownMillis = 15m`, filtro HTF `1h` ativo)
+- **Moedas observadas nos registros:** `BTC`, `ETH`, `HYPE`, `NEAR`, `SOL`
+- **Estabilidade em background:** `hadAppPause = false` em **52/52** registros (100% estável)
+- **Total de registros no JSON:** **52** — **9 `CLOSED`** (17,3%), **2 `EXECUTED` em aberto** (`#41 BTC LONG` `-$0,35` e `#47 ETH LONG` `-$0,31`, levando a conversão total preenchida para **11/52 = 21,2%**), **1 `OPEN` (`ARMED`)** (`#52 NEAR LONG`), **2 `EXPIRED`** (3,8%, em exatos `45m00s`), **13 `REPLACED`** (25,0%) e **25 `SIGNAL_INVALIDATED`** (48,1%)
+
+### Delta vs Relatórios Anteriores
+| Métrica | #1 Baseline (n=21) | #2 Limpo M0–M4 (n=6) | #3 Limpo M0–M8 (n=1) | **#4 Limpo M0–M11 (n=9)** | Leitura |
+|---|---:|---:|---:|---:|---|
+| Conversão preenchida (`CLOSED`+`EXECUTED`) | 23/32 (71,9%) | 7/193 (3,6%*) | 1/18 (5,6%) | **11/52 (21,2%)** | **`M9`–`M11` destravaram o funil** (`+15,6 pp` vs #3) |
+| Taxa de `EXPIRED` | 6,3% | 2,6% | **50,0%** (9/18) | **3,8%** (2/52) | **`M10` (`45m`) eliminou estrangulamento por expiração** |
+| Trades fechados | 21 (7W/14L) | 6 (3W/3L) | 1 (0W/1L) | **9 (1W/8L)** | Amostra pequena, dominada por 1 único cluster de topo |
+| Win Rate | 33,33% | 50,00% | 0,00% | **11,11%** | Puxado para baixo por upgrades tardios (`isMarketUpgrade`) |
+| Net PnL / Retorno % | -$24,05 (-2,41%) | -$0,82 (-0,08%) | -$6,77 (-0,68%) | **-$15,86 (-1,59%)** | 87% do prejuízo veio de 1 trade (`#30 BTC -$13,83`) |
+| Lucro bruto / Prejuízo bruto | +$10,27 / -$34,33 | +$6,33 / -$7,15 | $0 / -$6,77 | **+$14,94 / -$30,79** | 1 único `TP2` (`#2 BTC`) cobriu ~50% de 8 stops |
+| Ganho médio / Perda média | +$1,47 / -$2,45 | +$2,11 / -$2,38 | — / -$6,77 | **+$14,94 / -$3,85** | Sem `#10` (`-$0,03`), perda média = `-$4,39` |
+| **Payoff / R:R realizado** | **0,60** | **0,89** | — | **3,88** *(3,40 sem `#10`)* | **Maior evolução estrutural do bot até hoje** |
+| Profit Factor / Expectancy | 0,30 / -$1,15 | 0,89 / -$0,14 | 0,00 / -$6,77 | **0,49 / -$1,76** | Payoff alto, mas acerto derrubado por `P11` |
+| Max Drawdown | 2,84% | — | 0,68% | **2,60%** | Controlado frente a 8 stops consecutivos |
+| Avg MFE / Avg MAE | +0,53% / -0,51% | +0,70% / -0,27% | +0,50% / -1,16% | **+0,78% / -1,37%** | Maior Avg MFE da série; zero micro-stops `< 0,80%` |
+
+### Quebras Analíticas (Relatório #4, n=9 fechados / 52 totais)
+
+#### 1. Funil de Execução das 52 Ordens
+| Status / Motivo | Quantidade | % | Detalhes |
+|---|---:|---:|---|
+| `CLOSED` | **9** | 17,3% | 1 `TP2` (`+$14,94`) + 8 `SL_FULL` (`-$30,79`, incluindo `#10 NEAR` em `-$0,03`) |
+| `EXECUTED` (em aberto) | **2** | 3,8% | `#41 BTC LONG` (`MARKET_MOMENTUM`, score 35, `-$0,35`, MAE `-1,66%`); `#47 ETH LONG` (`MARKET_MOMENTUM`, score 37, `-$0,31`, MAE `-0,68%`) |
+| `OPEN` (`ARMED`) | **1** | 1,9% | `#52 NEAR LONG` (`BREAKOUT_MOMENTUM`, `SQUEEZE_BREAKOUT`, score 33) |
+| `EXPIRED` (`45m00s`) | **2** | **3,8%** | `#14 HYPE` e `#15 NEAR` *(queda drástica vs 50,0% no #3)* |
+| `CANCELLED / REPLACED` | **13** | 25,0% | `#6,#11,#28,#29,#31,#33,#35,#38,#39,#40,#45,#46,#51` — 7 deles foram upgrades `ARMED → MARKET_MOMENTUM` |
+| `CANCELLED / SIGNAL_INVALIDATED` | **25** | 48,1% | Espaçados normalmente (zero loops rápidos — `M6` intacto) |
+
+#### 2. Tempo até execução (`executedAt - openedAt`)
+| Tipo de preenchimento | Trades | Vitórias | Win Rate | Net PnL | Trades |
+|---|---:|---:|---:|---:|---|
+| Instantânea (`< 1s`, todas `MARKET_MOMENTUM`) | 6 | 1 | 16,7% | -$9,76 | `#2 +$14,94`, `#12 -$4,46`, `#30 -$13,83`, `#32 -$3,44`, `#34 -$1,53`, `#36 -$1,44` |
+| Atrasada (`>= 1s`) | 3 | 0 | 0,0% | -$6,09 | `#10 NEAR` (`5m54s`, `-$0,03`), `#37 SOL` (`5m07s`, `-$4,22`), `#43 HYPE` (`17,6s`, `-$1,84`) |
+
+#### 3. Score de entrada (`|score|`)
+| Faixa | Trades | Vitórias | Win Rate | Net PnL |
+|---|---:|---:|---:|---:|
+| `|score| == 30` (piso exato) | 3 (`#10,#37,#43`) | 0 | 0,0% | -$6,09 |
+| `|score| > 30` (`35`–`43`) | 6 (`#2,#12,#30,#32,#34,#36`) | 1 | 16,7% | -$9,76 |
+
+#### 4. Por Estilo & Regime *(Destaque Crítico: Fresh vs `isMarketUpgrade`)*
+| Estilo / Origem | Regime | Trades | Vitórias | Win Rate | Net PnL | Observação |
+|---|---|---:|---:|---:|---:|---|
+| `MARKET_MOMENTUM` *(Fresh)* | `SQUEEZE_BREAKOUT` | **1** | **1** | **100,0%** | **+$14,94** | `#2 BTC LONG`, MFE `+4,05%`, `TP2` |
+| `MARKET_MOMENTUM` *(via `isMarketUpgrade`)* | `SQUEEZE_BREAKOUT` | 1 | 0 | 0,0% | -$4,46 | `#11 → #12 ETH SHORT` |
+| `MARKET_MOMENTUM` *(via `isMarketUpgrade`)* | `TRENDING_UP` | **4** | **0** | **0,0%** | **-$20,24** | `#29→#30 BTC`, `#31→#32 HYPE`, `#33→#34 SOL`, `#35→#36 ETH` *(todos no mesmo topo em 37 min!)* |
+| `BREAKOUT_MOMENTUM` | `TRENDING_DOWN` | 1 | 0 | 0,0% | -$0,03 | `#10 NEAR SHORT` (MFE `+1,14%`, MAE `-0,19%`, protegido por `M4`) |
+| `CONSERVATIVE_PULLBACK` | `TRENDING_UP` / `RANGING` | 2 | 0 | 0,0% | -$6,06 | `#37 SOL -$4,22` (`TRENDING_UP`), `#43 HYPE -$1,84` (`RANGING`) |
+
+> **Fato decisivo:** somando os 5 `isMarketUpgrade` fechados (`0/5 = 0% WR`, **`-$24,70`**) aos 2 ainda em aberto (`#40→#41 BTC -$0,35` e `#46→#47 ETH -$0,31`), **100% dos 7 upgrades de ordem armada para entrada a mercado ficaram negativos**, enquanto o único `MARKET_MOMENTUM` nativo (`#2 BTC`) rendeu **`+$14,94`**.
+
+#### 5. Por moeda
+| Moeda | Trades | Vitórias | Win Rate | Net PnL |
+|---|---:|---:|---:|---:|
+| BTC | 2 | 1 | 50,0% | **+$1,11** (`#2 +$14,94`, `#30 -$13,83`) |
+| NEAR | 1 | 0 | 0,0% | -$0,03 (`#10`) |
+| HYPE | 2 | 0 | 0,0% | -$5,28 (`#32 -$3,44`, `#43 -$1,84`) |
+| SOL | 2 | 0 | 0,0% | -$5,75 (`#34 -$1,53`, `#37 -$4,22`) |
+| ETH | 2 | 0 | 0,0% | -$5,90 (`#12 -$4,46`, `#36 -$1,44`) |
+
+#### 6. Por direção
+| Direção | Trades | Vitórias | Win Rate | Net PnL |
+|---|---:|---:|---:|---:|
+| LONG | 7 | 1 | 14,3% | -$11,36 |
+| SHORT | 2 | 0 | 0,0% | -$4,49 |
+
+#### 7. Por motivo de fechamento
+| Motivo | Trades | Net PnL | Detalhes |
+|---|---:|---:|---|
+| `TP2` | 1 | **+$14,94** | `#2 BTC LONG` (MFE `+4,05%`) |
+| `SL_FULL` | 8 | -$30,79 | Inclui `#10 NEAR` (`-$0,03`, MFE `+1,14%`, MAE `-0,19%` — parada após profit-lock `M4`) |
+
+### Validação dos Invariantes Anteriores (`M3`–`M10`)
+- **`hadAppPause`:** `0/52` (`false`) — estabilidade 100%.
+- **Cooldown pós-stop (`M3`, `15m` na mesma moeda):** **0 violações** (intervalos reais após stop: SOL `28m53s`, HYPE `1h26m`, BTC `21m51s`).
+- **Micro-stops `< 0,80%` (`M5`/`M8`):** **0 violações** (todos os 7 stops cheios tiveram MAE entre `-0,94%` e `-2,47%`).
+- **Loop `SIGNAL_INVALIDATED` (`M6`):** **0 ocorrências**.
+- **Devoluções `MFE >= 0,90%` (`M4`):** **1 caso parcial** (`#10 NEAR SHORT`, MFE `+1,14%` → `-$0,03`) — a trava de lucro salvou o trade de um stop cheio, mas faltou `~0,05%` de margem para cobrir fricção realista (`0,35%`) e o motivo saiu incorretamente como `SL_FULL`.
+
+### Novos Problemas Diagnosticados (Relatório #4)
+- **P11 — `isMarketUpgrade` perseguindo topos em `TRENDING_UP` + rajada correlacionada de 4 `LONG`s simultâneos:** quando uma ordem `CONSERVATIVE_PULLBACK` ou `BREAKOUT_MOMENTUM` fica armada e o preço sobe por `60s`, o `isMarketUpgrade` substitui a espera por uma entrada a mercado tardia exatamente no pico do esticamento. Entre `22:51` e `23:28 UTC`, o bot disparou **4 `LONG`s simultâneos via upgrade** (`#30 BTC`, `#32 HYPE`, `#34 SOL`, `#36 ETH`), todos com `0% WR` (`-$20,24`), sendo dois deles (`#34 SOL`, `#36 ETH`) com **`0,00%` de MFE** (reversão imediata no tick seguinte). No total, `isMarketUpgrade` fez **`0/5` fechados (`-$24,70`)** + `2` abertos no negativo.
+- **P12 — Assimetria de perda por stop excessivamente largo no `MARKET_MOMENTUM` (`#30 BTC -$13,83` = 45% de todo o prejuízo bruto):** como `MAX_MARKET_STOP_DISTANCE_PCT` permite stops até `2,60%`–`4,0%`, o `#30 BTC` entrou longe do suporte estrutural (`MAE -2,47%`) com `~50%` de exposição, perdendo sozinho `-$13,83` enquanto os outros 6 stops cheios perderam entre `-$1,44` e `-$4,46`.
+- **P13 — Buffer de Break-Even (`0,30%`) ligeiramente abaixo da fricção realista (`~0,35%`) + rótulo `SL_FULL` em stop protegido:** no `#10 NEAR SHORT` (MFE `+1,14%`), a trava `M4` moveu o stop para `+0,30%`, mas com taxa taker + slippage de entrada e de stop (`REALISTIC_CRYPTO_DEFAULT` ≈ `0,35%`), o fechamento resultou em `-$0,03` e ainda foi classificado como `SL_FULL` (acionando desnecessariamente o cooldown longo de `15m` pós-stop).
+
+### Novos Itens de Backlog Implementados (Pós-Relatório #4)
+- [x] **M12 — Desativar `isMarketUpgrade`, restringir `MARKET_MOMENTUM` a entradas limpas e limitar exposição correlacionada na mesma direção:** `isMarketUpgrade` removido em `evaluateArmedOrderRenewal` (`allowMarketPromotion = false`), impedindo conversão tardia de ordens `ARMED` em compras a mercado; em `TRENDING_UP`/`TRENDING_DOWN`, `MARKET_MOMENTUM` agora exige convicção maior (`marketTrendEntryMinScore`: `42` no `ADVANCED`, `45` no `MODERATE`; `SQUEEZE_BREAKOUT` mantém `35`/`40`) e extensão máxima de `<= 1,0%` acima/abaixo do gatilho estrutural de pullback `15m` (`maxMarketStructureExtensionPct`); exposição simultânea na mesma direção limitada entre moedas distintas via `maxSameDirectionCoins` (`1` Conservador, `2` Moderado, `2` Avançado).
+- [x] **M13 — Estreitar teto de distância de stop em `MARKET_MOMENTUM` (`MAX_MARKET_STOP_DISTANCE_PCT` → `1,80%`):** substituído o teto expansível por ATR (`2,60%`–`4,0%`) por um teto rígido de **`1,80%`** do preço à vista até o stop estrutural em `buildEligibleMarketMomentumCandidate`, evitando entradas a mercado longe do suporte/resistência (como `#30 BTC`, `-$13,83`) e fazendo fallback automático para ordem limite `CONSERVATIVE_PULLBACK`.
+- [x] **M14 — Ajustar buffer de Break-Even para fricção realista (`~0,42%`) e garantir rótulo `DEFENSIVE_BE`:** corrigida a omissão de `stopFrictionRate` em `evaluatePreTp1ProfitLock` e `evaluatePreTp1DefensiveStop`, adicionado colchão `BE_TICK_OVERSHOOT_BUFFER_RATE = 0,05%` (`5 bps`) sobre `ExchangeExecutionConfig` (`~0,42%` em `REALISTIC_CRYPTO_DEFAULT`, teto `35%` do `tp1Span`), e endurecida a classificação `isDefensiveBe` em `evaluateOpenTrade` para que qualquer stop pré-TP1 já movido para/além do `avgEntryPrice` feche estritamente como `DEFENSIVE_BE` (nunca `SL_FULL`, evitando cooldown de `15m`).
 
 ---
 

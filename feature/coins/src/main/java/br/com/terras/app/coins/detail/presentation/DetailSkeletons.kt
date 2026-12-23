@@ -125,7 +125,7 @@ internal fun OnCoinDetailLoading(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(if (index == 3) 26.dp else 22.dp)
+                                        .size(if (index == 0) 26.dp else 22.dp)
                                         .clip(CircleShape)
                                         .background(brush)
                                 )

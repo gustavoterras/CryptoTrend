@@ -129,10 +129,32 @@ class SimBotEndToEndInvariantsTest {
         val volumes = ArrayList<Double>(count)
         val timestamps = ArrayList<Long>(count)
         var price = 100.0
+        val wave = doubleArrayOf(0.0055, 0.0050, 0.0045, -0.0042, -0.0038, -0.0035, 0.0048, 0.0037)
+        for (i in 0 until count) {
+            // 8-bar swing wave with net +0.15%/bar: realistic BTC/ETH 15m trend (ATR ~0.65%,
+            // Bollinger bandwidth > 0.032 -> TRENDING_UP), BULLISH 1h HTF, and moderate RSI (~66)
+            val pctStep = wave[i % wave.size]
+            price *= (1.0 + pctStep)
+            closes.add(price)
+            highs.add(price * 1.0022)
+            lows.add(price * 0.9978)
+            volumes.add(1_000_000.0 + (i % 5) * 100_000.0)
+            timestamps.add(baseStartTs + i * fifteenMinMs)
+        }
+        return CandleSeries(closes, highs, lows, volumes, timestamps)
+    }
+
+    private fun buildVolatileUptrend15m(count: Int = 120): CandleSeries {
+        val closes = ArrayList<Double>(count)
+        val highs = ArrayList<Double>(count)
+        val lows = ArrayList<Double>(count)
+        val volumes = ArrayList<Double>(count)
+        val timestamps = ArrayList<Long>(count)
+        var price = 100.0
         val wave = doubleArrayOf(0.0110, 0.0085, -0.0075, -0.0055)
         for (i in 0 until count) {
-            // 4-bar wave with net +0.16%/bar: normal volatility (Bollinger bandwidth > 0.032 -> TRENDING_UP),
-            // BULLISH 1h HTF, and moderate RSI (~60, not overextended)
+            // Higher-volatility altcoin uptrend (ATR ~1.25%): pullback stays within ATR entry distance,
+            // while spot-to-stop distance (~2.2%) exceeds M13's hard 1.80% MARKET_MOMENTUM ceiling
             val pctStep = wave[i % wave.size]
             price *= (1.0 + pctStep)
             closes.add(price)
@@ -215,18 +237,22 @@ class SimBotEndToEndInvariantsTest {
         return CandleSeries(closes, highs, lows, volumes, timestamps)
     }
 
-    private fun bullishOrderBook(spot: Double, bidDominance: Int = 68): OrderBookWhaleWalls =
+    private fun bullishOrderBook(
+        spot: Double,
+        bidDominance: Int = 68,
+        bidWallDistanceRatio: Double = 0.005
+    ): OrderBookWhaleWalls =
         OrderBookWhaleWalls(
             pairSymbol = "BTC-USD",
             bidWalls = listOf(
                 OrderBookWhaleWall(
                     side = OrderBookWallSide.BID,
-                    price = spot * 0.988,
+                    price = spot * (1.0 - bidWallDistanceRatio),
                     priceFormatted = "$spot",
                     size = 20.0,
                     sizeFormatted = "20",
                     notionalUsd = 450_000.0,
-                    distancePercentFromSpot = -1.2,
+                    distancePercentFromSpot = -(bidWallDistanceRatio * 100.0),
                     medianMultiple = 2.6
                 )
             ),
@@ -354,7 +380,7 @@ class SimBotEndToEndInvariantsTest {
         assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, advTrade.setupStyle)
         assertEquals(signal.timestampMillis, advTrade.enteredAtMillis)
         val advStopPct = (abs(advTrade.avgEntryPrice - advTrade.initialStopLossPrice) / advTrade.avgEntryPrice) * 100.0
-        assertTrue("M5 invariant: real stop distance $advStopPct% must be >= 0.80%", advStopPct >= 0.80)
+        assertTrue("M5/M13 invariant: real stop distance $advStopPct% must be in [0.80%, 1.85%]", advStopPct in 0.80..1.85)
         val advNetRr = SimBotEngine.calculateNetRiskReward(
             entryPrice = advTrade.avgEntryPrice,
             stopLossPrice = advTrade.initialStopLossPrice,
@@ -660,11 +686,13 @@ class SimBotEndToEndInvariantsTest {
     @Test
     fun `E2E post-SL cooldown M2 blocks re-entry for 15m on ADVANCED across real pipeline`() = runBlocking {
         val series = buildHealthyUptrend15m()
-        val signal = computeRealSignal(
+        val rawSignal = computeRealSignal(
             series = series,
             orderBook = bullishOrderBook(series.spot),
             tradeFlow = bullishTradeFlow(strong = true)
         )
+        // Ensure strong TRENDING_UP conviction (>= 42 M12 threshold) so Tick 1 opens MARKET_MOMENTUM immediately
+        val signal = rawSignal.copy(score = maxOf(rawSignal.score, 46))
         val repo = InMemorySimBotRepository()
         val manager = SimBotSessionManager(repo)
         manager.activateBot(initialEquityUsd = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
@@ -693,5 +721,75 @@ class SimBotEndToEndInvariantsTest {
         manager.onSignalAndPriceUpdate(signal.copy(timestampMillis = slTs + 16L * 60_000L))
         assertEquals("Should allow fresh entry after 15m post-SL cooldown", 2, repo.trades.size)
         assertEquals(SimTradeStatus.OPEN, repo.trades.last().status)
+    }
+
+    @Test
+    fun `E2E M12-M14 enforces wide-stop fallback correlated coin cap and positive DEFENSIVE_BE without SL cooldown`() = runBlocking {
+        val series = buildHealthyUptrend15m()
+
+        // 1. M13 E2E: High-volatility altcoin uptrend (ATR ~1.25%) produces structural stop > 1.80% from spot ->
+        //    must NOT chase at market; falls back to ARMED CONSERVATIVE_PULLBACK
+        val volatileSeries = buildVolatileUptrend15m()
+        val wideSignal = computeRealSignal(
+            series = volatileSeries,
+            orderBook = bullishOrderBook(volatileSeries.spot, bidWallDistanceRatio = 0.005),
+            tradeFlow = bullishTradeFlow(strong = true)
+        ).copy(score = 48)
+        val wideRepo = InMemorySimBotRepository()
+        val wideManager = SimBotSessionManager(wideRepo)
+        wideManager.activateBot(initialEquityUsd = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        wideManager.onSignalAndPriceUpdate(wideSignal)
+        assertEquals(SimTradeStatus.ARMED, wideRepo.trades.single().status)
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, wideRepo.trades.single().setupStyle)
+
+        // 2. M12 + M14 E2E: Tight support opens MARKET_MOMENTUM, caps 3rd correlated LONG coin,
+        //    and profit-lock BE closes as DEFENSIVE_BE (> $0) without triggering 15m SL cooldown
+        val tightSignal = computeRealSignal(
+            series = series,
+            orderBook = bullishOrderBook(series.spot, bidWallDistanceRatio = 0.005),
+            tradeFlow = bullishTradeFlow(strong = true)
+        ).copy(score = 48)
+        val repo = InMemorySimBotRepository()
+        val manager = SimBotSessionManager(repo)
+        manager.activateBot(initialEquityUsd = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+
+        // Coin 1 (BTC) & Coin 2 (ETH) open LONG -> allowed (maxSameDirectionCoins = 2)
+        manager.onSignalAndPriceUpdate(tightSignal)
+        manager.onSignalAndPriceUpdate(tightSignal.copy(coinId = "ethereum", coinSymbol = "ETH", coinName = "Ethereum"))
+        assertEquals(2, repo.trades.size)
+
+        // Coin 3 (SOL) LONG while BTC & ETH LONG are active -> blocked by M12 correlated direction cap
+        manager.onSignalAndPriceUpdate(tightSignal.copy(coinId = "solana", coinSymbol = "SOL", coinName = "Solana"))
+        assertEquals("M12 must block 3rd simultaneous LONG coin", 2, repo.trades.size)
+
+        // BTC runs +1.0% MFE -> profit-lock moves SL to friction-safe BE; reversal closes DEFENSIVE_BE with net PnL > 0
+        val btcTrade = repo.trades.first { it.coinId == "bitcoin" }
+        assertEquals(SimTradeStatus.OPEN, btcTrade.status)
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, btcTrade.setupStyle)
+        val lockTs = tightSignal.timestampMillis + 60_000L
+        manager.onSignalAndPriceUpdate(
+            tightSignal.copy(
+                currentPriceUsd = btcTrade.avgEntryPrice * 1.010,
+                timestampMillis = lockTs
+            )
+        )
+        val lockedBtc = repo.trades.first { it.id == btcTrade.id }
+        assertTrue(lockedBtc.currentStopLossPrice > lockedBtc.avgEntryPrice)
+
+        val beTs = lockTs + 60_000L
+        manager.onSignalAndPriceUpdate(
+            tightSignal.copy(
+                currentPriceUsd = lockedBtc.currentStopLossPrice * 0.9997,
+                timestampMillis = beTs
+            )
+        )
+        val closedBtc = repo.trades.first { it.id == btcTrade.id }
+        assertEquals(SimTradeStatus.CLOSED, closedBtc.status)
+        assertEquals(SimTradeCloseReason.DEFENSIVE_BE, closedBtc.closeReason)
+        assertTrue("M14 E2E DEFENSIVE_BE must be net profitable, got ${closedBtc.realizedPnlUsd}", closedBtc.realizedPnlUsd > 0.0)
+
+        // After normal 3m cooldown (+4m < 15m SL cooldown), BTC can re-enter because DEFENSIVE_BE is NOT SL_FULL
+        manager.onSignalAndPriceUpdate(tightSignal.copy(timestampMillis = beTs + 4L * 60_000L))
+        assertEquals("DEFENSIVE_BE must use standard 3m cooldown, not 15m SL cooldown", 3, repo.trades.size)
     }
 }

@@ -226,7 +226,7 @@ class SimBotSessionManagerTest {
             currentPriceUsd = 100.0,
             timestampMillis = 10_000L,
             horizon = "SHORT_TERM",
-            score = 38,
+            score = 44, // M12: >= 42 required for TRENDING_UP MARKET_MOMENTUM on ADVANCED
             verdict = "BUY",
             agreementPercent = 82,
             marketRegime = "TRENDING_UP",
@@ -234,7 +234,7 @@ class SimBotSessionManagerTest {
             atrPercent = 1.4,
             vwapPrice = 99.6,
             smartAlerts = emptyList(),
-            pillars = listOf(SimPillarSnapshot("TECHNICAL", true, 42, 30, 30)),
+            pillars = listOf(SimPillarSnapshot("TECHNICAL", true, 44, 30, 30)),
             setups = listOf(
                 SimSetupCandidateInput(
                     style = "CONSERVATIVE_PULLBACK",

@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +36,7 @@ import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.component.PullToRefreshWrapper
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.DSMTheme
 import br.com.terras.app.feeds.domain.model.ArticleVO
 import br.com.terras.app.feeds.presentation.FeedsViewModel.FeedsIntent
@@ -109,15 +110,15 @@ private fun OnFeedsSuccess(
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(
-            top = topPadding + 4.dp,
+            top = topPadding,
             bottom = 112.dp
         )
     ) {
-        items(
+        itemsIndexed(
             items = keyedFeeds,
-            key = { (key, _) -> key },
-            contentType = { "feed_article" }
-        ) { (_, article) ->
+            key = { _, (key, _) -> key },
+            contentType = { _, _ -> "feed_article" }
+        ) { index, (_, article) ->
             val handleItemClick = remember(onItemClick, article.url) {
                 { onItemClick(article.url) }
             }
@@ -126,7 +127,8 @@ private fun OnFeedsSuccess(
                 articleDescription = article.description,
                 articleImage = article.urlToImage,
                 articleSeeMore = seeMoreLabel,
-                navigationClick = handleItemClick
+                navigationClick = handleItemClick,
+                topPadding = if (index == 0) AppTopSpacing.ContentTopPadding else 14.dp
             )
         }
     }

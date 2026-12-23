@@ -247,6 +247,7 @@ fun DetailActivityCompose(
     val simBotOverlay by viewModel.simBotChartOverlay.collectAsStateWithLifecycle()
     val persistedSelectedDays by viewModel.selectedChartDays.collectAsStateWithLifecycle()
     val persistedChartType by viewModel.selectedChartType.collectAsStateWithLifecycle()
+    val chartHistoryPagination by viewModel.chartHistoryPagination.collectAsStateWithLifecycle()
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: persistedSelectedDays
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
@@ -411,6 +412,11 @@ fun DetailActivityCompose(
                 selectedChartIsBar = persistedChartType.isBarChart,
                 onSelectChartType = { isBar ->
                     viewModel.handleIntent(DetailViewModel.DetailIntent.SelectChartType(isBar))
+                },
+                isLoadingOlderChartHistory = chartHistoryPagination.isLoadingOlder,
+                hasMoreOlderChartHistory = chartHistoryPagination.hasMoreOlderHistory,
+                onLoadOlderChartHistory = {
+                    viewModel.handleIntent(DetailViewModel.DetailIntent.LoadOlderChartHistory)
                 },
                 activeChartIndicator = activeChartIndicator,
                 isVwapIndicatorEnabled = isVwapIndicatorEnabled,
@@ -739,6 +745,9 @@ fun OnCoinDetailSuccess(
     selectedChartDays: Int = DaysOfChart.DAY.value,
     selectedChartIsBar: Boolean = false,
     onSelectChartType: (Boolean) -> Unit = {},
+    isLoadingOlderChartHistory: Boolean = false,
+    hasMoreOlderChartHistory: Boolean = false,
+    onLoadOlderChartHistory: () -> Unit = {},
     activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
     isVwapIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
@@ -1082,6 +1091,16 @@ fun OnCoinDetailSuccess(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    AnimatedAiButton(
+                        onClick = {
+                            onRequestAiAccess {
+                                showAiChartSheet = true
+                                onAnalyzeChartWithAi(isBarChart)
+                            }
+                        },
+                        testTag = "detail_ai_chart_button"
+                    )
+
                     SimBotTopBarButton(
                         isActive = isSimBotActive,
                         onClick = {
@@ -1116,16 +1135,6 @@ fun OnCoinDetailSuccess(
                             quickAlertInitialMode = QuickAlertMode.PRICE
                             showPriceAlertSheet = true
                         }
-                    )
-
-                    AnimatedAiButton(
-                        onClick = {
-                            onRequestAiAccess {
-                                showAiChartSheet = true
-                                onAnalyzeChartWithAi(isBarChart)
-                            }
-                        },
-                        testTag = "detail_ai_chart_button"
                     )
                 }
             }
@@ -1620,6 +1629,9 @@ fun OnCoinDetailSuccess(
                                                 simBotOverlay = simBotOverlay,
                                                 onSelectedCandleIndexChange = { selectedCandleIndex = it },
                                                 isLive = liveModeActive,
+                                                isLoadingOlderHistory = isLoadingOlderChartHistory,
+                                                hasMoreOlderHistory = hasMoreOlderChartHistory,
+                                                onLoadOlderHistory = onLoadOlderChartHistory,
                                                 fxRate = effectiveFxRate,
                                                 priceLocale = moneyLocale,
                                                 vsCurrency = activeCurrency
@@ -1645,6 +1657,9 @@ fun OnCoinDetailSuccess(
                                                 selectedDays = currentChartState.days,
                                                 coinSymbol = state.coin.symbol,
                                                 isLive = liveModeActive,
+                                                isLoadingOlderHistory = isLoadingOlderChartHistory,
+                                                hasMoreOlderHistory = hasMoreOlderChartHistory,
+                                                onLoadOlderHistory = onLoadOlderChartHistory,
                                                 fxRate = effectiveFxRate,
                                                 priceLocale = moneyLocale,
                                                 vsCurrency = activeCurrency

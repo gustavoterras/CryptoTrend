@@ -84,7 +84,8 @@ object SimBotEngine {
         lastClosedAtMillis: Long?,
         nowMillis: Long,
         lastClosedWasStopLoss: Boolean = false,
-        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY
+        executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig.ZERO_FRICTION_LEGACY,
+        allowMarketPromotion: Boolean = true
     ): SimSetupEvaluation {
         if (signal.isLoadingInitial || !signal.currentPriceUsd.isFinite() || signal.currentPriceUsd <= 0.0) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.NO_SETUPS)
@@ -144,6 +145,17 @@ object SimBotEngine {
         }
         if (directionMatched.isEmpty()) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.INVALID_GEOMETRY)
+        }
+
+        // M12: Cap correlated directional exposure across distinct coins (e.g. prevent 4 simultaneous LONGs at a rally top)
+        val candidateDirection = directionMatched.first().direction
+        val activeSameDirectionCoins = activeTrades
+            .asSequence()
+            .filter { it.status.isActive && it.direction == candidateDirection }
+            .map { it.coinId }
+            .toSet()
+        if (signal.coinId !in activeSameDirectionCoins && activeSameDirectionCoins.size >= spec.maxSameDirectionCoins) {
+            return SimSetupEvaluation(skipReason = SimSetupSkipReason.MAX_CONCURRENT_POSITIONS)
         }
 
         // Exchange venue capability gate: SPOT_ONLY venues cannot open native SHORT positions
@@ -300,37 +312,41 @@ object SimBotEngine {
             .firstOrNull()
             ?: return SimSetupEvaluation(skipReason = SimSetupSkipReason.NO_SETUPS)
 
-        // M11: Disciplined Market-Momentum entry promotion for fresh positions when trend,
-        // higher-timeframe alignment, strong confluence, clean alerts, and live-spot geometry all align.
-        // Prefer structural pullback candidates first because a live spot entry anchors its stop to
-        // support/resistance rather than an unbroken breakout retest level.
-        val marketBaseCandidates = buildList {
-            val pullbackPool = if (openOnCoin.isEmpty()) netRrMatched else scalingMatched
-            pullbackPool
-                .filter { it.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true) }
-                .sortedWith(
-                    compareByDescending<SimSetupCandidateInput> { it.status.equals("READY", ignoreCase = true) }
-                        .thenBy { abs(it.entryTriggerPrice - signal.currentPriceUsd) }
-                        .thenByDescending { it.riskRewardRatio }
+        // M11/M12/M13: Disciplined Market-Momentum entry promotion for fresh positions when trend,
+        // higher-timeframe alignment, strong conviction, low VWAP extension, clean alerts, and tight live-spot geometry all align.
+        // Never runs on pending order renewals (allowMarketPromotion == false) to avoid late top-chasing upgrades.
+        val promotedMarket = if (allowMarketPromotion) {
+            val marketBaseCandidates = buildList {
+                val pullbackPool = if (openOnCoin.isEmpty()) netRrMatched else scalingMatched
+                pullbackPool
+                    .filter { it.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true) }
+                    .sortedWith(
+                        compareByDescending<SimSetupCandidateInput> { it.status.equals("READY", ignoreCase = true) }
+                            .thenBy { abs(it.entryTriggerPrice - signal.currentPriceUsd) }
+                            .thenByDescending { it.riskRewardRatio }
+                    )
+                    .forEach { add(it) }
+                if (none { it === best }) add(best)
+            }
+            marketBaseCandidates.firstNotNullOfOrNull { candidate ->
+                buildEligibleMarketMomentumCandidate(
+                    baseSetup = candidate,
+                    signal = signal,
+                    spec = spec,
+                    isCounterTrendHtf = isCounterTrendHtf,
+                    openOnCoinEmpty = openOnCoin.isEmpty(),
+                    executionConfig = executionConfig
                 )
-                .forEach { add(it) }
-            if (none { it === best }) add(best)
-        }
-        val promotedMarket = marketBaseCandidates.firstNotNullOfOrNull { candidate ->
-            buildEligibleMarketMomentumCandidate(
-                baseSetup = candidate,
-                signal = signal,
-                spec = spec,
-                isCounterTrendHtf = isCounterTrendHtf,
-                openOnCoinEmpty = openOnCoin.isEmpty(),
-                executionConfig = executionConfig
-            )
+            }
+        } else {
+            null
         }
         return SimSetupEvaluation(setup = promotedMarket ?: best)
     }
 
-    private const val MAX_MARKET_STOP_DISTANCE_PCT = 2.60
+    private const val MAX_MARKET_STOP_DISTANCE_PCT = 1.80
     private const val UNOBSTRUCTED_BASE_RR_THRESHOLD = 1.80
+    private const val BE_TICK_OVERSHOOT_BUFFER_RATE = 0.0005 // 5 bps safety cushion against live tick overshoot
 
     private fun buildEligibleMarketMomentumCandidate(
         baseSetup: SimSetupCandidateInput,
@@ -342,28 +358,45 @@ object SimBotEngine {
     ): SimSetupCandidateInput? {
         if (!spec.allowMarketMomentumEntry || !openOnCoinEmpty || isCounterTrendHtf) return null
         if (signal.hasConflict) return null
-        if (abs(signal.score) < spec.marketEntryMinScore) return null
         if (signal.smartAlerts.any { it in MARKET_ENTRY_BLOCKED_ALERTS }) return null
         if (!baseSetup.status.equals("READY", ignoreCase = true)) return null
 
+        val isSqueezeBreakout = signal.marketRegime.equals("SQUEEZE_BREAKOUT", ignoreCase = true)
         val regimeAligned = when (baseSetup.direction) {
             SimTradeDirection.LONG ->
-                signal.marketRegime.equals("TRENDING_UP", ignoreCase = true) ||
-                    signal.marketRegime.equals("SQUEEZE_BREAKOUT", ignoreCase = true)
+                signal.marketRegime.equals("TRENDING_UP", ignoreCase = true) || isSqueezeBreakout
             SimTradeDirection.SHORT ->
-                signal.marketRegime.equals("TRENDING_DOWN", ignoreCase = true) ||
-                    signal.marketRegime.equals("SQUEEZE_BREAKOUT", ignoreCase = true)
+                signal.marketRegime.equals("TRENDING_DOWN", ignoreCase = true) || isSqueezeBreakout
         }
         if (!regimeAligned) return null
 
+        // M12: Require higher conviction on already-trending moves than on fresh SQUEEZE_BREAKOUT releases
+        val requiredMarketScore = if (isSqueezeBreakout) {
+            spec.marketEntryMinScore
+        } else {
+            spec.marketTrendEntryMinScore
+        }
+        if (abs(signal.score) < requiredMarketScore) return null
+
         val spot = signal.currentPriceUsd
+        // M12: In TRENDING_UP/TRENDING_DOWN, reject chasing spot > 1.0% past the 15m pullback structure anchor
+        // (SQUEEZE_BREAKOUT is already volatility-compressed and exempt from trend-extension gating)
+        if (!isSqueezeBreakout &&
+            baseSetup.style.equals(STYLE_CONSERVATIVE_PULLBACK, ignoreCase = true) &&
+            spec.maxMarketStructureExtensionPct > 0.0
+        ) {
+            val structureExtensionPct = when (baseSetup.direction) {
+                SimTradeDirection.LONG -> ((spot - baseSetup.entryTriggerPrice) / spot) * 100.0
+                SimTradeDirection.SHORT -> ((baseSetup.entryTriggerPrice - spot) / spot) * 100.0
+            }
+            if (structureExtensionPct > spec.maxMarketStructureExtensionPct) return null
+        }
+
         val spotStopDist = abs(spot - baseSetup.stopLossPrice)
         if (spotStopDist <= spot * 1e-6) return null
         val spotStopPct = (spotStopDist / spot) * 100.0
-        val safeAtrPct = signal.atrPercent.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-        val maxMarketStopPct = max(MAX_MARKET_STOP_DISTANCE_PCT, safeAtrPct * 2.2).coerceAtMost(4.0)
-        // Guard against both micro-stops (< minStopDistancePct) and chasing too far from structural support/resistance
-        if (spotStopPct + 1e-6 < spec.minStopDistancePct || spotStopPct > maxMarketStopPct) {
+        // M13: Hard 1.80% ceiling on MARKET_MOMENTUM stop distance so live market entries never chase far from structure
+        if (spotStopPct + 1e-6 < spec.minStopDistancePct || spotStopPct > MAX_MARKET_STOP_DISTANCE_PCT) {
             return null
         }
 
@@ -832,13 +865,15 @@ object SimBotEngine {
         if ((nowMillis - existingTrade.createdAtMillis) < spec.renewMinAgeMillis) return null
 
         val otherActiveTrades = activeTrades.filterNot { it.id == existingTrade.id }
+        // M12: Never promote an existing ARMED limit/breakout order into a late MARKET_MOMENTUM chase
         val freshEval = evaluateSetupWithReason(
             signal = signal,
             profile = account.profile,
             activeTrades = otherActiveTrades,
             lastClosedAtMillis = null,
             nowMillis = nowMillis,
-            executionConfig = executionConfig
+            executionConfig = executionConfig,
+            allowMarketPromotion = false
         )
         val newSetup = freshEval.setup ?: return null
 
@@ -895,12 +930,9 @@ object SimBotEngine {
             } &&
             shiftPct >= spec.renewShiftMinPct
 
-        val isMarketUpgrade = newSetup.direction == existingTrade.direction &&
-            isMarketStyle(newSetup.style)
-
         val isDirectionReversed = newSetup.direction != existingTrade.direction
 
-        if (!isSameDirectionTrailing && !isPullbackBetterPrice && !isMarketUpgrade && !isDirectionReversed) return null
+        if (!isSameDirectionTrailing && !isPullbackBetterPrice && !isDirectionReversed) return null
 
         val cancelAccount = releaseArmedReservation(account, existingTrade, nowMillis)
         val armedTransition = armTrade(
@@ -915,8 +947,6 @@ object SimBotEngine {
         val reasonDetail = when {
             isDirectionReversed ->
                 "Ordem renovada: direção invertida (${existingTrade.direction.name} → ${newSetup.direction.name}) · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
-            isMarketUpgrade ->
-                "Ordem promovida a mercado (momentum alinhado) · entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
             isPullbackBetterPrice ->
                 "Ordem renovada: recuo com melhor ponto de entrada · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
             else ->
@@ -1483,10 +1513,12 @@ object SimBotEngine {
         stopFrictionRate: Double = 0.0
     ): Double {
         if (!avgEntryPrice.isFinite() || avgEntryPrice <= 0.0) return avgEntryPrice
-        // 3x single-side feeRate (0.30% at 0.10%/side) + expected stop slippage covers fees without net loss
-        val feeBufferPct = (feeRate * 3.0 + stopFrictionRate.coerceAtLeast(0.0)).coerceAtLeast(0.002)
+        // M14: 3x single-side feeRate (0.30% at 0.10%/side) + realistic stop friction + 5 bps tick overshoot cushion (~0.42%)
+        val safeStopFriction = stopFrictionRate.coerceAtLeast(0.0)
+        val overshootCushion = if (safeStopFriction > 0.0) BE_TICK_OVERSHOOT_BUFFER_RATE else 0.0
+        val feeBufferPct = (feeRate * 3.0 + safeStopFriction + overshootCushion).coerceAtLeast(0.002)
         val tp1Span = abs(target1Price - avgEntryPrice)
-        val maxAllowedOffset = tp1Span * 0.25
+        val maxAllowedOffset = tp1Span * 0.35
         val offset = min(avgEntryPrice * feeBufferPct, maxAllowedOffset)
         return when (direction) {
             SimTradeDirection.LONG -> avgEntryPrice + offset
@@ -1558,7 +1590,8 @@ object SimBotEngine {
         newMfePct: Double,
         signal: SimConfluenceSignalInput?,
         adverseFlowSustained: Boolean,
-        feeRate: Double
+        feeRate: Double,
+        stopFrictionRate: Double = 0.0
     ): Pair<Double, String>? {
         if (signal == null || !adverseFlowSustained) return null
         if (!isConfluenceReversedAgainstTrade(trade, signal)) return null
@@ -1578,7 +1611,8 @@ object SimBotEngine {
             direction = trade.direction,
             avgEntryPrice = entry,
             target1Price = trade.target1Price,
-            feeRate = feeRate
+            feeRate = feeRate,
+            stopFrictionRate = stopFrictionRate
         )
         val alreadyAtOrBetterThanBe = when (trade.direction) {
             SimTradeDirection.LONG -> trade.currentStopLossPrice >= beStop - entry * 1e-5
@@ -1624,7 +1658,8 @@ object SimBotEngine {
         trade: SimulatedTrade,
         price: Double,
         newMfePct: Double,
-        feeRate: Double
+        feeRate: Double,
+        stopFrictionRate: Double = 0.0
     ): Triple<Double, SimTradeEventType, String>? {
         val spec = SimBotProfileMatrix.specFor(trade.profile)
         if (newMfePct < spec.profitLockActivationMfePct) return null
@@ -1635,7 +1670,8 @@ object SimBotEngine {
             direction = trade.direction,
             avgEntryPrice = entry,
             target1Price = trade.target1Price,
-            feeRate = feeRate
+            feeRate = feeRate,
+            stopFrictionRate = stopFrictionRate
         )
         val isExtendedMove = newMfePct >= spec.profitLockTrailingStartMfePct
         val targetStop = if (isExtendedMove) {
@@ -1709,9 +1745,15 @@ object SimBotEngine {
                 feeRate = takerFeeRate,
                 stopFrictionRate = executionConfig.stopFrictionRate
             )
+            // M14: Any pre-TP1 stop already moved to/past avgEntryPrice (or within tick tolerance of beStop)
+            // is strictly a protected Break-Even / Profit-Lock exit (DEFENSIVE_BE), never SL_FULL.
             val isDefensiveBe = when (trade.direction) {
-                SimTradeDirection.LONG -> trade.currentStopLossPrice >= beStop - trade.avgEntryPrice * 1e-4
-                SimTradeDirection.SHORT -> trade.currentStopLossPrice <= beStop + trade.avgEntryPrice * 1e-4
+                SimTradeDirection.LONG ->
+                    trade.currentStopLossPrice >= trade.avgEntryPrice ||
+                        trade.currentStopLossPrice >= beStop - trade.avgEntryPrice * 1e-4
+                SimTradeDirection.SHORT ->
+                    trade.currentStopLossPrice <= trade.avgEntryPrice ||
+                        trade.currentStopLossPrice <= beStop + trade.avgEntryPrice * 1e-4
             }
             val slExitPrice = if (executionConfig.stopFrictionRate > 0.0) {
                 ExchangeExecutionMath.applyAdverseFriction(
@@ -1732,7 +1774,7 @@ object SimBotEngine {
                 reason = if (isDefensiveBe) SimTradeCloseReason.DEFENSIVE_BE else SimTradeCloseReason.SL_FULL,
                 eventType = if (isDefensiveBe) SimTradeEventType.BREAK_EVEN_HIT else SimTradeEventType.STOP_LOSS_HIT,
                 eventDetail = if (isDefensiveBe) {
-                    "Break-Even defensivo atingido (proteção on-chain/fluxo)"
+                    "Break-Even defensivo atingido (proteção de lucro/fluxo)"
                 } else {
                     "Stop Loss atingido"
                 }
@@ -1892,7 +1934,8 @@ object SimBotEngine {
             trade = trade,
             price = price,
             newMfePct = newMfe,
-            feeRate = takerFeeRate
+            feeRate = takerFeeRate,
+            stopFrictionRate = executionConfig.stopFrictionRate
         )
         if (profitLock != null) {
             val (rawStop, eventType, detail) = profitLock
@@ -1925,7 +1968,8 @@ object SimBotEngine {
             newMfePct = newMfe,
             signal = signal,
             adverseFlowSustained = adverseFlowSustained,
-            feeRate = takerFeeRate
+            feeRate = takerFeeRate,
+            stopFrictionRate = executionConfig.stopFrictionRate
         )
         if (defensiveStop != null) {
             val (rawStop, detail) = defensiveStop

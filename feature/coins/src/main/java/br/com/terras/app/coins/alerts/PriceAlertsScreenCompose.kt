@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.terras.app.common.currentVsCurrency
 import br.com.terras.app.common.defaultContentLocale
 import br.com.terras.app.common.formatLivePrice
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.common.resolveConvertedAmount
@@ -288,7 +289,7 @@ internal fun PriceAlertsScreenContent(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = 4.dp,
+                    top = 0.dp,
                     bottom = innerPadding.calculateBottomPadding() + AppBottomSpacing.BottomActionPadding
                 )
             ) {
@@ -296,7 +297,12 @@ internal fun PriceAlertsScreenContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                            .padding(
+                                start = 18.dp,
+                                end = 18.dp,
+                                top = AppTopSpacing.ContentTopPadding,
+                                bottom = 12.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

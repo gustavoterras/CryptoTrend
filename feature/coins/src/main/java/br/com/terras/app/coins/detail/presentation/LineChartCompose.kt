@@ -15,7 +15,9 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,6 +113,9 @@ fun LineChartCompose(
     selectedDays: Int? = null,
     coinSymbol: String? = null,
     isLive: Boolean = false,
+    isLoadingOlderHistory: Boolean = false,
+    hasMoreOlderHistory: Boolean = false,
+    onLoadOlderHistory: (() -> Unit)? = null,
     fxRate: Double = 1.0,
     priceLocale: Locale = Locale.US,
     vsCurrency: String = "usd"
@@ -272,20 +277,37 @@ fun LineChartCompose(
         (overallMax - overallMin).let { if (it <= 0.0) 1.0 else it }
     }
 
-    val baseScaleFactor = remember(data.size, scrollable) {
-        if (!scrollable) 1f
-        else when {
-            data.size >= 40 -> 3.0f
-            data.size >= 16 -> 2.0f
-            else -> 1.0f
-        }
-    }
     val chartStateKey = resolveChartInteractionStateKey(
         coinSymbol = coinSymbol,
         selectedDays = selectedDays,
         isLive = isLive,
         fallbackFirstTimestampMillis = data.firstOrNull()?.timestampMillis
     )
+    var anchorPointCount by remember(chartStateKey, scrollable) { mutableIntStateOf(data.size) }
+    var lastObservedFirstTs by remember(chartStateKey) {
+        mutableStateOf(data.firstOrNull()?.timestampMillis)
+    }
+    val currentFirstTs = data.firstOrNull()?.timestampMillis
+    if (currentFirstTs != lastObservedFirstTs) {
+        val didPrependOlder = lastObservedFirstTs != null &&
+            lastObservedFirstTs!! > 0L &&
+            currentFirstTs != null &&
+            currentFirstTs > 0L &&
+            currentFirstTs < lastObservedFirstTs!!
+        if (!didPrependOlder) {
+            anchorPointCount = data.size
+        }
+        lastObservedFirstTs = currentFirstTs
+    }
+    val baseScaleFactor = remember(data.size, anchorPointCount, scrollable) {
+        computeLineBaseScaleFactor(
+            currentCount = data.size,
+            anchorCount = anchorPointCount,
+            scrollable = scrollable
+        )
+    }
+    val scaleAnchorMin = remember(chartStateKey) { overallMin }
+    val scaleAnchorRange = remember(chartStateKey) { overallRange }
     var xZoomScale by remember(chartStateKey, scrollable) { mutableFloatStateOf(1f) }
     var yZoomScale by remember(chartStateKey, showYLabels) { mutableFloatStateOf(1f) }
     var yPanFraction by remember(chartStateKey, showYLabels) { mutableFloatStateOf(0f) }
@@ -408,6 +430,9 @@ fun LineChartCompose(
     // scrollBackPx = 0f anchors newest prices at chartRight; positive scrolls into history, negative centers the newest point
     var scrollBackPx by remember(chartStateKey, scrollable) { mutableFloatStateOf(0f) }
     val currentScrollBackPx by rememberUpdatedState(scrollBackPx)
+    val currentHasMoreOlderHistory by rememberUpdatedState(hasMoreOlderHistory)
+    val currentIsLoadingOlderHistory by rememberUpdatedState(isLoadingOlderHistory)
+    val currentOnLoadOlderHistory by rememberUpdatedState(onLoadOlderHistory)
 
     LaunchedEffect(minScrollPx, maxScrollPx) {
         val clamped = scrollBackPx.coerceIn(minScrollPx, maxScrollPx)
@@ -423,6 +448,13 @@ fun LineChartCompose(
         val next = (scrollBackPx + delta).coerceIn(minLimit, maxLimit)
         val consumed = next - scrollBackPx
         scrollBackPx = next
+        if (delta > 0f &&
+            next >= maxLimit - 2f &&
+            currentHasMoreOlderHistory &&
+            !currentIsLoadingOlderHistory
+        ) {
+            currentOnLoadOlderHistory?.invoke()
+        }
         consumed
     }
 
@@ -473,8 +505,25 @@ fun LineChartCompose(
         wallsOverallBounds?.second
     ).max()
 
-    val targetMinNorm = ((visibleMinForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
-    val targetMaxNorm = ((visibleMaxForScale - overallMin) / overallRange).toFloat().coerceIn(0f, 1f)
+    LaunchedEffect(
+        visibleIndexRange.first,
+        hasMoreOlderHistory,
+        isLoadingOlderHistory,
+        currentFirstTs,
+        scrollable
+    ) {
+        if (scrollable &&
+            hasMoreOlderHistory &&
+            !isLoadingOlderHistory &&
+            scrollBackPx > 1f &&
+            visibleIndexRange.first <= LEFT_EDGE_HISTORY_TRIGGER_ITEMS
+        ) {
+            currentOnLoadOlderHistory?.invoke()
+        }
+    }
+
+    val targetMinNorm = ((visibleMinForScale - scaleAnchorMin) / scaleAnchorRange).toFloat()
+    val targetMaxNorm = ((visibleMaxForScale - scaleAnchorMin) / scaleAnchorRange).toFloat()
 
     val animatedMinNorm by animateFloatAsState(
         targetValue = targetMinNorm,
@@ -489,8 +538,8 @@ fun LineChartCompose(
         label = "lineYMaxNorm"
     )
 
-    val autoDisplayMin = overallMin + animatedMinNorm * overallRange
-    val autoDisplayMax = overallMin + animatedMaxNorm * overallRange
+    val autoDisplayMin = scaleAnchorMin + animatedMinNorm * scaleAnchorRange
+    val autoDisplayMax = scaleAnchorMin + animatedMaxNorm * scaleAnchorRange
     val zoomedYBounds = remember(autoDisplayMin, autoDisplayMax, yZoomScale, yPanFraction) {
         computeZoomedYBounds(
             autoMin = autoDisplayMin,
@@ -583,7 +632,15 @@ fun LineChartCompose(
                     val minScroll = currentMinScrollPx
                     val maxScroll = currentMaxScrollPx
                     if (maxScroll > minScroll && dragX != 0f) {
-                        scrollBackPx = (currentScrollBackPx + dragX).coerceIn(minScroll, maxScroll)
+                        val nextScroll = (currentScrollBackPx + dragX).coerceIn(minScroll, maxScroll)
+                        scrollBackPx = nextScroll
+                        if (dragX > 0f &&
+                            nextScroll >= maxScroll - 2f &&
+                            currentHasMoreOlderHistory &&
+                            !currentIsLoadingOlderHistory
+                        ) {
+                            currentOnLoadOlderHistory?.invoke()
+                        }
                     }
                     if (dragY != 0f) {
                         val deltaY = computeYPanFractionDelta(
@@ -1259,17 +1316,23 @@ fun LineChartCompose(
         }
 
         if (scrollable || showYLabels) {
-            ChartZoomResetBadge(
-                visible = abs(xZoomScale - 1f) > 0.02f || isYPanActive,
-                onReset = {
-                    xZoomScale = 1f
-                    yZoomScale = 1f
-                    yPanFraction = 0f
-                },
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 10.dp, top = 6.dp)
-            )
+                    .padding(start = 10.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ChartHistoryLoadingBadge(visible = isLoadingOlderHistory)
+                ChartZoomResetBadge(
+                    visible = abs(xZoomScale - 1f) > 0.02f || isYPanActive,
+                    onReset = {
+                        xZoomScale = 1f
+                        yZoomScale = 1f
+                        yPanFraction = 0f
+                    }
+                )
+            }
         }
     }
 }

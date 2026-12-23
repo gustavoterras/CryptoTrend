@@ -633,6 +633,80 @@ object ChartTechnicalIndicatorCalculator {
         }
         return ChartRsiOverlayData(lines = rsiSeries)
     }
+
+    /**
+     * Computes how many extra historical candles are required BEFORE the initial chart window
+     * so every currently active technical indicator renders completely across the visible chart
+     * without missing left-edge warm-up segments.
+     *
+     * Returns `0` when no active indicator requires prior warm-up candles.
+     */
+    fun requiredWarmupCandles(
+        activeOverlay: ChartOverlayIndicator,
+        isVwapEnabled: Boolean,
+        isVolumeEnabled: Boolean,
+        isRsiEnabled: Boolean,
+        config: ChartIndicatorConfig,
+        candleIntervalMs: Long? = null
+    ): Int {
+        var maxWarmup = 0
+
+        when (activeOverlay) {
+            ChartOverlayIndicator.MA -> {
+                val activeSpecs = config.maLines.ifEmpty {
+                    ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
+                }
+                val maxPeriod = activeSpecs.maxOfOrNull { it.period } ?: 0
+                if (maxPeriod > 1) {
+                    maxWarmup = maxOf(maxWarmup, maxPeriod - 1)
+                }
+            }
+            ChartOverlayIndicator.EMA -> {
+                val activeSpecs = config.emaLines.ifEmpty {
+                    ChartIndicatorConfig.defaultEmaLines(config.emaShortPeriod, config.emaLongPeriod)
+                }
+                val maxPeriod = activeSpecs.maxOfOrNull { it.period } ?: 0
+                if (maxPeriod > 1) {
+                    maxWarmup = maxOf(maxWarmup, maxPeriod - 1)
+                }
+            }
+            ChartOverlayIndicator.BOLL -> {
+                if (config.bollPeriod > 1) {
+                    maxWarmup = maxOf(maxWarmup, config.bollPeriod - 1)
+                }
+            }
+            else -> Unit
+        }
+
+        if (isVolumeEnabled) {
+            val activeVolSpecs = config.volMaLines.ifEmpty {
+                ChartIndicatorConfig.defaultVolMaLines()
+            }
+            val maxVolPeriod = activeVolSpecs.maxOfOrNull { it.period } ?: 0
+            if (maxVolPeriod > 1) {
+                maxWarmup = maxOf(maxWarmup, maxVolPeriod - 1)
+            }
+        }
+
+        if (isRsiEnabled) {
+            val activeRsiSpecs = config.rsiLines.ifEmpty {
+                ChartIndicatorConfig.defaultRsiLines()
+            }
+            val maxRsiPeriod = activeRsiSpecs.maxOfOrNull { it.period } ?: 0
+            if (maxRsiPeriod > 0) {
+                // Wilder RSI needs `period` diffs -> `period` prior candles before index 0
+                maxWarmup = maxOf(maxWarmup, maxRsiPeriod)
+            }
+        }
+
+        if (isVwapEnabled && config.vwapDays > 1 && candleIntervalMs != null && candleIntervalMs > 0L) {
+            val vwapSpanMs = config.vwapDays.toLong() * ChartIndicatorConfig.DAY_MILLIS
+            val vwapCandles = (vwapSpanMs / candleIntervalMs).toInt().coerceIn(0, 96)
+            maxWarmup = maxOf(maxWarmup, vwapCandles)
+        }
+
+        return maxWarmup.coerceIn(0, ChartIndicatorConfig.MAX_LONG_PERIOD)
+    }
 }
 
 @Immutable

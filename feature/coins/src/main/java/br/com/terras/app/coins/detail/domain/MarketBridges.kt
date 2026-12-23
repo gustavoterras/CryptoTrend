@@ -79,6 +79,62 @@ fun List<MarketCandlePoint>.toCoinChartDetailVO(): CoinChartDetailVO {
 }
 
 /**
+ * Prepends [olderCandles] strictly before the oldest timestamp of [existingPoints],
+ * deduplicating by timestamp, sorting chronologically, and updating `xLabel` formatting
+ * for the expanded total time span.
+ */
+fun mergePrependedOlderCandles(
+    existingPoints: List<DataPoint>,
+    olderCandles: List<MarketCandlePoint>
+): List<DataPoint> {
+    if (olderCandles.isEmpty()) return existingPoints
+    val oldestExistingTs = existingPoints.firstOrNull { it.timestampMillis > 0L }?.timestampMillis
+    val strictlyOlder = if (oldestExistingTs != null) {
+        olderCandles.filter { it.timestampMillis in 1L until oldestExistingTs }
+    } else {
+        olderCandles.filter { it.timestampMillis > 0L }
+    }
+    if (strictlyOlder.isEmpty()) return existingPoints
+
+    val sortedOlder = strictlyOlder
+        .sortedBy { it.timestampMillis }
+        .distinctBy { it.timestampMillis }
+    val firstTs = sortedOlder.first().timestampMillis
+    val lastTs = existingPoints.lastOrNull { it.timestampMillis > 0L }?.timestampMillis
+        ?: sortedOlder.last().timestampMillis
+    val spanHours = ((lastTs - firstTs).coerceAtLeast(0L)) / 3_600_000L
+
+    val olderPoints = sortedOlder.map { bar ->
+        DataPoint(
+            date = bar.timestampMillis.toFormatDate(),
+            y = bar.close,
+            xLabel = bar.timestampMillis.toChartAxisTime(spanHours),
+            yLabel = bar.close.formatLivePrice(),
+            hourLabel = bar.timestampMillis.toChartHour(),
+            dayLabel = bar.timestampMillis.toChartDay(),
+            timestampMillis = bar.timestampMillis,
+            volume = bar.volume,
+            open = bar.open,
+            high = bar.high,
+            low = bar.low
+        )
+    }
+    val relabeledExisting = existingPoints.map { pt ->
+        if (pt.timestampMillis > 0L) {
+            pt.copy(xLabel = pt.timestampMillis.toChartAxisTime(spanHours))
+        } else {
+            pt
+        }
+    }
+    val merged = ArrayList<DataPoint>(olderPoints.size + relabeledExisting.size)
+    merged.addAll(olderPoints)
+    merged.addAll(relabeledExisting)
+    return merged
+        .sortedBy { it.timestampMillis }
+        .distinctBy { it.timestampMillis }
+}
+
+/**
  * Convenience bridge factory for callers in `:feature:coins` (including unit tests) that build
  * a [TradingConfluenceInput] directly from a [CoinDetailVO].
  */

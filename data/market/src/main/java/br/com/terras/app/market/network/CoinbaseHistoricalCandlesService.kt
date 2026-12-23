@@ -35,6 +35,22 @@ interface CoinbaseHistoricalCandlesService {
         daysValue: Int,
         forceRefresh: Boolean = false
     ): List<MarketCandlePoint>?
+
+    /**
+     * Fetches older historical OHLCV candles strictly prior to [beforeTimestampMillis]
+     * on demand (for indicator warm-up or left-edge chart scroll pagination).
+     *
+     * Return contract:
+     * - Non-empty list: chronologically sorted older candles (`timestampMillis < beforeTimestampMillis`).
+     * - Empty list: authoritative end of history (exchange has no older candles or pair unsupported).
+     * - `null`: transient network/HTTP failure (caller may retry later).
+     */
+    suspend fun fetchOlderCandles(
+        coinSymbol: String,
+        daysValue: Int,
+        beforeTimestampMillis: Long,
+        requestedRawCandles: Int
+    ): List<MarketCandlePoint>? = emptyList()
 }
 
 object NoOpCoinbaseHistoricalCandlesService : CoinbaseHistoricalCandlesService {
@@ -43,6 +59,13 @@ object NoOpCoinbaseHistoricalCandlesService : CoinbaseHistoricalCandlesService {
         daysValue: Int,
         forceRefresh: Boolean
     ): List<MarketCandlePoint>? = null
+
+    override suspend fun fetchOlderCandles(
+        coinSymbol: String,
+        daysValue: Int,
+        beforeTimestampMillis: Long,
+        requestedRawCandles: Int
+    ): List<MarketCandlePoint>? = emptyList()
 }
 
 @Singleton
@@ -110,6 +133,87 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
         }
     }
 
+    override suspend fun fetchOlderCandles(
+        coinSymbol: String,
+        daysValue: Int,
+        beforeTimestampMillis: Long,
+        requestedRawCandles: Int
+    ): List<MarketCandlePoint>? {
+        val cleanSymbol = coinSymbol.trim().uppercase(Locale.US)
+        if (cleanSymbol.isEmpty() || cleanSymbol == QUOTE_USD || beforeTimestampMillis <= 0L) {
+            return emptyList()
+        }
+        val granularitySeconds = resolveGranularitySeconds(daysValue) ?: return emptyList()
+        val safeRequested = requestedRawCandles.coerceIn(1, MAX_TOTAL_OLDER_CANDLES_PER_CALL)
+        if (!productsService.isUsdPairAvailable(cleanSymbol)) return emptyList()
+
+        val granularityMs = granularitySeconds.toLong() * 1_000L
+        val cleanBase = productsUrl.trimEnd('/')
+        val productId = "$cleanSymbol-$QUOTE_USD"
+
+        val accumulated = ArrayList<MarketCandlePoint>(safeRequested)
+        var cursorEndMillis = beforeTimestampMillis
+        var remaining = safeRequested
+        var chunksFetched = 0
+
+        while (remaining > 0 && chunksFetched < MAX_BACKFILL_CHUNKS_PER_CALL && cursorEndMillis > granularityMs) {
+            val chunkSize = remaining.coerceAtMost(MAX_CANDLES_PER_REQUEST)
+            val chunkStartMillis = (cursorEndMillis - (chunkSize.toLong() + 2L) * granularityMs)
+                .coerceAtLeast(0L)
+            if (chunkStartMillis >= cursorEndMillis) break
+
+            val chunkResult = try {
+                val response = client.get("$cleanBase/$productId/candles") {
+                    parameter("granularity", granularitySeconds)
+                    parameter("start", Instant.ofEpochMilli(chunkStartMillis).toString())
+                    parameter("end", Instant.ofEpochMilli(cursorEndMillis).toString())
+                }
+                if (!response.status.isSuccess()) {
+                    return if (accumulated.isNotEmpty()) {
+                        accumulated.sortedBy { it.timestampMillis }.distinctBy { it.timestampMillis }
+                    } else {
+                        null
+                    }
+                }
+                val rawBody = response.bodyAsText()
+                parseCoinbaseCandlesJson(rawJson = rawBody, json = json).orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return if (accumulated.isNotEmpty()) {
+                    accumulated.sortedBy { it.timestampMillis }.distinctBy { it.timestampMillis }
+                } else {
+                    null
+                }
+            }
+
+            val strictlyOlder = chunkResult.filter {
+                it.timestampMillis < cursorEndMillis && it.timestampMillis < beforeTimestampMillis
+            }
+            if (strictlyOlder.isEmpty()) {
+                break
+            }
+
+            accumulated.addAll(strictlyOlder)
+            val earliestFetchedTs = strictlyOlder.first().timestampMillis
+            if (earliestFetchedTs >= cursorEndMillis) break
+            cursorEndMillis = earliestFetchedTs
+            remaining -= strictlyOlder.size
+            chunksFetched++
+
+            // If Coinbase returned significantly fewer candles than requested in this window,
+            // we have reached the earliest available listing data for this product.
+            if (strictlyOlder.size < (chunkSize / 2).coerceAtLeast(4)) {
+                break
+            }
+        }
+
+        if (accumulated.isEmpty()) return emptyList()
+        return accumulated
+            .sortedBy { it.timestampMillis }
+            .distinctBy { it.timestampMillis }
+    }
+
     data class CandleRequestSpec(
         val granularitySeconds: Int,
         val lookbackMs: Long,
@@ -119,6 +223,10 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
     companion object {
         private const val QUOTE_USD = "USD"
         private const val MIN_VALID_CANDLES = 8
+        private const val MAX_CANDLES_PER_REQUEST = 280
+        private const val MAX_BACKFILL_CHUNKS_PER_CALL = 4
+        private const val MAX_TOTAL_OLDER_CANDLES_PER_CALL =
+            MAX_CANDLES_PER_REQUEST * MAX_BACKFILL_CHUNKS_PER_CALL
         private const val HOUR_MS = 3_600_000L
         private const val DAY_MS = 24L * HOUR_MS
 
@@ -134,6 +242,12 @@ class CoinbaseHistoricalCandlesServiceImpl @Inject constructor(
         const val TIMEFRAME_7D = 7
         const val TIMEFRAME_30D = 30
         const val TIMEFRAME_90D = 90
+        const val TIMEFRAME_1Y = 365
+
+        fun resolveGranularitySeconds(daysValue: Int): Int? {
+            return resolveRequestSpec(daysValue)?.granularitySeconds
+                ?: if (daysValue == TIMEFRAME_1Y) 86400 else null
+        }
 
         /**
          * Maps each chart timeframe code to a supported Coinbase Exchange granularity

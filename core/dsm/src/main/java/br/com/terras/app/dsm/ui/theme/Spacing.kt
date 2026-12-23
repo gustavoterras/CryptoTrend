@@ -3,6 +3,15 @@ package br.com.terras.app.dsm.ui.theme
 import androidx.compose.ui.unit.dp
 
 /**
+ * Shared top-edge spacing tokens so every top-level tab and detail screen starts
+ * at the same visual distance below its top bar (`StickyHeaderView` or `TopAppBar`).
+ */
+object AppTopSpacing {
+    /** Standard visual gap between the bottom of the top bar and the first content element. */
+    val ContentTopPadding = 10.dp
+}
+
+/**
  * Shared bottom-edge spacing tokens so every floating control, bottom-pinned CTA button,
  * and modal sheet footer sits at the exact same distance above the system navigation bar
  * (or soft keyboard when open).

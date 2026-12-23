@@ -73,6 +73,7 @@ import br.com.terras.app.common.onchain.WalletValidationResult
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.RippleTextField
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
@@ -171,8 +172,10 @@ fun PortfolioComparisonScreenCompose(
                             .fillMaxWidth()
                             .widthIn(max = 600.dp)
                             .padding(
-                                horizontal = ScreenHorizontalPadding,
-                                vertical = 14.dp
+                                start = ScreenHorizontalPadding,
+                                end = ScreenHorizontalPadding,
+                                top = AppTopSpacing.ContentTopPadding,
+                                bottom = 14.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -239,8 +242,10 @@ fun PortfolioComparisonScreenCompose(
                             .fillMaxWidth()
                             .widthIn(max = 600.dp)
                             .padding(
-                                horizontal = ScreenHorizontalPadding,
-                                vertical = 14.dp
+                                start = ScreenHorizontalPadding,
+                                end = ScreenHorizontalPadding,
+                                top = AppTopSpacing.ContentTopPadding,
+                                bottom = 14.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {

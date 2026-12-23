@@ -6,8 +6,8 @@ domain: simbot
 modules: [":data:market", ":feature:simbot", ":feature:coins", ":feature:portfolio"]
 keywords: [simbot, compliance, audit, invariants, breakout, pullback, market_momentum, htf, hysteresis, net_rr, cooldown, calibration, glossary]
 triggers: ["modifying any SimBot rule, threshold, or lifecycle handler", "changing TradingConfluenceSetupBuilder or TradingConfluenceCalculator", "auditing compliance across SimBot layers before completing a task"]
-summary: Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M11), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.
-last_verified: 2026-12-22
+summary: Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M14), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.
+last_verified: 2026-12-23
 source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt", "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceSetupBuilder.kt", "docs/simbot-calibration-log.md"]
 related_ids: ["rule-inputs-simbot", "know-simbot", "know-simbot-exchange-readiness", "wf-simbot-report", "chk-build-tests", "chk-android-review"]
 ---
@@ -26,12 +26,13 @@ Run this cross-layer audit **before finishing any change** that touches `:data:m
 - [ ] Every profile enforces `minStopDistancePct >= 0.80%` (`M5`), profile `minNetRiskReward` (`M8`), `stopLossCooldownMillis` (`M2`), and `1h` HTF counter-trend protection (`M7`).
 - [ ] `BREAKOUT_MOMENTUM` uses stop-entry semantics consistently across `isPriceInImmediateFillRegion`, `isSetupGeometryValid`, `armTrade`, `evaluateArmedTrade`, and `evaluateArmedOrderRenewal` (`M9`).
 - [ ] `ADVANCED` pending expiration is `45m`, and delayed-fill revalidation (`>= 1s`) uses `delayedFillScoreHysteresis = 5` without relaxing direction flip, `blockCounterTrendHtf`, blocked alerts, or conflict guards (`M1`/`M10`).
-- [ ] `MARKET_MOMENTUM` (`M11`) is strictly disabled on `CONSERVATIVE`, gated on `MODERATE` (`|score| >= 40`) and `ADVANCED` (`|score| >= 35`), requires fresh coin entry, aligned `1h` HTF, zero conflict, zero exhaustion/trap alerts (`OVEREXTENDED_*`, `SPOOFING_RISK`, `SHORT_TRAP_RISK`), aligned directional regime (`TRENDING_UP`/`TRENDING_DOWN`/`SQUEEZE_BREAKOUT`), prefers structural pullback stop over tight breakout stop, and passes live-spot geometry (`>= 0.80%` stop) + `minNetRiskReward`.
-- [ ] Pre-TP1 MFE profit lock (`+0.80%` fee-safe BE / `+1.15%` trailing, `M3`), fee-safe BE (`+0.30%`, `M4`), favorable-fill TP preservation (`M8`), and worst-case SL-first rule remain intact.
+- [ ] `MARKET_MOMENTUM` (`M11`–`M13`) is strictly disabled on `CONSERVATIVE`, gated on fresh coin entries only (`isMarketUpgrade` disabled in `evaluateArmedOrderRenewal` via `allowMarketPromotion = false`), requires `|score| >= 35`/`40` (`ADVANCED`/`MODERATE`) in `SQUEEZE_BREAKOUT` or `|score| >= 42`/`45` with `<= 1.0%` distance past the 15m pullback trigger (`maxMarketStructureExtensionPct`) in `TRENDING_UP`/`TRENDING_DOWN`, requires aligned `1h` HTF, zero conflict, zero exhaustion/trap alerts (`OVEREXTENDED_*`, `SPOOFING_RISK`, `SHORT_TRAP_RISK`), structural stop strictly within `[0.80%, 1.80%]` (`MAX_MARKET_STOP_DISTANCE_PCT = 1.80%`, falling back to limit pullback when wider), and valid `minNetRiskReward`.
+- [ ] Correlated same-direction exposure across distinct coins is capped via `maxSameDirectionCoins` (`1` Conservative, `2` Moderate, `2` Advanced, `M12`) while preserving same-coin scaling and opposite-direction coins.
+- [ ] Pre-TP1 MFE profit lock (`+0.80%` friction-safe BE / `+1.15%` trailing, `M3`/`M14`) passes `stopFrictionRate` consistently into `calculateBreakEvenStopPrice` (including `5 bps` overshoot buffer, `~0.42%` under `REALISTIC_CRYPTO_DEFAULT`), guarantees `DEFENSIVE_BE` classification (never `SL_FULL`) once SL has moved to/past `avgEntryPrice`, and preserves favorable-fill TPs (`M8`) and worst-case SL-first evaluation.
 
 ## Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)
 - [ ] `MarketCoinStreamState.toSimConfluenceSignalInput` forwards `higherTimeframeTrend`, `marketRegime`, `smartAlerts`, `pillars`, and all setup fields losslessly.
-- [ ] `MARKET_MOMENTUM` orders (both fresh arming and `isMarketUpgrade` renewals) execute synchronously on the **same signal tick** (`ARMED` → `OPEN`, 0ms delay) instead of sitting pending until a future tick (`M11`).
+- [ ] Fresh `MARKET_MOMENTUM` orders execute synchronously on the **same signal tick** (`ARMED` → `OPEN`, 0ms delay) instead of sitting pending until a future tick (`M11`), while existing `ARMED` pullback/breakout orders never promote to market chases (`M12`).
 - [ ] `SIGNAL_INVALIDATED` enforces the `60s` per-coin cooldown (`M6`) to prevent rapid arm/cancel loops.
 - [ ] Explicit `USER` pause is never overridden by auto-resume; foreground service continuity keeps `hadAppPause = false`.
 

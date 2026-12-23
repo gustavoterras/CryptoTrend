@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.constraintlayout.compose.Dimension
@@ -32,7 +33,8 @@ fun FeedsItemCompose(
     articleDescription: String,
     articleImage: String,
     articleSeeMore: String,
-    navigationClick: () -> Unit
+    navigationClick: () -> Unit,
+    topPadding: Dp = 14.dp
 ) {
     Column(
         modifier = Modifier
@@ -42,7 +44,7 @@ fun FeedsItemCompose(
         ConstraintLayout(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(start = 18.dp, end = 18.dp, top = topPadding, bottom = 14.dp)
         ) {
             val (banner, title, description, seeMore) = createRefs()
 

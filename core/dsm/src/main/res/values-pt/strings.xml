@@ -378,6 +378,7 @@
     <string name="chart_indicator_update_profile">Atualizar perfil</string>
     <string name="chart_indicator_unavailable_value">—</string>
     <string name="chart_zoom_reset_auto">Auto</string>
+    <string name="chart_history_loading_cd">Carregando histórico anterior do gráfico</string>
     <string name="chart_y_axis_zoom_cd">Arraste na vertical para dar zoom no eixo de preço, toque duplo para resetar</string>
     <string name="chart_timeframe_more">Mais</string>
     <string name="chart_indicator_add_line">+ Adicionar linha</string>

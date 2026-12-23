@@ -100,6 +100,7 @@ import br.com.terras.app.dsm.ui.component.SelectionTileGroup
 import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotAccount
@@ -245,7 +246,7 @@ fun SimBotPortfolioContent(
             .fillMaxSize()
             .testTag("simbot_portfolio_list"),
         contentPadding = PaddingValues(
-            top = topPadding + 6.dp,
+            top = topPadding,
             bottom = 116.dp
         )
     ) {
@@ -463,25 +464,30 @@ private fun SimAccountSummaryHeader(
         else -> 36.sp
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
-            .testTag("simbot_summary_header"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag("simbot_summary_header")
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = AppTopSpacing.ContentTopPadding,
+                    bottom = 14.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 112.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -492,47 +498,17 @@ private fun SimAccountSummaryHeader(
                     )
                     SimBadgePill(text = stringResource(R.string.simbot_badge_simulated))
                 }
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenSettings)
-                        .padding(horizontal = 6.dp)
-                        .testTag("simbot_profile_pill"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isActive) {
-                                    MaterialTheme.colorScheme.scrim
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                    )
-                    Text(
-                        text = account.profile.displayLabel(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.surface
-                    )
-                }
+                OdometerText(
+                    text = displayedBalance,
+                    rawValue = totalEquity,
+                    animateChanges = true,
+                    style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
+                    fontSize = balanceFontSize,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            OdometerText(
-                text = displayedBalance,
-                rawValue = totalEquity,
-                animateChanges = true,
-                style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
-                fontSize = balanceFontSize,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -610,6 +586,39 @@ private fun SimAccountSummaryHeader(
                     }
                 )
             }
+        }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 12.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenSettings)
+                .padding(horizontal = 6.dp)
+                .testTag("simbot_profile_pill"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isActive) {
+                            MaterialTheme.colorScheme.scrim
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+            )
+            Text(
+                text = account.profile.displayLabel(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.surface
+            )
         }
     }
 }
@@ -1481,7 +1490,7 @@ private fun SimBotPortfolioEmptyState(
             .padding(
                 start = 20.dp,
                 end = 20.dp,
-                top = topPadding + 8.dp,
+                top = topPadding + AppTopSpacing.ContentTopPadding,
                 bottom = effectiveBottomPadding
             )
             .testTag("simbot_empty_watermark"),

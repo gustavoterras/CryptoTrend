@@ -1300,7 +1300,7 @@
         "editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"
       ],
       "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.",
-      "last_verified": "2026-12-22",
+      "last_verified": "2026-12-23",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
@@ -1316,7 +1316,7 @@
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "a5076e13e8634edb",
+      "content_hash": "459717f274441610",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1332,30 +1332,30 @@
           "level": 2,
           "start_line": 24,
           "end_line": 43,
-          "char_count": 1374
+          "char_count": 1466
         },
         {
           "heading": "Execution Guards & Session Lifecycle",
           "anchor": "execution-guards-session-lifecycle",
           "level": 2,
           "start_line": 44,
-          "end_line": 55,
-          "char_count": 3677
+          "end_line": 56,
+          "char_count": 4460
         },
         {
           "heading": "Historical Calibration Log & Glossary",
           "anchor": "historical-calibration-log-glossary",
           "level": 2,
-          "start_line": 56,
-          "end_line": 60,
+          "start_line": 57,
+          "end_line": 61,
           "char_count": 344
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 61,
-          "end_line": 66,
+          "start_line": 62,
+          "end_line": 67,
           "char_count": 371
         }
       ]
@@ -1951,8 +1951,8 @@
         "changing TradingConfluenceSetupBuilder or TradingConfluenceCalculator",
         "auditing compliance across SimBot layers before completing a task"
       ],
-      "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M11), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.",
-      "last_verified": "2026-12-22",
+      "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M14), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.",
+      "last_verified": "2026-12-23",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
@@ -1968,7 +1968,7 @@
         "chk-build-tests",
         "chk-android-review"
       ],
-      "content_hash": "95007ae7cab32e55",
+      "content_hash": "57bf6288de2d80e2",
       "sections": [
         {
           "heading": "Layer 1 — Signal & Setup Generation (`:data:market`)",
@@ -1983,39 +1983,39 @@
           "anchor": "layer-2-pure-engine-rules-simbotmodels-simbotengine",
           "level": 2,
           "start_line": 24,
-          "end_line": 30,
-          "char_count": 1366
+          "end_line": 31,
+          "char_count": 2040
         },
         {
           "heading": "Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)",
           "anchor": "layer-3-real-time-orchestrator-simbotmarketcoordinator-simbotsessionmanager",
           "level": 2,
-          "start_line": 31,
-          "end_line": 36,
-          "char_count": 700
+          "start_line": 32,
+          "end_line": 37,
+          "char_count": 743
         },
         {
           "heading": "Layer 4 — Telemetry, Docs & End-to-End Verification",
           "anchor": "layer-4-telemetry-docs-end-to-end-verification",
           "level": 2,
-          "start_line": 37,
-          "end_line": 41,
+          "start_line": 38,
+          "end_line": 42,
           "char_count": 664
         },
         {
           "heading": "Layer 5 — Real-Exchange & Market Compliance (`ExchangeExecutionGateway`)",
           "anchor": "layer-5-real-exchange-market-compliance-exchangeexecutiongateway",
           "level": 2,
-          "start_line": 42,
-          "end_line": 49,
+          "start_line": 43,
+          "end_line": 50,
           "char_count": 1369
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 50,
-          "end_line": 55,
+          "start_line": 51,
+          "end_line": 56,
           "char_count": 405
         }
       ]

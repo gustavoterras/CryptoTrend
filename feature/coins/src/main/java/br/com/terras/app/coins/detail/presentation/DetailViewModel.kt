@@ -20,6 +20,7 @@ import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
+import br.com.terras.app.coins.detail.domain.mergePrependedOlderCandles
 import br.com.terras.app.coins.detail.domain.toCoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.toMarketCoinMetadata
 import br.com.terras.app.market.analysis.ConfluenceSessionSnapshot
@@ -37,6 +38,7 @@ import br.com.terras.app.market.model.OrderBookSnapshotVO
 import br.com.terras.app.market.model.OrderBookUiState
 import br.com.terras.app.market.network.CoinWebSocketService
 import br.com.terras.app.market.network.CoinbaseHistoricalCandlesService
+import br.com.terras.app.market.network.CoinbaseHistoricalCandlesServiceImpl
 import br.com.terras.app.market.network.CoinbaseOrderBookService
 import br.com.terras.app.market.network.LiveCandleTick
 import br.com.terras.app.market.network.LiveMarketStreamEvent
@@ -181,6 +183,7 @@ class DetailViewModel @Inject constructor(
     sealed interface DetailIntent {
         data class LoadDetail(val id: String) : DetailIntent
         data class LoadChart(val id: String, val days: Int? = null) : DetailIntent
+        data object LoadOlderChartHistory : DetailIntent
         data class SelectChartType(val isBarChart: Boolean) : DetailIntent
         data class LoadInsights(val coinId: String) : DetailIntent
         data class LoadNews(val query: String) : DetailIntent
@@ -266,6 +269,11 @@ class DetailViewModel @Inject constructor(
         CONNECTED,
         RECONNECTING
     }
+
+    data class ChartHistoryPaginationState(
+        val isLoadingOlder: Boolean = false,
+        val hasMoreOlderHistory: Boolean = true
+    )
 
     private val currentCoinId: MutableStateFlow<String> = MutableStateFlow("")
     private var currentCoinName: String = ""
@@ -620,6 +628,11 @@ class DetailViewModel @Inject constructor(
     private val _chart: MutableStateFlow<DetailState> = MutableStateFlow(DetailState.Loading)
     val chart: StateFlow<DetailState> = _chart.asStateFlow()
 
+    private val _chartHistoryPagination: MutableStateFlow<ChartHistoryPaginationState> =
+        MutableStateFlow(ChartHistoryPaginationState())
+    val chartHistoryPagination: StateFlow<ChartHistoryPaginationState> =
+        _chartHistoryPagination.asStateFlow()
+
     private val _insights: MutableStateFlow<DetailState> = MutableStateFlow(DetailState.Loading)
     val insights: StateFlow<DetailState> = _insights.asStateFlow()
 
@@ -821,6 +834,7 @@ class DetailViewModel @Inject constructor(
                 _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
                 _chartIndicatorConfig.value = decoded.config
                 _activeIndicatorProfileId.value = persisted.activeProfileId
+                ensureIndicatorWarmupLoadedIfNeeded()
             }
         }
         viewModelScope.launch {
@@ -894,10 +908,15 @@ class DetailViewModel @Inject constructor(
 
     private var webSocketJob: Job? = null
     private var chartLoadJob: Job? = null
+    private var olderHistoryJob: Job? = null
     private var chartAiJob: Job? = null
     private var chartFollowUpJob: Job? = null
     private var lastChartIsBar: Boolean = _selectedChartType.value.isBarChart
     private var lastLoadedChartDays: Int = _selectedChartDays.value
+    private var initialChartOldestTimestampMillis: Long? = null
+    private var hasExpandedChartHistory: Boolean = false
+    private var pendingWarmupRecheck: Boolean = false
+    private var lastOlderHistoryTransientFailureMillis: Long = 0L
     private var nextFollowUpTurnSeq: Int = 0
     private var activeRealTimeCoinId: String? = null
     private var isScreenForeground: Boolean = true
@@ -925,6 +944,10 @@ class DetailViewModel @Inject constructor(
                 }
                 getChartById(intent.id, targetDays)
             }
+            is DetailIntent.LoadOlderChartHistory -> loadOlderChartHistory(
+                requestedCandles = DEFAULT_SCROLL_PAGE_CANDLES,
+                isWarmupRequest = false
+            )
             is DetailIntent.SelectChartType -> {
                 val targetType = AppChartType.fromIsBarChart(intent.isBarChart)
                 lastChartIsBar = targetType.isBarChart
@@ -1028,6 +1051,7 @@ class DetailViewModel @Inject constructor(
             }
         }
         persistCurrentIndicatorState()
+        ensureIndicatorWarmupLoadedIfNeeded()
     }
 
     private fun applyChartIndicatorConfig(config: ChartIndicatorConfig) {
@@ -1036,12 +1060,14 @@ class DetailViewModel @Inject constructor(
         _chartIndicatorConfig.value = config
         _isIndicatorSettingsVisible.value = false
         persistCurrentIndicatorState()
+        ensureIndicatorWarmupLoadedIfNeeded()
     }
 
     private fun resetChartIndicatorConfig() {
         hasLocalIndicatorMutation = true
         _chartIndicatorConfig.value = ChartIndicatorConfig()
         persistCurrentIndicatorState()
+        ensureIndicatorWarmupLoadedIfNeeded()
     }
 
     private fun currentSavedSetup(): SavedChartIndicatorSetup {
@@ -1072,6 +1098,7 @@ class DetailViewModel @Inject constructor(
         hasLocalIndicatorMutation = true
         if (configOverride != null && configOverride.isValid()) {
             _chartIndicatorConfig.value = configOverride
+            ensureIndicatorWarmupLoadedIfNeeded()
         }
         val setup = currentSavedSetup()
         viewModelScope.launch {
@@ -1097,6 +1124,7 @@ class DetailViewModel @Inject constructor(
             _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
             _chartIndicatorConfig.value = decoded.config
             _activeIndicatorProfileId.value = selected.id
+            ensureIndicatorWarmupLoadedIfNeeded()
         }
     }
 
@@ -1107,6 +1135,7 @@ class DetailViewModel @Inject constructor(
         hasLocalIndicatorMutation = true
         if (configOverride != null && configOverride.isValid()) {
             _chartIndicatorConfig.value = configOverride
+            ensureIndicatorWarmupLoadedIfNeeded()
         }
         val setup = currentSavedSetup()
         viewModelScope.launch {
@@ -1604,14 +1633,20 @@ class DetailViewModel @Inject constructor(
                 existing = existing,
                 candles = candles,
                 formatClose = { close -> close.formatLivePrice(locale) },
-                maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size),
+                maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size + candles.size)
+                    .coerceAtMost(MAX_EXTENDED_HISTORY_POINTS),
                 anchorVolumeOverride = effectiveAnchorVolume
             )
         }
-        val updatedChart = DaysOfChart.applyTimeframeWindow(
-            chart = successChart.chart.copy(chartData = mergedPoints),
-            value = successChart.days
-        )
+        val mergedChart = successChart.chart.copy(chartData = mergedPoints)
+        val updatedChart = if (hasExpandedChartHistory) {
+            mergedChart
+        } else {
+            DaysOfChart.applyTimeframeWindow(
+                chart = mergedChart,
+                value = successChart.days
+            )
+        }
         return successChart.copy(chart = updatedChart)
     }
 
@@ -1684,7 +1719,8 @@ class DetailViewModel @Inject constructor(
         val last = existing.lastOrNull()
         val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(successChart.days)
         val isMultiDay = DaysOfChart.resolveApiDays(successChart.days) > 1 && existing.size >= 2
-        val maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size)
+        val maxPoints = maxOf(MAX_REALTIME_CHART_POINTS, existing.size + 1)
+            .coerceAtMost(MAX_EXTENDED_HISTORY_POINTS)
         var didRollOverCandle = false
         val updatedPoints = when {
             existing.isEmpty() -> listOf(
@@ -1785,7 +1821,7 @@ class DetailViewModel @Inject constructor(
             }
         }
         val baseChart = successChart.chart.copy(chartData = updatedPoints)
-        val finalChart = if (didRollOverCandle) {
+        val finalChart = if (didRollOverCandle && !hasExpandedChartHistory) {
             DaysOfChart.applyTimeframeWindow(chart = baseChart, value = successChart.days)
         } else {
             baseChart
@@ -3366,6 +3402,198 @@ class DetailViewModel @Inject constructor(
         return KNOWN_COINBASE_SYMBOL_BY_ID[coinId.trim().lowercase(Locale.US)].orEmpty()
     }
 
+    private fun resetChartHistoryPaginationForNewSeries(points: List<DataPoint>? = null) {
+        olderHistoryJob?.cancel()
+        olderHistoryJob = null
+        hasExpandedChartHistory = false
+        pendingWarmupRecheck = false
+        lastOlderHistoryTransientFailureMillis = 0L
+        initialChartOldestTimestampMillis = points?.firstOrNull { it.timestampMillis > 0L }?.timestampMillis
+        _chartHistoryPagination.value = ChartHistoryPaginationState(
+            isLoadingOlder = false,
+            hasMoreOlderHistory = true
+        )
+    }
+
+    private fun countLoadedWarmupCandles(
+        points: List<DataPoint>,
+        daysValue: Int
+    ): Int {
+        val anchorTs = initialChartOldestTimestampMillis ?: return 0
+        val olderPoints = points.filter { it.timestampMillis in 1L until anchorTs }
+        if (olderPoints.isEmpty()) return 0
+        val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(daysValue)
+        if (candleIntervalMs != null && candleIntervalMs > 0L) {
+            return olderPoints
+                .map { DaysOfChart.alignTimestampToCandleBucket(it.timestampMillis, candleIntervalMs) }
+                .distinct()
+                .size
+        }
+        return olderPoints.size
+    }
+
+    private fun ensureIndicatorWarmupLoadedIfNeeded() {
+        val currentState = _chart.value as? DetailState.SuccessChart ?: return
+        val points = currentState.chart.chartData
+        if (points.isEmpty()) return
+        if (!_chartHistoryPagination.value.hasMoreOlderHistory) return
+
+        val requiredCandles = ChartTechnicalIndicatorCalculator.requiredWarmupCandles(
+            activeOverlay = _activeChartIndicator.value,
+            isVwapEnabled = _isVwapIndicatorEnabled.value,
+            isVolumeEnabled = _isVolumeIndicatorEnabled.value,
+            isRsiEnabled = _isRsiIndicatorEnabled.value,
+            config = _chartIndicatorConfig.value,
+            candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(currentState.days)
+        )
+        if (requiredCandles <= 0) return
+
+        if (initialChartOldestTimestampMillis == null) {
+            initialChartOldestTimestampMillis = points.firstOrNull { it.timestampMillis > 0L }?.timestampMillis
+        }
+        val alreadyLoadedWarmup = countLoadedWarmupCandles(points, currentState.days)
+        val missingCandles = requiredCandles - alreadyLoadedWarmup
+        if (missingCandles <= 0) return
+
+        loadOlderChartHistory(
+            requestedCandles = missingCandles + WARMUP_SAFETY_BUFFER_CANDLES,
+            isWarmupRequest = true
+        )
+    }
+
+    private fun loadOlderChartHistory(
+        requestedCandles: Int = DEFAULT_SCROLL_PAGE_CANDLES,
+        isWarmupRequest: Boolean = false
+    ) {
+        val currentState = _chart.value as? DetailState.SuccessChart ?: return
+        val existingPoints = currentState.chart.chartData
+        if (existingPoints.isEmpty()) return
+        if (!_chartHistoryPagination.value.hasMoreOlderHistory) return
+
+        if (_chartHistoryPagination.value.isLoadingOlder) {
+            if (isWarmupRequest) {
+                pendingWarmupRecheck = true
+            }
+            return
+        }
+
+        if (!isWarmupRequest) {
+            val now = System.currentTimeMillis()
+            if (now - lastOlderHistoryTransientFailureMillis < OLDER_HISTORY_RETRY_COOLDOWN_MS) {
+                return
+            }
+        }
+
+        if (existingPoints.size >= MAX_EXTENDED_HISTORY_POINTS) {
+            _chartHistoryPagination.update {
+                it.copy(isLoadingOlder = false, hasMoreOlderHistory = false)
+            }
+            return
+        }
+
+        val coinId = currentCoinId.value.trim()
+        val symbol = resolveSymbolForHistoricalCandles(coinId)
+        if (symbol.isBlank()) {
+            if (currentCoinSymbol.isNotBlank() || (_detail.value is DetailState.SuccessDetail)) {
+                _chartHistoryPagination.update {
+                    it.copy(isLoadingOlder = false, hasMoreOlderHistory = false)
+                }
+            }
+            return
+        }
+
+        val targetDays = currentState.days
+        val granularitySeconds = CoinbaseHistoricalCandlesServiceImpl.resolveGranularitySeconds(targetDays)
+        if (granularitySeconds == null || granularitySeconds <= 0) {
+            _chartHistoryPagination.update {
+                it.copy(isLoadingOlder = false, hasMoreOlderHistory = false)
+            }
+            return
+        }
+
+        val oldestTimestampMillis = existingPoints.firstOrNull { it.timestampMillis > 0L }?.timestampMillis
+            ?: return
+        val granularityMs = granularitySeconds.toLong() * 1_000L
+        val candleIntervalMs = DaysOfChart.resolveCandleIntervalMs(targetDays) ?: granularityMs
+        val rawPointsPerCandle = ((candleIntervalMs + granularityMs - 1L) / granularityMs)
+            .toInt()
+            .coerceAtLeast(1)
+        val maxRawBudget = if (isWarmupRequest) {
+            MAX_RAW_WARMUP_CANDLES_PER_LOAD
+        } else {
+            MAX_RAW_SCROLL_CANDLES_PER_LOAD
+        }
+        val remainingCapacity = (MAX_EXTENDED_HISTORY_POINTS - existingPoints.size).coerceAtLeast(1)
+        val requestedRawCandles = (requestedCandles * rawPointsPerCandle)
+            .coerceIn(MIN_RAW_OLDER_CANDLES_PER_LOAD, minOf(maxRawBudget, remainingCapacity))
+
+        _chartHistoryPagination.update { it.copy(isLoadingOlder = true) }
+        olderHistoryJob = viewModelScope.launch {
+            try {
+                val olderCandles = historicalCandlesService.fetchOlderCandles(
+                    coinSymbol = symbol,
+                    daysValue = targetDays,
+                    beforeTimestampMillis = oldestTimestampMillis,
+                    requestedRawCandles = requestedRawCandles
+                )
+
+                // Ignore stale result if user switched coin or timeframe mid-flight
+                if (!currentCoinId.value.trim().equals(coinId, ignoreCase = true) ||
+                    lastLoadedChartDays != targetDays
+                ) {
+                    return@launch
+                }
+
+                when {
+                    olderCandles == null -> {
+                        lastOlderHistoryTransientFailureMillis = System.currentTimeMillis()
+                        _chartHistoryPagination.update { it.copy(isLoadingOlder = false) }
+                    }
+                    olderCandles.isEmpty() -> {
+                        _chartHistoryPagination.update {
+                            it.copy(isLoadingOlder = false, hasMoreOlderHistory = false)
+                        }
+                    }
+                    else -> {
+                        var didExpand = false
+                        var finalPointCount = existingPoints.size
+                        _chart.update { state ->
+                            val success = state as? DetailState.SuccessChart ?: return@update state
+                            if (success.days != targetDays) return@update state
+                            val merged = mergePrependedOlderCandles(
+                                existingPoints = success.chart.chartData,
+                                olderCandles = olderCandles
+                            )
+                            if (merged.size > success.chart.chartData.size) {
+                                didExpand = true
+                                finalPointCount = merged.size
+                                success.copy(chart = success.chart.copy(chartData = merged))
+                            } else {
+                                state
+                            }
+                        }
+                        if (didExpand) {
+                            hasExpandedChartHistory = true
+                        }
+                        val canLoadMore = didExpand && finalPointCount < MAX_EXTENDED_HISTORY_POINTS
+                        _chartHistoryPagination.update {
+                            it.copy(
+                                isLoadingOlder = false,
+                                hasMoreOlderHistory = canLoadMore
+                            )
+                        }
+                    }
+                }
+            } finally {
+                val shouldRecheck = pendingWarmupRecheck
+                pendingWarmupRecheck = false
+                if (shouldRecheck && _chartHistoryPagination.value.hasMoreOlderHistory) {
+                    ensureIndicatorWarmupLoadedIfNeeded()
+                }
+            }
+        }
+    }
+
     private fun upgradeChartWithHistoricalCandlesIfNeeded(
         coinId: String,
         coinSymbol: String
@@ -3388,16 +3616,22 @@ class DetailViewModel @Inject constructor(
             if (!currentCoinId.value.equals(coinId, ignoreCase = true) || lastLoadedChartDays != targetDays) {
                 return@launch
             }
+            resetChartHistoryPaginationForNewSeries(ohlcChart.chartData)
             val loaded = DetailState.SuccessChart(ohlcChart, targetDays)
             _chart.update {
                 overlayActiveLiveDataOntoChart(coinId, loaded)
             }
+            ensureIndicatorWarmupLoadedIfNeeded()
         }
     }
 
     fun getChartById(id: String, days: Int = _selectedChartDays.value) {
+        if (id.isNotBlank() && currentCoinId.value.isBlank()) {
+            currentCoinId.value = id
+        }
         lastLoadedChartDays = days
         chartLoadJob?.cancel()
+        resetChartHistoryPaginationForNewSeries()
         chartLoadJob = viewModelScope.launch {
             _chart.update { DetailState.Loading }
             val resolvedSymbol = resolveSymbolForHistoricalCandles(id)
@@ -3412,10 +3646,12 @@ class DetailViewModel @Inject constructor(
             if (rawCoinbaseCandles != null) {
                 val coinbaseChart = rawCoinbaseCandles.toCoinChartDetailVO()
                 syncStaleSnapshotTimestamp()
+                resetChartHistoryPaginationForNewSeries(coinbaseChart.chartData)
                 val loaded = DetailState.SuccessChart(coinbaseChart, days)
                 _chart.update {
                     overlayActiveLiveDataOntoChart(id, loaded)
                 }
+                ensureIndicatorWarmupLoadedIfNeeded()
                 return@launch
             }
             useCase.getChartDetailById(id, days)
@@ -3424,10 +3660,12 @@ class DetailViewModel @Inject constructor(
                     resolveCoinGeckoAnchorVolume(result.chartData)?.let { anchorVol ->
                         coinGeckoVolumeAnchors[id.lowercase(Locale.US) to days] = anchorVol
                     }
+                    resetChartHistoryPaginationForNewSeries(result.chartData)
                     val loaded = DetailState.SuccessChart(result, days)
                     _chart.update {
                         overlayActiveLiveDataOntoChart(id, loaded)
                     }
+                    ensureIndicatorWarmupLoadedIfNeeded()
                 }
                 .onFailure {
                     syncStaleSnapshotTimestamp()
@@ -3560,10 +3798,12 @@ class DetailViewModel @Inject constructor(
                             resolveCoinGeckoAnchorVolume(result.chartData)?.let { anchorVol ->
                                 coinGeckoVolumeAnchors[id.lowercase(Locale.US) to days] = anchorVol
                             }
+                            resetChartHistoryPaginationForNewSeries(result.chartData)
                             val loaded = DetailState.SuccessChart(result, days)
                             _chart.update {
                                 overlayActiveLiveDataOntoChart(id, loaded)
                             }
+                            ensureIndicatorWarmupLoadedIfNeeded()
                         }
                         .onFailure {
                             if (_chart.value !is DetailState.SuccessChart) {
@@ -3629,6 +3869,13 @@ class DetailViewModel @Inject constructor(
         private const val LIVE_POINT_BUCKET_MS = 5_000L
         internal const val LIVE_CANDLE_BUCKET_MS = 5 * 60_000L
         private const val MAX_REALTIME_CHART_POINTS = 200
+        private const val MAX_EXTENDED_HISTORY_POINTS = 1500
+        private const val DEFAULT_SCROLL_PAGE_CANDLES = 48
+        private const val WARMUP_SAFETY_BUFFER_CANDLES = 4
+        private const val MIN_RAW_OLDER_CANDLES_PER_LOAD = 24
+        private const val MAX_RAW_SCROLL_CANDLES_PER_LOAD = 280
+        private const val MAX_RAW_WARMUP_CANDLES_PER_LOAD = 1120
+        private const val OLDER_HISTORY_RETRY_COOLDOWN_MS = 3_000L
         private const val MIN_BOOTSTRAP_CANDLES = 10
         private const val MAX_HISTORY_REPORT_CHARS = 1800
         private const val MAX_HISTORY_TURN_CHARS = 700

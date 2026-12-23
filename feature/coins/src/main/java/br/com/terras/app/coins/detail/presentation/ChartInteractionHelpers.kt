@@ -15,13 +15,17 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,6 +52,7 @@ internal const val MAX_Y_AXIS_ZOOM = 4.0f
 internal const val MAX_X_AXIS_ZOOM = 4.5f
 internal const val MAX_Y_PAN_FRACTION = 2.0f
 internal const val MAX_TRAILING_SCROLL_FRACTION = 0.5f
+internal const val LEFT_EDGE_HISTORY_TRIGGER_ITEMS = 3
 private const val Y_DRAG_ZOOM_SENSITIVITY = 0.0085f
 
 data class ZoomedYBounds(
@@ -147,6 +152,44 @@ fun resolveChartInteractionStateKey(
         return coinSymbol.orEmpty() to (selectedDays ?: 0)
     }
     return if (isLive) Unit else fallbackFirstTimestampMillis
+}
+
+/**
+ * Computes the horizontal base scale factor for the line chart so prepending older historical
+ * points expands the virtual canvas proportionally without compressing visible point spacing.
+ */
+fun computeLineBaseScaleFactor(
+    currentCount: Int,
+    anchorCount: Int,
+    scrollable: Boolean
+): Float {
+    if (!scrollable || currentCount <= 1) return 1f
+    val safeAnchor = anchorCount.coerceAtLeast(2)
+    val anchorBaseScale = when {
+        safeAnchor >= 40 -> 3.0f
+        safeAnchor >= 16 -> 2.0f
+        else -> 1.0f
+    }
+    val anchorIntervals = (safeAnchor - 1).coerceAtLeast(1).toFloat()
+    val currentIntervals = (currentCount - 1).coerceAtLeast(1).toFloat()
+    return (anchorBaseScale * (currentIntervals / anchorIntervals)).coerceAtLeast(1f)
+}
+
+/**
+ * Returns how many strictly older items were prepended before [previousFirstTimestampMillis]
+ * in [newTimestamps], or `0` if the series did not prepend older history.
+ */
+fun computePrependedItemCount(
+    previousFirstTimestampMillis: Long?,
+    newTimestamps: List<Long>
+): Int {
+    if (previousFirstTimestampMillis == null || previousFirstTimestampMillis <= 0L || newTimestamps.isEmpty()) {
+        return 0
+    }
+    val newFirst = newTimestamps.firstOrNull { it > 0L } ?: return 0
+    if (newFirst >= previousFirstTimestampMillis) return 0
+    val idx = newTimestamps.indexOfFirst { it >= previousFirstTimestampMillis }
+    return if (idx > 0) idx else 0
 }
 
 /**
@@ -401,6 +444,38 @@ fun ChartZoomResetBadge(
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.scrim
+            )
+        }
+    }
+}
+
+@Composable
+fun ChartHistoryLoadingBadge(
+    visible: Boolean,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier
+    ) {
+        val loadingCd = stringResource(R.string.chart_history_loading_cd)
+        val shape = RoundedCornerShape(6.dp)
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                .semantics { contentDescription = loadingCd }
+                .testTag("chart_history_loading_badge")
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                strokeWidth = 1.6.dp,
                 color = MaterialTheme.colorScheme.scrim
             )
         }

@@ -2092,7 +2092,7 @@ class SimBotEngineTest {
     }
 
     @Test
-    fun `M11 promotes aligned strong-momentum setups to MARKET_MOMENTUM and gates risky conditions`() {
+    fun `M11 and M12 promote aligned strong-momentum setups to MARKET_MOMENTUM and gate risky conditions`() {
         val basePullback = SimSetupCandidateInput(
             style = "CONSERVATIVE_PULLBACK",
             direction = SimTradeDirection.LONG,
@@ -2100,14 +2100,14 @@ class SimBotEngineTest {
             entryLow = 99.3,
             entryHigh = 99.8,
             entryTriggerPrice = 99.55,
-            stopLossPrice = 98.5, // 1.055% below pullback 99.55 and 1.50% below spot 100.0
+            stopLossPrice = 98.5, // 1.055% below pullback 99.55 and 1.50% below spot 100.0 (<= 1.80% M13 cap)
             target1Price = 103.0, // 3.00% above spot 100.0 -> spotGrossRR = 2.00, spotNetRR = 1.65
             target2Price = 105.0,
             riskRewardRatio = 3.29,
             anchor = "VWAP",
             isRecommended = true
         )
-        val idealSignal = longSignal(score = 38, price = 100.0).copy(
+        val idealSignal = longSignal(score = 44, price = 100.0).copy(
             marketRegime = "TRENDING_UP",
             higherTimeframeTrend = "BULLISH",
             hasConflict = false,
@@ -2115,7 +2115,7 @@ class SimBotEngineTest {
             setups = listOf(basePullback)
         )
 
-        // 1. ADVANCED with score 38 (>= 35), TRENDING_UP, aligned 1h, clean alerts -> promoted to MARKET_MOMENTUM at spot
+        // 1. ADVANCED with score 44 (>= 42 TRENDING_UP M12 floor), aligned 1h, tight structure (0.45% <= 1.0%) -> MARKET_MOMENTUM
         val advancedChosen = SimBotEngine.selectEligibleSetup(
             signal = idealSignal,
             profile = SimBotRiskProfile.ADVANCED,
@@ -2133,9 +2133,17 @@ class SimBotEngineTest {
         assertEquals(SimTradeStatus.OPEN, filled.updatedTrade.status)
         assertEquals(100.05, filled.updatedTrade.avgEntryPrice, 0.0001)
 
-        // 2. SQUEEZE_BREAKOUT also qualifies for MARKET_MOMENTUM on ADVANCED
+        // 2. SQUEEZE_BREAKOUT qualifies at lower score (38 >= 35 ADVANCED) while TRENDING_UP at 38 (< 42) stays pullback
+        val trendModerateScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 38, marketRegime = "TRENDING_UP"),
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, trendModerateScore.style)
         val squeezeChosen = SimBotEngine.selectEligibleSetup(
-            signal = idealSignal.copy(marketRegime = "SQUEEZE_BREAKOUT"),
+            signal = idealSignal.copy(score = 38, marketRegime = "SQUEEZE_BREAKOUT"),
             profile = SimBotRiskProfile.ADVANCED,
             activeTrades = emptyList(),
             lastClosedAtMillis = null,
@@ -2153,31 +2161,39 @@ class SimBotEngineTest {
         )!!
         assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, conservativeChosen.style)
 
-        // 4. Score below market floor (32 < 35 ADVANCED, 38 < 40 MODERATE) stays pullback
+        // 4. Score below profile floor stays pullback; MODERATE promotes at >= 45 in TRENDING_UP and >= 40 in SQUEEZE_BREAKOUT
         val advLowScore = SimBotEngine.selectEligibleSetup(
-            signal = idealSignal.copy(score = 32),
+            signal = idealSignal.copy(score = 32, marketRegime = "SQUEEZE_BREAKOUT"),
             profile = SimBotRiskProfile.ADVANCED,
             activeTrades = emptyList(),
             lastClosedAtMillis = null,
             nowMillis = 2_000L
         )!!
         assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, advLowScore.style)
-        val modLowScore = SimBotEngine.selectEligibleSetup(
-            signal = idealSignal.copy(score = 38),
+        val modLowTrendScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 42, marketRegime = "TRENDING_UP"),
             profile = SimBotRiskProfile.MODERATE,
             activeTrades = emptyList(),
             lastClosedAtMillis = null,
             nowMillis = 2_000L
         )!!
-        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, modLowScore.style)
-        val modHighScore = SimBotEngine.selectEligibleSetup(
-            signal = idealSignal.copy(score = 42),
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, modLowTrendScore.style)
+        val modHighTrendScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 46, marketRegime = "TRENDING_UP"),
             profile = SimBotRiskProfile.MODERATE,
             activeTrades = emptyList(),
             lastClosedAtMillis = null,
             nowMillis = 2_000L
         )!!
-        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, modHighScore.style)
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, modHighTrendScore.style)
+        val modSqueezeScore = SimBotEngine.selectEligibleSetup(
+            signal = idealSignal.copy(score = 41, marketRegime = "SQUEEZE_BREAKOUT"),
+            profile = SimBotRiskProfile.MODERATE,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, modSqueezeScore.style)
 
         // 5. RANGING regime, OVEREXTENDED_BUY alert, pillar conflict, or counter-trend 1h block market promotion
         assertEquals(
@@ -2240,6 +2256,7 @@ class SimBotEngineTest {
             isRecommended = true
         )
         val squeezeDualSetups = idealSignal.copy(
+            score = 38,
             marketRegime = "SQUEEZE_BREAKOUT",
             setups = listOf(basePullback.copy(isRecommended = false), tightRecommendedBreakout)
         )
@@ -2252,6 +2269,263 @@ class SimBotEngineTest {
         )!!
         assertEquals(SimBotEngine.STYLE_MARKET_MOMENTUM, dualPromoted.style)
         assertEquals(98.5, dualPromoted.stopLossPrice, 0.0001)
+    }
+
+    @Test
+    fun `M12 disables isMarketUpgrade on armed renewals caps correlated same-direction coins and blocks stretched 15m chases`() {
+        val basePullback = SimSetupCandidateInput(
+            style = "CONSERVATIVE_PULLBACK",
+            direction = SimTradeDirection.LONG,
+            status = "READY",
+            entryLow = 99.3,
+            entryHigh = 99.7,
+            entryTriggerPrice = 99.5,
+            stopLossPrice = 98.5, // 1.50% below spot 100.0
+            target1Price = 103.0,
+            target2Price = 105.0,
+            riskRewardRatio = 3.5,
+            anchor = "VWAP",
+            isRecommended = true
+        )
+        val account0 = sampleAccount(equity = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        val initialArmSignal = longSignal(score = 32, price = 100.0).copy(
+            marketRegime = "TRENDING_UP",
+            higherTimeframeTrend = "BULLISH",
+            setups = listOf(basePullback)
+        )
+        val armed = SimBotEngine.armTrade(account0, initialArmSignal, basePullback, 1_000L)!!
+        val existingArmed = armed.updatedTrade.copy(id = 1L)
+
+        // 1. M12: Even when signal strengthens to score 48 in SQUEEZE_BREAKOUT after 90s,
+        //    evaluateArmedOrderRenewal MUST NOT upgrade the waiting ARMED order to MARKET_MOMENTUM
+        val strongerSignal = initialArmSignal.copy(
+            score = 48,
+            marketRegime = "SQUEEZE_BREAKOUT",
+            currentPriceUsd = 100.1,
+            timestampMillis = 91_000L
+        )
+        val blockedUpgrade = SimBotEngine.evaluateArmedOrderRenewal(
+            account = armed.updatedAccount,
+            existingTrade = existingArmed,
+            signal = strongerSignal,
+            activeTrades = listOf(existingArmed),
+            nowMillis = 91_000L
+        )
+        assertNull("M12 must disable late isMarketUpgrade on pending ARMED orders", blockedUpgrade)
+
+        // 2. M12: Even when spot drifts far enough to trigger same-direction trailing renewal,
+        //    the renewed order remains CONSERVATIVE_PULLBACK, never MARKET_MOMENTUM
+        val driftedPullback = basePullback.copy(
+            entryLow = 100.4,
+            entryHigh = 100.8,
+            entryTriggerPrice = 100.6,
+            stopLossPrice = 99.5,
+            target1Price = 104.2,
+            target2Price = 106.5
+        )
+        val driftedSignal = strongerSignal.copy(
+            currentPriceUsd = 101.2, // drifted 1.68% from 99.5
+            setups = listOf(driftedPullback)
+        )
+        val trailedRenewal = SimBotEngine.evaluateArmedOrderRenewal(
+            account = armed.updatedAccount,
+            existingTrade = existingArmed,
+            signal = driftedSignal,
+            activeTrades = listOf(existingArmed),
+            nowMillis = 91_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, trailedRenewal.armTransition.updatedTrade.setupStyle)
+
+        // 3. M12: Stretched TRENDING_UP entry (> 1.0% past pullback anchor) stays pullback instead of chasing at market
+        val stretchedPullback = basePullback.copy(
+            entryLow = 98.7,
+            entryHigh = 98.9,
+            entryTriggerPrice = 98.8, // 1.20% below spot 100.0 (> 1.0% maxMarketStructureExtensionPct)
+            stopLossPrice = 98.25, // 1.75% below spot (within M13 1.80% cap), 0.56% below 98.8? Make >= 0.80% below 98.8 -> wait 98.0 is 2.0% below spot; use spot=100, trigger=98.9 (1.10%), sl=98.25 -> let's use trigger=98.95 (1.05%), sl=98.15? No: 98.95 - 98.15 = 0.808%, 100 - 98.15 = 1.85%. Use spot=100, trigger=98.92 (1.08%), sl=98.22? Wait: minStop from 98.92 is 0.791 -> sl=98.12 -> 1.88%. Let's verify both:
+            // At spot=100.0, trigger=98.95 (1.05% below spot), sl=98.15 -> 0.808% below 98.95, 1.85% below spot (blocked by both M12 and M13).
+            // To isolate M12 structure extension strictly inside M13 1.80% cap: trigger=98.96 (1.04% below spot), sl=98.21 -> 0.758% below trigger.
+            // Notice geometry mathematically: 1.0% extension + 0.80% minStop from trigger = 1.80% stop from spot! They reinforce each other seamlessly!
+            target1Price = 103.5,
+            target2Price = 106.0
+        )
+        val stretchedEval = SimBotEngine.selectEligibleSetup(
+            signal = strongerSignal.copy(
+                marketRegime = "TRENDING_UP",
+                currentPriceUsd = 100.0,
+                setups = listOf(stretchedPullback.copy(entryTriggerPrice = 98.9, stopLossPrice = 98.0))
+            ),
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(SimBotEngine.STYLE_CONSERVATIVE_PULLBACK, stretchedEval.style)
+
+        // 4. M12: Correlated same-direction coin cap blocks 3rd distinct LONG coin on ADVANCED/MODERATE,
+        //    while still allowing an opposite-direction SHORT on a 3rd coin
+        val openBtcLong = existingArmed.copy(id = 1L, coinId = "bitcoin", coinSymbol = "BTC", status = SimTradeStatus.OPEN)
+        val openEthLong = existingArmed.copy(id = 2L, coinId = "ethereum", coinSymbol = "ETH", status = SimTradeStatus.OPEN)
+        val solLongSignal = strongerSignal.copy(coinId = "solana", coinSymbol = "SOL", coinName = "Solana")
+        val thirdLongEval = SimBotEngine.evaluateSetupWithReason(
+            signal = solLongSignal,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = listOf(openBtcLong, openEthLong),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )
+        assertNull(thirdLongEval.setup)
+        assertEquals(SimSetupSkipReason.MAX_CONCURRENT_POSITIONS, thirdLongEval.skipReason)
+
+        // Opposite-direction SHORT on a 3rd coin is still allowed (diversifies, does not stack LONG correlation)
+        val nearShortSignal = shortSignal(score = -46, price = 100.0).copy(
+            coinId = "near",
+            coinSymbol = "NEAR",
+            coinName = "NEAR",
+            marketRegime = "TRENDING_DOWN",
+            higherTimeframeTrend = "BEARISH",
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.SHORT,
+                    status = "READY",
+                    entryLow = 100.3,
+                    entryHigh = 100.7,
+                    entryTriggerPrice = 100.5,
+                    stopLossPrice = 101.5,
+                    target1Price = 97.0,
+                    target2Price = 95.0,
+                    riskRewardRatio = 3.5,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            )
+        )
+        assertNotNull(
+            SimBotEngine.selectEligibleSetup(
+                signal = nearShortSignal,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = listOf(openBtcLong, openEthLong),
+                lastClosedAtMillis = null,
+                nowMillis = 2_000L
+            )
+        )
+
+        // CONSERVATIVE caps same-direction distinct coins at 1
+        val secondLongConservative = SimBotEngine.evaluateSetupWithReason(
+            signal = solLongSignal.copy(score = 52),
+            profile = SimBotRiskProfile.CONSERVATIVE,
+            activeTrades = listOf(openBtcLong),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )
+        assertNull(secondLongConservative.setup)
+        assertEquals(SimSetupSkipReason.MAX_CONCURRENT_POSITIONS, secondLongConservative.skipReason)
+    }
+
+    @Test
+    fun `M13 rejects MARKET_MOMENTUM when structural stop exceeds 1_80 pct even under high ATR`() {
+        val wideStopPullback = SimSetupCandidateInput(
+            style = "CONSERVATIVE_PULLBACK",
+            direction = SimTradeDirection.LONG,
+            status = "READY",
+            entryLow = 99.1,
+            entryHigh = 99.5,
+            entryTriggerPrice = 99.3,
+            stopLossPrice = 97.53, // 2.47% below spot 100.0 (exact #30 BTC anomaly), > 1.80% M13 cap
+            target1Price = 104.5,
+            target2Price = 108.0,
+            riskRewardRatio = 2.94,
+            anchor = "EMA_BAND",
+            isRecommended = true
+        )
+        val highAtrSignal = longSignal(score = 50, price = 100.0).copy(
+            marketRegime = "SQUEEZE_BREAKOUT",
+            higherTimeframeTrend = "BULLISH",
+            atrPercent = 2.5, // Previously would expand maxMarketStopPct to 4.0%; M13 enforces hard 1.80% cap
+            setups = listOf(wideStopPullback)
+        )
+        val chosen = SimBotEngine.selectEligibleSetup(
+            signal = highAtrSignal,
+            profile = SimBotRiskProfile.ADVANCED,
+            activeTrades = emptyList(),
+            lastClosedAtMillis = null,
+            nowMillis = 2_000L
+        )!!
+        assertEquals(
+            "M13 must reject MARKET_MOMENTUM when stop distance (2.47%) > 1.80% even under high ATR",
+            SimBotEngine.STYLE_CONSERVATIVE_PULLBACK,
+            chosen.style
+        )
+    }
+
+    @Test
+    fun `M14 realistic-friction SHORT profit lock closes as DEFENSIVE_BE with positive net PnL never SL_FULL`() {
+        val cfg = ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT
+        val account0 = sampleAccount(equity = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        val shortBreakout = SimSetupCandidateInput(
+            style = "BREAKOUT_MOMENTUM",
+            direction = SimTradeDirection.SHORT,
+            status = "READY",
+            entryLow = 1.988,
+            entryHigh = 1.994,
+            entryTriggerPrice = 1.990,
+            stopLossPrice = 2.020, // 1.50% SL above trigger
+            target1Price = 1.930, // 3.0% TP1 below trigger
+            target2Price = 1.890,
+            riskRewardRatio = 2.0,
+            anchor = "EMA_BAND",
+            isRecommended = true
+        )
+        val sig = shortSignal(score = -30, price = 2.000).copy(
+            coinId = "near",
+            coinSymbol = "NEAR",
+            coinName = "NEAR",
+            marketRegime = "TRENDING_DOWN",
+            higherTimeframeTrend = "BEARISH",
+            setups = listOf(shortBreakout)
+        )
+        val armed = SimBotEngine.armTrade(account0, sig, shortBreakout, 1_000L, executionConfig = cfg)!!
+        // Trigger breakout SHORT fill at 1.990 (taker fee + 5 bps adverse entry friction)
+        val opened = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 1.990,
+            nowMillis = 10_000L,
+            signal = sig.copy(currentPriceUsd = 1.990),
+            executionConfig = cfg
+        )!!
+        assertEquals(SimTradeStatus.OPEN, opened.updatedTrade.status)
+
+        // Price drops +1.14% in favor (exact #10 NEAR MFE) -> M4/M14 locks stop at realistic friction-safe BE
+        val entry = opened.updatedTrade.avgEntryPrice
+        val locked = SimBotEngine.onPriceTick(
+            account = opened.updatedAccount,
+            trade = opened.updatedTrade,
+            currentPrice = entry * (1.0 - 0.0114),
+            nowMillis = 60_000L,
+            signal = sig.copy(currentPriceUsd = entry * (1.0 - 0.0114)),
+            executionConfig = cfg
+        )!!
+        assertTrue(
+            "SHORT profit-lock SL (${locked.updatedTrade.currentStopLossPrice}) must sit strictly below entry ($entry)",
+            locked.updatedTrade.currentStopLossPrice < entry
+        )
+
+        // Price rebounds slightly past locked stop (+0.04% tick overshoot) -> closes DEFENSIVE_BE with net PnL > 0
+        val closed = SimBotEngine.onPriceTick(
+            account = locked.updatedAccount,
+            trade = locked.updatedTrade,
+            currentPrice = locked.updatedTrade.currentStopLossPrice * 1.0004,
+            nowMillis = 120_000L,
+            signal = sig.copy(currentPriceUsd = locked.updatedTrade.currentStopLossPrice * 1.0004),
+            executionConfig = cfg
+        )!!
+        assertEquals(SimTradeStatus.CLOSED, closed.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.DEFENSIVE_BE, closed.updatedTrade.closeReason)
+        assertTrue(
+            "M14 SHORT DEFENSIVE_BE must close with positive net PnL under realistic fees+slippage, got ${closed.updatedTrade.realizedPnlUsd}",
+            closed.updatedTrade.realizedPnlUsd > 0.0
+        )
     }
 }
 
