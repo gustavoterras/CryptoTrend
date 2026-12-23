@@ -28,6 +28,7 @@ import br.com.terras.app.feeds.presentation.FeedsActivityCompose
 import br.com.terras.app.navigation.Screen
 import br.com.terras.app.portfolio.presentation.PortfolioActivityCompose
 import br.com.terras.app.portfolio.presentation.onchain.PortfolioComparisonScreenCompose
+import br.com.terras.app.simbot.presentation.BinanceLiveReportScreen
 import br.com.terras.app.simbot.presentation.SimCalibrationReportScreen
 
 @Composable
@@ -86,6 +87,7 @@ fun NavigationGraph(
             destination.hasRoute<Screen.Portfolio>() -> "portfolio"
             destination.hasRoute<Screen.PortfolioComparison>() -> "portfolio_comparison"
             destination.hasRoute<Screen.SimBotReport>() -> "simbot_report"
+            destination.hasRoute<Screen.BinanceLiveReport>() -> "binance_live_report"
             destination.hasRoute<Screen.Feeds>() -> "feeds"
             destination.hasRoute<Screen.WebView>() -> "web_view"
             else -> return@LaunchedEffect
@@ -203,11 +205,21 @@ fun NavigationGraph(
                     navController.navigate(Screen.SimBotReport) {
                         launchSingleTop = true
                     }
+                },
+                onOpenBinanceReport = {
+                    navController.navigate(Screen.BinanceLiveReport) {
+                        launchSingleTop = true
+                    }
                 }
             )
         }
         composable<Screen.SimBotReport> {
             SimCalibrationReportScreen(
+                onBackPress = { navController.popBackStack() }
+            )
+        }
+        composable<Screen.BinanceLiveReport> {
+            BinanceLiveReportScreen(
                 onBackPress = { navController.popBackStack() }
             )
         }

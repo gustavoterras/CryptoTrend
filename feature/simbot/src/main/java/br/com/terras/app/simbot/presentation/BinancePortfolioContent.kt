@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
@@ -54,8 +53,6 @@ import br.com.terras.app.dsm.ui.component.OdometerText
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
 import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
-import br.com.terras.app.market.model.MarketCoinTarget
-import br.com.terras.app.simbot.binance.execution.BinanceAssetBalanceUi
 import br.com.terras.app.simbot.binance.execution.BinanceAssetFilter
 import br.com.terras.app.simbot.binance.network.BinanceOcoResponse
 import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
@@ -119,46 +116,11 @@ fun BinancePortfolioContent(
     val relevantSymbols = remember(trackedCoins, liveTrades) {
         BinanceAssetFilter.filterRelevantSymbols(trackedCoins, liveTrades)
     }
-    val filteredBalances = remember(snapshot?.balances, trackedCoins, liveTrades) {
-        BinanceAssetFilter.filterBalances(
-            balances = snapshot?.balances.orEmpty(),
-            trackedCoins = trackedCoins,
-            liveTrades = liveTrades
-        )
-    }
-    val balanceBySymbol = remember(filteredBalances) {
-        filteredBalances.associateBy { it.asset.trim().uppercase(Locale.US) }
-    }
-    val openPositionSymbols = remember(openPositions) {
-        openPositions.map { it.coinSymbol.trim().uppercase(Locale.US) }.toSet()
-    }
-    val trackedBySymbol = remember(trackedCoins) {
-        trackedCoins.associateBy { it.symbol.trim().uppercase(Locale.US) }
-    }
     val coinImagesById = remember(liveTrades, trackedCoins) {
         buildMap {
             trackedCoins.filter { it.imageUrl.isNotBlank() }.forEach { put(it.coinId, it.imageUrl) }
             liveTrades.filter { it.coinImageUrl.isNotBlank() }.forEach { put(it.coinId, it.coinImageUrl) }
         }
-    }
-    // Coins selected or previously traded that don't currently have an open bot position row
-    val secondarySelectedCoins = remember(relevantSymbols, openPositionSymbols, trackedBySymbol, liveTrades) {
-        relevantSymbols
-            .filter { it !in openPositionSymbols }
-            .sorted()
-            .map { sym ->
-                trackedBySymbol[sym] ?: liveTrades
-                    .firstOrNull { it.coinSymbol.equals(sym, ignoreCase = true) }
-                    ?.let { t ->
-                        MarketCoinTarget(
-                            coinId = t.coinId,
-                            symbol = t.coinSymbol.uppercase(Locale.US),
-                            name = t.coinName,
-                            imageUrl = t.coinImageUrl
-                        )
-                    }
-                    ?: MarketCoinTarget(coinId = sym.lowercase(Locale.US), symbol = sym, name = sym, imageUrl = "")
-            }
     }
 
     val filteredOcos = remember(snapshot?.openOrderLists, relevantSymbols) {
@@ -256,14 +218,15 @@ fun BinancePortfolioContent(
                     )
                 }
 
-                if (openPositions.isEmpty() && secondarySelectedCoins.isEmpty()) {
-                    item(key = "binance_assets_empty") {
+                if (openPositions.isEmpty()) {
+                    item(key = "binance_assets_empty", contentType = "binance_assets_empty") {
                         EmptyHintRow(text = stringResource(R.string.simbot_empty_assets_tab))
                     }
                 } else {
                     itemsIndexed(
                         items = openPositions,
-                        key = { _, trade -> "bin_asset_${trade.id}" }
+                        key = { _, trade -> "bin_asset_${trade.id}" },
+                        contentType = { _, _ -> "simbot_holding_row" }
                     ) { index, trade ->
                         SimBotHoldingRow(
                             trade = trade,
@@ -273,27 +236,7 @@ fun BinancePortfolioContent(
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency
                         )
-                        if (index != openPositions.lastIndex || secondarySelectedCoins.isNotEmpty()) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 18.dp),
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
-                    }
-
-                    itemsIndexed(
-                        items = secondarySelectedCoins,
-                        key = { _, coin -> "bin_tracked_${coin.coinId}" }
-                    ) { index, coin ->
-                        val bal = balanceBySymbol[coin.symbol.uppercase(Locale.US)]
-                        BinanceTrackedCoinAssetRow(
-                            coin = coin,
-                            balance = bal,
-                            onClick = { onCoinClick(coin.coinId) },
-                            coinAvatar = coinAvatar
-                        )
-                        if (index != secondarySelectedCoins.lastIndex) {
+                        if (index != openPositions.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 18.dp),
                                 thickness = 1.dp,
@@ -376,10 +319,12 @@ fun BinancePortfolioContent(
 
             2 -> {
                 item(key = "binance_evolution_tab") {
+                    val evolutionInitialEquity = vaultState.maxAllocatedCapitalUsd.takeIf { it > 0.0 } ?: totalEquity
+                    val evolutionCurrentEquity = (evolutionInitialEquity + realizedPnl + unrealizedPnl).coerceAtLeast(0.0)
                     SimBotEvolutionTabContent(
                         report = report,
-                        currentEquity = totalEquity,
-                        initialEquity = vaultState.maxAllocatedCapitalUsd,
+                        currentEquity = evolutionCurrentEquity,
+                        initialEquity = evolutionInitialEquity,
                         displayCurrency = displayCurrency
                     )
                 }
@@ -752,8 +697,12 @@ private fun BinanceAllocationSection(
             )
         }
 
-        if (freeUsdt > 0.01) {
-            val pct = (freeUsdt / denominator) * 100.0
+        if (freeUsdt > 0.01 || built.isEmpty()) {
+            val pct = if (built.isEmpty() && freeUsdt <= 0.01) {
+                100.0
+            } else {
+                (freeUsdt / denominator) * 100.0
+            }
             built += AllocationSlice(
                 id = BINANCE_CASH_SLICE_ID,
                 symbol = cashSymbol,
@@ -795,76 +744,6 @@ private fun BinanceAllocationSection(
             selectedSliceId = selectedSliceId,
             onSelectSlice = onSelectSlice
         )
-    }
-}
-
-@Composable
-private fun BinanceTrackedCoinAssetRow(
-    coin: MarketCoinTarget,
-    balance: BinanceAssetBalanceUi?,
-    onClick: () -> Unit,
-    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit
-) {
-    val symbolUpper = coin.symbol.ifBlank { coin.coinId }.uppercase(Locale.US)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp)
-            .testTag("binance_tracked_row_${coin.coinId}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.weight(1.35f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            coinAvatar(coin.imageUrl, symbolUpper, 36)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = symbolUpper,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface,
-                    maxLines = 1
-                )
-                Text(
-                    text = if (balance != null && balance.total > 0.0) {
-                        coin.name.ifBlank { symbolUpper }
-                    } else {
-                        stringResource(R.string.binance_selected_waiting_entry)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (balance != null && balance.total > 0.0) {
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = balance.total.formatCryptoQuantity(),
-                    style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.surface
-                )
-                if (balance.locked > 0.0) {
-                    Text(
-                        text = "${stringResource(R.string.binance_locked_label)}: ${balance.locked.formatCryptoQuantity()}",
-                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
-                        color = MaterialTheme.colorScheme.inversePrimary
-                    )
-                }
-            }
-        }
     }
 }
 

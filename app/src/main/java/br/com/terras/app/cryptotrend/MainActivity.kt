@@ -478,7 +478,8 @@ class MainActivity : ComponentActivity() {
                 it.hasRoute<Screen.WebView>() ||
                 it.hasRoute<Screen.PriceAlerts>() ||
                 it.hasRoute<Screen.PortfolioComparison>() ||
-                it.hasRoute<Screen.SimBotReport>()
+                it.hasRoute<Screen.SimBotReport>() ||
+                it.hasRoute<Screen.BinanceLiveReport>()
         } == true
         val isOnHome = currentDestination?.hierarchy?.any {
             it.hasRoute<Screen.CoinsList>()

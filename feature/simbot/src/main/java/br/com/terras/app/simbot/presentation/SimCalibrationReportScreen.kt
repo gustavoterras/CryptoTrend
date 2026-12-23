@@ -367,7 +367,7 @@ fun SimCalibrationReportScreen(
 }
 
 @Composable
-private fun ReportKpiGrid(
+internal fun ReportKpiGrid(
     items: List<Triple<String, String, Boolean?>>,
     modifier: Modifier = Modifier
 ) {
@@ -424,7 +424,7 @@ private fun ReportKpiGrid(
 }
 
 @Composable
-private fun EquityCurveCard(
+internal fun EquityCurveCard(
     points: List<SimEquityPoint>,
     modifier: Modifier = Modifier,
     displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
@@ -498,7 +498,7 @@ private fun EquityCurveCard(
 }
 
 @Composable
-private fun PillarEffectivenessCard(
+internal fun PillarEffectivenessCard(
     rows: List<SimPillarEffectivenessRow>,
     modifier: Modifier = Modifier,
     displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
@@ -551,7 +551,7 @@ private fun PillarEffectivenessCard(
 }
 
 @Composable
-private fun BreakdownCard(
+internal fun BreakdownCard(
     title: String,
     rows: List<SimBreakdownRow>,
     modifier: Modifier = Modifier,

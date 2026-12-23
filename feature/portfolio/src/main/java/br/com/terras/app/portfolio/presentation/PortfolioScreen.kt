@@ -168,7 +168,8 @@ fun PortfolioActivityCompose(
     onOpenComparison: () -> Unit = {},
     onCoinClick: (String) -> Unit,
     onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
-    onOpenSimBotReport: () -> Unit = {}
+    onOpenSimBotReport: () -> Unit = {},
+    onOpenBinanceReport: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
@@ -227,7 +228,8 @@ fun PortfolioActivityCompose(
         onEmptyImportRequestAi = onEmptyImportRequestAi,
         onEmptyImportConfirm = onEmptyImportConfirm,
         onEmptyImportReset = onStartEmptyImport,
-        onOpenSimBotReport = onOpenSimBotReport
+        onOpenSimBotReport = onOpenSimBotReport,
+        onOpenBinanceReport = onOpenBinanceReport
     )
 
     if (showAiSheet) {
@@ -414,7 +416,8 @@ fun PortfolioScreenContent(
     isBinanceLiveActive: Boolean = false,
     requestedSimulatedTab: Boolean? = null,
     onConsumeRequestedSimulatedTab: () -> Unit = {},
-    onOpenSimBotReport: () -> Unit = {}
+    onOpenSimBotReport: () -> Unit = {},
+    onOpenBinanceReport: () -> Unit = {}
 ) {
     val addFabBackdrop = rememberLiquidGlassBackdropState()
     var selectedTab by rememberSaveable { mutableStateOf(PortfolioTabMode.PERSONAL) }
@@ -460,6 +463,19 @@ fun PortfolioScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
+                                IconButton(
+                                    onClick = onOpenBinanceReport,
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("binance_topbar_report_btn")
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
+                                        contentDescription = stringResource(R.string.simbot_action_report),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = { showBinanceControlSheet = true },
                                     modifier = Modifier

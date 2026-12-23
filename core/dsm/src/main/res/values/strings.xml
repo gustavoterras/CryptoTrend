@@ -1253,4 +1253,21 @@
     <string name="binance_auth_desc">Authenticate to confirm real Binance Spot vault setup or emergency action.</string>
     <string name="binance_cancel">Cancel</string>
     <string name="binance_report_usd_note">CSV/JSON exports remain in USD</string>
+    <string name="binance_report_integration_title">Integration monitoring</string>
+    <string name="binance_report_sync_now">Sync</string>
+    <string name="binance_report_connection_label">Connection</string>
+    <string name="binance_report_bot_status_label">Bot status</string>
+    <string name="binance_report_bot_active">Active</string>
+    <string name="binance_report_bot_paused">Paused</string>
+    <string name="binance_report_signature_label">Signature</string>
+    <string name="binance_report_last_sync_label">Last sync</string>
+    <string name="binance_report_never_synced">Not synced yet</string>
+    <string name="binance_report_free_usdt_label">Free USDT</string>
+    <string name="binance_report_locked_usdt_label">In orders (USDT)</string>
+    <string name="binance_report_active_orders_label">Live activity</string>
+    <string name="binance_report_active_orders_value">%1$d pos · %2$d orders · %3$d OCO</string>
+    <string name="binance_report_monitored_coins_label">Monitored coins</string>
+    <string name="binance_report_empty_title">No closed Binance trades yet</string>
+    <string name="binance_report_empty_subtitle">Keep the integration active to track live fills, equity curves, and pillar diagnostics. You can already export the JSON snapshot above.</string>
+    <string name="binance_report_export_chooser">Export Binance integration report</string>
 </resources>

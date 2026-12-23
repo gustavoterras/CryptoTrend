@@ -1253,4 +1253,21 @@
     <string name="binance_auth_desc">Autentique-se para confirmar a configuração do cofre real Binance ou uma ação de emergência.</string>
     <string name="binance_cancel">Cancelar</string>
     <string name="binance_report_usd_note">Exportações CSV/JSON permanecem em USD</string>
+    <string name="binance_report_integration_title">Monitoramento da integração</string>
+    <string name="binance_report_sync_now">Sincronizar</string>
+    <string name="binance_report_connection_label">Conexão</string>
+    <string name="binance_report_bot_status_label">Status do bot</string>
+    <string name="binance_report_bot_active">Ativo</string>
+    <string name="binance_report_bot_paused">Pausado</string>
+    <string name="binance_report_signature_label">Assinatura</string>
+    <string name="binance_report_last_sync_label">Última sincronização</string>
+    <string name="binance_report_never_synced">Ainda não sincronizado</string>
+    <string name="binance_report_free_usdt_label">USDT livre</string>
+    <string name="binance_report_locked_usdt_label">Em ordens (USDT)</string>
+    <string name="binance_report_active_orders_label">Atividade ao vivo</string>
+    <string name="binance_report_active_orders_value">%1$d pos · %2$d ordens · %3$d OCO</string>
+    <string name="binance_report_monitored_coins_label">Moedas monitoradas</string>
+    <string name="binance_report_empty_title">Nenhum trade fechado na Binance</string>
+    <string name="binance_report_empty_subtitle">Mantenha a integração ativa para acompanhar execuções reais, curva de patrimônio e diagnóstico dos pilares. Você já pode exportar o JSON de monitoramento acima.</string>
+    <string name="binance_report_export_chooser">Exportar relatório de integração Binance</string>
 </resources>

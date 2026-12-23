@@ -10,6 +10,7 @@ import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.market.network.MarketCoinCatalogService
 import br.com.terras.app.simbot.binance.execution.BinanceLiveAccountSnapshot
+import br.com.terras.app.simbot.binance.execution.BinanceLiveReportExporter
 import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
@@ -19,6 +20,7 @@ import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimCalibrationReport
 import br.com.terras.app.simbot.domain.SimCalibrationReportBuilder
+import br.com.terras.app.simbot.domain.SimReportFilter
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -92,13 +94,18 @@ class BinanceLiveViewModel @Inject constructor(
     val coinPickerState: StateFlow<SimBotCoinPickerState> = _coinPickerState.asStateFlow()
     private var coinSearchJob: Job? = null
 
+    private val _reportFilter = MutableStateFlow(SimReportFilter())
+    val reportFilter: StateFlow<SimReportFilter> = _reportFilter.asStateFlow()
+
     val report: StateFlow<SimCalibrationReport> = combine(
         liveTrades,
-        vaultState
-    ) { trades, vault ->
+        vaultState,
+        _reportFilter
+    ) { trades, vault, filter ->
         SimCalibrationReportBuilder.build(
             allTrades = trades,
-            initialEquityUsd = vault.maxAllocatedCapitalUsd.takeIf { it > 0.0 } ?: 1.0
+            initialEquityUsd = vault.maxAllocatedCapitalUsd.takeIf { it > 0.0 } ?: 1.0,
+            filter = filter
         )
     }
         .flowOn(Dispatchers.Default)
@@ -110,6 +117,20 @@ class BinanceLiveViewModel @Inject constructor(
                 initialEquityUsd = 1.0
             )
         )
+
+    fun updateReportFilter(transform: (SimReportFilter) -> SimReportFilter) {
+        _reportFilter.value = transform(_reportFilter.value)
+    }
+
+    fun exportCsv(): String = BinanceLiveReportExporter.exportCsv(report.value.filteredTrades)
+
+    fun exportJson(): String = BinanceLiveReportExporter.exportJson(
+        report = report.value,
+        vaultState = vaultState.value,
+        healthStatus = healthStatus.value,
+        snapshot = accountSnapshot.value,
+        allLiveTrades = liveTrades.value
+    )
 
     private val _isBusyAction = MutableStateFlow(false)
     val isBusyAction: StateFlow<Boolean> = _isBusyAction.asStateFlow()
