@@ -28,6 +28,7 @@ interface SimBotRepository {
     suspend fun saveAccount(account: SimBotAccount)
 
     fun observeAllTrades(): Flow<List<SimulatedTrade>>
+    fun observeLiveTrades(): Flow<List<SimulatedTrade>> = kotlinx.coroutines.flow.flowOf(emptyList())
     fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>>
     fun observeActiveTrades(): Flow<List<SimulatedTrade>>
     suspend fun getActiveTrades(): List<SimulatedTrade>
@@ -84,6 +85,9 @@ class SimBotRepositoryImpl @Inject constructor(
 
     override fun observeAllTrades(): Flow<List<SimulatedTrade>> =
         dao.observeAllTrades().map { list -> list.map { it.toDomain() } }
+
+    override fun observeLiveTrades(): Flow<List<SimulatedTrade>> =
+        dao.observeLiveTrades().map { list -> list.map { it.toDomain() } }
 
     override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
         dao.observeTradesByCoin(coinId).map { list -> list.map { it.toDomain() } }
@@ -261,7 +265,14 @@ class SimBotRepositoryImpl @Inject constructor(
             tp1Fraction = tp1Fraction,
             isArchivedSession = isArchivedSession,
             clientOrderId = clientOrderId,
-            exchangeOrderId = exchangeOrderId
+            exchangeOrderId = exchangeOrderId,
+            executionMode = executionMode,
+            orderListId = orderListId,
+            tp1OrderListId = tp1OrderListId,
+            tp2OrderListId = tp2OrderListId,
+            commissionAsset = commissionAsset,
+            commissionAmount = commissionAmount,
+            syncStatus = syncStatus
         )
     }
 
@@ -316,7 +327,14 @@ class SimBotRepositoryImpl @Inject constructor(
         tp1Fraction = tp1Fraction,
         isArchivedSession = isArchivedSession,
         clientOrderId = clientOrderId,
-        exchangeOrderId = exchangeOrderId
+        exchangeOrderId = exchangeOrderId,
+        executionMode = executionMode,
+        orderListId = orderListId,
+        tp1OrderListId = tp1OrderListId,
+        tp2OrderListId = tp2OrderListId,
+        commissionAsset = commissionAsset,
+        commissionAmount = commissionAmount,
+        syncStatus = syncStatus
     )
 
     private fun SimulatedLedgerEntryEntity.toDomain() = SimulatedLedgerEntry(

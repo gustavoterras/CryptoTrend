@@ -2,6 +2,10 @@ package br.com.terras.app.simbot.di
 
 import android.content.Context
 import androidx.room.Room
+import br.com.terras.app.simbot.binance.vault.AndroidKeystoreSecretCipher
+import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
+import br.com.terras.app.simbot.binance.vault.DataStoreBinanceVaultStore
+import br.com.terras.app.simbot.binance.vault.SecretCipher
 import br.com.terras.app.simbot.data.SimBotDao
 import br.com.terras.app.simbot.data.SimBotDatabase
 import br.com.terras.app.simbot.data.SimBotRepository
@@ -31,7 +35,11 @@ object SimBotDatabaseModule {
         SimBotDatabase::class.java,
         "simbot_isolated.db"
     )
-        .addMigrations(SimBotDatabase.MIGRATION_1_2, SimBotDatabase.MIGRATION_2_3)
+        .addMigrations(
+            SimBotDatabase.MIGRATION_1_2,
+            SimBotDatabase.MIGRATION_2_3,
+            SimBotDatabase.MIGRATION_3_4
+        )
         .build()
 
     @Provides
@@ -61,4 +69,16 @@ abstract class SimBotBindingModule {
     abstract fun bindExchangeExecutionGateway(
         impl: SimulatedExchangeExecutionGateway
     ): ExchangeExecutionGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindSecretCipher(
+        impl: AndroidKeystoreSecretCipher
+    ): SecretCipher
+
+    @Binds
+    @Singleton
+    abstract fun bindBinanceVaultStore(
+        impl: DataStoreBinanceVaultStore
+    ): BinanceVaultStore
 }

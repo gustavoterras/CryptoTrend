@@ -38,7 +38,12 @@ dependencies {
     implementation(project(":data:coingecko"))
 
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.websockets)
+    implementation(libs.ktor.client.negotiation)
     implementation(libs.ktor.serialization)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.dagger.hilt.core)
     ksp(libs.dagger.hilt.compiler)
     implementation(libs.lottie.compose)

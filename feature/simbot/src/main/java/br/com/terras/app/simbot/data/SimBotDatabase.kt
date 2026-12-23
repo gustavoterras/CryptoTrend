@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SimPairLockEntity::class,
         SimCoinCooldownEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class SimBotDatabase : RoomDatabase() {
@@ -59,6 +59,21 @@ abstract class SimBotDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_sim_coin_cooldowns_cooldownUntilMillis` ON `sim_coin_cooldowns` (`cooldownUntilMillis`)"
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `executionMode` TEXT NOT NULL DEFAULT 'SIMULATED'")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `orderListId` INTEGER")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `tp1OrderListId` INTEGER")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `tp2OrderListId` INTEGER")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `commissionAsset` TEXT")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `commissionAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `syncStatus` TEXT NOT NULL DEFAULT 'SYNCED'")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sim_trades_executionMode` ON `sim_trades` (`executionMode`)"
                 )
             }
         }

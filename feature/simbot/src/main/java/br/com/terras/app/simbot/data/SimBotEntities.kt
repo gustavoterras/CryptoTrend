@@ -24,7 +24,8 @@ data class SimBotAccountEntity(
         Index(value = ["coinId"]),
         Index(value = ["status"]),
         Index(value = ["createdAtMillis"]),
-        Index(value = ["isArchivedSession"])
+        Index(value = ["isArchivedSession"]),
+        Index(value = ["executionMode"])
     ]
 )
 data class SimulatedTradeEntity(
@@ -78,7 +79,14 @@ data class SimulatedTradeEntity(
     val tp1Fraction: Double,
     val isArchivedSession: Boolean,
     val clientOrderId: String? = null,
-    val exchangeOrderId: String? = null
+    val exchangeOrderId: String? = null,
+    val executionMode: String = "SIMULATED",
+    val orderListId: Long? = null,
+    val tp1OrderListId: Long? = null,
+    val tp2OrderListId: Long? = null,
+    val commissionAsset: String? = null,
+    val commissionAmount: Double = 0.0,
+    val syncStatus: String = "SYNCED"
 )
 
 @Entity(

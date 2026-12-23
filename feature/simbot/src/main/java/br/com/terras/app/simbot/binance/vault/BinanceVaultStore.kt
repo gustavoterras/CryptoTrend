@@ -1,0 +1,206 @@
+package br.com.terras.app.simbot.binance.vault
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.nio.charset.StandardCharsets
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.binanceVaultDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "cryptotrend_binance_vault"
+)
+
+interface BinanceVaultStore {
+    val state: StateFlow<BinanceVaultState>
+    suspend fun saveCredentials(
+        credentials: BinanceCredentials,
+        verifiedAtMillis: Long,
+        maxAllocatedCapitalUsd: Double,
+        profile: SimBotRiskProfile,
+        riskAckAcceptedAtMillis: Long
+    )
+    suspend fun loadCredentials(): BinanceCredentials?
+    suspend fun updateLiveConfig(
+        maxAllocatedCapitalUsd: Double? = null,
+        profile: SimBotRiskProfile? = null,
+        isLiveBotActive: Boolean? = null,
+        lastReconciledAtMillis: Long? = null,
+        lastPauseReason: String? = null
+    )
+    suspend fun revokeAndClear()
+}
+
+@Serializable
+private data class SerializedVaultSecret(
+    val apiKey: String,
+    val secretBase64: String,
+    val signatureType: String
+)
+
+@Singleton
+class DataStoreBinanceVaultStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val cipher: SecretCipher
+) : BinanceVaultStore {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val _state = MutableStateFlow(BinanceVaultState())
+    override val state: StateFlow<BinanceVaultState> = _state.asStateFlow()
+
+    init {
+        scope.launch {
+            context.binanceVaultDataStore.data.collect { prefs ->
+                _state.value = mapPrefsToState(prefs)
+            }
+        }
+    }
+
+    override suspend fun saveCredentials(
+        credentials: BinanceCredentials,
+        verifiedAtMillis: Long,
+        maxAllocatedCapitalUsd: Double,
+        profile: SimBotRiskProfile,
+        riskAckAcceptedAtMillis: Long
+    ) {
+        val secretBytes = credentials.copySecretBytes()
+        val plaintextBytes = try {
+            val payload = SerializedVaultSecret(
+                apiKey = credentials.apiKey.trim(),
+                secretBase64 = java.util.Base64.getEncoder().encodeToString(secretBytes),
+                signatureType = credentials.signatureType.storageKey
+            )
+            json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
+        } finally {
+            secretBytes.fill(0)
+        }
+        val encrypted = try {
+            cipher.encrypt(plaintextBytes)
+        } finally {
+            plaintextBytes.fill(0)
+        }
+        val fingerprint = credentials.apiKey.trim().takeLast(4)
+        context.binanceVaultDataStore.edit { prefs ->
+            prefs[KEY_CIPHERTEXT] = encrypted.ciphertextBase64
+            prefs[KEY_IV] = encrypted.ivBase64
+            prefs[KEY_CONFIGURED] = true
+            prefs[KEY_FINGERPRINT] = fingerprint
+            prefs[KEY_SIGNATURE_TYPE] = credentials.signatureType.storageKey
+            prefs[KEY_PERMISSIONS_VERIFIED_AT] = verifiedAtMillis
+            prefs[KEY_WITHDRAWALS_DISABLED] = true
+            prefs[KEY_MAX_CAPITAL_USD] = maxAllocatedCapitalUsd.coerceAtLeast(0.0)
+            prefs[KEY_QUOTE_ASSET] = "USDT"
+            prefs[KEY_PROFILE] = profile.name
+            prefs[KEY_RISK_ACK_AT] = riskAckAcceptedAtMillis
+            prefs[KEY_LIVE_ACTIVE] = true
+            prefs.remove(KEY_PAUSE_REASON)
+        }
+        _state.value = mapPrefsToState(context.binanceVaultDataStore.data.first())
+    }
+
+    override suspend fun loadCredentials(): BinanceCredentials? {
+        val prefs = context.binanceVaultDataStore.data.first()
+        val ciphertext = prefs[KEY_CIPHERTEXT] ?: return null
+        val iv = prefs[KEY_IV] ?: return null
+        val decrypted = runCatching {
+            cipher.decrypt(EncryptedPayload(ciphertextBase64 = ciphertext, ivBase64 = iv))
+        }.getOrNull() ?: return null
+        return try {
+            val payload = json.decodeFromString<SerializedVaultSecret>(String(decrypted, StandardCharsets.UTF_8))
+            val secretBytes = java.util.Base64.getDecoder().decode(payload.secretBase64)
+            BinanceCredentials(
+                apiKey = payload.apiKey,
+                secretBytes = secretBytes,
+                signatureType = BinanceSignatureType.fromStorage(payload.signatureType)
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            decrypted.fill(0)
+        }
+    }
+
+    override suspend fun updateLiveConfig(
+        maxAllocatedCapitalUsd: Double?,
+        profile: SimBotRiskProfile?,
+        isLiveBotActive: Boolean?,
+        lastReconciledAtMillis: Long?,
+        lastPauseReason: String?
+    ) {
+        context.binanceVaultDataStore.edit { prefs ->
+            maxAllocatedCapitalUsd?.let { prefs[KEY_MAX_CAPITAL_USD] = it.coerceAtLeast(0.0) }
+            profile?.let { prefs[KEY_PROFILE] = it.name }
+            isLiveBotActive?.let { prefs[KEY_LIVE_ACTIVE] = it }
+            lastReconciledAtMillis?.let { prefs[KEY_LAST_RECONCILED_AT] = it }
+            if (lastPauseReason != null) {
+                prefs[KEY_PAUSE_REASON] = lastPauseReason
+            } else if (isLiveBotActive == true) {
+                prefs.remove(KEY_PAUSE_REASON)
+            }
+        }
+    }
+
+    override suspend fun revokeAndClear() {
+        context.binanceVaultDataStore.edit { prefs -> prefs.clear() }
+        cipher.deleteKey()
+        _state.value = BinanceVaultState()
+    }
+
+    private fun mapPrefsToState(prefs: Preferences): BinanceVaultState {
+        val configured = prefs[KEY_CONFIGURED] == true && !prefs[KEY_CIPHERTEXT].isNullOrBlank()
+        val profileName = prefs[KEY_PROFILE]
+        val profile = SimBotRiskProfile.entries.firstOrNull { it.name == profileName }
+            ?: SimBotRiskProfile.MODERATE
+        return BinanceVaultState(
+            isConfigured = configured,
+            keyFingerprint = prefs[KEY_FINGERPRINT].orEmpty(),
+            signatureType = BinanceSignatureType.fromStorage(prefs[KEY_SIGNATURE_TYPE]),
+            permissionsVerifiedAtMillis = prefs[KEY_PERMISSIONS_VERIFIED_AT],
+            withdrawalsDisabledConfirmed = prefs[KEY_WITHDRAWALS_DISABLED] == true,
+            maxAllocatedCapitalUsd = prefs[KEY_MAX_CAPITAL_USD] ?: 0.0,
+            quoteAsset = prefs[KEY_QUOTE_ASSET] ?: "USDT",
+            profile = profile,
+            isLiveBotActive = configured && prefs[KEY_LIVE_ACTIVE] == true,
+            riskAckAcceptedAtMillis = prefs[KEY_RISK_ACK_AT],
+            lastReconciledAtMillis = prefs[KEY_LAST_RECONCILED_AT],
+            lastPauseReason = prefs[KEY_PAUSE_REASON]
+        )
+    }
+
+    private companion object {
+        val KEY_CIPHERTEXT = stringPreferencesKey("vault_ciphertext")
+        val KEY_IV = stringPreferencesKey("vault_iv")
+        val KEY_CONFIGURED = booleanPreferencesKey("vault_configured")
+        val KEY_FINGERPRINT = stringPreferencesKey("vault_fingerprint")
+        val KEY_SIGNATURE_TYPE = stringPreferencesKey("vault_sig_type")
+        val KEY_PERMISSIONS_VERIFIED_AT = longPreferencesKey("vault_perm_verified_at")
+        val KEY_WITHDRAWALS_DISABLED = booleanPreferencesKey("vault_withdrawals_disabled")
+        val KEY_MAX_CAPITAL_USD = doublePreferencesKey("vault_max_capital_usd")
+        val KEY_QUOTE_ASSET = stringPreferencesKey("vault_quote_asset")
+        val KEY_PROFILE = stringPreferencesKey("vault_profile")
+        val KEY_RISK_ACK_AT = longPreferencesKey("vault_risk_ack_at")
+        val KEY_LIVE_ACTIVE = booleanPreferencesKey("vault_live_active")
+        val KEY_LAST_RECONCILED_AT = longPreferencesKey("vault_last_reconciled_at")
+        val KEY_PAUSE_REASON = stringPreferencesKey("vault_pause_reason")
+    }
+}

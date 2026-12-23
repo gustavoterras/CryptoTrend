@@ -481,7 +481,14 @@ data class SimulatedTrade(
     val tp1Fraction: Double,
     val isArchivedSession: Boolean = false,
     val clientOrderId: String? = null,
-    val exchangeOrderId: String? = null
+    val exchangeOrderId: String? = null,
+    val executionMode: String = "SIMULATED",
+    val orderListId: Long? = null,
+    val tp1OrderListId: Long? = null,
+    val tp2OrderListId: Long? = null,
+    val commissionAsset: String? = null,
+    val commissionAmount: Double = 0.0,
+    val syncStatus: String = "SYNCED"
 ) {
     fun unrealizedPnlUsd(currentPrice: Double): Double {
         if (!status.isPositionOpen || remainingQuantity <= 0.0 || !currentPrice.isFinite() || currentPrice <= 0.0) {

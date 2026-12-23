@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,19 +36,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +111,10 @@ import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.TrendColor
+import br.com.terras.app.simbot.presentation.BinanceControlSheet
+import br.com.terras.app.simbot.presentation.BinanceLiveViewModel
+import br.com.terras.app.simbot.presentation.BinancePortfolioContent
+import br.com.terras.app.simbot.presentation.BinanceVaultWizardSheet
 import br.com.terras.app.simbot.presentation.SimBotPortfolioContent
 import br.com.terras.app.simbot.presentation.SimBotViewModel
 import br.com.terras.app.dsm.ui.component.liquidGlassBackdropSource
@@ -151,6 +162,7 @@ fun PortfolioActivityCompose(
     viewModel: PortfolioViewModel = hiltViewModel(),
     onChainViewModel: OnChainWalletViewModel = hiltViewModel(),
     simBotViewModel: SimBotViewModel = hiltViewModel(),
+    binanceLiveViewModel: BinanceLiveViewModel = hiltViewModel(),
     requestedSimulatedTab: Boolean? = null,
     onConsumeRequestedSimulatedTab: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
@@ -161,6 +173,8 @@ fun PortfolioActivityCompose(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchOnlyState by onChainViewModel.watchOnlyState.collectAsStateWithLifecycle()
     val isSimBotActive by simBotViewModel.isBotActive.collectAsStateWithLifecycle()
+    val isBinanceConnected by binanceLiveViewModel.isBinanceConnected.collectAsStateWithLifecycle()
+    val binanceVaultState by binanceLiveViewModel.vaultState.collectAsStateWithLifecycle()
     val isTransactionEditorOpen by remember(viewModel) {
         viewModel.editorState.map { it.isOpen }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
@@ -198,6 +212,8 @@ fun PortfolioActivityCompose(
         watchOnlyState = watchOnlyState,
         isAddTransactionOpen = isTransactionEditorOpen,
         isSimBotActive = isSimBotActive,
+        isBinanceConnected = isBinanceConnected,
+        isBinanceLiveActive = binanceVaultState.isLiveBotActive,
         requestedSimulatedTab = requestedSimulatedTab,
         onConsumeRequestedSimulatedTab = onConsumeRequestedSimulatedTab,
         onIntent = onIntent,
@@ -394,19 +410,34 @@ fun PortfolioScreenContent(
     onEmptyImportConfirm: () -> Unit = {},
     onEmptyImportReset: () -> Unit = {},
     isSimBotActive: Boolean = false,
+    isBinanceConnected: Boolean = false,
+    isBinanceLiveActive: Boolean = false,
     requestedSimulatedTab: Boolean? = null,
     onConsumeRequestedSimulatedTab: () -> Unit = {},
     onOpenSimBotReport: () -> Unit = {}
 ) {
     val addFabBackdrop = rememberLiquidGlassBackdropState()
-    var isSimulatedTab by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(PortfolioTabMode.PERSONAL) }
+    var showPersonalSettingsSheet by remember { mutableStateOf(false) }
     var showSimBotSettingsSheet by remember { mutableStateOf(false) }
+    var showBinanceControlSheet by remember { mutableStateOf(false) }
+    var showBinanceWizardFromPersonal by remember { mutableStateOf(false) }
+    var showBinanceControlsFromPersonal by remember { mutableStateOf(false) }
 
     LaunchedEffect(requestedSimulatedTab) {
         val target = requestedSimulatedTab ?: return@LaunchedEffect
-        isSimulatedTab = target
+        selectedTab = if (target) PortfolioTabMode.SIMULATED else PortfolioTabMode.PERSONAL
         onConsumeRequestedSimulatedTab()
     }
+
+    LaunchedEffect(isBinanceConnected) {
+        if (!isBinanceConnected && selectedTab == PortfolioTabMode.BINANCE) {
+            selectedTab = PortfolioTabMode.PERSONAL
+        }
+    }
+
+    val isSimulatedTab = selectedTab == PortfolioTabMode.SIMULATED
+    val isBinanceTab = selectedTab == PortfolioTabMode.BINANCE && isBinanceConnected
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -415,12 +446,36 @@ fun PortfolioScreenContent(
                 title = stringResource(R.string.nav_portfolio),
                 centerContent = {
                     PortfolioModeSwitcher(
-                        isSimulated = isSimulatedTab,
+                        selectedTab = selectedTab,
                         isBotActive = isSimBotActive,
-                        onSelectSimulated = { isSimulatedTab = it }
+                        isBinanceConnected = isBinanceConnected,
+                        isBinanceLiveActive = isBinanceLiveActive,
+                        onSelectTab = { selectedTab = it }
                     )
                 },
                 trailingAction = when {
+                    isBinanceTab -> {
+                        {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { showBinanceControlSheet = true },
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("binance_topbar_controls_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = stringResource(R.string.binance_controls_cd),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     isSimulatedTab -> {
                         {
                             Row(
@@ -456,37 +511,27 @@ fun PortfolioScreenContent(
                             }
                         }
                     }
-                    uiState is PortfolioUiState.Content -> {
+                    else -> {
                         {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                AnimatedAiButton(
-                                    onClick = onOpenAiAnalysis,
-                                    testTag = "portfolio_ai_analysis_button"
-                                )
+                                if (uiState is PortfolioUiState.Content) {
+                                    AnimatedAiButton(
+                                        onClick = onOpenAiAnalysis,
+                                        testTag = "portfolio_ai_analysis_button"
+                                    )
+                                }
                                 IconButton(
-                                    onClick = { onIntent(PortfolioIntent.TogglePrivacyMode) },
+                                    onClick = { showPersonalSettingsSheet = true },
                                     modifier = Modifier
                                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("portfolio_privacy_toggle")
+                                        .testTag("portfolio_topbar_settings_btn")
                                 ) {
                                     Icon(
-                                        painter = painterResource(
-                                            id = if (uiState.isPrivacyMode) {
-                                                R.drawable.ic_visibility_off_24dp
-                                            } else {
-                                                R.drawable.ic_visibility_24dp
-                                            }
-                                        ),
-                                        contentDescription = stringResource(
-                                            if (uiState.isPrivacyMode) {
-                                                R.string.portfolio_privacy_show_cd
-                                            } else {
-                                                R.string.portfolio_privacy_hide_cd
-                                            }
-                                        ),
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = stringResource(R.string.portfolio_settings_cd),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(21.dp)
                                     )
@@ -494,12 +539,11 @@ fun PortfolioScreenContent(
                             }
                         }
                     }
-                    else -> null
                 }
             )
         },
         floatingActionButton = {
-            if (!isSimulatedTab && uiState is PortfolioUiState.Content) {
+            if (selectedTab == PortfolioTabMode.PERSONAL && uiState is PortfolioUiState.Content) {
                 AnimatedAddFab(
                     onClick = { onIntent(PortfolioIntent.OpenNewTransaction()) },
                     isSelected = isAddTransactionOpen,
@@ -514,20 +558,33 @@ fun PortfolioScreenContent(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(
                     state = addFabBackdrop,
-                    enabled = !isSimulatedTab && uiState is PortfolioUiState.Content
+                    enabled = selectedTab == PortfolioTabMode.PERSONAL && uiState is PortfolioUiState.Content
                 )
                 .liquidGlassScrollSync(
                     state = addFabBackdrop,
-                    enabled = !isSimulatedTab && uiState is PortfolioUiState.Content
+                    enabled = selectedTab == PortfolioTabMode.PERSONAL && uiState is PortfolioUiState.Content
                 )
         ) {
-            if (isSimulatedTab) {
+            if (isBinanceTab) {
+                BinancePortfolioContent(
+                    topPadding = innerPadding.calculateTopPadding(),
+                    showControlSheet = showBinanceControlSheet,
+                    onDismissControlSheet = { showBinanceControlSheet = false },
+                    onVaultRevoked = {
+                        showBinanceControlSheet = false
+                        selectedTab = PortfolioTabMode.PERSONAL
+                    }
+                )
+            } else if (isSimulatedTab) {
                 SimBotPortfolioContent(
                     topPadding = innerPadding.calculateTopPadding(),
                     onOpenReport = onOpenSimBotReport,
                     onCoinClick = onCoinClick,
                     showSettingsSheet = showSimBotSettingsSheet,
                     onDismissSettingsSheet = { showSimBotSettingsSheet = false },
+                    onBinanceConnected = {
+                        selectedTab = PortfolioTabMode.BINANCE
+                    },
                     coinAvatar = { imageUrl, symbol, sizeDp ->
                         CoinAvatar(
                             imageUrl = imageUrl,
@@ -574,16 +631,211 @@ fun PortfolioScreenContent(
             }
         }
     }
+
+    if (showPersonalSettingsSheet) {
+        val contentState = uiState as? PortfolioUiState.Content
+        PersonalPortfolioSettingsSheet(
+            showPrivacyToggle = contentState != null,
+            isPrivacyMode = contentState?.isPrivacyMode == true,
+            onTogglePrivacy = {
+                onIntent(PortfolioIntent.TogglePrivacyMode)
+                showPersonalSettingsSheet = false
+            },
+            onOpenBinanceIntegration = {
+                showPersonalSettingsSheet = false
+                if (isBinanceConnected) {
+                    showBinanceControlsFromPersonal = true
+                } else {
+                    showBinanceWizardFromPersonal = true
+                }
+            },
+            onDismiss = { showPersonalSettingsSheet = false }
+        )
+    }
+
+    if (showBinanceWizardFromPersonal) {
+        BinanceVaultWizardSheet(
+            onConnected = {
+                showBinanceWizardFromPersonal = false
+                selectedTab = PortfolioTabMode.BINANCE
+            },
+            onDismiss = { showBinanceWizardFromPersonal = false }
+        )
+    }
+
+    if (showBinanceControlsFromPersonal) {
+        PersonalBinanceControlSheetHost(
+            onDismiss = { showBinanceControlsFromPersonal = false },
+            onVaultRevoked = {
+                showBinanceControlsFromPersonal = false
+                if (selectedTab == PortfolioTabMode.BINANCE) {
+                    selectedTab = PortfolioTabMode.PERSONAL
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonalPortfolioSettingsSheet(
+    showPrivacyToggle: Boolean,
+    isPrivacyMode: Boolean,
+    onTogglePrivacy: () -> Unit,
+    onOpenBinanceIntegration: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier
+            .padding(top = statusBarTopPadding)
+            .testTag("personal_portfolio_settings_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .align(Alignment.CenterHorizontally)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.portfolio_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (showPrivacyToggle) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onTogglePrivacy)
+                        .padding(vertical = 8.dp)
+                        .testTag("portfolio_privacy_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            id = if (isPrivacyMode) {
+                                R.drawable.ic_visibility_off_24dp
+                            } else {
+                                R.drawable.ic_visibility_24dp
+                            }
+                        ),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.scrim,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (isPrivacyMode) {
+                                R.string.portfolio_settings_privacy_show
+                            } else {
+                                R.string.portfolio_settings_privacy_hide
+                            }
+                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenBinanceIntegration)
+                    .padding(vertical = 8.dp)
+                    .testTag("personal_settings_binance_integration_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_binance_24dp),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.inversePrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.drawer_binance_integration_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonalBinanceControlSheetHost(
+    onDismiss: () -> Unit,
+    onVaultRevoked: () -> Unit,
+    viewModel: BinanceLiveViewModel = hiltViewModel()
+) {
+    val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
+    val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
+
+    BinanceControlSheet(
+        vaultState = vaultState,
+        displayCurrency = displayCurrency,
+        isBusy = isBusy,
+        onReconcileNow = viewModel::reconcileNow,
+        onToggleActive = viewModel::toggleLiveEntries,
+        onUpdateMaxCapital = viewModel::updateMaxCapital,
+        onEmergencyCloseAll = { viewModel.emergencyCloseAll() },
+        onRevokeVault = { viewModel.revokeVault(onRevoked = onVaultRevoked) },
+        onDismiss = onDismiss
+    )
+}
+
+private enum class PortfolioTabMode {
+    PERSONAL,
+    SIMULATED,
+    BINANCE
 }
 
 @Composable
 private fun PortfolioModeSwitcher(
-    isSimulated: Boolean,
+    selectedTab: PortfolioTabMode,
     isBotActive: Boolean,
-    onSelectSimulated: (Boolean) -> Unit
+    isBinanceConnected: Boolean,
+    isBinanceLiveActive: Boolean,
+    onSelectTab: (PortfolioTabMode) -> Unit
 ) {
     val realCd = stringResource(R.string.simbot_mode_real_cd)
     val botCd = stringResource(R.string.simbot_mode_bot_cd)
+    val binanceCd = stringResource(R.string.binance_tab_cd)
+    val isPersonal = selectedTab == PortfolioTabMode.PERSONAL
+    val isSimulated = selectedTab == PortfolioTabMode.SIMULATED
+    val isBinance = selectedTab == PortfolioTabMode.BINANCE
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -598,7 +850,7 @@ private fun PortfolioModeSwitcher(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable(role = Role.Tab, onClick = { onSelectSimulated(false) })
+                    .clickable(role = Role.Tab, onClick = { onSelectTab(PortfolioTabMode.PERSONAL) })
                     .semantics { contentDescription = realCd }
                     .testTag("portfolio_tab_real"),
                 contentAlignment = Alignment.Center
@@ -608,7 +860,7 @@ private fun PortfolioModeSwitcher(
                         .size(width = 40.dp, height = 30.dp)
                         .clip(RoundedCornerShape(15.dp))
                         .background(
-                            if (!isSimulated) {
+                            if (isPersonal) {
                                 MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
                             } else {
                                 Color.Transparent
@@ -619,7 +871,7 @@ private fun PortfolioModeSwitcher(
                     Icon(
                         painter = painterResource(id = R.drawable.person_24dp),
                         contentDescription = null,
-                        tint = if (!isSimulated) {
+                        tint = if (isPersonal) {
                             MaterialTheme.colorScheme.scrim
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -633,7 +885,7 @@ private fun PortfolioModeSwitcher(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable(role = Role.Tab, onClick = { onSelectSimulated(true) })
+                    .clickable(role = Role.Tab, onClick = { onSelectTab(PortfolioTabMode.SIMULATED) })
                     .semantics { contentDescription = botCd }
                     .testTag("portfolio_tab_simulated"),
                 contentAlignment = Alignment.Center
@@ -670,6 +922,54 @@ private fun PortfolioModeSwitcher(
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.scrim)
                         )
+                    }
+                }
+            }
+
+            // Show the 3rd Binance diamond tab ONLY after a real API key is verified & saved
+            if (isBinanceConnected) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(role = Role.Tab, onClick = { onSelectTab(PortfolioTabMode.BINANCE) })
+                        .semantics { contentDescription = binanceCd }
+                        .testTag("portfolio_tab_binance"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 40.dp, height = 30.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(
+                                if (isBinance) {
+                                    MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.2f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_binance_24dp),
+                            contentDescription = null,
+                            tint = when {
+                                isBinance -> MaterialTheme.colorScheme.inversePrimary
+                                isBinanceLiveActive -> MaterialTheme.colorScheme.scrim
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (isBinanceLiveActive) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 4.dp, end = 6.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.scrim)
+                            )
+                        }
                     }
                 }
             }

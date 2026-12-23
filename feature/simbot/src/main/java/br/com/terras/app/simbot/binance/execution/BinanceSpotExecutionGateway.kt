@@ -1,0 +1,529 @@
+package br.com.terras.app.simbot.binance.execution
+
+import br.com.terras.app.simbot.binance.network.BinanceApiError
+import br.com.terras.app.simbot.binance.network.BinanceOcoResponse
+import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
+import br.com.terras.app.simbot.binance.network.BinanceSpotApiClient
+import br.com.terras.app.simbot.binance.vault.BinanceCredentials
+import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
+import br.com.terras.app.simbot.domain.ExchangeAccountSnapshot
+import br.com.terras.app.simbot.domain.ExchangeExecutionConfig
+import br.com.terras.app.simbot.domain.ExchangeExecutionGateway
+import br.com.terras.app.simbot.domain.ExchangeExecutionMath
+import br.com.terras.app.simbot.domain.ExchangeLiquidityRole
+import br.com.terras.app.simbot.domain.ExchangeMarketMode
+import br.com.terras.app.simbot.domain.ExchangeOrderAck
+import br.com.terras.app.simbot.domain.ExchangeOrderRequest
+import br.com.terras.app.simbot.domain.ExchangeOrderSide
+import br.com.terras.app.simbot.domain.ExchangeOrderStatus
+import br.com.terras.app.simbot.domain.ExchangeOrderType
+import br.com.terras.app.simbot.domain.ExchangeSymbolCatalog
+import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class DualOcoTranchePlan(
+    val tp1Qty: Double,
+    val tp1Price: Double?,
+    val tp2Qty: Double,
+    val tp2Price: Double,
+    val stopPrice: Double,
+    val stopLimitPrice: Double,
+    val isSingleCollapsedOco: Boolean
+)
+
+/**
+ * Pure Binance Spot math helpers (clientOrderId length cap, base-asset fee net qty, dual-OCO split).
+ */
+object BinanceSpotMath {
+    const val MAX_CLIENT_ORDER_ID_LENGTH = 36
+
+    fun buildClientOrderId(
+        coinSymbol: String,
+        action: String,
+        timestampMillis: Long,
+        sequence: Long
+    ): String {
+        val sym = coinSymbol.trim().uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "").take(8)
+        val act = action.trim().uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "").take(4)
+        val tsBase36 = timestampMillis.coerceAtLeast(0L).toString(36).uppercase(Locale.US).takeLast(9)
+        val seqBase36 = sequence.coerceAtLeast(0L).toString(36).uppercase(Locale.US).takeLast(4)
+        val raw = "CTL_${sym}_${act}_${tsBase36}_${seqBase36}"
+        return raw.take(MAX_CLIENT_ORDER_ID_LENGTH)
+    }
+
+    /**
+     * Deducts fees charged directly in the base asset (e.g. BTC fee on a BTCUSDT BUY) so
+     * subsequent OCO sell orders never fail with `-2010 insufficient balance`.
+     */
+    fun computeNetBaseQuantityAfterFee(
+        executedQty: Double,
+        baseAsset: String,
+        commissionAmount: Double,
+        commissionAsset: String?,
+        filters: ExchangeSymbolFilters
+    ): Double {
+        val feeInBase = if (commissionAsset != null && commissionAsset.equals(baseAsset, ignoreCase = true)) {
+            commissionAmount.coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+        val rawNet = (executedQty - feeInBase).coerceAtLeast(0.0)
+        return filters.roundQtyDown(rawNet)
+    }
+
+    fun formatDecimal(value: Double, stepOrTick: Double): String {
+        if (!value.isFinite() || value <= 0.0) return "0"
+        val scale = if (stepOrTick > 0.0 && stepOrTick.isFinite()) {
+            BigDecimal.valueOf(stepOrTick).stripTrailingZeros().scale().coerceAtLeast(0)
+        } else {
+            8
+        }
+        return BigDecimal.valueOf(value)
+            .setScale(scale, RoundingMode.DOWN)
+            .stripTrailingZeros()
+            .toPlainString()
+    }
+
+    /**
+     * Splits a LONG Spot position across 1 or 2 Binance OCO orders (LIMIT_MAKER TP + STOP_LOSS_LIMIT SL).
+     * Collapses to a single 100% OCO on TP1 (or TP2 when TP1 is omitted) whenever either tranche
+     * would violate Binance `minQty` or `NOTIONAL` filters.
+     */
+    fun planDualOco(
+        remainingQty: Double,
+        stopLossPrice: Double,
+        tp1Price: Double?,
+        desiredTp1Qty: Double,
+        tp2Price: Double,
+        desiredTp2Qty: Double,
+        filters: ExchangeSymbolFilters,
+        stopLimitRatio: Double = 0.995
+    ): DualOcoTranchePlan? {
+        val safeTotal = filters.roundQtyDown(remainingQty)
+        val safeStop = filters.roundPrice(stopLossPrice, RoundingMode.FLOOR)
+        val safeStopLimit = ExchangeExecutionMath.computeStopLimitPrice(
+            stopPrice = safeStop,
+            direction = SimTradeDirection.LONG,
+            limitRatio = stopLimitRatio,
+            filters = filters
+        )
+        val safeTp2Price = filters.roundPrice(tp2Price, RoundingMode.CEILING)
+        if (safeTotal <= 0.0 || safeStop <= 0.0 || safeTp2Price <= 0.0) return null
+
+        val hasTp1 = tp1Price != null && tp1Price.isFinite() && tp1Price > 0.0 && desiredTp1Qty > 0.0
+        if (!hasTp1) {
+            return if (filters.isOrderQuantityValid(safeTotal, safeTp2Price) && filters.isOrderQuantityValid(safeTotal, safeStopLimit)) {
+                DualOcoTranchePlan(
+                    tp1Qty = 0.0,
+                    tp1Price = null,
+                    tp2Qty = safeTotal,
+                    tp2Price = safeTp2Price,
+                    stopPrice = safeStop,
+                    stopLimitPrice = safeStopLimit,
+                    isSingleCollapsedOco = true
+                )
+            } else {
+                null
+            }
+        }
+
+        val safeTp1Price = filters.roundPrice(tp1Price!!, RoundingMode.CEILING)
+        val tp1Rounded = filters.roundQtyDown(desiredTp1Qty).coerceAtMost(safeTotal)
+        val tp2Rounded = filters.roundQtyDown(
+            if (desiredTp2Qty > 0.0) desiredTp2Qty.coerceAtMost(safeTotal - tp1Rounded) else (safeTotal - tp1Rounded)
+        )
+
+        val tp1Valid = filters.isOrderQuantityValid(tp1Rounded, safeTp1Price) &&
+            filters.isOrderQuantityValid(tp1Rounded, safeStopLimit)
+        val tp2Valid = filters.isOrderQuantityValid(tp2Rounded, safeTp2Price) &&
+            filters.isOrderQuantityValid(tp2Rounded, safeStopLimit)
+
+        return if (tp1Valid && tp2Valid) {
+            DualOcoTranchePlan(
+                tp1Qty = tp1Rounded,
+                tp1Price = safeTp1Price,
+                tp2Qty = tp2Rounded,
+                tp2Price = safeTp2Price,
+                stopPrice = safeStop,
+                stopLimitPrice = safeStopLimit,
+                isSingleCollapsedOco = false
+            )
+        } else if (filters.isOrderQuantityValid(safeTotal, safeTp1Price) && filters.isOrderQuantityValid(safeTotal, safeStopLimit)) {
+            DualOcoTranchePlan(
+                tp1Qty = safeTotal,
+                tp1Price = safeTp1Price,
+                tp2Qty = 0.0,
+                tp2Price = safeTp2Price,
+                stopPrice = safeStop,
+                stopLimitPrice = safeStopLimit,
+                isSingleCollapsedOco = true
+            )
+        } else {
+            null
+        }
+    }
+}
+
+/**
+ * Real Binance Spot (LONG-only) execution gateway.
+ * - Uses strict `CTL_...` clientOrderIds (`<= 36` chars).
+ * - Reconciles ambiguous network timeouts via `GET /api/v3/order?origClientOrderId=...`.
+ * - Protects open Spot positions server-side via Dual-OCO (`LIMIT_MAKER` + `STOP_LOSS_LIMIT`).
+ * - Falls back to emergency `MARKET SELL` when protective OCO placement fails after an entry fill.
+ */
+@Singleton
+class BinanceSpotExecutionGateway @Inject constructor(
+    private val apiClient: BinanceSpotApiClient,
+    private val vaultStore: BinanceVaultStore,
+    private val filtersCache: BinanceSymbolFiltersCache
+) : ExchangeExecutionGateway {
+
+    override val gatewayId: String = "binance_spot_live_v1"
+    override val executionConfig: ExchangeExecutionConfig = ExchangeExecutionConfig(
+        marketMode = ExchangeMarketMode.SPOT_ONLY,
+        makerFeeRate = 0.001,
+        takerFeeRate = 0.001,
+        halfSpreadBps = 2.0,
+        marketSlippageBps = 3.0,
+        stopSlippageBps = 5.0,
+        enforceSymbolFilters = true,
+        enableDailyLossKillSwitch = true,
+        stoplossOnExchangeLimitRatio = 0.995
+    )
+
+    private val sequence = AtomicLong(1L)
+
+    override fun generateClientOrderId(coinSymbol: String, action: String, timestampMillis: Long): String =
+        BinanceSpotMath.buildClientOrderId(
+            coinSymbol = coinSymbol,
+            action = action,
+            timestampMillis = timestampMillis,
+            sequence = sequence.incrementAndGet()
+        )
+
+    override fun resolveSymbolFilters(
+        coinSymbol: String,
+        referencePrice: Double,
+        availableEquityUsd: Double
+    ): ExchangeSymbolFilters =
+        filtersCache.getCachedRule(coinSymbol)?.filters
+            ?: ExchangeSymbolCatalog.defaultFiltersFor(
+                coinSymbol = coinSymbol,
+                referencePrice = referencePrice,
+                availableEquityUsd = availableEquityUsd
+            )
+
+    override suspend fun submitOrder(request: ExchangeOrderRequest): ExchangeOrderAck {
+        val credentials = vaultStore.loadCredentials()
+            ?: return rejectedAck(request.clientOrderId, "VAULT_NOT_CONFIGURED")
+        return try {
+            val pair = filtersCache.toUsdtPair(request.symbol)
+            val rule = filtersCache.getOrRefreshRule(request.symbol)
+                ?: return rejectedAck(request.clientOrderId, "SYMBOL_NOT_FOUND")
+            if (!rule.isTrading) {
+                return rejectedAck(request.clientOrderId, "SYMBOL_NOT_TRADING")
+            }
+            val filters = rule.filters
+            val qty = filters.roundQtyDown(request.quantity)
+            val refPrice = request.price ?: request.stopPrice ?: 0.0
+            if (request.orderType != ExchangeOrderType.MARKET && !filters.isOrderQuantityValid(qty, refPrice)) {
+                return rejectedAck(request.clientOrderId, "ORDER_BELOW_EXCHANGE_FILTERS")
+            }
+
+            val params = buildList {
+                add("symbol" to pair)
+                add("side" to request.side.name)
+                add("newClientOrderId" to request.clientOrderId.take(BinanceSpotMath.MAX_CLIENT_ORDER_ID_LENGTH))
+                add("quantity" to BinanceSpotMath.formatDecimal(qty, filters.stepSize))
+                when (request.orderType) {
+                    ExchangeOrderType.MARKET -> {
+                        add("type" to "MARKET")
+                        add("newOrderRespType" to "FULL")
+                    }
+                    ExchangeOrderType.LIMIT -> {
+                        val px = filters.roundPrice(requireNotNull(request.price))
+                        add("type" to if (request.postOnly) "LIMIT_MAKER" else "LIMIT")
+                        if (!request.postOnly) add("timeInForce" to "GTC")
+                        add("price" to BinanceSpotMath.formatDecimal(px, filters.tickSize))
+                        add("newOrderRespType" to "FULL")
+                    }
+                    ExchangeOrderType.TAKE_PROFIT_LIMIT -> {
+                        val px = filters.roundPrice(requireNotNull(request.price))
+                        add("type" to "LIMIT_MAKER")
+                        add("price" to BinanceSpotMath.formatDecimal(px, filters.tickSize))
+                    }
+                    ExchangeOrderType.STOP_MARKET -> {
+                        val stopPx = filters.roundPrice(requireNotNull(request.stopPrice), RoundingMode.FLOOR)
+                        val limitPx = ExchangeExecutionMath.computeStopLimitPrice(
+                            stopPrice = stopPx,
+                            direction = SimTradeDirection.LONG,
+                            limitRatio = executionConfig.stoplossOnExchangeLimitRatio,
+                            filters = filters
+                        )
+                        add("type" to "STOP_LOSS_LIMIT")
+                        add("timeInForce" to "GTC")
+                        add("stopPrice" to BinanceSpotMath.formatDecimal(stopPx, filters.tickSize))
+                        add("price" to BinanceSpotMath.formatDecimal(limitPx, filters.tickSize))
+                    }
+                }
+            }
+
+            val response = try {
+                apiClient.placeOrder(credentials, params)
+            } catch (err: BinanceApiError) {
+                return rejectedAck(request.clientOrderId, "${err.code ?: "ERR"}: ${err.message}")
+            } catch (_: Throwable) {
+                // Reconcile ambiguous timeout via origClientOrderId before surfacing rejection
+                val recovered = runCatching {
+                    apiClient.queryOrderByClientId(credentials, pair, request.clientOrderId)
+                }.getOrNull()
+                recovered ?: return rejectedAck(request.clientOrderId, "NETWORK_TIMEOUT_UNRECONCILED")
+            }
+
+            mapOrderResponse(response, filters, rule.baseAsset)
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean {
+        val credentials = vaultStore.loadCredentials() ?: return false
+        return try {
+            val pair = filtersCache.toUsdtPair(symbol)
+            runCatching { apiClient.cancelOrder(credentials, pair, clientOrderId) }.isSuccess
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean {
+        val credentials = vaultStore.loadCredentials() ?: return false
+        return try {
+            val pair = filtersCache.toUsdtPair(symbol)
+            runCatching { apiClient.cancelOrderList(credentials, pair, orderListId) }.isSuccess
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    suspend fun emergencyMarketSell(
+        symbol: String,
+        quantity: Double,
+        timestampMillis: Long
+    ): ExchangeOrderAck {
+        val clientOrderId = generateClientOrderId(symbol, "EMG", timestampMillis)
+        return submitOrder(
+            ExchangeOrderRequest(
+                clientOrderId = clientOrderId,
+                coinId = symbol.lowercase(Locale.US),
+                symbol = symbol,
+                side = ExchangeOrderSide.SELL,
+                orderType = ExchangeOrderType.MARKET,
+                quantity = quantity,
+                timestampMillis = timestampMillis
+            )
+        )
+    }
+
+    override suspend fun syncProtectiveOrders(
+        coinId: String,
+        symbol: String,
+        direction: SimTradeDirection,
+        remainingQty: Double,
+        stopLossPrice: Double,
+        tp1Price: Double?,
+        tp1Qty: Double,
+        tp2Price: Double,
+        tp2Qty: Double,
+        timestampMillis: Long
+    ): List<ExchangeOrderAck> {
+        if (direction != SimTradeDirection.LONG) {
+            return listOf(rejectedAck(generateClientOrderId(symbol, "REJ", timestampMillis), "SPOT_LONG_ONLY"))
+        }
+        val credentials = vaultStore.loadCredentials()
+            ?: return listOf(rejectedAck(generateClientOrderId(symbol, "NOKEY", timestampMillis), "VAULT_NOT_CONFIGURED"))
+        return try {
+            val pair = filtersCache.toUsdtPair(symbol)
+            val rule = filtersCache.getOrRefreshRule(symbol)
+                ?: return listOf(rejectedAck(generateClientOrderId(symbol, "NOSYM", timestampMillis), "SYMBOL_NOT_FOUND"))
+            val plan = BinanceSpotMath.planDualOco(
+                remainingQty = remainingQty,
+                stopLossPrice = stopLossPrice,
+                tp1Price = tp1Price,
+                desiredTp1Qty = tp1Qty,
+                tp2Price = tp2Price,
+                desiredTp2Qty = tp2Qty,
+                filters = rule.filters,
+                stopLimitRatio = executionConfig.stoplossOnExchangeLimitRatio
+            ) ?: return listOf(rejectedAck(generateClientOrderId(symbol, "DUST", timestampMillis), "BELOW_OCO_FILTERS"))
+
+            val acks = mutableListOf<ExchangeOrderAck>()
+            if (plan.tp1Qty > 0.0 && plan.tp1Price != null) {
+                acks += submitSingleOco(
+                    credentials = credentials,
+                    pair = pair,
+                    coinSymbol = symbol,
+                    tag = "OC1",
+                    qty = plan.tp1Qty,
+                    tpPrice = plan.tp1Price,
+                    stopPrice = plan.stopPrice,
+                    stopLimitPrice = plan.stopLimitPrice,
+                    filters = rule.filters,
+                    timestampMillis = timestampMillis
+                )
+            }
+            if (plan.tp2Qty > 0.0) {
+                acks += submitSingleOco(
+                    credentials = credentials,
+                    pair = pair,
+                    coinSymbol = symbol,
+                    tag = "OC2",
+                    qty = plan.tp2Qty,
+                    tpPrice = plan.tp2Price,
+                    stopPrice = plan.stopPrice,
+                    stopLimitPrice = plan.stopLimitPrice,
+                    filters = rule.filters,
+                    timestampMillis = timestampMillis
+                )
+            }
+            acks
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    private suspend fun submitSingleOco(
+        credentials: BinanceCredentials,
+        pair: String,
+        coinSymbol: String,
+        tag: String,
+        qty: Double,
+        tpPrice: Double,
+        stopPrice: Double,
+        stopLimitPrice: Double,
+        filters: ExchangeSymbolFilters,
+        timestampMillis: Long
+    ): ExchangeOrderAck {
+        val listClientId = generateClientOrderId(coinSymbol, tag, timestampMillis)
+        val params = listOf(
+            "symbol" to pair,
+            "side" to "SELL",
+            "quantity" to BinanceSpotMath.formatDecimal(qty, filters.stepSize),
+            "listClientOrderId" to listClientId,
+            "aboveType" to "LIMIT_MAKER",
+            "abovePrice" to BinanceSpotMath.formatDecimal(tpPrice, filters.tickSize),
+            "belowType" to "STOP_LOSS_LIMIT",
+            "belowStopPrice" to BinanceSpotMath.formatDecimal(stopPrice, filters.tickSize),
+            "belowPrice" to BinanceSpotMath.formatDecimal(stopLimitPrice, filters.tickSize),
+            "belowTimeInForce" to "GTC"
+        )
+        return try {
+            val oco: BinanceOcoResponse = apiClient.placeOcoOrder(credentials, params)
+            ExchangeOrderAck(
+                clientOrderId = listClientId,
+                exchangeOrderId = oco.orderListId.toString(),
+                status = ExchangeOrderStatus.OPEN,
+                executedQty = 0.0,
+                avgFillPrice = tpPrice,
+                feeUsd = 0.0,
+                liquidityRole = ExchangeLiquidityRole.MAKER
+            )
+        } catch (err: BinanceApiError) {
+            rejectedAck(listClientId, "${err.code ?: "ERR"}: ${err.message}")
+        } catch (err: Throwable) {
+            rejectedAck(listClientId, err.message ?: "OCO_NETWORK_ERROR")
+        }
+    }
+
+    override suspend fun fetchAccountSnapshot(): ExchangeAccountSnapshot? {
+        val credentials = vaultStore.loadCredentials() ?: return null
+        return try {
+            val account = apiClient.getAccount(credentials)
+            val usdt = account.balances.firstOrNull { it.asset.equals("USDT", ignoreCase = true) }
+            val freeUsdt = usdt?.free?.toDoubleOrNull() ?: 0.0
+            val lockedUsdt = usdt?.locked?.toDoubleOrNull() ?: 0.0
+            ExchangeAccountSnapshot(
+                availableCashUsd = freeUsdt,
+                reservedMarginUsd = lockedUsdt,
+                openPositions = emptyList(),
+                syncedAtMillis = System.currentTimeMillis()
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    private fun mapOrderResponse(
+        response: BinanceOrderResponse,
+        filters: ExchangeSymbolFilters,
+        baseAsset: String
+    ): ExchangeOrderAck {
+        val executedQty = response.executedQty.toDoubleOrNull() ?: 0.0
+        val quoteQty = response.cummulativeQuoteQty.toDoubleOrNull() ?: 0.0
+        val avgPrice = if (executedQty > 0.0 && quoteQty > 0.0) {
+            quoteQty / executedQty
+        } else {
+            response.price.toDoubleOrNull() ?: 0.0
+        }
+        val status = when (response.status.uppercase(Locale.US)) {
+            "NEW" -> ExchangeOrderStatus.OPEN
+            "PARTIALLY_FILLED" -> ExchangeOrderStatus.PARTIALLY_FILLED
+            "FILLED" -> ExchangeOrderStatus.FILLED
+            "CANCELED", "PENDING_CANCEL" -> ExchangeOrderStatus.CANCELLED
+            "EXPIRED", "EXPIRED_IN_MATCH" -> ExchangeOrderStatus.EXPIRED
+            "REJECTED" -> ExchangeOrderStatus.REJECTED
+            else -> ExchangeOrderStatus.SUBMITTED
+        }
+        val feeUsd = response.fills.sumOf { fill ->
+            val amt = fill.commission.toDoubleOrNull() ?: 0.0
+            when {
+                fill.commissionAsset.equals("USDT", ignoreCase = true) -> amt
+                fill.commissionAsset.equals(baseAsset, ignoreCase = true) -> amt * (fill.price.toDoubleOrNull() ?: avgPrice)
+                else -> 0.0
+            }
+        }
+        val baseCommission = response.fills
+            .filter { it.commissionAsset.equals(baseAsset, ignoreCase = true) }
+            .sumOf { it.commission.toDoubleOrNull() ?: 0.0 }
+        val netQty = if (response.side.equals("BUY", ignoreCase = true) && baseCommission > 0.0) {
+            BinanceSpotMath.computeNetBaseQuantityAfterFee(
+                executedQty = executedQty,
+                baseAsset = baseAsset,
+                commissionAmount = baseCommission,
+                commissionAsset = baseAsset,
+                filters = filters
+            )
+        } else {
+            executedQty
+        }
+        val role = if (response.type.equals("LIMIT_MAKER", ignoreCase = true) || response.type.equals("LIMIT", ignoreCase = true)) {
+            ExchangeLiquidityRole.MAKER
+        } else {
+            ExchangeLiquidityRole.TAKER
+        }
+        return ExchangeOrderAck(
+            clientOrderId = response.clientOrderId,
+            exchangeOrderId = response.orderId.toString(),
+            status = status,
+            executedQty = netQty,
+            avgFillPrice = avgPrice,
+            feeUsd = feeUsd,
+            liquidityRole = role
+        )
+    }
+
+    private fun rejectedAck(clientOrderId: String, reason: String) = ExchangeOrderAck(
+        clientOrderId = clientOrderId,
+        exchangeOrderId = "",
+        status = ExchangeOrderStatus.REJECTED,
+        rejectReason = reason
+    )
+}

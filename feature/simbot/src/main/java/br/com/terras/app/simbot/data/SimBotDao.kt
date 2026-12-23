@@ -20,28 +20,31 @@ interface SimBotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAccount(account: SimBotAccountEntity)
 
-    @Query("SELECT * FROM sim_trades ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM sim_trades WHERE executionMode = 'SIMULATED' ORDER BY createdAtMillis DESC")
     fun observeAllTrades(): Flow<List<SimulatedTradeEntity>>
 
-    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM sim_trades WHERE executionMode = 'LIVE' ORDER BY createdAtMillis DESC")
+    fun observeLiveTrades(): Flow<List<SimulatedTradeEntity>>
+
+    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND executionMode = 'SIMULATED' ORDER BY createdAtMillis DESC")
     fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTradeEntity>>
 
-    @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 AND executionMode = 'SIMULATED' ORDER BY createdAtMillis DESC")
     fun observeActiveTrades(): Flow<List<SimulatedTradeEntity>>
 
-    @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0")
+    @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 AND executionMode = 'SIMULATED'")
     suspend fun getActiveTrades(): List<SimulatedTradeEntity>
 
     @Query("SELECT * FROM sim_trades WHERE id = :id")
     suspend fun getTradeById(id: Long): SimulatedTradeEntity?
 
-    @Query("SELECT MAX(closedAtMillis) FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND closedAtMillis IS NOT NULL AND status = 'CLOSED'")
+    @Query("SELECT MAX(closedAtMillis) FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND executionMode = 'SIMULATED' AND closedAtMillis IS NOT NULL AND status = 'CLOSED'")
     suspend fun getLastClosedTimestampForCoin(coinId: String): Long?
 
-    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND closedAtMillis IS NOT NULL AND status = 'CLOSED' ORDER BY closedAtMillis DESC LIMIT 1")
+    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND executionMode = 'SIMULATED' AND closedAtMillis IS NOT NULL AND status = 'CLOSED' ORDER BY closedAtMillis DESC LIMIT 1")
     suspend fun getLastClosedTradeForCoin(coinId: String): SimulatedTradeEntity?
 
-    @Query("SELECT * FROM sim_trades WHERE status = 'CLOSED' AND isArchivedSession = 0 AND closedAtMillis >= :sinceMillis ORDER BY closedAtMillis ASC")
+    @Query("SELECT * FROM sim_trades WHERE status = 'CLOSED' AND isArchivedSession = 0 AND executionMode = 'SIMULATED' AND closedAtMillis >= :sinceMillis ORDER BY closedAtMillis ASC")
     suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTradeEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -50,10 +53,10 @@ interface SimBotDao {
     @Update
     suspend fun updateTrade(trade: SimulatedTradeEntity)
 
-    @Query("UPDATE sim_trades SET hadAppPause = 1 WHERE status IN ('OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0")
+    @Query("UPDATE sim_trades SET hadAppPause = 1 WHERE status IN ('OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 AND executionMode = 'SIMULATED'")
     suspend fun markOpenTradesHadAppPause()
 
-    @Query("UPDATE sim_trades SET isArchivedSession = 1 WHERE isArchivedSession = 0")
+    @Query("UPDATE sim_trades SET isArchivedSession = 1 WHERE isArchivedSession = 0 AND executionMode = 'SIMULATED'")
     suspend fun archiveCurrentSessionTrades()
 
     @Query("DELETE FROM sim_trades")

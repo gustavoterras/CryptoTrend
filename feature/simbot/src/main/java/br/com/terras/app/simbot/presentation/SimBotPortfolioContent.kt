@@ -42,6 +42,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -122,6 +123,7 @@ fun SimBotPortfolioContent(
     modifier: Modifier = Modifier,
     showSettingsSheet: Boolean = false,
     onDismissSettingsSheet: () -> Unit = {},
+    onBinanceConnected: () -> Unit = {},
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
     viewModel: SimBotViewModel = hiltViewModel()
 ) {
@@ -137,6 +139,7 @@ fun SimBotPortfolioContent(
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showLocalSettingsSheet by remember { mutableStateOf(false) }
+    var showBinanceSheet by remember { mutableStateOf(false) }
     var showStartSheet by remember { mutableStateOf(false) }
     var pendingSelectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
@@ -188,6 +191,24 @@ fun SimBotPortfolioContent(
                     viewModel.resetCoinSearch()
                 },
                 displayCurrency = displayCurrency
+            )
+        }
+        if (showSettingsSheet) {
+            PortfolioBinanceOnlySettingsSheet(
+                onOpenBinanceIntegration = {
+                    onDismissSettingsSheet()
+                    showBinanceSheet = true
+                },
+                onDismiss = onDismissSettingsSheet
+            )
+        }
+        if (showBinanceSheet) {
+            PortfolioBinanceSheetHost(
+                onConnected = {
+                    showBinanceSheet = false
+                    onBinanceConnected()
+                },
+                onDismiss = { showBinanceSheet = false }
             )
         }
         return
@@ -431,10 +452,25 @@ fun SimBotPortfolioContent(
                 onDismissSettingsSheet()
                 showResetDialog = true
             },
+            onOpenBinanceIntegration = {
+                showLocalSettingsSheet = false
+                onDismissSettingsSheet()
+                showBinanceSheet = true
+            },
             onDismiss = {
                 showLocalSettingsSheet = false
                 onDismissSettingsSheet()
             }
+        )
+    }
+
+    if (showBinanceSheet) {
+        PortfolioBinanceSheetHost(
+            onConnected = {
+                showBinanceSheet = false
+                onBinanceConnected()
+            },
+            onDismiss = { showBinanceSheet = false }
         )
     }
 
@@ -688,6 +724,7 @@ private fun SimBotSettingsSheet(
     onSelectProfile: (SimBotRiskProfile) -> Unit,
     onToggleActive: () -> Unit,
     onOpenReset: () -> Unit,
+    onOpenBinanceIntegration: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -957,6 +994,15 @@ private fun SimBotSettingsSheet(
                                     onClick = onToggleActive
                                 )
                             }
+
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+
+                            BinanceIntegrationSimpleRow(
+                                onClick = onOpenBinanceIntegration
+                            )
                         }
                     }
 
@@ -1666,3 +1712,118 @@ private fun SimResetSessionDialog(
         }
     )
 }
+
+@Composable
+private fun BinanceIntegrationSimpleRow(
+    onClick: () -> Unit
+) {
+    val contentDesc = stringResource(R.string.drawer_binance_integration_cd)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = contentDesc }
+            .padding(vertical = 8.dp)
+            .testTag("portfolio_settings_binance_integration_row"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_binance_24dp),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.inversePrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = stringResource(R.string.drawer_binance_integration_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.surface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PortfolioBinanceOnlySettingsSheet(
+    onOpenBinanceIntegration: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier
+            .padding(top = statusBarTopPadding)
+            .testTag("portfolio_settings_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .align(Alignment.CenterHorizontally)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = AppBottomSpacing.BottomActionPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.simbot_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.surface
+            )
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            BinanceIntegrationSimpleRow(onClick = onOpenBinanceIntegration)
+        }
+    }
+}
+
+@Composable
+private fun PortfolioBinanceSheetHost(
+    onConnected: () -> Unit,
+    onDismiss: () -> Unit,
+    viewModel: BinanceLiveViewModel = hiltViewModel()
+) {
+    val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
+    val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
+
+    if (vaultState.isConfigured) {
+        BinanceControlSheet(
+            vaultState = vaultState,
+            displayCurrency = displayCurrency,
+            isBusy = isBusy,
+            onReconcileNow = viewModel::reconcileNow,
+            onToggleActive = viewModel::toggleLiveEntries,
+            onUpdateMaxCapital = viewModel::updateMaxCapital,
+            onEmergencyCloseAll = { viewModel.emergencyCloseAll() },
+            onRevokeVault = { viewModel.revokeVault(onRevoked = onDismiss) },
+            onDismiss = onDismiss
+        )
+    } else {
+        BinanceVaultWizardSheet(
+            onConnected = onConnected,
+            onDismiss = onDismiss,
+            viewModel = viewModel
+        )
+    }
+}
+
