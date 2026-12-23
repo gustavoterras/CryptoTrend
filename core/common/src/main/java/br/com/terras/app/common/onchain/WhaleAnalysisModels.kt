@@ -135,7 +135,9 @@ data class OrderBookWhaleWalls(
     val askDepthPoints: List<OrderBookDepthPoint> = emptyList(),
     val strongestBidWall: OrderBookWhaleWall? = bidWalls.firstOrNull(),
     val strongestAskWall: OrderBookWhaleWall? = askWalls.firstOrNull(),
-    val vsCurrency: String = "usd"
+    val vsCurrency: String = "usd",
+    val spreadPercent: Double? = null,
+    val nearBidDominancePercent: Int = bidDominancePercent
 )
 
 data class WhaleWalletWatchItem(

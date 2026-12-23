@@ -5,6 +5,8 @@ import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotPauseReason
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimLedgerEntryType
+import br.com.terras.app.simbot.domain.SimPairLock
+import br.com.terras.app.simbot.domain.SimPairLockReason
 import br.com.terras.app.simbot.domain.SimPillarSnapshot
 import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeDirection
@@ -52,6 +54,15 @@ interface SimBotRepository {
         resetLedgerEntry: SimulatedLedgerEntry,
         keepReportHistory: Boolean
     )
+
+    suspend fun getActivePairLocks(nowMillis: Long): List<SimPairLock> = emptyList()
+    suspend fun savePairLock(lock: SimPairLock): Long = 0L
+    suspend fun pruneExpiredPairLocks(nowMillis: Long) = Unit
+
+    suspend fun getActiveCoinCooldownUntil(coinId: String, nowMillis: Long): Long? = null
+    suspend fun saveCoinCooldown(coinId: String, cooldownUntilMillis: Long, reason: String) = Unit
+    suspend fun pruneExpiredCoinCooldowns(nowMillis: Long) = Unit
+    suspend fun clearAllCoinCooldowns() = Unit
 }
 
 @Singleton
@@ -133,6 +144,37 @@ class SimBotRepositoryImpl @Inject constructor(
             resetLedgerEntry = resetLedgerEntry.toEntity(),
             keepReportHistory = keepReportHistory
         )
+    }
+
+    override suspend fun getActivePairLocks(nowMillis: Long): List<SimPairLock> =
+        dao.getActivePairLocks(nowMillis).map { it.toDomain() }
+
+    override suspend fun savePairLock(lock: SimPairLock): Long =
+        dao.insertPairLock(lock.toEntity())
+
+    override suspend fun pruneExpiredPairLocks(nowMillis: Long) {
+        dao.deleteExpiredPairLocks(nowMillis)
+    }
+
+    override suspend fun getActiveCoinCooldownUntil(coinId: String, nowMillis: Long): Long? =
+        dao.getActiveCoinCooldownUntil(coinId, nowMillis)
+
+    override suspend fun saveCoinCooldown(coinId: String, cooldownUntilMillis: Long, reason: String) {
+        dao.upsertCoinCooldown(
+            SimCoinCooldownEntity(
+                coinId = coinId,
+                cooldownUntilMillis = cooldownUntilMillis,
+                reason = reason
+            )
+        )
+    }
+
+    override suspend fun pruneExpiredCoinCooldowns(nowMillis: Long) {
+        dao.deleteExpiredCoinCooldowns(nowMillis)
+    }
+
+    override suspend fun clearAllCoinCooldowns() {
+        dao.deleteAllCoinCooldowns()
     }
 
     private fun SimBotAccountEntity.toDomain() = SimBotAccount(
@@ -217,7 +259,9 @@ class SimBotRepositoryImpl @Inject constructor(
             entrySmartAlerts = alerts,
             entryPillars = pillars,
             tp1Fraction = tp1Fraction,
-            isArchivedSession = isArchivedSession
+            isArchivedSession = isArchivedSession,
+            clientOrderId = clientOrderId,
+            exchangeOrderId = exchangeOrderId
         )
     }
 
@@ -270,7 +314,9 @@ class SimBotRepositoryImpl @Inject constructor(
         entrySmartAlertsJson = json.encodeToString(entrySmartAlerts),
         entryPillarsJson = json.encodeToString(entryPillars),
         tp1Fraction = tp1Fraction,
-        isArchivedSession = isArchivedSession
+        isArchivedSession = isArchivedSession,
+        clientOrderId = clientOrderId,
+        exchangeOrderId = exchangeOrderId
     )
 
     private fun SimulatedLedgerEntryEntity.toDomain() = SimulatedLedgerEntry(
@@ -321,6 +367,24 @@ class SimBotRepositoryImpl @Inject constructor(
         price = price,
         detail = detail,
         timestampMillis = timestampMillis
+    )
+
+    private fun SimPairLockEntity.toDomain() = SimPairLock(
+        id = id,
+        coinId = coinId,
+        reason = SimPairLockReason.fromStorage(reason),
+        lockedUntilMillis = lockedUntilMillis,
+        createdAtMillis = createdAtMillis,
+        detail = detail
+    )
+
+    private fun SimPairLock.toEntity() = SimPairLockEntity(
+        id = id,
+        coinId = coinId,
+        reason = reason.name,
+        lockedUntilMillis = lockedUntilMillis,
+        createdAtMillis = createdAtMillis,
+        detail = detail
     )
 }
 

@@ -133,6 +133,7 @@ fun SimBotPortfolioContent(
     val allTrades by viewModel.allTrades.collectAsStateWithLifecycle()
     val unrealizedPnl by viewModel.unrealizedPnlUsd.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
+    val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showLocalSettingsSheet by remember { mutableStateOf(false) }
@@ -185,7 +186,8 @@ fun SimBotPortfolioContent(
                 onDismiss = {
                     showStartSheet = false
                     viewModel.resetCoinSearch()
-                }
+                },
+                displayCurrency = displayCurrency
             )
         }
         return
@@ -257,6 +259,7 @@ fun SimBotPortfolioContent(
                 unrealizedPnl = unrealizedPnl,
                 isActive = isActive,
                 trackedCoins = trackedCoins,
+                displayCurrency = displayCurrency,
                 onOpenSettings = { showLocalSettingsSheet = true }
             )
             HorizontalDivider(
@@ -284,7 +287,8 @@ fun SimBotPortfolioContent(
                     onSelectSlice = { selectedSliceId = it },
                     latestPriceFor = viewModel::latestPriceFor,
                     onCoinClick = onCoinClick,
-                    coinAvatar = coinAvatar
+                    coinAvatar = coinAvatar,
+                    displayCurrency = displayCurrency
                 )
             }
             1 -> {
@@ -310,6 +314,7 @@ fun SimBotPortfolioContent(
                         SimActiveTradeRow(
                             trade = trade,
                             currentPrice = livePrice,
+                            displayCurrency = displayCurrency,
                             onClick = { onCoinClick(trade.coinId) },
                             onClose = { viewModel.closeTradeManually(trade.id) }
                         )
@@ -321,6 +326,7 @@ fun SimBotPortfolioContent(
                             )
                             SimProtectiveStopOrderRow(
                                 trade = trade,
+                                displayCurrency = displayCurrency,
                                 onClick = { onCoinClick(trade.coinId) }
                             )
                         }
@@ -339,7 +345,8 @@ fun SimBotPortfolioContent(
                     SimBotEvolutionTabContent(
                         report = report,
                         currentEquity = totalEquity,
-                        initialEquity = safeAccount.initialEquityUsd
+                        initialEquity = safeAccount.initialEquityUsd,
+                        displayCurrency = displayCurrency
                     )
                 }
             }
@@ -366,6 +373,7 @@ fun SimBotPortfolioContent(
                             trade = trade,
                             coinImageUrl = trade.coinImageUrl.ifBlank { coinImagesById[trade.coinId].orEmpty() },
                             coinAvatar = coinAvatar,
+                            displayCurrency = displayCurrency,
                             onClick = { onCoinClick(trade.coinId) }
                         )
                         if (index != historyTrades.lastIndex) {
@@ -434,6 +442,7 @@ fun SimBotPortfolioContent(
         SimResetSessionDialog(
             currentEquity = safeAccount.initialEquityUsd,
             currentProfile = safeAccount.profile,
+            displayCurrency = displayCurrency,
             onConfirm = { newEquity, newProfile, keepHistory ->
                 viewModel.resetAccount(
                     newInitialEquityUsd = newEquity,
@@ -454,9 +463,10 @@ private fun SimAccountSummaryHeader(
     unrealizedPnl: Double,
     isActive: Boolean,
     trackedCoins: List<MarketCoinTarget>,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
-    val displayedBalance = formatUsd(totalEquity)
+    val displayedBalance = formatUsd(totalEquity, displayCurrency)
     val balanceFontSize = when {
         displayedBalance.length >= 18 -> 28.sp
         displayedBalance.length >= 15 -> 31.sp
@@ -500,7 +510,7 @@ private fun SimAccountSummaryHeader(
                 }
                 OdometerText(
                     text = displayedBalance,
-                    rawValue = totalEquity,
+                    rawValue = displayCurrency.convertFromUsd(totalEquity),
                     animateChanges = true,
                     style = MaterialTheme.typography.headlineLarge.asMoneyStyle(),
                     fontSize = balanceFontSize,
@@ -522,7 +532,7 @@ private fun SimAccountSummaryHeader(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = formatSignedUsd(unrealizedPnl),
+                    text = formatSignedUsd(unrealizedPnl, displayCurrency),
                     style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                     fontWeight = FontWeight.SemiBold,
                     color = if (unrealizedPnl >= 0.0) {
@@ -574,11 +584,11 @@ private fun SimAccountSummaryHeader(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                SimMetricInlineRow(stringResource(R.string.simbot_kpi_cash), formatUsd(account.cashAvailableUsd))
-                SimMetricInlineRow(stringResource(R.string.simbot_kpi_margin), formatUsd(account.reservedMarginUsd))
+                SimMetricInlineRow(stringResource(R.string.simbot_kpi_cash), formatUsd(account.cashAvailableUsd, displayCurrency))
+                SimMetricInlineRow(stringResource(R.string.simbot_kpi_margin), formatUsd(account.reservedMarginUsd, displayCurrency))
                 SimMetricInlineRow(
                     stringResource(R.string.simbot_kpi_realized),
-                    formatSignedUsd(account.realizedPnlUsd),
+                    formatSignedUsd(account.realizedPnlUsd, displayCurrency),
                     valueColor = if (account.realizedPnlUsd >= 0.0) {
                         MaterialTheme.colorScheme.scrim
                     } else {
@@ -1032,7 +1042,8 @@ private fun SimActiveTradeRow(
     currentPrice: Double,
     onClick: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val isLong = trade.direction == SimTradeDirection.LONG
     val directionColor = if (isLong) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.error
@@ -1078,7 +1089,7 @@ private fun SimActiveTradeRow(
                 text = if (trade.status == SimTradeStatus.ARMED) {
                     stringResource(R.string.simbot_trade_score, trade.entryScore)
                 } else {
-                    formatSignedUsd(unrealized)
+                    formatSignedUsd(unrealized, displayCurrency)
                 },
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
@@ -1094,10 +1105,10 @@ private fun SimActiveTradeRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            SimMiniKpi(stringResource(R.string.simbot_trade_entry), formatSimPrice(trade.avgEntryPrice))
-            SimMiniKpi(stringResource(R.string.simbot_trade_stop), formatSimPrice(trade.currentStopLossPrice), valueColor = MaterialTheme.colorScheme.error)
-            SimMiniKpi(stringResource(R.string.simbot_trade_tp1), formatSimPrice(trade.target1Price), valueColor = MaterialTheme.colorScheme.scrim)
-            SimMiniKpi(stringResource(R.string.simbot_trade_tp2), formatSimPrice(trade.target2Price), valueColor = MaterialTheme.colorScheme.scrim)
+            SimMiniKpi(stringResource(R.string.simbot_trade_entry), formatSimPrice(trade.avgEntryPrice, displayCurrency))
+            SimMiniKpi(stringResource(R.string.simbot_trade_stop), formatSimPrice(trade.currentStopLossPrice, displayCurrency), valueColor = MaterialTheme.colorScheme.error)
+            SimMiniKpi(stringResource(R.string.simbot_trade_tp1), formatSimPrice(trade.target1Price, displayCurrency), valueColor = MaterialTheme.colorScheme.scrim)
+            SimMiniKpi(stringResource(R.string.simbot_trade_tp2), formatSimPrice(trade.target2Price, displayCurrency), valueColor = MaterialTheme.colorScheme.scrim)
         }
 
         val openedText = stringResource(
@@ -1126,7 +1137,7 @@ private fun SimActiveTradeRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val qtyLabel = if (trade.status == SimTradeStatus.ARMED && trade.reservedMarginUsd > 0.0) {
-                    "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)} · ${formatUsd(trade.reservedMarginUsd)}"
+                    "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)} · ${formatUsd(trade.reservedMarginUsd, displayCurrency)}"
                 } else {
                     "${formatSimQty(trade.remainingQuantity)} ${trade.coinSymbol.uppercase(Locale.US)}"
                 }
@@ -1171,7 +1182,8 @@ private fun SimActiveTradeRow(
 private fun SimProtectiveStopOrderRow(
     trade: SimulatedTrade,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
     val stopSideLabel = if (trade.direction == SimTradeDirection.LONG) {
@@ -1219,7 +1231,7 @@ private fun SimProtectiveStopOrderRow(
                 )
             }
             Text(
-                text = formatSignedUsd(projectedStopPnl),
+                text = formatSignedUsd(projectedStopPnl, displayCurrency),
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
                 color = if (projectedStopPnl >= 0.0) {
@@ -1236,11 +1248,11 @@ private fun SimProtectiveStopOrderRow(
         ) {
             SimMiniKpi(
                 label = stringResource(R.string.simbot_trade_entry),
-                value = formatSimPrice(trade.avgEntryPrice)
+                value = formatSimPrice(trade.avgEntryPrice, displayCurrency)
             )
             SimMiniKpi(
                 label = stringResource(R.string.simbot_trade_stop),
-                value = formatSimPrice(trade.currentStopLossPrice),
+                value = formatSimPrice(trade.currentStopLossPrice, displayCurrency),
                 valueColor = MaterialTheme.colorScheme.error
             )
         }
@@ -1293,7 +1305,8 @@ private fun SimOrderHistoryRow(
     coinImageUrl: String,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
     val directionColor = if (trade.direction == SimTradeDirection.LONG) {
@@ -1309,9 +1322,9 @@ private fun SimOrderHistoryRow(
         }
     }
     val priceLine = if (trade.closePrice != null && trade.status == SimTradeStatus.CLOSED) {
-        "${formatSimQty(trade.initialQuantity)} · ${formatSimPrice(trade.avgEntryPrice)} → ${formatSimPrice(trade.closePrice)}"
+        "${formatSimQty(trade.initialQuantity)} · ${formatSimPrice(trade.avgEntryPrice, displayCurrency)} → ${formatSimPrice(trade.closePrice, displayCurrency)}"
     } else {
-        "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice)}"
+        "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice, displayCurrency)}"
     }
     val openedText = stringResource(
         R.string.simbot_order_opened_at,
@@ -1404,9 +1417,9 @@ private fun SimOrderHistoryRow(
         ) {
             Text(
                 text = if (showPnl) {
-                    formatSignedUsd(trade.realizedPnlUsd)
+                    formatSignedUsd(trade.realizedPnlUsd, displayCurrency)
                 } else {
-                    formatUsd(notionalUsd)
+                    formatUsd(notionalUsd, displayCurrency)
                 },
                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                 fontWeight = FontWeight.Bold,
@@ -1418,7 +1431,7 @@ private fun SimOrderHistoryRow(
             )
             if (trade.totalFeesUsd > 0.0) {
                 Text(
-                    text = "Fee ${formatUsd(trade.totalFeesUsd)}",
+                    text = "Fee ${formatUsd(trade.totalFeesUsd, displayCurrency)}",
                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1564,11 +1577,13 @@ private fun SimResetSessionDialog(
     currentEquity: Double,
     currentProfile: SimBotRiskProfile,
     onConfirm: (Double, SimBotRiskProfile, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     var equityInput by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf(currentProfile) }
     val parsed = remember(equityInput) { parseEquityInput(equityInput) }
+    val parsedUsd = remember(parsed, displayCurrency) { parsed?.let { displayCurrency.convertToUsd(it) } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1587,8 +1602,15 @@ private fun SimResetSessionDialog(
                 RippleTextField(
                     value = equityInput,
                     onValueChange = { equityInput = it },
-                    label = stringResource(R.string.simbot_field_initial_equity),
+                    label = stringResource(R.string.simbot_field_initial_equity_currency, displayCurrency.code),
                     placeholder = stringResource(R.string.simbot_field_initial_equity_hint),
+                    prefix = {
+                        Text(
+                            text = displayCurrency.symbol,
+                            style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = equityInput.isNotBlank() && parsed == null,
                     textStyle = MaterialTheme.typography.bodyMedium.asMoneyStyle()
@@ -1624,7 +1646,7 @@ private fun SimResetSessionDialog(
         confirmButton = {
             TextButton(
                 enabled = parsed != null,
-                onClick = { onConfirm(parsed ?: currentEquity, selectedProfile, true) },
+                onClick = { onConfirm(parsedUsd ?: currentEquity, selectedProfile, true) },
                 modifier = Modifier.testTag("simbot_reset_confirm_button")
             ) {
                 Text(

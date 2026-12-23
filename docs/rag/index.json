@@ -1316,7 +1316,7 @@
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "459717f274441610",
+      "content_hash": "405468839d446976",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1324,7 +1324,7 @@
           "level": 2,
           "start_line": 18,
           "end_line": 23,
-          "char_count": 773
+          "char_count": 978
         },
         {
           "heading": "Risk Profile Matrix (`SimBotProfileMatrix` in `SimBotModels.kt`)",
@@ -1339,23 +1339,23 @@
           "anchor": "execution-guards-session-lifecycle",
           "level": 2,
           "start_line": 44,
-          "end_line": 56,
-          "char_count": 4460
+          "end_line": 59,
+          "char_count": 6573
         },
         {
           "heading": "Historical Calibration Log & Glossary",
           "anchor": "historical-calibration-log-glossary",
           "level": 2,
-          "start_line": 57,
-          "end_line": 61,
+          "start_line": 60,
+          "end_line": 64,
           "char_count": 344
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 62,
-          "end_line": 67,
+          "start_line": 65,
+          "end_line": 70,
           "char_count": 371
         }
       ]

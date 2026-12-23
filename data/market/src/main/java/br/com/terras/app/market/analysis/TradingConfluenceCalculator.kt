@@ -580,37 +580,31 @@ object TradingConfluenceCalculator {
             )
         }
 
-        val latestPrice = cleanPrices.last()
+        val latestPrice = techContext.spotPrice.takeIf { it.isFinite() && it > 0.0 } ?: cleanPrices.last()
         val emaShort = techContext.emaShort
         val emaLong = techContext.emaLong
         val emaBullish = emaShort >= emaLong
         val emaSpreadPct = techContext.emaSpreadPct
         val emaCrossScore = if (emaBullish) 24.0 else -24.0
         val priceAboveShortScore = if (latestPrice >= emaShort) 14.0 else -14.0
-        val spreadBoost = (emaSpreadPct * 4.0).coerceIn(-12.0, 12.0)
+        // Volatility-normalize EMA spread so calm assets (BTC) and volatile alts scale comparably
+        val normAtr = techContext.atrPercent.coerceAtLeast(0.5)
+        val spreadBoost = ((emaSpreadPct / normAtr) * 6.0).coerceIn(-12.0, 12.0)
         val emaTotal = (emaCrossScore + priceAboveShortScore + spreadBoost).coerceIn(-50.0, 50.0)
 
         val rsiValue = techContext.rsiValue
         val rsiRounded = rsiValue.roundToInt().coerceIn(0, 100)
 
+        // Smooth piecewise-linear RSI response eliminates the 32-point step cliff at RSI 70
         val rsiComponent = when (horizon) {
-            TradingHorizon.SHORT_TERM -> when {
-                rsiValue <= 25.0 -> 38.0
-                rsiValue < 32.0 -> 26.0
-                rsiValue < 45.0 -> 10.0
-                rsiValue <= 58.0 -> 0.0
-                rsiValue <= 70.0 -> 8.0
-                rsiValue < 78.0 -> -24.0
-                else -> -36.0
-            }
-            TradingHorizon.SWING -> when {
-                rsiValue <= 30.0 -> 22.0
-                rsiValue < 45.0 -> -14.0
-                rsiValue < 52.0 -> 0.0
-                rsiValue <= 68.0 -> 24.0
-                rsiValue <= 76.0 -> 6.0
-                else -> -20.0
-            }
+            TradingHorizon.SHORT_TERM -> interpolatePiecewiseLinear(
+                x = rsiValue,
+                knots = SHORT_TERM_RSI_KNOTS
+            )
+            TradingHorizon.SWING -> interpolatePiecewiseLinear(
+                x = rsiValue,
+                knots = SWING_RSI_KNOTS
+            )
         }
 
         val pctB = techContext.bollPctB
@@ -692,7 +686,7 @@ object TradingConfluenceCalculator {
             )
         }
 
-        val baseImbalance = (walls.bidDominancePercent - 50) * 1.8
+        val baseImbalance = (walls.nearBidDominancePercent - 50) * 1.8
         val nearbySupport = walls.strongestBidWall?.let { w ->
             abs(w.distancePercentFromSpot) <= NEARBY_WALL_DISTANCE_PCT &&
                 w.medianMultiple >= WALL_MEDIAN_MULTIPLE_THRESHOLD
@@ -702,9 +696,10 @@ object TradingConfluenceCalculator {
                 w.medianMultiple >= WALL_MEDIAN_MULTIPLE_THRESHOLD
         } ?: false
 
+        // Reduced from ±16 to ±10 because nearby walls already contribute to nearBidDominancePercent
         var wallBias = 0.0
-        if (nearbySupport) wallBias += 16.0
-        if (nearbyResistance) wallBias -= 16.0
+        if (nearbySupport) wallBias += 10.0
+        if (nearbyResistance) wallBias -= 10.0
 
         val totalScore = (baseImbalance + wallBias).roundToInt().coerceIn(-100, 100)
         return PillarDraft(
@@ -795,9 +790,10 @@ object TradingConfluenceCalculator {
         val txCount = flow.inflowCount + flow.outflowCount
         val rawRatio = ((flow.outflowUsd - flow.inflowUsd) / totalFlowUsd).coerceIn(-1.0, 1.0)
         val sampleScale = when {
-            txCount >= 4 -> 1.0
-            txCount >= 2 -> 0.85
-            else -> 0.70
+            txCount >= 6 -> 1.0
+            txCount >= 4 -> 0.85
+            txCount >= 2 -> 0.60
+            else -> 0.35
         }
         val score = (rawRatio * 100.0 * sampleScale).roundToInt().coerceIn(-100, 100)
 
@@ -883,9 +879,10 @@ object TradingConfluenceCalculator {
             0.0
         }
 
+        // Keep momentum-only fallback capped at ±65 so lagged price changes don't double-count as full sentiment
         val totalScore = when {
             hasMomentum && sentiment != null -> momentumScore + sentimentScore
-            hasMomentum -> (momentumScore / 65.0) * 100.0
+            hasMomentum -> momentumScore
             else -> (sentimentScore / 35.0) * 80.0
         }.roundToInt().coerceIn(-100, 100)
 
@@ -942,5 +939,48 @@ object TradingConfluenceCalculator {
 
         val rawAgreement = (alignedWeight - (opposingWeight * 0.45)).roundToInt().coerceIn(25, 96)
         return if (hasConflict) rawAgreement.coerceAtMost(45) else rawAgreement
+    }
+
+    private val SHORT_TERM_RSI_KNOTS: List<Pair<Double, Double>> = listOf(
+        25.0 to 34.0,
+        32.0 to 24.0,
+        45.0 to 6.0,
+        55.0 to 0.0,
+        64.0 to 8.0,
+        70.0 to 2.0,
+        74.0 to -10.0,
+        78.0 to -24.0,
+        84.0 to -36.0
+    )
+
+    private val SWING_RSI_KNOTS: List<Pair<Double, Double>> = listOf(
+        25.0 to 24.0,
+        32.0 to 16.0,
+        42.0 to -10.0,
+        50.0 to 0.0,
+        62.0 to 22.0,
+        70.0 to 14.0,
+        76.0 to 2.0,
+        82.0 to -20.0
+    )
+
+    private fun interpolatePiecewiseLinear(
+        x: Double,
+        knots: List<Pair<Double, Double>>
+    ): Double {
+        if (knots.isEmpty()) return 0.0
+        if (x <= knots.first().first) return knots.first().second
+        if (x >= knots.last().first) return knots.last().second
+        for (i in 0 until knots.lastIndex) {
+            val (x0, y0) = knots[i]
+            val (x1, y1) = knots[i + 1]
+            if (x in x0..x1) {
+                val span = x1 - x0
+                if (span <= 0.0) return y0
+                val t = (x - x0) / span
+                return y0 + (y1 - y0) * t
+            }
+        }
+        return knots.last().second
     }
 }

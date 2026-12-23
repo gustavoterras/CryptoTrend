@@ -796,4 +796,91 @@ class TradingConfluenceCalculatorTest {
             (trendingBreakout.entryTriggerPrice - trendingBreakout.stopLossPrice)
         assertTrue("Expected RANGING TP2 R ($rangingTp2R) < TRENDING TP2 R ($trendingTp2R)", rangingTp2R < trendingTp2R)
     }
+
+    @Test
+    fun singleWhaleTx_isDampenedComparedToHighSampleFlow() {
+        val singleTx = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SWING,
+                chartPrices = List(32) { 100.0 },
+                chartVolumes = sampleVolumes(spikeLast = false),
+                isChartLoading = false,
+                orderBookWalls = null,
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = true,
+                exchangeFlow = ExchangeFlowSummary(
+                    inflowUsd = 0.0,
+                    outflowUsd = 5_000_000.0,
+                    netFlowUsd = 5_000_000.0,
+                    whaleToWhaleUsd = 0.0,
+                    inflowCount = 0,
+                    outflowCount = 1,
+                    whaleToWhaleCount = 0,
+                    sentiment = WhaleSentiment.ACCUMULATION
+                ),
+                hasLoadedWhaleData = true,
+                isWhaleLoading = false,
+                supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+                coinDetail = null
+            )
+        )
+        val manyTx = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SWING,
+                chartPrices = List(32) { 100.0 },
+                chartVolumes = sampleVolumes(spikeLast = false),
+                isChartLoading = false,
+                orderBookWalls = null,
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = true,
+                exchangeFlow = ExchangeFlowSummary(
+                    inflowUsd = 0.0,
+                    outflowUsd = 5_000_000.0,
+                    netFlowUsd = 5_000_000.0,
+                    whaleToWhaleUsd = 0.0,
+                    inflowCount = 0,
+                    outflowCount = 6,
+                    whaleToWhaleCount = 0,
+                    sentiment = WhaleSentiment.ACCUMULATION
+                ),
+                hasLoadedWhaleData = true,
+                isWhaleLoading = false,
+                supportedNetworks = listOf(BlockchainNetwork.BITCOIN),
+                coinDetail = null
+            )
+        )
+
+        assertEquals(35, singleTx.pillars.first { it.type == ConfluencePillarType.WHALE_FLOW }.score)
+        assertEquals(100, manyTx.pillars.first { it.type == ConfluencePillarType.WHALE_FLOW }.score)
+    }
+
+    @Test
+    fun momentumOnlySentimentFallback_isCappedAt65InsteadOf100() {
+        val noSentimentDetail = sampleCoinDetail(
+            change1d = 25.0,
+            change7d = 40.0,
+            change30d = 80.0,
+            upVotes = 50.0,
+            downVotes = 50.0
+        ).copy(sentiment = null)
+
+        val result = TradingConfluenceCalculator.calculate(
+            TradingConfluenceInput(
+                horizon = TradingHorizon.SHORT_TERM,
+                chartPrices = emptyList(),
+                chartVolumes = emptyList(),
+                isChartLoading = false,
+                orderBookWalls = null,
+                isOrderBookLoading = false,
+                isOrderBookUnavailable = true,
+                exchangeFlow = ExchangeFlowSummary.EMPTY,
+                hasLoadedWhaleData = false,
+                isWhaleLoading = false,
+                supportedNetworks = emptyList(),
+                coinDetail = noSentimentDetail
+            )
+        )
+
+        assertEquals(65, result.pillars.first { it.type == ConfluencePillarType.SENTIMENT_MOMENTUM }.score)
+    }
 }

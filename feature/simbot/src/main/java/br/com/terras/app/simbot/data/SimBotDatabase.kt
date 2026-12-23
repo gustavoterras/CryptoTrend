@@ -2,17 +2,65 @@ package br.com.terras.app.simbot.data
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         SimBotAccountEntity::class,
         SimulatedTradeEntity::class,
         SimulatedLedgerEntryEntity::class,
-        SimulatedTradeEventEntity::class
+        SimulatedTradeEventEntity::class,
+        SimPairLockEntity::class,
+        SimCoinCooldownEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 abstract class SimBotDatabase : RoomDatabase() {
     abstract fun simBotDao(): SimBotDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sim_pair_locks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `coinId` TEXT,
+                        `reason` TEXT NOT NULL,
+                        `lockedUntilMillis` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `detail` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sim_pair_locks_coinId` ON `sim_pair_locks` (`coinId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sim_pair_locks_lockedUntilMillis` ON `sim_pair_locks` (`lockedUntilMillis`)"
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `clientOrderId` TEXT")
+                db.execSQL("ALTER TABLE `sim_trades` ADD COLUMN `exchangeOrderId` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sim_coin_cooldowns` (
+                        `coinId` TEXT NOT NULL PRIMARY KEY,
+                        `cooldownUntilMillis` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sim_coin_cooldowns_cooldownUntilMillis` ON `sim_coin_cooldowns` (`cooldownUntilMillis`)"
+                )
+            }
+        }
+    }
 }

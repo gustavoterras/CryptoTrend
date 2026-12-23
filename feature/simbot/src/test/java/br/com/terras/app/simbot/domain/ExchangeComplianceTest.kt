@@ -452,10 +452,13 @@ class ExchangeComplianceTest {
         val ethTrade = ethArmed.updatedTrade.copy(id = 2L)
         acc = ethArmed.updatedAccount
 
-        assertTrue(
-            "ETH order must be sized from remaining free cash ($cashAfterBtc), strictly smaller than BTC (${btcTrade.reservedMarginUsd})",
-            ethTrade.reservedMarginUsd < btcTrade.reservedMarginUsd
+        assertEquals(
+            "ETH order must receive symmetric slot allocation equal to BTC under equity-anchored sizing",
+            btcTrade.reservedMarginUsd,
+            ethTrade.reservedMarginUsd,
+            0.5
         )
+        assertTrue("Free cash must shrink by ETH's locked margin", acc.cashAvailableUsd < cashAfterBtc)
         assertEquals(1_000.0, acc.totalRealizedEquityUsd, 0.0001)
         assertEquals(btcTrade.reservedMarginUsd + ethTrade.reservedMarginUsd, acc.reservedMarginUsd, 0.0001)
 
@@ -464,7 +467,12 @@ class ExchangeComplianceTest {
         val solTrade = solArmed.updatedTrade.copy(id = 3L)
         acc = solArmed.updatedAccount
 
-        assertTrue("SOL order must be strictly smaller than ETH", solTrade.reservedMarginUsd < ethTrade.reservedMarginUsd)
+        assertEquals(
+            "SOL order must receive symmetric slot allocation equal to ETH under equity-anchored sizing",
+            ethTrade.reservedMarginUsd,
+            solTrade.reservedMarginUsd,
+            0.5
+        )
         assertEquals(
             btcTrade.reservedMarginUsd + ethTrade.reservedMarginUsd + solTrade.reservedMarginUsd,
             acc.reservedMarginUsd,

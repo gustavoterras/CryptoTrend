@@ -4,7 +4,9 @@ import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.domain.ExchangeExecutionGateway
 import br.com.terras.app.simbot.domain.ExchangeExecutionMath
+import br.com.terras.app.simbot.domain.ExchangeOrderAck
 import br.com.terras.app.simbot.domain.ExchangeOrderRequest
+import br.com.terras.app.simbot.domain.ExchangeOrderStatus
 import br.com.terras.app.simbot.domain.ExchangeOrderType
 import br.com.terras.app.simbot.domain.SIM_BOT_DEFAULT_INITIAL_EQUITY_USD
 import br.com.terras.app.simbot.domain.SIM_BOT_MAX_MONITORED_COINS
@@ -15,6 +17,7 @@ import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.simbot.domain.SimBotEngine
 import br.com.terras.app.simbot.domain.SimBotNotificationEvent
 import br.com.terras.app.simbot.domain.SimBotPauseReason
+import br.com.terras.app.simbot.domain.SimBotProtectionEngine
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimConfluenceSignalInput
 import br.com.terras.app.simbot.domain.SimLedgerEntryType
@@ -217,8 +220,10 @@ class SimBotSessionManager @Inject constructor(
                 val label = when (t.closeReason) {
                     SimTradeCloseReason.TP2 -> "TP2"
                     SimTradeCloseReason.TP1_TRAILING -> "TR"
+                    SimTradeCloseReason.PRE_TP1_PROFIT_LOCK -> "PL"
                     SimTradeCloseReason.TP1_BE, SimTradeCloseReason.DEFENSIVE_BE -> "BE"
                     SimTradeCloseReason.TP1_SL, SimTradeCloseReason.SL_FULL -> "SL"
+                    SimTradeCloseReason.TIME_STOP -> "TS"
                     SimTradeCloseReason.MANUAL -> "M"
                     else -> "X"
                 }
@@ -382,6 +387,103 @@ class SimBotSessionManager @Inject constructor(
         }
     }
 
+    /**
+     * Reconciles local Room account cash and open positions against the execution gateway's
+     * live snapshot (no-op returning `true` when the gateway returns `null`, such as the local
+     * simulator). Pauses safely under [SimBotPauseReason.INTERRUPTED] on material divergence.
+     */
+    suspend fun reconcileWithExchangeSnapshot(): Boolean {
+        val snapshot = executionGateway.fetchAccountSnapshot() ?: return true
+        return evalMutex.withLock {
+            val account = repository.getAccount() ?: return@withLock true
+            val localOpen = repository.getActiveTrades().filter { it.status.isPositionOpen }
+
+            val equityBase = maxOf(account.initialEquityUsd, account.totalRealizedEquityUsd, 1.0)
+            val cashDeltaPct = abs(snapshot.availableCashUsd - account.cashAvailableUsd) / equityBase
+            val cashMismatch = cashDeltaPct > SNAPSHOT_CASH_TOLERANCE_PCT
+
+            val localKeys = localOpen
+                .map { it.coinSymbol.trim().uppercase() to it.direction }
+                .groupingBy { it }
+                .eachCount()
+            val remoteKeys = snapshot.openPositions
+                .map { it.symbol.trim().uppercase() to it.direction }
+                .groupingBy { it }
+                .eachCount()
+            val positionMismatch = snapshot.openPositions.size != localOpen.size || localKeys != remoteKeys
+
+            if (cashMismatch || positionMismatch) {
+                pauseBotLocked(reason = SimBotPauseReason.INTERRUPTED)
+                false
+            } else {
+                true
+            }
+        }
+    }
+
+    /**
+     * Global *exits-before-entries* batch cycle (Freqtrade `freqtradebot.py:process()` style):
+     * 1. Evaluates all active trades and exits across every supplied signal first so freed slots,
+     *    margin, pair locks, and the rolling 24h kill-switch are fully up to date.
+     * 2. Evaluates renewals and new entries strictly afterward, ordered by descending `|score|`.
+     */
+    suspend fun processGlobalBatch(signals: List<SimConfluenceSignalInput>) {
+        val validSignals = signals.filter { it.currentPriceUsd.isFinite() && it.currentPriceUsd > 0.0 }
+        if (validSignals.isEmpty()) return
+        validSignals.forEach { lastObservedPriceByCoin[it.coinId] = it.currentPriceUsd }
+
+        evalMutex.withLock {
+            var currentAccount = repository.getAccount() ?: return@withLock
+            if (currentAccount.status != SimBotAccountStatus.ACTIVE) return@withLock
+
+            val execConfig = executionGateway.executionConfig
+            val currentActiveTrades = repository.getActiveTrades().toMutableList()
+            var anyClosedTrade = false
+            val latestTs = validSignals.maxOf { it.timestampMillis }
+            val latestCoinId = validSignals.first().coinId
+
+            // Phase 1: Manage all open/armed trades & exits across every coin before considering entries.
+            validSignals.forEach { signal ->
+                val symbolFilters = resolveSymbolFiltersFor(signal, currentAccount, execConfig)
+                val (updatedAccount, closed) = processActiveTradesForSignalLocked(
+                    initialAccount = currentAccount,
+                    signal = signal,
+                    currentActiveTrades = currentActiveTrades,
+                    execConfig = execConfig,
+                    symbolFilters = symbolFilters
+                )
+                currentAccount = updatedAccount
+                if (closed) anyClosedTrade = true
+            }
+
+            if (anyClosedTrade) {
+                evaluateAndPersistPairLocksLocked(
+                    account = currentAccount,
+                    activeTrades = currentActiveTrades,
+                    nowMillis = latestTs
+                )
+                if (triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, latestCoinId, latestTs, currentActiveTrades)) {
+                    return@withLock
+                }
+            } else if (triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, latestCoinId, latestTs, currentActiveTrades)) {
+                return@withLock
+            }
+
+            // Phase 2: Evaluate renewals and new entries using freshly released slots & margin.
+            val prioritizedSignals = validSignals.sortedByDescending { abs(it.score) }
+            for (signal in prioritizedSignals) {
+                val symbolFilters = resolveSymbolFiltersFor(signal, currentAccount, execConfig)
+                currentAccount = processRenewalAndEntryForSignalLocked(
+                    initialAccount = currentAccount,
+                    signal = signal,
+                    currentActiveTrades = currentActiveTrades,
+                    execConfig = execConfig,
+                    symbolFilters = symbolFilters
+                )
+            }
+        }
+    }
+
     suspend fun onSignalAndPriceUpdate(signal: SimConfluenceSignalInput) {
         if (!signal.currentPriceUsd.isFinite() || signal.currentPriceUsd <= 0.0) return
         lastObservedPriceByCoin[signal.coinId] = signal.currentPriceUsd
@@ -392,258 +494,420 @@ class SimBotSessionManager @Inject constructor(
 
             val now = signal.timestampMillis
             val execConfig = executionGateway.executionConfig
-            val symbolFilters = if (execConfig.enforceSymbolFilters) {
-                executionGateway.resolveSymbolFilters(
-                    coinSymbol = signal.coinSymbol,
-                    referencePrice = signal.currentPriceUsd,
-                    availableEquityUsd = currentAccount.totalRealizedEquityUsd
-                )
-            } else {
-                null
-            }
+            val symbolFilters = resolveSymbolFiltersFor(signal, currentAccount, execConfig)
             val currentActiveTrades = repository.getActiveTrades().toMutableList()
-            var closedTradeOccurred = false
 
             // 1. Evaluate all active trades matching this coin for entry fills, SL, TP1, TP2, BE, on-chain defense, MFE/MAE
-            val coinTrades = currentActiveTrades.filter { it.coinId == signal.coinId }
-            coinTrades.forEach { trade ->
-                val adverseFlowSustained = if (trade.status == SimTradeStatus.OPEN) {
-                    if (SimBotEngine.isConfluenceReversedAgainstTrade(trade, signal)) {
-                        val existing = adverseFlowStreakByTrade[trade.id]
-                        val firstSeen = existing?.first ?: now
-                        val count = (existing?.second ?: 0) + 1
-                        adverseFlowStreakByTrade[trade.id] = firstSeen to count
-                        count >= 2 && (now - firstSeen) >= ADVERSE_FLOW_SUSTAIN_MILLIS
-                    } else {
-                        adverseFlowStreakByTrade.remove(trade.id)
-                        false
-                    }
+            val (afterActiveAccount, closedTradeOccurred) = processActiveTradesForSignalLocked(
+                initialAccount = currentAccount,
+                signal = signal,
+                currentActiveTrades = currentActiveTrades,
+                execConfig = execConfig,
+                symbolFilters = symbolFilters
+            )
+            currentAccount = afterActiveAccount
+
+            // Persist rolling-window protection locks and enforce 24h drawdown kill-switch after any realized trade close
+            if (closedTradeOccurred) {
+                evaluateAndPersistPairLocksLocked(
+                    account = currentAccount,
+                    activeTrades = currentActiveTrades,
+                    nowMillis = now
+                )
+                if (triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, signal.coinId, now, currentActiveTrades)) {
+                    return@withLock
+                }
+            } else if (triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, signal.coinId, now, currentActiveTrades)) {
+                return@withLock
+            }
+
+            // 2. Evaluate renewal / new entry for this coin
+            processRenewalAndEntryForSignalLocked(
+                initialAccount = currentAccount,
+                signal = signal,
+                currentActiveTrades = currentActiveTrades,
+                execConfig = execConfig,
+                symbolFilters = symbolFilters
+            )
+        }
+    }
+
+    private fun resolveSymbolFiltersFor(
+        signal: SimConfluenceSignalInput,
+        account: SimBotAccount,
+        execConfig: br.com.terras.app.simbot.domain.ExchangeExecutionConfig
+    ): br.com.terras.app.simbot.domain.ExchangeSymbolFilters? = if (execConfig.enforceSymbolFilters) {
+        executionGateway.resolveSymbolFilters(
+            coinSymbol = signal.coinSymbol,
+            referencePrice = signal.currentPriceUsd,
+            availableEquityUsd = account.totalRealizedEquityUsd
+        )
+    } else {
+        null
+    }
+
+    private suspend fun processActiveTradesForSignalLocked(
+        initialAccount: SimBotAccount,
+        signal: SimConfluenceSignalInput,
+        currentActiveTrades: MutableList<SimulatedTrade>,
+        execConfig: br.com.terras.app.simbot.domain.ExchangeExecutionConfig,
+        symbolFilters: br.com.terras.app.simbot.domain.ExchangeSymbolFilters?
+    ): Pair<SimBotAccount, Boolean> {
+        var currentAccount = initialAccount
+        val now = signal.timestampMillis
+        var closedTradeOccurred = false
+
+        val coinTrades = currentActiveTrades.filter { it.coinId == signal.coinId }
+        coinTrades.forEach { trade ->
+            val adverseFlowSustained = if (trade.status == SimTradeStatus.OPEN) {
+                if (SimBotEngine.isConfluenceReversedAgainstTrade(trade, signal)) {
+                    val existing = adverseFlowStreakByTrade[trade.id]
+                    val firstSeen = existing?.first ?: now
+                    val count = (existing?.second ?: 0) + 1
+                    adverseFlowStreakByTrade[trade.id] = firstSeen to count
+                    count >= 2 && (now - firstSeen) >= ADVERSE_FLOW_SUSTAIN_MILLIS
                 } else {
                     adverseFlowStreakByTrade.remove(trade.id)
                     false
                 }
-
-                val transition = SimBotEngine.onPriceTick(
-                    account = currentAccount,
-                    trade = trade,
-                    currentPrice = signal.currentPriceUsd,
-                    nowMillis = now,
-                    signal = signal,
-                    adverseFlowSustained = adverseFlowSustained,
-                    executionConfig = execConfig,
-                    symbolFilters = symbolFilters
-                ) ?: return@forEach
-
-                val isExcursionOnly = transition.ledgerEntries.isEmpty() && transition.events.isEmpty()
-                if (isExcursionOnly) {
-                    val lastTs = lastExcursionPersistAt[trade.id] ?: 0L
-                    val movedEnough = trade.lastObservedPrice > 0.0 &&
-                        abs(signal.currentPriceUsd - trade.lastObservedPrice) / trade.lastObservedPrice >= 0.0015
-                    if (now - lastTs >= 2_500L || movedEnough) {
-                        lastExcursionPersistAt[trade.id] = now
-                        repository.updateTrade(transition.updatedTrade)
-                    }
-                } else {
-                    repository.commitExecution(
-                        account = transition.updatedAccount,
-                        trade = transition.updatedTrade,
-                        ledgerEntries = transition.ledgerEntries,
-                        events = transition.events,
-                        isNewTrade = false
-                    )
-                    currentAccount = transition.updatedAccount
-                    val updatedTrade = transition.updatedTrade
-                    if (updatedTrade.status.isPositionOpen) {
-                        syncProtectiveOrdersOnGateway(updatedTrade, symbolFilters, now)
-                    } else {
-                        clientOrderIdByTradeId.remove(trade.id)?.let { clientId ->
-                            if (updatedTrade.status == SimTradeStatus.CANCELLED || updatedTrade.status == SimTradeStatus.EXPIRED) {
-                                executionGateway.cancelOrder(updatedTrade.coinSymbol, clientId)
-                            }
-                        }
-                        if (updatedTrade.status == SimTradeStatus.CLOSED) {
-                            closedTradeOccurred = true
-                            clearProtectiveOrdersOnGateway(updatedTrade, now)
-                        }
-                    }
-                    val idx = currentActiveTrades.indexOfFirst { it.id == trade.id }
-                    if (idx >= 0) {
-                        if (updatedTrade.status.isActive) {
-                            currentActiveTrades[idx] = updatedTrade
-                        } else {
-                            currentActiveTrades.removeAt(idx)
-                            lastExcursionPersistAt.remove(trade.id)
-                            adverseFlowStreakByTrade.remove(trade.id)
-                            if (
-                                updatedTrade.status == SimTradeStatus.CANCELLED &&
-                                updatedTrade.closeReason == SimTradeCloseReason.SIGNAL_INVALIDATED
-                            ) {
-                                invalidatedCooldownUntilByCoin[signal.coinId] =
-                                    now + SIGNAL_INVALIDATED_COOLDOWN_MILLIS
-                            }
-                        }
-                    }
-                    transition.notification?.let { _notifications.tryEmit(it) }
-                }
+            } else {
+                adverseFlowStreakByTrade.remove(trade.id)
+                false
             }
 
-            // Daily Loss Kill-Switch check after any realized trade close
-            if (closedTradeOccurred && triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, signal.coinId, now)) {
-                return@withLock
-            }
-
-            // 2. If an ARMED order exists on this coin, renew it if price drifted away and signals offer a closer valid entry (or reversed direction)
-            val existingArmed = currentActiveTrades.firstOrNull {
-                it.coinId == signal.coinId && it.status == SimTradeStatus.ARMED
-            }
-            if (existingArmed != null) {
-                val renewal = SimBotEngine.evaluateArmedOrderRenewal(
-                    account = currentAccount,
-                    existingTrade = existingArmed,
-                    signal = signal,
-                    activeTrades = currentActiveTrades,
-                    nowMillis = now,
-                    executionConfig = execConfig,
-                    symbolFilters = symbolFilters
-                )
-                if (renewal != null) {
-                    clientOrderIdByTradeId.remove(existingArmed.id)?.let { oldClientId ->
-                        executionGateway.cancelOrder(existingArmed.coinSymbol, oldClientId)
-                    }
-                    repository.commitExecution(
-                        account = renewal.cancelTransition.updatedAccount,
-                        trade = renewal.cancelTransition.updatedTrade,
-                        ledgerEntries = renewal.cancelTransition.ledgerEntries,
-                        events = renewal.cancelTransition.events,
-                        isNewTrade = false
-                    )
-                    lastExcursionPersistAt.remove(existingArmed.id)
-                    currentActiveTrades.removeAll { it.id == existingArmed.id }
-                    currentAccount = renewal.armTransition.updatedAccount
-                    lastSkipReasonByCoin.update { it - signal.coinId }
-                    val renewedTradeId = repository.commitExecution(
-                        account = renewal.armTransition.updatedAccount,
-                        trade = renewal.armTransition.updatedTrade,
-                        ledgerEntries = renewal.armTransition.ledgerEntries,
-                        events = renewal.armTransition.events,
-                        isNewTrade = true
-                    )
-                    val renewedTrade = renewal.armTransition.updatedTrade.copy(id = renewedTradeId)
-                    submitEntryOrderToGateway(renewedTrade, now)
-                    if (renewedTrade.setupStyle.equals(SimBotEngine.STYLE_MARKET_MOMENTUM, ignoreCase = true)) {
-                        val instantFill = SimBotEngine.onPriceTick(
-                            account = currentAccount,
-                            trade = renewedTrade,
-                            currentPrice = signal.currentPriceUsd,
-                            nowMillis = now,
-                            signal = signal,
-                            executionConfig = execConfig,
-                            symbolFilters = symbolFilters
-                        )
-                        if (instantFill != null) {
-                            repository.commitExecution(
-                                account = instantFill.updatedAccount,
-                                trade = instantFill.updatedTrade,
-                                ledgerEntries = instantFill.ledgerEntries,
-                                events = instantFill.events,
-                                isNewTrade = false
-                            )
-                            if (instantFill.updatedTrade.status.isPositionOpen) {
-                                syncProtectiveOrdersOnGateway(instantFill.updatedTrade, symbolFilters, now)
-                            }
-                            instantFill.notification?.let { _notifications.tryEmit(it) }
-                            return@withLock
-                        }
-                    }
-                    renewal.armTransition.notification?.let { _notifications.tryEmit(it) }
-                    return@withLock
-                }
-            }
-
-            // 3. Enforce Daily Loss Kill-Switch before arming any new trade
-            if (triggerDailyLossKillSwitchIfBreachedLocked(currentAccount, signal.coinId, now)) {
-                return@withLock
-            }
-
-            // 4. If eligible, automatically arm a new setup for this coin using active profile rules
-            val invalidatedUntil = invalidatedCooldownUntilByCoin[signal.coinId] ?: 0L
-            if (now < invalidatedUntil) {
-                lastSkipReasonByCoin.update {
-                    it + (signal.coinId to SimSetupSkipReason.COOLDOWN_ACTIVE)
-                }
-                return@withLock
-            }
-            val lastClosedTrade = repository.getLastClosedTradeForCoin(signal.coinId)
-            val lastClosedAt = lastClosedTrade?.closedAtMillis
-                ?: repository.getLastClosedTimestampForCoin(signal.coinId)
-            val lastClosedWasStopLoss = lastClosedTrade?.closeReason == SimTradeCloseReason.SL_FULL
-            val evaluation = SimBotEngine.evaluateSetupWithReason(
-                signal = signal,
-                profile = currentAccount.profile,
-                activeTrades = currentActiveTrades,
-                lastClosedAtMillis = lastClosedAt,
-                nowMillis = now,
-                lastClosedWasStopLoss = lastClosedWasStopLoss,
-                executionConfig = execConfig
-            )
-            val chosenSetup = evaluation.setup
-            if (chosenSetup == null) {
-                lastSkipReasonByCoin.update { it + (signal.coinId to evaluation.skipReason) }
-                return@withLock
-            }
-
-            val armedTransition = SimBotEngine.armTrade(
+            val transition = SimBotEngine.onPriceTick(
                 account = currentAccount,
+                trade = trade,
+                currentPrice = signal.currentPriceUsd,
+                nowMillis = now,
                 signal = signal,
-                setup = chosenSetup,
+                adverseFlowSustained = adverseFlowSustained,
+                executionConfig = execConfig,
+                symbolFilters = symbolFilters
+            ) ?: return@forEach
+
+            val isExcursionOnly = transition.ledgerEntries.isEmpty() && transition.events.isEmpty()
+            if (isExcursionOnly) {
+                val lastTs = lastExcursionPersistAt[trade.id] ?: 0L
+                val movedEnough = trade.lastObservedPrice > 0.0 &&
+                    abs(signal.currentPriceUsd - trade.lastObservedPrice) / trade.lastObservedPrice >= 0.0015
+                if (now - lastTs >= 2_500L || movedEnough) {
+                    lastExcursionPersistAt[trade.id] = now
+                    repository.updateTrade(transition.updatedTrade)
+                }
+            } else {
+                repository.commitExecution(
+                    account = transition.updatedAccount,
+                    trade = transition.updatedTrade,
+                    ledgerEntries = transition.ledgerEntries,
+                    events = transition.events,
+                    isNewTrade = false
+                )
+                currentAccount = transition.updatedAccount
+                val updatedTrade = transition.updatedTrade
+                if (updatedTrade.status.isPositionOpen) {
+                    syncProtectiveOrdersOnGateway(updatedTrade, symbolFilters, now)
+                } else {
+                    clientOrderIdByTradeId.remove(trade.id)?.let { clientId ->
+                        if (updatedTrade.status == SimTradeStatus.CANCELLED || updatedTrade.status == SimTradeStatus.EXPIRED) {
+                            executionGateway.cancelOrder(updatedTrade.coinSymbol, clientId)
+                        }
+                    }
+                    if (updatedTrade.status == SimTradeStatus.CLOSED) {
+                        closedTradeOccurred = true
+                        clearProtectiveOrdersOnGateway(updatedTrade, now)
+                    }
+                }
+                val idx = currentActiveTrades.indexOfFirst { it.id == trade.id }
+                if (idx >= 0) {
+                    if (updatedTrade.status.isActive) {
+                        currentActiveTrades[idx] = updatedTrade
+                    } else {
+                        currentActiveTrades.removeAt(idx)
+                        lastExcursionPersistAt.remove(trade.id)
+                        adverseFlowStreakByTrade.remove(trade.id)
+                        if (
+                            updatedTrade.status == SimTradeStatus.CANCELLED &&
+                            updatedTrade.closeReason == SimTradeCloseReason.SIGNAL_INVALIDATED
+                        ) {
+                            val until = now + SIGNAL_INVALIDATED_COOLDOWN_MILLIS
+                            invalidatedCooldownUntilByCoin[signal.coinId] = until
+                            repository.saveCoinCooldown(
+                                coinId = signal.coinId,
+                                cooldownUntilMillis = until,
+                                reason = SimTradeCloseReason.SIGNAL_INVALIDATED.name
+                            )
+                        }
+                    }
+                }
+                transition.notification?.let { _notifications.tryEmit(it) }
+            }
+        }
+        return currentAccount to closedTradeOccurred
+    }
+
+    private suspend fun processRenewalAndEntryForSignalLocked(
+        initialAccount: SimBotAccount,
+        signal: SimConfluenceSignalInput,
+        currentActiveTrades: MutableList<SimulatedTrade>,
+        execConfig: br.com.terras.app.simbot.domain.ExchangeExecutionConfig,
+        symbolFilters: br.com.terras.app.simbot.domain.ExchangeSymbolFilters?
+    ): SimBotAccount {
+        var currentAccount = initialAccount
+        val now = signal.timestampMillis
+
+        // If an ARMED order exists on this coin, renew it if price drifted away and signals offer a closer valid entry (or reversed direction)
+        val existingArmed = currentActiveTrades.firstOrNull {
+            it.coinId == signal.coinId && it.status == SimTradeStatus.ARMED
+        }
+        if (existingArmed != null) {
+            val renewal = SimBotEngine.evaluateArmedOrderRenewal(
+                account = currentAccount,
+                existingTrade = existingArmed,
+                signal = signal,
+                activeTrades = currentActiveTrades,
                 nowMillis = now,
                 executionConfig = execConfig,
                 symbolFilters = symbolFilters
             )
-            if (armedTransition == null) {
-                lastSkipReasonByCoin.update {
-                    it + (signal.coinId to SimSetupSkipReason.ORDER_TOO_SMALL)
+            if (renewal != null) {
+                clientOrderIdByTradeId.remove(existingArmed.id)?.let { oldClientId ->
+                    executionGateway.cancelOrder(existingArmed.coinSymbol, oldClientId)
                 }
-                return@withLock
-            }
-
-            lastSkipReasonByCoin.update { it - signal.coinId }
-            val newTradeId = repository.commitExecution(
-                account = armedTransition.updatedAccount,
-                trade = armedTransition.updatedTrade,
-                ledgerEntries = armedTransition.ledgerEntries,
-                events = armedTransition.events,
-                isNewTrade = true
-            )
-            val persistedTrade = armedTransition.updatedTrade.copy(id = newTradeId)
-            submitEntryOrderToGateway(persistedTrade, now)
-            if (persistedTrade.setupStyle.equals(SimBotEngine.STYLE_MARKET_MOMENTUM, ignoreCase = true)) {
-                val instantFill = SimBotEngine.onPriceTick(
-                    account = armedTransition.updatedAccount,
-                    trade = persistedTrade,
-                    currentPrice = signal.currentPriceUsd,
-                    nowMillis = now,
-                    signal = signal,
-                    executionConfig = execConfig,
-                    symbolFilters = symbolFilters
+                repository.commitExecution(
+                    account = renewal.cancelTransition.updatedAccount,
+                    trade = renewal.cancelTransition.updatedTrade,
+                    ledgerEntries = renewal.cancelTransition.ledgerEntries,
+                    events = renewal.cancelTransition.events,
+                    isNewTrade = false
                 )
-                if (instantFill != null) {
+                lastExcursionPersistAt.remove(existingArmed.id)
+                currentActiveTrades.removeAll { it.id == existingArmed.id }
+                currentAccount = renewal.armTransition.updatedAccount
+                lastSkipReasonByCoin.update { it - signal.coinId }
+                val renewedTradeId = repository.commitExecution(
+                    account = renewal.armTransition.updatedAccount,
+                    trade = renewal.armTransition.updatedTrade,
+                    ledgerEntries = renewal.armTransition.ledgerEntries,
+                    events = renewal.armTransition.events,
+                    isNewTrade = true
+                )
+                val renewedTrade = renewal.armTransition.updatedTrade.copy(id = renewedTradeId)
+                submitEntryOrderToGateway(renewedTrade, now)
+                if (renewedTrade.setupStyle.equals(SimBotEngine.STYLE_MARKET_MOMENTUM, ignoreCase = true)) {
+                    val instantFill = SimBotEngine.onPriceTick(
+                        account = currentAccount,
+                        trade = renewedTrade,
+                        currentPrice = signal.currentPriceUsd,
+                        nowMillis = now,
+                        signal = signal,
+                        executionConfig = execConfig,
+                        symbolFilters = symbolFilters
+                    )
+                    if (instantFill != null) {
+                        repository.commitExecution(
+                            account = instantFill.updatedAccount,
+                            trade = instantFill.updatedTrade,
+                            ledgerEntries = instantFill.ledgerEntries,
+                            events = instantFill.events,
+                            isNewTrade = false
+                        )
+                        currentAccount = instantFill.updatedAccount
+                        if (instantFill.updatedTrade.status.isActive) {
+                            currentActiveTrades.add(instantFill.updatedTrade)
+                        }
+                        if (instantFill.updatedTrade.status.isPositionOpen) {
+                            syncProtectiveOrdersOnGateway(instantFill.updatedTrade, symbolFilters, now)
+                        }
+                        instantFill.notification?.let { _notifications.tryEmit(it) }
+                        return currentAccount
+                    }
+                }
+                currentActiveTrades.add(renewedTrade)
+                renewal.armTransition.notification?.let { _notifications.tryEmit(it) }
+                return currentAccount
+            }
+        }
+
+        // If eligible, automatically arm a new setup for this coin using active profile rules
+        repository.pruneExpiredCoinCooldowns(now)
+        val memCooldownUntil = invalidatedCooldownUntilByCoin[signal.coinId] ?: 0L
+        val dbCooldownUntil = repository.getActiveCoinCooldownUntil(signal.coinId, now) ?: 0L
+        val invalidatedUntil = maxOf(memCooldownUntil, dbCooldownUntil)
+        if (invalidatedUntil > 0L) {
+            invalidatedCooldownUntilByCoin[signal.coinId] = invalidatedUntil
+        }
+        if (now < invalidatedUntil || isCoinBlockedByPairLockLocked(signal.coinId, now)) {
+            lastSkipReasonByCoin.update {
+                it + (signal.coinId to SimSetupSkipReason.COOLDOWN_ACTIVE)
+            }
+            return currentAccount
+        }
+        val lastClosedTrade = repository.getLastClosedTradeForCoin(signal.coinId)
+        val lastClosedAt = lastClosedTrade?.closedAtMillis
+            ?: repository.getLastClosedTimestampForCoin(signal.coinId)
+        val lastClosedWasStopLoss = lastClosedTrade?.closeReason == SimTradeCloseReason.SL_FULL
+        var evaluation = SimBotEngine.evaluateSetupWithReason(
+            signal = signal,
+            profile = currentAccount.profile,
+            activeTrades = currentActiveTrades,
+            lastClosedAtMillis = lastClosedAt,
+            nowMillis = now,
+            lastClosedWasStopLoss = lastClosedWasStopLoss,
+            executionConfig = execConfig
+        )
+        // P1: Preempt a stale, lower-score ARMED order if maxSameDirectionCoins blocks a superior READY setup
+        if (evaluation.setup == null && evaluation.skipReason == SimSetupSkipReason.MAX_CONCURRENT_POSITIONS) {
+            val staleArmed = SimBotEngine.findPreemptableArmedTrade(
+                candidateSignal = signal,
+                profile = currentAccount.profile,
+                activeTrades = currentActiveTrades,
+                nowMillis = now
+            )
+            if (staleArmed != null) {
+                val stalePrice = lastObservedPriceByCoin[staleArmed.coinId] ?: staleArmed.lastObservedPrice
+                val cancelTransition = SimBotEngine.closeTradeManually(
+                    account = currentAccount,
+                    trade = staleArmed,
+                    exitPrice = stalePrice,
+                    nowMillis = now
+                )
+                if (cancelTransition != null) {
+                    val oldClientId = staleArmed.clientOrderId ?: clientOrderIdByTradeId.remove(staleArmed.id)
+                    if (oldClientId != null) {
+                        executionGateway.cancelOrder(staleArmed.coinSymbol, oldClientId)
+                    }
+                    clientOrderIdByTradeId.remove(staleArmed.id)
                     repository.commitExecution(
-                        account = instantFill.updatedAccount,
-                        trade = instantFill.updatedTrade,
-                        ledgerEntries = instantFill.ledgerEntries,
-                        events = instantFill.events,
+                        account = cancelTransition.updatedAccount,
+                        trade = cancelTransition.updatedTrade.copy(closeReason = SimTradeCloseReason.REPLACED),
+                        ledgerEntries = cancelTransition.ledgerEntries,
+                        events = cancelTransition.events,
                         isNewTrade = false
                     )
-                    if (instantFill.updatedTrade.status.isPositionOpen) {
-                        syncProtectiveOrdersOnGateway(instantFill.updatedTrade, symbolFilters, now)
-                    }
-                    instantFill.notification?.let { _notifications.tryEmit(it) }
-                    return@withLock
+                    currentAccount = cancelTransition.updatedAccount
+                    currentActiveTrades.removeAll { it.id == staleArmed.id }
+                    evaluation = SimBotEngine.evaluateSetupWithReason(
+                        signal = signal,
+                        profile = currentAccount.profile,
+                        activeTrades = currentActiveTrades,
+                        lastClosedAtMillis = lastClosedAt,
+                        nowMillis = now,
+                        lastClosedWasStopLoss = lastClosedWasStopLoss,
+                        executionConfig = execConfig
+                    )
                 }
             }
-            armedTransition.notification?.let { _notifications.tryEmit(it) }
         }
+        val chosenSetup = evaluation.setup
+        if (chosenSetup == null) {
+            lastSkipReasonByCoin.update { it + (signal.coinId to evaluation.skipReason) }
+            return currentAccount
+        }
+
+        val armedTransition = SimBotEngine.armTrade(
+            account = currentAccount,
+            signal = signal,
+            setup = chosenSetup,
+            nowMillis = now,
+            executionConfig = execConfig,
+            symbolFilters = symbolFilters
+        )
+        if (armedTransition == null) {
+            lastSkipReasonByCoin.update {
+                it + (signal.coinId to SimSetupSkipReason.ORDER_TOO_SMALL)
+            }
+            return currentAccount
+        }
+
+        lastSkipReasonByCoin.update { it - signal.coinId }
+        val newTradeId = repository.commitExecution(
+            account = armedTransition.updatedAccount,
+            trade = armedTransition.updatedTrade,
+            ledgerEntries = armedTransition.ledgerEntries,
+            events = armedTransition.events,
+            isNewTrade = true
+        )
+        val persistedTrade = armedTransition.updatedTrade.copy(id = newTradeId)
+        val entryAck = submitEntryOrderToGateway(persistedTrade, now)
+        if (entryAck.status == ExchangeOrderStatus.REJECTED) {
+            val rejectCancel = SimBotEngine.closeTradeManually(
+                account = armedTransition.updatedAccount,
+                trade = persistedTrade,
+                exitPrice = signal.currentPriceUsd,
+                nowMillis = now
+            )
+            if (rejectCancel != null) {
+                val rejectUntil = now + SIGNAL_INVALIDATED_COOLDOWN_MILLIS
+                invalidatedCooldownUntilByCoin[signal.coinId] = rejectUntil
+                repository.saveCoinCooldown(
+                    coinId = signal.coinId,
+                    cooldownUntilMillis = rejectUntil,
+                    reason = "ENTRY_REJECTED"
+                )
+                repository.commitExecution(
+                    account = rejectCancel.updatedAccount,
+                    trade = rejectCancel.updatedTrade.copy(
+                        closeReason = SimTradeCloseReason.SIGNAL_INVALIDATED,
+                        clientOrderId = entryAck.clientOrderId,
+                        exchangeOrderId = entryAck.exchangeOrderId
+                    ),
+                    ledgerEntries = rejectCancel.ledgerEntries,
+                    events = listOf(
+                        SimulatedTradeEvent(
+                            tradeId = newTradeId,
+                            type = SimTradeEventType.CANCELLED,
+                            price = signal.currentPriceUsd,
+                            detail = "Ordem rejeitada pela exchange (${entryAck.rejectReason ?: "REJECTED"})",
+                            timestampMillis = now
+                        )
+                    ),
+                    isNewTrade = false
+                )
+                currentAccount = rejectCancel.updatedAccount
+                clientOrderIdByTradeId.remove(newTradeId)
+            }
+            lastSkipReasonByCoin.update { it + (signal.coinId to SimSetupSkipReason.ORDER_TOO_SMALL) }
+            return currentAccount
+        }
+        val ackedTrade = persistedTrade.copy(
+            clientOrderId = entryAck.clientOrderId,
+            exchangeOrderId = entryAck.exchangeOrderId
+        )
+        repository.updateTrade(ackedTrade)
+        currentAccount = armedTransition.updatedAccount
+        if (ackedTrade.setupStyle.equals(SimBotEngine.STYLE_MARKET_MOMENTUM, ignoreCase = true)) {
+            val instantFill = SimBotEngine.onPriceTick(
+                account = armedTransition.updatedAccount,
+                trade = ackedTrade,
+                currentPrice = signal.currentPriceUsd,
+                nowMillis = now,
+                signal = signal,
+                executionConfig = execConfig,
+                symbolFilters = symbolFilters
+            )
+            if (instantFill != null) {
+                repository.commitExecution(
+                    account = instantFill.updatedAccount,
+                    trade = instantFill.updatedTrade,
+                    ledgerEntries = instantFill.ledgerEntries,
+                    events = instantFill.events,
+                    isNewTrade = false
+                )
+                currentAccount = instantFill.updatedAccount
+                if (instantFill.updatedTrade.status.isActive) {
+                    currentActiveTrades.add(instantFill.updatedTrade)
+                }
+                if (instantFill.updatedTrade.status.isPositionOpen) {
+                    syncProtectiveOrdersOnGateway(instantFill.updatedTrade, symbolFilters, now)
+                }
+                instantFill.notification?.let { _notifications.tryEmit(it) }
+                return currentAccount
+            }
+        }
+        currentActiveTrades.add(ackedTrade)
+        armedTransition.notification?.let { _notifications.tryEmit(it) }
+        return currentAccount
     }
 
     suspend fun closeTradeManually(tradeId: Long, fallbackMarketPrice: Double? = null) {
@@ -801,16 +1065,57 @@ class SimBotSessionManager @Inject constructor(
         }
     }
 
-    private suspend fun triggerDailyLossKillSwitchIfBreachedLocked(
+    private suspend fun evaluateAndPersistPairLocksLocked(
         account: SimBotAccount,
+        activeTrades: List<SimulatedTrade>,
+        nowMillis: Long
+    ) {
+        repository.pruneExpiredPairLocks(nowMillis)
+        val existingLocks = repository.getActivePairLocks(nowMillis)
+        val lookbackStart = nowMillis - SimBotProtectionEngine.maxLookbackWindowMillis(account.profile)
+        val closedFromDb = repository.getClosedTradesSince(lookbackStart)
+        val combinedClosed = if (closedFromDb.isNotEmpty()) {
+            closedFromDb
+        } else {
+            allTrades.value.filter { !it.isArchivedSession && it.status == SimTradeStatus.CLOSED }
+        }
+        val newLocks = SimBotProtectionEngine.evaluateNewLocks(
+            profile = account.profile,
+            account = account,
+            closedTrades = combinedClosed,
+            activeTrades = activeTrades,
+            existingLocks = existingLocks,
+            lastObservedPricesByCoin = lastObservedPriceByCoin,
+            nowMillis = nowMillis
+        )
+        newLocks.forEach { lock ->
+            repository.savePairLock(lock)
+        }
+    }
+
+    private suspend fun isCoinBlockedByPairLockLocked(
         coinId: String,
         nowMillis: Long
     ): Boolean {
+        repository.pruneExpiredPairLocks(nowMillis)
+        val activeLocks = repository.getActivePairLocks(nowMillis)
+        return SimBotProtectionEngine.activeLockFor(
+            coinId = coinId,
+            locks = activeLocks,
+            nowMillis = nowMillis
+        ) != null
+    }
+
+    private suspend fun triggerDailyLossKillSwitchIfBreachedLocked(
+        account: SimBotAccount,
+        coinId: String,
+        nowMillis: Long,
+        activeTrades: List<SimulatedTrade>
+    ): Boolean {
         val execConfig = executionGateway.executionConfig
         if (!execConfig.enableDailyLossKillSwitch) return false
-        val utcDayMillis = 24L * 60L * 60L * 1000L
-        val utcDayStart = (nowMillis / utcDayMillis) * utcDayMillis
-        val closedFromDb = repository.getClosedTradesSince(utcDayStart)
+        val rollingWindowStart = nowMillis - (24L * 60L * 60L * 1000L)
+        val closedFromDb = repository.getClosedTradesSince(rollingWindowStart)
         val combinedClosed = if (closedFromDb.isNotEmpty()) {
             closedFromDb
         } else {
@@ -820,7 +1125,9 @@ class SimBotSessionManager @Inject constructor(
             account = account,
             allTrades = combinedClosed,
             nowMillis = nowMillis,
-            executionConfig = execConfig
+            executionConfig = execConfig,
+            activeTrades = activeTrades,
+            lastObservedPricesByCoin = lastObservedPriceByCoin
         )
         if (!status.isBreached) return false
 
@@ -835,7 +1142,10 @@ class SimBotSessionManager @Inject constructor(
         return true
     }
 
-    private suspend fun submitEntryOrderToGateway(trade: SimulatedTrade, nowMillis: Long) {
+    private suspend fun submitEntryOrderToGateway(
+        trade: SimulatedTrade,
+        nowMillis: Long
+    ): ExchangeOrderAck {
         val orderType = when {
             trade.setupStyle.equals(SimBotEngine.STYLE_MARKET_MOMENTUM, ignoreCase = true) -> ExchangeOrderType.MARKET
             trade.setupStyle.equals(SimBotEngine.STYLE_BREAKOUT_MOMENTUM, ignoreCase = true) -> ExchangeOrderType.STOP_MARKET
@@ -843,7 +1153,7 @@ class SimBotSessionManager @Inject constructor(
         }
         val clientId = executionGateway.generateClientOrderId(trade.coinSymbol, "ENTRY", nowMillis)
         clientOrderIdByTradeId[trade.id] = clientId
-        executionGateway.submitOrder(
+        return executionGateway.submitOrder(
             ExchangeOrderRequest(
                 clientOrderId = clientId,
                 coinId = trade.coinId,
@@ -880,7 +1190,7 @@ class SimBotSessionManager @Inject constructor(
         } else {
             0.0 to trade.remainingQuantity
         }
-        executionGateway.syncProtectiveOrders(
+        val acks = executionGateway.syncProtectiveOrders(
             coinId = trade.coinId,
             symbol = trade.coinSymbol,
             direction = trade.direction,
@@ -892,6 +1202,61 @@ class SimBotSessionManager @Inject constructor(
             tp2Qty = tp2Qty,
             timestampMillis = nowMillis
         )
+        // P1 safety net: never leave an open position unprotected if the exchange rejects the SL order.
+        val stopRejected = acks.any { ack ->
+            ack.status == ExchangeOrderStatus.REJECTED && ack.clientOrderId.contains("_SL_")
+        }
+        if (stopRejected) {
+            emergencyCloseUnprotectedTradeLocked(trade, filters, nowMillis)
+        }
+    }
+
+    private suspend fun emergencyCloseUnprotectedTradeLocked(
+        trade: SimulatedTrade,
+        filters: br.com.terras.app.simbot.domain.ExchangeSymbolFilters?,
+        nowMillis: Long
+    ) {
+        val account = repository.getAccount() ?: return
+        val price = lastObservedPriceByCoin[trade.coinId] ?: trade.lastObservedPrice
+        val transition = SimBotEngine.emergencyClosePosition(
+            account = account,
+            trade = trade,
+            marketPrice = price,
+            nowMillis = nowMillis,
+            executionConfig = executionGateway.executionConfig,
+            symbolFilters = filters
+        ) ?: return
+        executionGateway.submitOrder(
+            ExchangeOrderRequest(
+                clientOrderId = executionGateway.generateClientOrderId(trade.coinSymbol, "PANIC", nowMillis),
+                coinId = trade.coinId,
+                symbol = trade.coinSymbol,
+                side = ExchangeExecutionMath.exitSideFor(trade.direction),
+                orderType = ExchangeOrderType.MARKET,
+                quantity = trade.remainingQuantity,
+                price = price,
+                reduceOnly = true,
+                postOnly = false,
+                timestampMillis = nowMillis
+            )
+        )
+        clearProtectiveOrdersOnGateway(trade, nowMillis)
+        repository.commitExecution(
+            account = transition.updatedAccount,
+            trade = transition.updatedTrade,
+            ledgerEntries = transition.ledgerEntries,
+            events = transition.events + SimulatedTradeEvent(
+                tradeId = trade.id,
+                type = SimTradeEventType.STOP_LOSS_HIT,
+                price = price,
+                detail = "Fechamento de emergência: ordem de Stop protetivo rejeitada",
+                timestampMillis = nowMillis
+            ),
+            isNewTrade = false
+        )
+        lastExcursionPersistAt.remove(trade.id)
+        adverseFlowStreakByTrade.remove(trade.id)
+        transition.notification?.let { _notifications.tryEmit(it) }
     }
 
     private suspend fun clearProtectiveOrdersOnGateway(trade: SimulatedTrade, nowMillis: Long) {
@@ -947,6 +1312,7 @@ class SimBotSessionManager @Inject constructor(
             lastExcursionPersistAt.clear()
             adverseFlowStreakByTrade.clear()
             invalidatedCooldownUntilByCoin.clear()
+            repository.clearAllCoinCooldowns()
             clientOrderIdByTradeId.clear()
             lastSkipReasonByCoin.value = emptyMap()
             repository.resetSession(
@@ -960,5 +1326,6 @@ class SimBotSessionManager @Inject constructor(
     companion object {
         private const val ADVERSE_FLOW_SUSTAIN_MILLIS = 30_000L
         private const val SIGNAL_INVALIDATED_COOLDOWN_MILLIS = 60_000L
+        private const val SNAPSHOT_CASH_TOLERANCE_PCT = 0.01
     }
 }

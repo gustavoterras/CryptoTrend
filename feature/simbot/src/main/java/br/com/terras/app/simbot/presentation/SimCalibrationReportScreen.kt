@@ -74,6 +74,7 @@ fun SimCalibrationReportScreen(
 ) {
     val report by viewModel.report.collectAsStateWithLifecycle()
     val filter by viewModel.reportFilter.collectAsStateWithLifecycle()
+    val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val chooserTitle = stringResource(R.string.simbot_report_export_chooser)
 
@@ -223,7 +224,7 @@ fun SimCalibrationReportScreen(
                         items = listOf(
                             Triple(stringResource(R.string.simbot_kpi_win_rate), formatPct(report.winRatePct), null),
                             Triple(stringResource(R.string.simbot_kpi_profit_factor), String.format(Locale.US, "%.2f", report.profitFactor), null),
-                            Triple(stringResource(R.string.simbot_kpi_expectancy), formatSignedUsd(report.expectancyUsd), report.expectancyUsd >= 0.0),
+                            Triple(stringResource(R.string.simbot_kpi_expectancy), formatSignedUsd(report.expectancyUsd, displayCurrency), report.expectancyUsd >= 0.0),
                             Triple(stringResource(R.string.simbot_kpi_max_drawdown), formatPct(report.maxDrawdownPct), false),
                             Triple(stringResource(R.string.simbot_kpi_total_return), formatPct(report.totalReturnPct, signed = true), report.totalReturnPct >= 0.0),
                             Triple(stringResource(R.string.simbot_kpi_trades_count), "${report.totalClosedTrades}", null),
@@ -244,7 +245,7 @@ fun SimCalibrationReportScreen(
                                 stringResource(R.string.simbot_duration_min, report.avgDurationMinutes.toInt()),
                                 null
                             ),
-                            Triple(stringResource(R.string.simbot_kpi_fees), formatUsd(report.totalFeesUsd), null)
+                            Triple(stringResource(R.string.simbot_kpi_fees), formatUsd(report.totalFeesUsd, displayCurrency), null)
                         ),
                         modifier = Modifier.widthIn(max = 840.dp)
                     )
@@ -253,6 +254,7 @@ fun SimCalibrationReportScreen(
                 item(key = "equity_curve") {
                     EquityCurveCard(
                         points = report.equityCurve,
+                        displayCurrency = displayCurrency,
                         modifier = Modifier.widthIn(max = 840.dp)
                     )
                 }
@@ -261,6 +263,7 @@ fun SimCalibrationReportScreen(
                     item(key = "by_pillar") {
                         PillarEffectivenessCard(
                             rows = report.byPillar,
+                            displayCurrency = displayCurrency,
                             modifier = Modifier.widthIn(max = 840.dp)
                         )
                     }
@@ -282,6 +285,7 @@ fun SimCalibrationReportScreen(
                     BreakdownCard(
                         title = stringResource(titleRes),
                         rows = rows,
+                        displayCurrency = displayCurrency,
                         modifier = Modifier.widthIn(max = 840.dp)
                     )
                 }
@@ -344,7 +348,7 @@ fun SimCalibrationReportScreen(
                                 )
                             }
                             Text(
-                                text = formatSignedUsd(t.realizedPnlUsd),
+                                text = formatSignedUsd(t.realizedPnlUsd, displayCurrency),
                                 style = MaterialTheme.typography.bodyMedium.asMoneyStyle(),
                                 fontWeight = FontWeight.Bold,
                                 color = if (t.realizedPnlUsd >= 0.0) {
@@ -422,7 +426,8 @@ private fun ReportKpiGrid(
 @Composable
 private fun EquityCurveCard(
     points: List<SimEquityPoint>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val lineColor = MaterialTheme.colorScheme.scrim
     val gridColor = MaterialTheme.colorScheme.outlineVariant
@@ -477,12 +482,12 @@ private fun EquityCurveCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatUsd(points.firstOrNull()?.equityUsd ?: 0.0),
+                text = formatUsd(points.firstOrNull()?.equityUsd ?: 0.0, displayCurrency),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = formatUsd(points.lastOrNull()?.equityUsd ?: 0.0),
+                text = formatUsd(points.lastOrNull()?.equityUsd ?: 0.0, displayCurrency),
                 style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.surface
@@ -495,7 +500,8 @@ private fun EquityCurveCard(
 @Composable
 private fun PillarEffectivenessCard(
     rows: List<SimPillarEffectivenessRow>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     Column(
         modifier = modifier
@@ -523,7 +529,7 @@ private fun PillarEffectivenessCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "${stringResource(R.string.simbot_report_pillar_aligned)} (${row.alignedCount}): ${formatPct(row.alignedWinRatePct)} · ${formatSignedUsd(row.alignedNetPnlUsd)}",
+                        text = "${stringResource(R.string.simbot_report_pillar_aligned)} (${row.alignedCount}): ${formatPct(row.alignedWinRatePct)} · ${formatSignedUsd(row.alignedNetPnlUsd, displayCurrency)}",
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         color = MaterialTheme.colorScheme.scrim
                     )
@@ -533,7 +539,7 @@ private fun PillarEffectivenessCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "${stringResource(R.string.simbot_report_pillar_against)} (${row.againstOrNeutralCount}): ${formatPct(row.againstOrNeutralWinRatePct)} · ${formatSignedUsd(row.againstOrNeutralNetPnlUsd)}",
+                        text = "${stringResource(R.string.simbot_report_pillar_against)} (${row.againstOrNeutralCount}): ${formatPct(row.againstOrNeutralWinRatePct)} · ${formatSignedUsd(row.againstOrNeutralNetPnlUsd, displayCurrency)}",
                         style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -548,7 +554,8 @@ private fun PillarEffectivenessCard(
 private fun BreakdownCard(
     title: String,
     rows: List<SimBreakdownRow>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     Column(
         modifier = modifier
@@ -585,7 +592,7 @@ private fun BreakdownCard(
                     )
                 }
                 Text(
-                    text = formatSignedUsd(row.netPnlUsd),
+                    text = formatSignedUsd(row.netPnlUsd, displayCurrency),
                     style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
                     fontWeight = FontWeight.Bold,
                     color = if (row.netPnlUsd >= 0.0) {

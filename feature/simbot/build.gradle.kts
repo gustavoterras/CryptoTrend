@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:navigation"))
     implementation(project(":data:market"))
+    implementation(project(":data:coingecko"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.serialization)

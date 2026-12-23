@@ -5,6 +5,7 @@ import androidx.compose.ui.res.stringResource
 import br.com.terras.app.common.formatCryptoQuantity
 import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
+import br.com.terras.app.common.localeForVsCurrency
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimLedgerEntryType
@@ -14,20 +15,79 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
-internal fun formatUsd(amount: Double): String {
-    if (!amount.isFinite()) return "$0.00"
-    return amount.formatMoney(Locale.US)
+/**
+ * Display-only currency conversion context for SimBot UI screens.
+ * Internal accounting, Room storage, engine math, and CSV/JSON exports ALWAYS remain in USD.
+ * If a non-USD currency is selected without a valid FX rate yet, safely falls back to USD
+ * so a raw USD amount is never mislabeled with another currency symbol.
+ */
+data class SimDisplayCurrency(
+    val vsCurrency: String = "usd",
+    val usdToBrlRate: Double? = null
+) {
+    private val cleanTarget: String
+        get() = vsCurrency.trim().lowercase(Locale.US).ifEmpty { "usd" }
+
+    val effectiveRate: Double
+        get() {
+            val validRate = usdToBrlRate?.takeIf { it.isFinite() && it > 0.0 }
+            return if (cleanTarget == "brl" && validRate != null) validRate else 1.0
+        }
+
+    val effectiveVsCurrency: String
+        get() = if (cleanTarget == "brl" && usdToBrlRate?.let { it.isFinite() && it > 0.0 } == true) {
+            "brl"
+        } else {
+            "usd"
+        }
+
+    val effectiveLocale: Locale
+        get() = localeForVsCurrency(effectiveVsCurrency)
+
+    val symbol: String
+        get() = if (effectiveVsCurrency == "brl") "R$" else "$"
+
+    val code: String
+        get() = effectiveVsCurrency.uppercase(Locale.US)
+
+    fun convertFromUsd(amountUsd: Double): Double =
+        if (!amountUsd.isFinite()) 0.0 else amountUsd * effectiveRate
+
+    fun convertToUsd(amountInDisplayCurrency: Double): Double =
+        if (!amountInDisplayCurrency.isFinite() || effectiveRate <= 0.0) 0.0 else amountInDisplayCurrency / effectiveRate
+
+    companion object {
+        val USD = SimDisplayCurrency(vsCurrency = "usd", usdToBrlRate = 1.0)
+    }
 }
 
-internal fun formatSignedUsd(amount: Double): String {
-    if (!amount.isFinite() || abs(amount) < 0.005) return "$0.00"
-    val prefix = if (amount > 0.0) "+" else "-"
-    return "$prefix${abs(amount).formatMoney(Locale.US)}"
+internal fun formatUsd(
+    amount: Double,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+): String {
+    val locale = displayCurrency.effectiveLocale
+    if (!amount.isFinite()) return 0.0.formatMoney(locale)
+    return displayCurrency.convertFromUsd(amount).formatMoney(locale)
 }
 
-internal fun formatSimPrice(price: Double): String {
-    if (!price.isFinite() || price <= 0.0) return "$0.00"
-    return price.formatLivePrice(Locale.US)
+internal fun formatSignedUsd(
+    amount: Double,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+): String {
+    val converted = displayCurrency.convertFromUsd(amount)
+    val locale = displayCurrency.effectiveLocale
+    if (!converted.isFinite() || abs(converted) < 0.005) return 0.0.formatMoney(locale)
+    val prefix = if (converted > 0.0) "+" else "-"
+    return "$prefix${abs(converted).formatMoney(locale)}"
+}
+
+internal fun formatSimPrice(
+    price: Double,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+): String {
+    val locale = displayCurrency.effectiveLocale
+    if (!price.isFinite() || price <= 0.0) return 0.0.formatMoney(locale)
+    return displayCurrency.convertFromUsd(price).formatLivePrice(locale)
 }
 
 internal fun formatSimQty(qty: Double): String {
@@ -48,9 +108,11 @@ internal fun formatPct(pct: Double, signed: Boolean = false): String {
 
 internal fun parseEquityInput(raw: String): Double? {
     val cleaned = raw
+        .replace("R$", "", ignoreCase = true)
         .replace("$", "")
         .replace(" ", "")
         .replace("US", "", ignoreCase = true)
+        .replace("BRL", "", ignoreCase = true)
         .trim()
     if (cleaned.isEmpty()) return null
     val normalized = when {
@@ -67,13 +129,17 @@ internal fun parseEquityInput(raw: String): Double? {
     return normalized.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
 }
 
-internal fun formatEquityForInput(amount: Double): String {
-    val nf = NumberFormat.getNumberInstance(Locale.US).apply {
+internal fun formatEquityForInput(
+    amount: Double,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+): String {
+    val converted = displayCurrency.convertFromUsd(amount)
+    val nf = NumberFormat.getNumberInstance(displayCurrency.effectiveLocale).apply {
         isGroupingUsed = false
         minimumFractionDigits = 0
         maximumFractionDigits = 2
     }
-    return nf.format(amount)
+    return nf.format(converted)
 }
 
 @Composable
@@ -115,8 +181,10 @@ internal fun SimTradeCloseReason.shortLabel(): String = when (this) {
     SimTradeCloseReason.TP1_TRAILING -> "TP1 + TRAIL"
     SimTradeCloseReason.TP1_BE -> "TP1 + BE"
     SimTradeCloseReason.DEFENSIVE_BE -> "DEF BE"
+    SimTradeCloseReason.PRE_TP1_PROFIT_LOCK -> "PROFIT LOCK"
     SimTradeCloseReason.TP1_SL -> "TP1 + SL"
     SimTradeCloseReason.SL_FULL -> "SL"
+    SimTradeCloseReason.TIME_STOP -> "TIME STOP"
     SimTradeCloseReason.MANUAL -> "MANUAL"
     SimTradeCloseReason.EMERGENCY_CLOSE -> "EMERG"
     SimTradeCloseReason.EXPIRED -> "EXPIRED"

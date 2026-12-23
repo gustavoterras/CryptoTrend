@@ -2366,7 +2366,11 @@ fun OnCoinDetailSuccess(
                     }
                 },
                 onOpenReport = onOpenSimBotReport,
-                onDismiss = { showSimBotSheet = false }
+                onDismiss = { showSimBotSheet = false },
+                displayCurrency = br.com.terras.app.simbot.presentation.SimDisplayCurrency(
+                    vsCurrency = activeCurrency,
+                    usdToBrlRate = usdToBrlRate
+                )
             )
         }
     }

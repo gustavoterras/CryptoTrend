@@ -76,7 +76,9 @@ data class SimulatedTradeEntity(
     val entrySmartAlertsJson: String,
     val entryPillarsJson: String,
     val tp1Fraction: Double,
-    val isArchivedSession: Boolean
+    val isArchivedSession: Boolean,
+    val clientOrderId: String? = null,
+    val exchangeOrderId: String? = null
 )
 
 @Entity(
@@ -117,4 +119,32 @@ data class SimulatedTradeEventEntity(
     val price: Double,
     val detail: String,
     val timestampMillis: Long
+)
+
+@Entity(
+    tableName = "sim_pair_locks",
+    indices = [
+        Index(value = ["coinId"]),
+        Index(value = ["lockedUntilMillis"])
+    ]
+)
+data class SimPairLockEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val coinId: String?,
+    val reason: String,
+    val lockedUntilMillis: Long,
+    val createdAtMillis: Long,
+    val detail: String
+)
+
+@Entity(
+    tableName = "sim_coin_cooldowns",
+    indices = [
+        Index(value = ["cooldownUntilMillis"])
+    ]
+)
+data class SimCoinCooldownEntity(
+    @PrimaryKey val coinId: String,
+    val cooldownUntilMillis: Long,
+    val reason: String
 )

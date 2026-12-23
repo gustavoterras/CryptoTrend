@@ -339,6 +339,17 @@
 
 ---
 
+## Upgrades de Engenharia — Auditoria Freqtrade vs SimBot (`S0`, `P0`, `P1`, `P2`)
+
+Implementados em `2026-12-23` sem novos controles na UI, mantendo `SimBotEngine` e `SimBotProtectionEngine` 100% Kotlin puro e `SimBotDatabase` v3 com migrações explícitas:
+
+- **`S0` (Cálculo dos Sinais):** correções de base em `WhaleOrderBookAnalyzer`, `TradingConfluenceSetupBuilder` (Wilder ATR e `TP1` de fallback) e `TradingConfluenceCalculator`.
+- **`P0` (Integridade & Proteções):** remoção de `.fallbackToDestructiveMigration()` + `MIGRATION_1_2` (v2); `scoreBucket()` corrigido (`30-34`, `35-44`, `<30`) + JSON enriquecido; kill-switch diário em janela móvel `24h` com PnL não realizado; `SimBotProtectionEngine` puro + tabela `sim_pair_locks`.
+- **`P1` (Execução Segura & Precisão Quantitativa):** consumo de `ExchangeOrderAck` (cancelamento/cooldown em entrada `REJECTED` e fechamento de emergência em stop protetivo rejeitado); sizing simétrico por slot (`equityUsd / maxConcurrentPositions`) com teto de risco `1.15x` em gap; preempção de `ARMED` estagnadas (`findPreemptableArmedTrade`); `HigherTimeframeTrend.UNKNOWN` no warm-up `1h` e teto `1.8x` em `SQUEEZE_BREAKOUT`; ATR ao vivo no trailing, `PRE_TP1_PROFIT_LOCK` vs `DEFENSIVE_BE` e `TIME_STOP` pré-TP1; persistência de `sim_coin_cooldowns` e `clientOrderId`/`exchangeOrderId` via `MIGRATION_2_3` (v3); `SimBotReplayHarness`, `SimBotP1InvariantsTest` e `LookaheadAndRecursiveStabilityTest`.
+- **`P2` (Ciclo Global, Métricas Institucionais & Prontidão Live):** `sharpeRatio`, `sortinoRatio`, `calmarRatio`, `sqn`, `maxDrawdownDurationMinutes`, `maxConsecutiveLosses`, `byFillType` e `byHtfAlignment` em `SimCalibrationReport` + `exportJson()`; ciclo global *exits-before-entries* (`SimBotSessionManager.processGlobalBatch()`); reconciliação de boot (`reconcileWithExchangeSnapshot()`); máquina `ExchangeOrderLifecycleState` e helper `computeStopLimitPrice` (`stoplossOnExchangeLimitRatio = 0.995`).
+
+---
+
 ## Protocolo para Próximos Relatórios
 Ao receber um novo JSON de relatório:
 1. Ler este arquivo (`/docs/simbot-calibration-log.md`) antes de responder.

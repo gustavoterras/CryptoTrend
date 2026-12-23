@@ -31,7 +31,7 @@ object SimBotDatabaseModule {
         SimBotDatabase::class.java,
         "simbot_isolated.db"
     )
-        .fallbackToDestructiveMigration()
+        .addMigrations(SimBotDatabase.MIGRATION_1_2, SimBotDatabase.MIGRATION_2_3)
         .build()
 
     @Provides

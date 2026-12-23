@@ -57,6 +57,13 @@ object WhaleOrderBookAnalyzer {
             minThresholdUsd = minThresholdUsd
         )
 
+        val nearBidDominance = computeDistanceWeightedBidDominance(
+            bidDepthPoints = bidAnalysis.depthPointsFromSpot,
+            askDepthPoints = askAnalysis.depthPointsFromSpot,
+            fallbackDominance = bidDominance
+        )
+        val spreadPercent = computeSpreadPercent(snapshot)
+
         return OrderBookWhaleWalls(
             pairSymbol = snapshot.pairSymbol,
             bidWalls = bidAnalysis.walls,
@@ -72,7 +79,9 @@ object WhaleOrderBookAnalyzer {
             askDepthPoints = askAnalysis.depthPointsFromSpot,
             strongestBidWall = bidAnalysis.strongestWall,
             strongestAskWall = askAnalysis.strongestWall,
-            vsCurrency = snapshot.vsCurrency
+            vsCurrency = snapshot.vsCurrency,
+            spreadPercent = spreadPercent,
+            nearBidDominancePercent = nearBidDominance
         )
     }
 
@@ -161,6 +170,44 @@ object WhaleOrderBookAnalyzer {
         }
         return spotPriceUsd.takeIf { it.isFinite() && it > 0.0 } ?: maxOf(bestBid, bestAsk)
     }
+
+    private fun computeSpreadPercent(snapshot: OrderBookSnapshotVO): Double? {
+        val bestBid = snapshot.bids.firstOrNull()?.price ?: return null
+        val bestAsk = snapshot.asks.firstOrNull()?.price ?: return null
+        if (!bestBid.isFinite() || !bestAsk.isFinite() || bestBid <= 0.0 || bestAsk <= 0.0 || bestAsk < bestBid) {
+            return null
+        }
+        val mid = (bestBid + bestAsk) / 2.0
+        if (mid <= 0.0) return null
+        return ((bestAsk - bestBid) / mid) * 100.0
+    }
+
+    private fun computeDistanceWeightedBidDominance(
+        bidDepthPoints: List<OrderBookDepthPoint>,
+        askDepthPoints: List<OrderBookDepthPoint>,
+        fallbackDominance: Int
+    ): Int {
+        var weightedBid = 0.0
+        var weightedAsk = 0.0
+        for (pt in bidDepthPoints) {
+            val absDist = kotlin.math.abs(pt.distancePercentFromSpot)
+            if (absDist <= NEAR_BOOK_WINDOW_PCT && pt.levelNotionalUsd > 0.0) {
+                weightedBid += pt.levelNotionalUsd / (1.0 + absDist * NEAR_BOOK_DECAY_FACTOR)
+            }
+        }
+        for (pt in askDepthPoints) {
+            val absDist = kotlin.math.abs(pt.distancePercentFromSpot)
+            if (absDist <= NEAR_BOOK_WINDOW_PCT && pt.levelNotionalUsd > 0.0) {
+                weightedAsk += pt.levelNotionalUsd / (1.0 + absDist * NEAR_BOOK_DECAY_FACTOR)
+            }
+        }
+        val totalWeighted = weightedBid + weightedAsk
+        if (totalWeighted <= 0.0) return fallbackDominance
+        return ((weightedBid / totalWeighted) * 100.0).roundToInt().coerceIn(0, 100)
+    }
+
+    private const val NEAR_BOOK_WINDOW_PCT = 2.0
+    private const val NEAR_BOOK_DECAY_FACTOR = 1.5
 
     private fun computeMedian(sorted: List<Double>): Double {
         if (sorted.isEmpty()) return 0.0

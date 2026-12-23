@@ -132,10 +132,10 @@ class SimBotEngineTest {
     }
 
     @Test
-    fun `sequential orders always cap at 50pct of remaining liquid cash under Advanced and never exhaust balance`() {
+    fun `sequential orders use symmetric slot-based allocation under Advanced and never exhaust balance`() {
         var account = sampleAccount(equity = 10_000.0, profile = SimBotRiskProfile.ADVANCED)
 
-        // Tight stop (1%) pushes raw risk sizing above 50% so every order hits the profile exposure cap
+        // Tight stop (1%) pushes raw risk sizing above slot cap ($10,000 / 5 = $2,000) so every order gets the same symmetric slot
         fun fillOrder(coinId: String, symbol: String, now: Long): Double {
             val signal = longSignal(score = 72, price = 100.0).copy(
                 coinId = coinId,
@@ -163,20 +163,15 @@ class SimBotEngineTest {
             return filled.updatedTrade.reservedMarginUsd
         }
 
-        val cashBefore1 = account.cashAvailableUsd
         val margin1 = fillOrder("bitcoin", "BTC", 1_000L)
-        assertEquals(cashBefore1 * 0.50, margin1, 0.01) // $5,000.00
-        assertTrue(account.cashAvailableUsd > 4_900.0)
-
-        val cashBefore2 = account.cashAvailableUsd
         val margin2 = fillOrder("ethereum", "ETH", 5_000L)
-        assertEquals(cashBefore2 * 0.50, margin2, 0.01) // ~50% of remaining liquid (~$2,497.50)
-        assertTrue(account.cashAvailableUsd > 2_400.0)
-
-        val cashBefore3 = account.cashAvailableUsd
         val margin3 = fillOrder("solana", "SOL", 9_000L)
-        assertEquals(cashBefore3 * 0.50, margin3, 0.01) // ~50% of remaining liquid (~$1,247.50)
-        assertTrue(account.cashAvailableUsd > 1_200.0)
+
+        // Each sequential order gets symmetric $2,000 slot notional (independent of tick arrival order)
+        assertEquals(2_000.0, margin1, 1.0)
+        assertEquals(2_000.0, margin2, 1.0)
+        assertEquals(2_000.0, margin3, 1.0)
+        assertTrue(account.cashAvailableUsd > 3_900.0)
     }
 
     @Test
@@ -1702,7 +1697,7 @@ class SimBotEngineTest {
         val stopLevel = trailed.updatedTrade.currentStopLossPrice
         val closed = SimBotEngine.onPriceTick(trailed.updatedAccount, trailed.updatedTrade, stopLevel, 5_000L)!!
         assertEquals(SimTradeStatus.CLOSED, closed.updatedTrade.status)
-        assertEquals(SimTradeCloseReason.DEFENSIVE_BE, closed.updatedTrade.closeReason)
+        assertEquals(SimTradeCloseReason.PRE_TP1_PROFIT_LOCK, closed.updatedTrade.closeReason)
         assertTrue(
             "Expected net PnL > 0 after round-trip fees, got ${closed.updatedTrade.realizedPnlUsd}",
             closed.updatedTrade.realizedPnlUsd > 0.0
@@ -1966,10 +1961,12 @@ class SimBotEngineTest {
             tp1.updatedTrade.currentStopLossPrice,
             5_000L
         )!!
-        // On $500 notional, SL_FULL would lose ~$5.25; TP1_BE with 65% partial should pay > $3.50 (> 0.65x of SL_FULL)
+        // Under symmetric slot sizing ($1,000 / 5 = $200 notional), SL_FULL would lose ~$2.10; TP1_BE with 65% partial pays > 0.65x of SL_FULL
+        val actualNotional = armed.updatedTrade.initialQuantity * 100.0
+        val expectedMinWin = actualNotional * 0.007 // 0.70% of notional (> 0.65x of ~1.05% SL_FULL)
         assertTrue(
-            "Expected M8 TP1_BE win > $3.50 on $500 notional, got ${beClosed.updatedTrade.realizedPnlUsd}",
-            beClosed.updatedTrade.realizedPnlUsd > 3.50
+            "Expected M8 TP1_BE win > $expectedMinWin on $actualNotional notional, got ${beClosed.updatedTrade.realizedPnlUsd}",
+            beClosed.updatedTrade.realizedPnlUsd > expectedMinWin
         )
     }
 

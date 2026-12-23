@@ -36,13 +36,13 @@ class HigherTimeframeTrendTest {
     }
 
     @Test
-    fun `returns neutral when timestamps are missing too short or non-15m`() {
+    fun `returns unknown when timestamps are missing too short or non-15m`() {
         val count = 120
         val risingCloses = List(count) { idx -> 100.0 + idx * 0.25 }
 
         // Missing timestamps
         assertEquals(
-            HigherTimeframeTrend.NEUTRAL,
+            HigherTimeframeTrend.UNKNOWN,
             TradingConfluenceSetupBuilder.evaluateHigherTimeframeTrend(risingCloses, emptyList())
         )
 
@@ -50,7 +50,7 @@ class HigherTimeframeTrendTest {
         val shortCount = 48
         val shortTimestamps = List(shortCount) { idx -> baseTimestampMs + idx * fifteenMinutesMs }
         assertEquals(
-            HigherTimeframeTrend.NEUTRAL,
+            HigherTimeframeTrend.UNKNOWN,
             TradingConfluenceSetupBuilder.evaluateHigherTimeframeTrend(
                 risingCloses.take(shortCount),
                 shortTimestamps
@@ -60,7 +60,7 @@ class HigherTimeframeTrendTest {
         // Daily candles (24h spacing, not 15m)
         val dailyTimestamps = List(count) { idx -> baseTimestampMs + idx * 24L * 60L * 60_000L }
         assertEquals(
-            HigherTimeframeTrend.NEUTRAL,
+            HigherTimeframeTrend.UNKNOWN,
             TradingConfluenceSetupBuilder.evaluateHigherTimeframeTrend(risingCloses, dailyTimestamps)
         )
     }
@@ -133,7 +133,7 @@ class HigherTimeframeTrendTest {
         )
 
         assertEquals(HigherTimeframeTrend.BEARISH, withHtf.entryPlan.higherTimeframeTrend)
-        assertEquals(HigherTimeframeTrend.NEUTRAL, withoutHtf.entryPlan.higherTimeframeTrend)
+        assertEquals(HigherTimeframeTrend.UNKNOWN, withoutHtf.entryPlan.higherTimeframeTrend)
         assertTrue(
             "Expected positive 15m bounce score without HTF (${withoutHtf.score}) > 0",
             withoutHtf.score > 0
@@ -204,6 +204,23 @@ class HigherTimeframeTrendTest {
                 netRr >= 1.10
             )
         }
+    }
+
+    @Test
+    fun `drops trailing incomplete 1h bucket to prevent intrahour repainting`() {
+        val fullHours = 28
+        val fullCount = fullHours * 4
+        val timestamps = MutableList(fullCount) { idx -> baseTimestampMs + idx * fifteenMinutesMs }
+        val closes = MutableList(fullCount) { idx -> 100.0 + idx * 0.25 }
+
+        // Append a single forming 15m candle in hour 29 with a sharp flash crash
+        timestamps.add(baseTimestampMs + fullCount * fifteenMinutesMs)
+        closes.add(40.0)
+
+        assertEquals(
+            HigherTimeframeTrend.BULLISH,
+            TradingConfluenceSetupBuilder.evaluateHigherTimeframeTrend(closes, timestamps)
+        )
     }
 }
 

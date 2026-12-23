@@ -61,7 +61,10 @@ data class SimBotProfileSpec(
     val profitLockTrailingStartMfePct: Double = 1.15,
     val maxDailyLossPct: Double = 3.5,
     val feeRate: Double = SIM_BOT_DEFAULT_FEE_RATE,
-    val moveStopToBreakEvenAfterTp1: Boolean = true
+    val moveStopToBreakEvenAfterTp1: Boolean = true,
+    val timeStopTightenMillis: Long = 6L * 60L * 60L * 1000L,
+    val timeStopExitMillis: Long = 12L * 60L * 60L * 1000L,
+    val timeStopMaxMfePct: Double = 0.60
 )
 
 /**
@@ -119,7 +122,10 @@ object SimBotProfileMatrix {
             preTp1DefenseMinProgress = 0.50,
             profitLockActivationMfePct = 0.75,
             profitLockTrailingStartMfePct = 1.10,
-            maxDailyLossPct = 2.0
+            maxDailyLossPct = 2.0,
+            timeStopTightenMillis = 12L * 60L * 60L * 1000L,
+            timeStopExitMillis = 24L * 60L * 60L * 1000L,
+            timeStopMaxMfePct = 0.60
         ),
         SimBotRiskProfile.MODERATE to SimBotProfileSpec(
             profile = SimBotRiskProfile.MODERATE,
@@ -166,7 +172,10 @@ object SimBotProfileMatrix {
             preTp1DefenseMinProgress = 0.55,
             profitLockActivationMfePct = 0.80,
             profitLockTrailingStartMfePct = 1.15,
-            maxDailyLossPct = 3.5
+            maxDailyLossPct = 3.5,
+            timeStopTightenMillis = 6L * 60L * 60L * 1000L,
+            timeStopExitMillis = 12L * 60L * 60L * 1000L,
+            timeStopMaxMfePct = 0.60
         ),
         SimBotRiskProfile.ADVANCED to SimBotProfileSpec(
             profile = SimBotRiskProfile.ADVANCED,
@@ -210,7 +219,10 @@ object SimBotProfileMatrix {
             preTp1DefenseMinProgress = 0.60,
             profitLockActivationMfePct = 0.80,
             profitLockTrailingStartMfePct = 1.15,
-            maxDailyLossPct = 6.0
+            maxDailyLossPct = 6.0,
+            timeStopTightenMillis = 3L * 60L * 60L * 1000L,
+            timeStopExitMillis = 6L * 60L * 60L * 1000L,
+            timeStopMaxMfePct = 0.60
         )
     )
 
@@ -297,8 +309,10 @@ enum class SimTradeCloseReason {
     TP1_TRAILING,
     TP1_BE,
     DEFENSIVE_BE,
+    PRE_TP1_PROFIT_LOCK,
     TP1_SL,
     SL_FULL,
+    TIME_STOP,
     MANUAL,
     EMERGENCY_CLOSE,
     EXPIRED,
@@ -465,7 +479,9 @@ data class SimulatedTrade(
     val entrySmartAlerts: List<String>,
     val entryPillars: List<SimPillarSnapshot>,
     val tp1Fraction: Double,
-    val isArchivedSession: Boolean = false
+    val isArchivedSession: Boolean = false,
+    val clientOrderId: String? = null,
+    val exchangeOrderId: String? = null
 ) {
     fun unrealizedPnlUsd(currentPrice: Double): Double {
         if (!status.isPositionOpen || remainingQuantity <= 0.0 || !currentPrice.isFinite() || currentPrice <= 0.0) {

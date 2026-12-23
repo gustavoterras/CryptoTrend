@@ -60,7 +60,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
     onSelectSlice: (String?) -> Unit,
     latestPriceFor: (String) -> Double?,
     onCoinClick: (String) -> Unit,
-    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     item(key = "simbot_allocation_section", contentType = "simbot_allocation_section") {
         SimBotAllocationSection(
@@ -69,7 +70,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
             totalEquity = totalEquity,
             selectedSliceId = selectedSliceId,
             onSelectSlice = onSelectSlice,
-            latestPriceFor = latestPriceFor
+            latestPriceFor = latestPriceFor,
+            displayCurrency = displayCurrency
         )
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 18.dp),
@@ -106,7 +108,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
                 currentPrice = livePrice,
                 isHighlighted = selectedSliceId == trade.coinId,
                 onClick = { onCoinClick(trade.coinId) },
-                coinAvatar = coinAvatar
+                coinAvatar = coinAvatar,
+                displayCurrency = displayCurrency
             )
             if (index != openPositions.lastIndex) {
                 HorizontalDivider(
@@ -126,7 +129,8 @@ private fun SimBotAllocationSection(
     totalEquity: Double,
     selectedSliceId: String?,
     onSelectSlice: (String?) -> Unit,
-    latestPriceFor: (String) -> Double?
+    latestPriceFor: (String) -> Double?,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val palette = portfolioChartPalette()
     val ordersSliceColor = MaterialTheme.colorScheme.inversePrimary
@@ -145,7 +149,8 @@ private fun SimBotAllocationSection(
         cashLabel,
         cashSymbol,
         ordersLabel,
-        ordersSymbol
+        ordersSymbol,
+        displayCurrency
     ) {
         if (palette.isEmpty()) return@remember emptyList<AllocationSlice>()
         val safeTotal = totalEquity.coerceAtLeast(0.01)
@@ -176,11 +181,11 @@ private fun SimBotAllocationSection(
                 id = coinId,
                 symbol = sample.coinSymbol.uppercase(Locale.US),
                 label = sample.coinName.ifBlank { sample.coinSymbol.uppercase(Locale.US) },
-                valueText = formatUsd(value),
+                valueText = formatUsd(value, displayCurrency),
                 percentage = pct.toFloat(),
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = palette[idx % palette.size],
-                rawValue = value
+                rawValue = displayCurrency.convertFromUsd(value)
             )
         }
 
@@ -190,11 +195,11 @@ private fun SimBotAllocationSection(
                 id = ORDERS_SLICE_ID,
                 symbol = ordersSymbol,
                 label = ordersLabel,
-                valueText = formatUsd(pendingOrdersMargin),
+                valueText = formatUsd(pendingOrdersMargin, displayCurrency),
                 percentage = pct.toFloat(),
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = ordersSliceColor,
-                rawValue = pendingOrdersMargin
+                rawValue = displayCurrency.convertFromUsd(pendingOrdersMargin)
             )
         }
 
@@ -204,11 +209,11 @@ private fun SimBotAllocationSection(
                 id = CASH_SLICE_ID,
                 symbol = cashSymbol,
                 label = cashLabel,
-                valueText = formatUsd(cashValue),
+                valueText = formatUsd(cashValue, displayCurrency),
                 percentage = pct.toFloat(),
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = palette.last(),
-                rawValue = cashValue
+                rawValue = displayCurrency.convertFromUsd(cashValue)
             )
         }
         built
@@ -231,8 +236,8 @@ private fun SimBotAllocationSection(
         )
         AllocationDonutChart(
             slices = slices,
-            totalValueText = formatUsd(totalEquity),
-            totalValueRaw = totalEquity,
+            totalValueText = formatUsd(totalEquity, displayCurrency),
+            totalValueRaw = displayCurrency.convertFromUsd(totalEquity),
             assetCountLabel = if (assetCount == 1) {
                 stringResource(R.string.portfolio_asset_count_singular)
             } else {
@@ -250,7 +255,8 @@ private fun SimBotHoldingRow(
     currentPrice: Double,
     isHighlighted: Boolean,
     onClick: () -> Unit,
-    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
     val notionalValue = (trade.remainingQuantity * currentPrice).coerceAtLeast(0.0)
@@ -311,7 +317,7 @@ private fun SimBotHoldingRow(
                     )
                 }
                 Text(
-                    text = "${formatSimQty(trade.remainingQuantity)} • ${stringResource(R.string.portfolio_holding_avg_prefix)} ${formatSimPrice(trade.avgEntryPrice)}",
+                    text = "${formatSimQty(trade.remainingQuantity)} • ${stringResource(R.string.portfolio_holding_avg_prefix)} ${formatSimPrice(trade.avgEntryPrice, displayCurrency)}",
                     style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -329,7 +335,7 @@ private fun SimBotHoldingRow(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
-                text = formatUsd(notionalValue),
+                text = formatUsd(notionalValue, displayCurrency),
                 style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -339,7 +345,7 @@ private fun SimBotHoldingRow(
                 textAlign = TextAlign.End
             )
             Text(
-                text = "${formatSignedUsd(unrealized)} (${formatPct(unrealizedPct, signed = true)})",
+                text = "${formatSignedUsd(unrealized, displayCurrency)} (${formatPct(unrealizedPct, signed = true)})",
                 style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -357,7 +363,8 @@ internal fun SimBotEvolutionTabContent(
     report: SimCalibrationReport,
     currentEquity: Double,
     initialEquity: Double,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val points = report.equityCurve
     val netReturnUsd = currentEquity - initialEquity
@@ -386,7 +393,7 @@ internal fun SimBotEvolutionTabContent(
                 color = MaterialTheme.colorScheme.surface
             )
             Text(
-                text = "${formatSignedUsd(netReturnUsd)} (${formatPct(netReturnPct, signed = true)})",
+                text = "${formatSignedUsd(netReturnUsd, displayCurrency)} (${formatPct(netReturnPct, signed = true)})",
                 style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                 fontWeight = FontWeight.SemiBold,
                 color = lineColor,
@@ -421,12 +428,12 @@ internal fun SimBotEvolutionTabContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = formatUsd(points.first().equityUsd),
+                    text = formatUsd(points.first().equityUsd, displayCurrency),
                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = formatUsd(points.last().equityUsd),
+                    text = formatUsd(points.last().equityUsd, displayCurrency),
                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.surface

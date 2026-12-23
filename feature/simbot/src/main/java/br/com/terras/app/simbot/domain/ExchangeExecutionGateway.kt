@@ -40,6 +40,29 @@ enum class ExchangeOrderStatus {
     REJECTED
 }
 
+/**
+ * Explicit submission state machine (`PENDING_SUBMIT -> SUBMITTED -> OPEN -> terminal`)
+ * shared with future real-exchange adapters to prevent duplicate/orphaned orders.
+ */
+enum class ExchangeOrderLifecycleState {
+    PENDING_SUBMIT,
+    SUBMITTED,
+    OPEN,
+    PARTIALLY_FILLED,
+    FILLED,
+    CANCELLED,
+    EXPIRED,
+    REJECTED;
+
+    fun canTransitionTo(next: ExchangeOrderLifecycleState): Boolean = when (this) {
+        PENDING_SUBMIT -> next == SUBMITTED || next == REJECTED || next == CANCELLED
+        SUBMITTED -> next == OPEN || next == PARTIALLY_FILLED || next == FILLED || next == CANCELLED || next == REJECTED || next == EXPIRED
+        OPEN -> next == PARTIALLY_FILLED || next == FILLED || next == CANCELLED || next == EXPIRED || next == REJECTED
+        PARTIALLY_FILLED -> next == PARTIALLY_FILLED || next == FILLED || next == CANCELLED || next == EXPIRED
+        FILLED, CANCELLED, EXPIRED, REJECTED -> false
+    }
+}
+
 enum class ExchangeLiquidityRole {
     MAKER,
     TAKER
@@ -188,7 +211,8 @@ data class ExchangeExecutionConfig(
     val marketSlippageBps: Double = 3.0,
     val stopSlippageBps: Double = 5.0,
     val enforceSymbolFilters: Boolean = true,
-    val enableDailyLossKillSwitch: Boolean = true
+    val enableDailyLossKillSwitch: Boolean = true,
+    val stoplossOnExchangeLimitRatio: Double = 0.995
 ) {
     val marketFrictionRate: Double
         get() = ((halfSpreadBps + marketSlippageBps).coerceAtLeast(0.0)) / 10_000.0
@@ -254,6 +278,30 @@ object ExchangeExecutionMath {
     fun exitSideFor(direction: SimTradeDirection): ExchangeOrderSide = when (direction) {
         SimTradeDirection.LONG -> ExchangeOrderSide.SELL
         SimTradeDirection.SHORT -> ExchangeOrderSide.BUY
+    }
+
+    /**
+     * Computes a Freqtrade-style `stoploss_on_exchange_limit_ratio` stop-limit price so future
+     * real-exchange adapters protect against wick slippage while preserving fillability.
+     */
+    fun computeStopLimitPrice(
+        stopPrice: Double,
+        direction: SimTradeDirection,
+        limitRatio: Double = 0.995,
+        filters: ExchangeSymbolFilters? = null
+    ): Double {
+        if (!stopPrice.isFinite() || stopPrice <= 0.0) return stopPrice
+        val clampedRatio = limitRatio.coerceIn(0.90, 0.9999)
+        val raw = when (direction) {
+            SimTradeDirection.LONG -> stopPrice * clampedRatio
+            SimTradeDirection.SHORT -> stopPrice / clampedRatio
+        }
+        return if (filters != null) {
+            val mode = if (direction == SimTradeDirection.LONG) RoundingMode.FLOOR else RoundingMode.CEILING
+            filters.roundPrice(raw, mode)
+        } else {
+            raw
+        }
     }
 }
 

@@ -101,10 +101,86 @@ class SimCalibrationReportBuilderTest {
 
         val json = SimCalibrationReportBuilder.exportJson(report)
         assertTrue(json.contains("\"totalClosedTrades\": 3"))
+        assertTrue(json.contains("\"totalFeesUsd\":"))
+        assertTrue(json.contains("\"avgRealizedR\":"))
+        assertTrue(json.contains("\"bySetupStyle\":"))
+        assertTrue(json.contains("\"byScoreBucket\":"))
+        assertTrue(json.contains("\"avgEntry\":"))
+        assertTrue(json.contains("\"tp1Hit\":"))
+        assertTrue(json.contains("\"fillLatencyMs\":"))
+        assertTrue(json.contains("\"riskUsd\":"))
+        assertTrue(json.contains("\"feesUsd\":"))
         assertTrue(json.contains("\"style\":\"CONSERVATIVE_PULLBACK\""))
         assertTrue(json.contains("\"regime\":\"TRENDING_UP\""))
         assertTrue(json.contains("\"openedAt\":\"1970-01-01T00:00:01Z\""))
         assertTrue(json.contains("\"executedAt\":\"1970-01-01T00:00:01Z\""))
         assertTrue(json.contains("\"closedAt\":\"1970-01-01T00:10:01Z\""))
+    }
+
+    @Test
+    fun `scoreBucket separates 30-34 and 35-44 cleanly`() {
+        val trades = listOf(
+            closedTrade(1, SimBotRiskProfile.ADVANCED, SimTradeDirection.LONG, 40.0, 32, SimTradeCloseReason.TP2, true, false, 30),
+            closedTrade(2, SimBotRiskProfile.ADVANCED, SimTradeDirection.LONG, -20.0, 40, SimTradeCloseReason.SL_FULL, false, false, 35),
+            closedTrade(3, SimBotRiskProfile.ADVANCED, SimTradeDirection.LONG, -10.0, 25, SimTradeCloseReason.SL_FULL, false, false, 20)
+        )
+        val report = SimCalibrationReportBuilder.build(trades, initialEquityUsd = 10_000.0)
+        val buckets = report.byScoreBucket.map { it.key }.toSet()
+        assertTrue("Expected 30-34 bucket in $buckets", "30-34" in buckets)
+        assertTrue("Expected 35-44 bucket in $buckets", "35-44" in buckets)
+        assertTrue("Expected <30 bucket in $buckets", "<30" in buckets)
+    }
+
+    @Test
+    fun `institutional metrics drawdown duration streaks fill type and htf alignment are computed and exported`() {
+        val baseTs = 1_700_000_000_000L
+        val t1 = closedTrade(1, SimBotRiskProfile.MODERATE, SimTradeDirection.LONG, 300.0, 75, SimTradeCloseReason.TP2, true, false, 70)
+            .copy(createdAtMillis = baseTs, enteredAtMillis = baseTs + 200L, closedAtMillis = baseTs + 600_000L) // INSTANT, peak 10300
+        val t2 = closedTrade(2, SimBotRiskProfile.MODERATE, SimTradeDirection.LONG, -150.0, 60, SimTradeCloseReason.SL_FULL, false, false, 40)
+            .copy(createdAtMillis = baseTs + 600_000L, enteredAtMillis = baseTs + 610_000L, closedAtMillis = baseTs + 2_400_000L) // DELAYED, eq 10150 (30m DD)
+        val t3 = closedTrade(3, SimBotRiskProfile.MODERATE, SimTradeDirection.SHORT, -100.0, -55, SimTradeCloseReason.SL_FULL, false, false, -40)
+            .copy(createdAtMillis = baseTs + 2_400_000L, enteredAtMillis = baseTs + 2_400_100L, closedAtMillis = baseTs + 4_200_000L) // INSTANT, eq 10050 (60m DD)
+        val t4 = closedTrade(4, SimBotRiskProfile.MODERATE, SimTradeDirection.LONG, 400.0, 80, SimTradeCloseReason.TP2, true, false, 75)
+            .copy(createdAtMillis = baseTs + 4_200_000L, enteredAtMillis = baseTs + 4_200_050L, closedAtMillis = baseTs + 6_000_000L) // INSTANT, eq 10450
+
+        val htfMap = mapOf(
+            1L to "BULLISH",  // LONG + BULLISH -> ALIGNED
+            2L to "BEARISH",  // LONG + BEARISH -> COUNTER
+            3L to "NEUTRAL",  // NEUTRAL
+            4L to "UNKNOWN"   // UNKNOWN
+        )
+
+        val report = SimCalibrationReportBuilder.build(
+            allTrades = listOf(t1, t2, t3, t4),
+            initialEquityUsd = 10_000.0,
+            htfTrendByTradeId = htfMap
+        )
+
+        assertTrue("Expected positive Sharpe ratio, got ${report.sharpeRatio}", report.sharpeRatio > 0.0)
+        assertTrue("Expected positive Sortino ratio, got ${report.sortinoRatio}", report.sortinoRatio > 0.0)
+        assertTrue("Expected positive Calmar ratio, got ${report.calmarRatio}", report.calmarRatio > 0.0)
+        assertTrue("Expected positive SQN, got ${report.sqn}", report.sqn > 0.0)
+        assertEquals(2, report.maxConsecutiveLosses)
+        assertEquals(60L, report.maxDrawdownDurationMinutes)
+
+        val fillKeys = report.byFillType.associateBy { it.key }
+        assertEquals(3, fillKeys["INSTANT"]?.tradeCount)
+        assertEquals(1, fillKeys["DELAYED"]?.tradeCount)
+
+        val htfKeys = report.byHtfAlignment.associateBy { it.key }
+        assertEquals(1, htfKeys["ALIGNED"]?.tradeCount)
+        assertEquals(1, htfKeys["COUNTER"]?.tradeCount)
+        assertEquals(1, htfKeys["NEUTRAL"]?.tradeCount)
+        assertEquals(1, htfKeys["UNKNOWN"]?.tradeCount)
+
+        val json = SimCalibrationReportBuilder.exportJson(report)
+        assertTrue(json.contains("\"sharpeRatio\":"))
+        assertTrue(json.contains("\"sortinoRatio\":"))
+        assertTrue(json.contains("\"calmarRatio\":"))
+        assertTrue(json.contains("\"sqn\":"))
+        assertTrue(json.contains("\"maxDrawdownDurationMinutes\": 60"))
+        assertTrue(json.contains("\"maxConsecutiveLosses\": 2"))
+        assertTrue(json.contains("\"byFillType\":"))
+        assertTrue(json.contains("\"byHtfAlignment\":"))
     }
 }

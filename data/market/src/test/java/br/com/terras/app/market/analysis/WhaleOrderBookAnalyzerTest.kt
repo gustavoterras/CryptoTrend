@@ -138,5 +138,34 @@ class WhaleOrderBookAnalyzerTest {
         val walls = WhaleOrderBookAnalyzer.analyze(snapshot = snapshot, spotPriceUsd = 100.0)
         assertEquals(100, walls.bidDominancePercent)
         assertEquals(0, walls.askDominancePercent)
+        assertEquals(null, walls.spreadPercent)
+    }
+
+    @Test
+    fun analyze_computesSpreadPercentAndDiscountsFarSpoofWallsInNearDominance() {
+        val snapshot = OrderBookSnapshotVO(
+            pairSymbol = "BTC-USD",
+            bids = listOf(
+                OrderBookEntryVO(99.95, "$99.95", 10.0, "10", 10.0, 0.05f),     // ~$1,000 near spot
+                OrderBookEntryVO(96.00, "$96.00", 1_000.0, "1,000", 1_010.0, 1f) // ~$96,000 far spoof (-4%)
+            ),
+            asks = listOf(
+                OrderBookEntryVO(100.05, "$100.05", 50.0, "50", 50.0, 0.5f),     // ~$5,002.5 near spot
+                OrderBookEntryVO(101.00, "$101.00", 50.0, "50", 100.0, 1f)       // ~$5,050 near spot
+            ),
+            spreadAbsolute = 0.10,
+            spreadAbsoluteFormatted = "$0.10",
+            spreadPercentageFormatted = "0.10%",
+            isLive = true
+        )
+
+        val walls = WhaleOrderBookAnalyzer.analyze(snapshot = snapshot, spotPriceUsd = 100.0)
+        assertEquals(0.10, walls.spreadPercent ?: -1.0, 0.005)
+        // Raw total dominance is heavily skewed by the -4% far bid wall, whereas near dominance ignores it
+        assertTrue("Expected raw bidDominance (${walls.bidDominancePercent}) > 80", walls.bidDominancePercent > 80)
+        assertTrue(
+            "Expected nearBidDominance (${walls.nearBidDominancePercent}) < 30 without far spoof wall",
+            walls.nearBidDominancePercent < 30
+        )
     }
 }

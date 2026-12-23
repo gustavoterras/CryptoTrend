@@ -3,6 +3,7 @@ package br.com.terras.app.simbot.domain
 import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 data class SimBreakdownRow(
     val key: String,
@@ -38,7 +39,13 @@ data class SimCalibrationReport(
     val profitFactor: Double,
     val expectancyUsd: Double,
     val maxDrawdownPct: Double,
+    val maxDrawdownDurationMinutes: Long = 0L,
     val totalReturnPct: Double,
+    val sharpeRatio: Double = 0.0,
+    val sortinoRatio: Double = 0.0,
+    val calmarRatio: Double = 0.0,
+    val sqn: Double = 0.0,
+    val maxConsecutiveLosses: Int = 0,
     val avgDurationMinutes: Double,
     val avgPlannedRr: Double,
     val avgRealizedR: Double,
@@ -57,6 +64,8 @@ data class SimCalibrationReport(
     val bySmartAlert: List<SimBreakdownRow>,
     val byCloseReason: List<SimBreakdownRow>,
     val bySessionIntegrity: List<SimBreakdownRow>,
+    val byFillType: List<SimBreakdownRow> = emptyList(),
+    val byHtfAlignment: List<SimBreakdownRow> = emptyList(),
     val filteredTrades: List<SimulatedTrade>
 )
 
@@ -73,7 +82,8 @@ object SimCalibrationReportBuilder {
     fun build(
         allTrades: List<SimulatedTrade>,
         initialEquityUsd: Double,
-        filter: SimReportFilter = SimReportFilter()
+        filter: SimReportFilter = SimReportFilter(),
+        htfTrendByTradeId: Map<Long, String> = emptyMap()
     ): SimCalibrationReport {
         val filtered = allTrades.filter { trade ->
             (filter.coinId == null || trade.coinId == filter.coinId) &&
@@ -107,20 +117,58 @@ object SimCalibrationReportBuilder {
         val safeInitial = if (initialEquityUsd > 0.0) initialEquityUsd else SIM_BOT_DEFAULT_INITIAL_EQUITY_USD
         val totalReturnPct = (netPnl / safeInitial) * 100.0
 
-        // Build equity curve + max drawdown
+        // Build equity curve + max drawdown + drawdown duration + per-trade returns/streaks
         val curve = ArrayList<SimEquityPoint>(closed.size + 1)
         var runningEquity = safeInitial
         var peakEquity = safeInitial
-        var maxDdPct = 0.0
         val startTs = closed.firstOrNull()?.enteredAtMillis ?: closed.firstOrNull()?.createdAtMillis ?: 0L
+        var peakTs = startTs
+        var maxDdPct = 0.0
+        var maxDdDurationMs = 0L
+        var currentLossStreak = 0
+        var maxConsecutiveLosses = 0
+        val tradeReturns = ArrayList<Double>(closed.size)
+        val realizedRValues = ArrayList<Double>(closed.size)
         curve.add(SimEquityPoint(startTs, safeInitial))
         closed.forEach { trade ->
+            val equityBefore = runningEquity
+            val tradeReturn = if (equityBefore > 0.0) trade.realizedPnlUsd / equityBefore else 0.0
+            tradeReturns.add(tradeReturn)
+            val realizedR = if (trade.riskAllocatedUsd > 0.0) trade.realizedPnlUsd / trade.riskAllocatedUsd else 0.0
+            realizedRValues.add(realizedR)
+
+            if (trade.realizedPnlUsd <= 0.0) {
+                currentLossStreak++
+                if (currentLossStreak > maxConsecutiveLosses) {
+                    maxConsecutiveLosses = currentLossStreak
+                }
+            } else {
+                currentLossStreak = 0
+            }
+
+            val ts = trade.closedAtMillis ?: trade.createdAtMillis
             runningEquity += trade.realizedPnlUsd
-            if (runningEquity > peakEquity) peakEquity = runningEquity
-            val dd = if (peakEquity > 0.0) ((peakEquity - runningEquity) / peakEquity) * 100.0 else 0.0
-            if (dd > maxDdPct) maxDdPct = dd
-            curve.add(SimEquityPoint(trade.closedAtMillis ?: trade.createdAtMillis, runningEquity))
+            if (runningEquity >= peakEquity) {
+                val underwaterMs = (ts - peakTs).coerceAtLeast(0L)
+                if (runningEquity == peakEquity && underwaterMs > maxDdDurationMs && peakEquity > safeInitial - 1e-9 && maxDdPct > 0.0) {
+                    maxDdDurationMs = underwaterMs
+                }
+                peakEquity = runningEquity
+                peakTs = ts
+            } else {
+                val dd = if (peakEquity > 0.0) ((peakEquity - runningEquity) / peakEquity) * 100.0 else 0.0
+                if (dd > maxDdPct) maxDdPct = dd
+                val underwaterMs = (ts - peakTs).coerceAtLeast(0L)
+                if (underwaterMs > maxDdDurationMs) maxDdDurationMs = underwaterMs
+            }
+            curve.add(SimEquityPoint(ts, runningEquity))
         }
+        val maxDdDurationMinutes = maxDdDurationMs / 60_000L
+
+        val sharpeRatio = computeSharpe(tradeReturns)
+        val sortinoRatio = computeSortino(tradeReturns)
+        val calmarRatio = if (maxDdPct > 0.0) totalReturnPct / maxDdPct else 0.0
+        val sqn = computeSqn(realizedRValues)
 
         val avgDuration = if (closed.isNotEmpty()) closed.map { it.durationMinutes() }.average() else 0.0
         val avgPlannedRr = if (closed.isNotEmpty()) closed.map { it.plannedRiskReward }.average() else 0.0
@@ -176,7 +224,13 @@ object SimCalibrationReportBuilder {
             profitFactor = profitFactor,
             expectancyUsd = expectancy,
             maxDrawdownPct = maxDdPct,
+            maxDrawdownDurationMinutes = maxDdDurationMinutes,
             totalReturnPct = totalReturnPct,
+            sharpeRatio = sharpeRatio,
+            sortinoRatio = sortinoRatio,
+            calmarRatio = calmarRatio,
+            sqn = sqn,
+            maxConsecutiveLosses = maxConsecutiveLosses,
             avgDurationMinutes = avgDuration,
             avgPlannedRr = avgPlannedRr,
             avgRealizedR = avgRealizedR,
@@ -195,15 +249,60 @@ object SimCalibrationReportBuilder {
             bySmartAlert = alertRows,
             byCloseReason = breakdownBy(closed) { it.closeReason.name },
             bySessionIntegrity = breakdownBy(closed) { if (it.hadAppPause) "PAUSA_APP" else "CONTINUA" },
+            byFillType = breakdownBy(closed) { fillTypeOf(it) },
+            byHtfAlignment = breakdownBy(closed) { htfAlignmentOf(it, htfTrendByTradeId[it.id]) },
             filteredTrades = filtered
         )
+    }
+
+    private fun computeSharpe(returns: List<Double>): Double {
+        if (returns.size < 2) return 0.0
+        val mean = returns.average()
+        val variance = returns.sumOf { (it - mean) * (it - mean) } / (returns.size - 1)
+        val stdDev = sqrt(variance)
+        return if (stdDev > 1e-12 && stdDev.isFinite()) mean / stdDev else 0.0
+    }
+
+    private fun computeSortino(returns: List<Double>): Double {
+        if (returns.size < 2) return 0.0
+        val mean = returns.average()
+        val downsideVariance = returns.sumOf { r -> if (r < 0.0) r * r else 0.0 } / returns.size
+        val downsideDev = sqrt(downsideVariance)
+        return if (downsideDev > 1e-12 && downsideDev.isFinite()) mean / downsideDev else 0.0
+    }
+
+    private fun computeSqn(rValues: List<Double>): Double {
+        if (rValues.size < 2) return 0.0
+        val mean = rValues.average()
+        val variance = rValues.sumOf { (it - mean) * (it - mean) } / (rValues.size - 1)
+        val stdDev = sqrt(variance)
+        return if (stdDev > 1e-12 && stdDev.isFinite()) sqrt(rValues.size.toDouble()) * (mean / stdDev) else 0.0
+    }
+
+    private fun fillTypeOf(trade: SimulatedTrade): String {
+        val entered = trade.enteredAtMillis ?: return "UNKNOWN"
+        val latencyMs = (entered - trade.createdAtMillis).coerceAtLeast(0L)
+        return if (latencyMs < 1_000L) "INSTANT" else "DELAYED"
+    }
+
+    private fun htfAlignmentOf(trade: SimulatedTrade, rawHtfTrend: String?): String {
+        val trend = rawHtfTrend?.trim()?.uppercase(Locale.US) ?: return "UNKNOWN"
+        return when (trend) {
+            "BULLISH" -> if (trade.direction == SimTradeDirection.LONG) "ALIGNED" else "COUNTER"
+            "BEARISH" -> if (trade.direction == SimTradeDirection.SHORT) "ALIGNED" else "COUNTER"
+            "NEUTRAL" -> "NEUTRAL"
+            else -> "UNKNOWN"
+        }
     }
 
     private fun scoreBucket(absScore: Int): String = when {
         absScore >= 85 -> "85-100"
         absScore >= 70 -> "70-84"
         absScore >= 55 -> "55-69"
-        else -> "45-54"
+        absScore >= 45 -> "45-54"
+        absScore >= 35 -> "35-44"
+        absScore >= 30 -> "30-34"
+        else -> "<30"
     }
 
     private fun breakdownBy(
@@ -290,28 +389,57 @@ object SimCalibrationReportBuilder {
         val sb = StringBuilder()
         sb.append("{\n")
         sb.append("  \"totalClosedTrades\": ${report.totalClosedTrades},\n")
+        sb.append("  \"totalCancelledOrExpired\": ${report.totalCancelledOrExpired},\n")
+        sb.append("  \"winCount\": ${report.winCount},\n")
+        sb.append("  \"lossCount\": ${report.lossCount},\n")
         sb.append("  \"winRatePct\": ${fmt(report.winRatePct)},\n")
         sb.append("  \"netPnlUsd\": ${fmt(report.netPnlUsd)},\n")
+        sb.append("  \"totalFeesUsd\": ${fmt(report.totalFeesUsd, 4)},\n")
         sb.append("  \"profitFactor\": ${fmt(report.profitFactor)},\n")
         sb.append("  \"expectancyUsd\": ${fmt(report.expectancyUsd)},\n")
         sb.append("  \"maxDrawdownPct\": ${fmt(report.maxDrawdownPct)},\n")
+        sb.append("  \"maxDrawdownDurationMinutes\": ${report.maxDrawdownDurationMinutes},\n")
         sb.append("  \"totalReturnPct\": ${fmt(report.totalReturnPct)},\n")
+        sb.append("  \"sharpeRatio\": ${fmt(report.sharpeRatio, 4)},\n")
+        sb.append("  \"sortinoRatio\": ${fmt(report.sortinoRatio, 4)},\n")
+        sb.append("  \"calmarRatio\": ${fmt(report.calmarRatio, 4)},\n")
+        sb.append("  \"sqn\": ${fmt(report.sqn, 4)},\n")
+        sb.append("  \"maxConsecutiveLosses\": ${report.maxConsecutiveLosses},\n")
+        sb.append("  \"avgDurationMinutes\": ${fmt(report.avgDurationMinutes)},\n")
+        sb.append("  \"avgPlannedRr\": ${fmt(report.avgPlannedRr)},\n")
+        sb.append("  \"avgRealizedR\": ${fmt(report.avgRealizedR)},\n")
+        sb.append("  \"tp1HitRatePct\": ${fmt(report.tp1HitRatePct)},\n")
+        sb.append("  \"tp2HitRatePct\": ${fmt(report.tp2HitRatePct)},\n")
         sb.append("  \"avgMfePct\": ${fmt(report.avgMfePct)},\n")
         sb.append("  \"avgMaePct\": ${fmt(report.avgMaePct)},\n")
+        sb.append("  \"bySetupStyle\": ${formatBreakdownJson(report.bySetupStyle)},\n")
+        sb.append("  \"byRegime\": ${formatBreakdownJson(report.byRegime)},\n")
+        sb.append("  \"byCloseReason\": ${formatBreakdownJson(report.byCloseReason)},\n")
+        sb.append("  \"byScoreBucket\": ${formatBreakdownJson(report.byScoreBucket)},\n")
+        sb.append("  \"byFillType\": ${formatBreakdownJson(report.byFillType)},\n")
+        sb.append("  \"byHtfAlignment\": ${formatBreakdownJson(report.byHtfAlignment)},\n")
         sb.append("  \"trades\": [\n")
         report.filteredTrades.forEachIndexed { idx, t ->
             val comma = if (idx < report.filteredTrades.lastIndex) "," else ""
             val openedIso = formatIsoTimestamp(t.createdAtMillis)
             val executedJson = t.enteredAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
             val closedJson = t.closedAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
+            val fillLatencyMs = t.enteredAtMillis?.let { (it - t.createdAtMillis).coerceAtLeast(0L) }
             sb.append(
                 "    {\"id\":${t.id},\"coin\":\"${t.coinSymbol}\",\"profile\":\"${t.profile.storageKey}\"," +
                     "\"direction\":\"${t.direction.name}\",\"style\":\"${t.setupStyle}\"," +
-                    "\"regime\":\"${t.entryMarketRegime}\",\"status\":\"${exportStatusLabel(t.status)}\"," +
+                    "\"anchor\":\"${t.setupAnchor}\",\"regime\":\"${t.entryMarketRegime}\"," +
+                    "\"status\":\"${exportStatusLabel(t.status)}\"," +
                     "\"openedAt\":\"$openedIso\",\"openedAtMillis\":${t.createdAtMillis}," +
                     "\"executedAt\":$executedJson,\"executedAtMillis\":${t.enteredAtMillis ?: "null"}," +
                     "\"closedAt\":$closedJson,\"closedAtMillis\":${t.closedAtMillis ?: "null"}," +
-                    "\"score\":${t.entryScore},\"pnlUsd\":${fmt(t.realizedPnlUsd)}," +
+                    "\"fillLatencyMs\":${fillLatencyMs ?: "null"}," +
+                    "\"score\":${t.entryScore},\"atrPct\":${fmt(t.entryAtrPct)}," +
+                    "\"avgEntry\":${fmt(t.avgEntryPrice, 6)},\"initialSl\":${fmt(t.initialStopLossPrice, 6)}," +
+                    "\"currentSl\":${fmt(t.currentStopLossPrice, 6)},\"tp1\":${fmt(t.target1Price, 6)}," +
+                    "\"tp2\":${fmt(t.target2Price, 6)},\"plannedRr\":${fmt(t.plannedRiskReward)}," +
+                    "\"riskUsd\":${fmt(t.riskAllocatedUsd)},\"feesUsd\":${fmt(t.totalFeesUsd, 4)}," +
+                    "\"tp1Hit\":${t.tp1Hit},\"pnlUsd\":${fmt(t.realizedPnlUsd)}," +
                     "\"mfePct\":${fmt(t.mfePct)},\"maePct\":${fmt(t.maePct)}," +
                     "\"reason\":\"${t.closeReason.name}\",\"hadAppPause\":${t.hadAppPause}}$comma\n"
             )
@@ -320,6 +448,12 @@ object SimCalibrationReportBuilder {
         sb.append("}\n")
         return sb.toString()
     }
+
+    private fun formatBreakdownJson(rows: List<SimBreakdownRow>): String =
+        rows.joinToString(prefix = "[", postfix = "]") { r ->
+            "{\"key\":\"${r.key}\",\"count\":${r.tradeCount},\"winRatePct\":${fmt(r.winRatePct)}," +
+                "\"netPnlUsd\":${fmt(r.netPnlUsd)},\"profitFactor\":${fmt(r.profitFactor)}}"
+        }
 
     private fun exportStatusLabel(status: SimTradeStatus): String = when (status) {
         SimTradeStatus.ARMED -> "OPEN"

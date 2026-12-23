@@ -149,6 +149,29 @@ internal object TradingConfluenceSetupBuilder {
         val swingHigh = cleanHighs.takeLast(lookback).maxOrNull()
         val swingLow = cleanLows.takeLast(lookback).minOrNull()
 
+        val historicalBandwidths = ArrayList<Double>(boll.middle.size)
+        for (i in 0 until (boll.middle.size - 1)) {
+            val u = boll.upper.getOrNull(i)
+            val m = boll.middle.getOrNull(i)
+            val l = boll.lower.getOrNull(i)
+            if (u != null && m != null && l != null && u.isFinite() && m.isFinite() && l.isFinite() &&
+                m > 0.0 && u > l + (spot * 1e-6)
+            ) {
+                historicalBandwidths.add((u - l) / m)
+            }
+        }
+        val medianHistoricalBandwidth = if (historicalBandwidths.size >= 20) {
+            historicalBandwidths.sort()
+            val mid = historicalBandwidths.size / 2
+            if (historicalBandwidths.size % 2 == 0) {
+                (historicalBandwidths[mid - 1] + historicalBandwidths[mid]) / 2.0
+            } else {
+                historicalBandwidths[mid]
+            }
+        } else {
+            null
+        }
+
         val marketRegime = detectMarketRegime(
             spot = spot,
             emaShort = emaShort,
@@ -156,7 +179,9 @@ internal object TradingConfluenceSetupBuilder {
             emaSpreadPct = emaSpreadPct,
             vwapPrice = vwapPrice,
             bollBandwidth = bollBandwidth,
-            hasValidVolatility = hasSpread
+            hasValidVolatility = hasSpread,
+            atrPercent = atrPercent,
+            medianHistoricalBandwidth = medianHistoricalBandwidth
         )
 
         val higherTimeframeTrend = evaluateHigherTimeframeTrend(
@@ -195,7 +220,7 @@ internal object TradingConfluenceSetupBuilder {
         timestamps: List<Long>
     ): HigherTimeframeTrend {
         if (closes.size < MIN_HTF_HOURLY_CANDLES * 4 || timestamps.size != closes.size) {
-            return HigherTimeframeTrend.NEUTRAL
+            return HigherTimeframeTrend.UNKNOWN
         }
 
         val timedPoints = closes.indices.mapNotNull { idx ->
@@ -205,7 +230,7 @@ internal object TradingConfluenceSetupBuilder {
         }.sortedBy { it.first }
 
         if (timedPoints.size < MIN_HTF_HOURLY_CANDLES * 4) {
-            return HigherTimeframeTrend.NEUTRAL
+            return HigherTimeframeTrend.UNKNOWN
         }
 
         val deltas = ArrayList<Long>(timedPoints.size - 1)
@@ -213,29 +238,36 @@ internal object TradingConfluenceSetupBuilder {
             val delta = timedPoints[i].first - timedPoints[i - 1].first
             if (delta > 0L) deltas.add(delta)
         }
-        if (deltas.isEmpty()) return HigherTimeframeTrend.NEUTRAL
+        if (deltas.isEmpty()) return HigherTimeframeTrend.UNKNOWN
         deltas.sort()
         val medianDelta = deltas[deltas.size / 2]
         if (medianDelta !in FIFTEEN_MIN_MIN_DELTA_MS..FIFTEEN_MIN_MAX_DELTA_MS) {
-            return HigherTimeframeTrend.NEUTRAL
+            return HigherTimeframeTrend.UNKNOWN
         }
 
         // Resample 15m candles into chronological 1h buckets (taking last close per hour)
+        // and drop a trailing incomplete forming hour (< 4 x 15m candles) to prevent intrahour repainting.
         val hourlyByBucket = LinkedHashMap<Long, Double>()
+        val bucketCounts = LinkedHashMap<Long, Int>()
         for ((ts, close) in timedPoints) {
             val bucket = ts / ONE_HOUR_BUCKET_MS
             hourlyByBucket[bucket] = close
+            bucketCounts[bucket] = (bucketCounts[bucket] ?: 0) + 1
+        }
+        val lastBucketKey = bucketCounts.keys.lastOrNull()
+        if (lastBucketKey != null && (bucketCounts[lastBucketKey] ?: 0) < 4) {
+            hourlyByBucket.remove(lastBucketKey)
         }
         val hourlyCloses = hourlyByBucket.values.toList()
         if (hourlyCloses.size < MIN_HTF_HOURLY_CANDLES) {
-            return HigherTimeframeTrend.NEUTRAL
+            return HigherTimeframeTrend.UNKNOWN
         }
 
         val htfFast = MarketTechnicalMath.calculateEma(hourlyCloses, 9)
-            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.NEUTRAL
+            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.UNKNOWN
         val htfSlow = MarketTechnicalMath.calculateEma(hourlyCloses, 21)
-            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.NEUTRAL
-        if (htfSlow <= 0.0) return HigherTimeframeTrend.NEUTRAL
+            .lastOrNull { it != null && it.isFinite() } ?: return HigherTimeframeTrend.UNKNOWN
+        if (htfSlow <= 0.0) return HigherTimeframeTrend.UNKNOWN
 
         val latest = hourlyCloses.last()
         val spreadPct = ((htfFast - htfSlow) / htfSlow) * 100.0
@@ -248,19 +280,19 @@ internal object TradingConfluenceSetupBuilder {
         }
     }
 
-    private fun computeAtrValue(
+    internal fun computeAtrValue(
         closes: List<Double>,
         highs: List<Double>,
         lows: List<Double>,
         spot: Double
     ): Double {
         if (closes.size < 3) return spot * 0.015
+        val period = 14
         val trueRanges = ArrayList<Double>(closes.size)
         val hasSeparateHighLow = highs.indices.any { idx ->
             highs[idx] > closes[idx] * 1.0001 || lows[idx] < closes[idx] * 0.9999
         }
-        val start = max(1, closes.size - 14)
-        for (i in start until closes.size) {
+        for (i in 1 until closes.size) {
             val prevClose = closes[i - 1]
             val tr = if (hasSeparateHighLow) {
                 max(
@@ -274,29 +306,53 @@ internal object TradingConfluenceSetupBuilder {
                 trueRanges.add(tr)
             }
         }
-        val rawAtr = if (trueRanges.isNotEmpty()) trueRanges.average() else spot * 0.015
+        val rawAtr = when {
+            trueRanges.isEmpty() -> spot * 0.015
+            trueRanges.size <= period -> trueRanges.average()
+            else -> {
+                var rma = trueRanges.take(period).average()
+                for (i in period until trueRanges.size) {
+                    rma = ((rma * (period - 1)) + trueRanges[i]) / period
+                }
+                rma
+            }
+        }
         return rawAtr.coerceIn(spot * 0.004, spot * 0.08)
     }
 
-    private fun detectMarketRegime(
+    internal fun detectMarketRegime(
         spot: Double,
         emaShort: Double,
         emaLong: Double,
         emaSpreadPct: Double,
         vwapPrice: Double?,
         bollBandwidth: Double?,
-        hasValidVolatility: Boolean
+        hasValidVolatility: Boolean,
+        atrPercent: Double = 1.0,
+        medianHistoricalBandwidth: Double? = null
     ): MarketRegime {
-        if (hasValidVolatility && bollBandwidth != null && bollBandwidth <= SQUEEZE_BANDWIDTH_THRESHOLD) {
-            return MarketRegime.SQUEEZE_BREAKOUT
+        if (hasValidVolatility && bollBandwidth != null) {
+            val isSqueeze = if (medianHistoricalBandwidth != null && medianHistoricalBandwidth > 0.0 &&
+                medianHistoricalBandwidth < SQUEEZE_BANDWIDTH_THRESHOLD
+            ) {
+                // Low-volatility assets (e.g. BTC) must compress relative to their own baseline
+                bollBandwidth <= min(SQUEEZE_BANDWIDTH_THRESHOLD, medianHistoricalBandwidth * 0.78)
+            } else {
+                bollBandwidth <= SQUEEZE_BANDWIDTH_THRESHOLD
+            }
+            if (isSqueeze) {
+                return MarketRegime.SQUEEZE_BREAKOUT
+            }
         }
+        val trendThreshold = (atrPercent * 0.35).coerceIn(0.45, 0.90)
+        val strongTrendThreshold = (trendThreshold * 2.0).coerceIn(0.90, 1.80)
         val aboveVwapOrNoVwap = vwapPrice == null || spot >= vwapPrice * 0.997
         val belowVwapOrNoVwap = vwapPrice == null || spot <= vwapPrice * 1.003
         return when {
-            emaSpreadPct >= 0.45 && spot >= emaLong && aboveVwapOrNoVwap -> MarketRegime.TRENDING_UP
-            emaSpreadPct <= -0.45 && spot <= emaLong && belowVwapOrNoVwap -> MarketRegime.TRENDING_DOWN
-            abs(emaSpreadPct) >= 0.9 && emaShort > emaLong -> MarketRegime.TRENDING_UP
-            abs(emaSpreadPct) >= 0.9 && emaShort < emaLong -> MarketRegime.TRENDING_DOWN
+            emaSpreadPct >= trendThreshold && spot >= emaLong && aboveVwapOrNoVwap -> MarketRegime.TRENDING_UP
+            emaSpreadPct <= -trendThreshold && spot <= emaLong && belowVwapOrNoVwap -> MarketRegime.TRENDING_DOWN
+            abs(emaSpreadPct) >= strongTrendThreshold && emaShort > emaLong -> MarketRegime.TRENDING_UP
+            abs(emaSpreadPct) >= strongTrendThreshold && emaShort < emaLong -> MarketRegime.TRENDING_DOWN
             else -> MarketRegime.RANGING
         }
     }
@@ -713,9 +769,14 @@ internal object TradingConfluenceSetupBuilder {
         val pullbackRisk = (pullbackTrigger - pullbackStop).coerceAtLeast(spot * 0.003)
 
         val minFeeSafePullbackReward = feeSafeMinRewardDistance(pullbackTrigger, pullbackRisk)
-        val fallbackPullbackTp1 = pullbackTrigger + max(
-            pullbackRisk * targetMults.pullbackTp1R,
-            minFeeSafePullbackReward
+        val worstEdgeRisk = (pullbackHigh - pullbackStop).coerceAtLeast(pullbackRisk)
+        val minFeeSafeWorstEdgeTp1 = pullbackHigh + feeSafeMinRewardDistance(pullbackHigh, worstEdgeRisk)
+        val fallbackPullbackTp1 = max(
+            pullbackTrigger + max(
+                pullbackRisk * targetMults.pullbackTp1R,
+                minFeeSafePullbackReward
+            ),
+            minFeeSafeWorstEdgeTp1
         )
         val frontRunResistance = resistance.price - frontRunOffset
         val isHardBarrier = resistance.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||
@@ -849,8 +910,11 @@ internal object TradingConfluenceSetupBuilder {
         val rallyRisk = (rallyStop - rallyTrigger).coerceAtLeast(spot * 0.003)
 
         val minFeeSafeRallyReward = feeSafeMinRewardDistance(rallyTrigger, rallyRisk)
-        val fallbackRallyTp1 = (
-            rallyTrigger - max(rallyRisk * targetMults.pullbackTp1R, minFeeSafeRallyReward)
+        val worstRallyEdgeRisk = (rallyStop - rallyLow).coerceAtLeast(rallyRisk)
+        val minFeeSafeWorstRallyTp1 = rallyLow - feeSafeMinRewardDistance(rallyLow, worstRallyEdgeRisk)
+        val fallbackRallyTp1 = min(
+            rallyTrigger - max(rallyRisk * targetMults.pullbackTp1R, minFeeSafeRallyReward),
+            minFeeSafeWorstRallyTp1
         ).coerceAtLeast(spot * 0.35)
         val frontRunSupport = support.price + frontRunOffset
         val isHardBarrier = support.anchor == EntrySetupAnchor.ORDER_BOOK_WALL ||

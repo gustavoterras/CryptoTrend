@@ -98,7 +98,8 @@ fun SimBotActivationSheet(
     isCoinPickerLoading: Boolean = false,
     onCoinPickerQueryChange: (String) -> Unit = {},
     onToggleCoin: (MarketCoinTarget) -> Unit = {},
-    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> }
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isCurrentlyActive = account?.status == SimBotAccountStatus.ACTIVE
@@ -118,9 +119,12 @@ fun SimBotActivationSheet(
     }
 
     val parsedEquity = remember(equityInput) { parseEquityInput(equityInput) }
+    val parsedEquityUsd = remember(parsedEquity, displayCurrency) {
+        parsedEquity?.let { displayCurrency.convertToUsd(it) }
+    }
     val showEquityError = equityInput.isNotBlank() && parsedEquity == null
     val existingEquity = account?.initialEquityUsd?.takeIf { it.isFinite() && it > 0.0 }
-    val effectiveEquity = if (equityInput.isBlank()) existingEquity else parsedEquity
+    val effectiveEquity = if (equityInput.isBlank()) existingEquity else parsedEquityUsd
     val hasValidCoins = !requireCoinSelection || selectedCoins.any { it.coinId.isNotBlank() }
     val selectedSpec = remember(selectedProfile) { SimBotProfileMatrix.specFor(selectedProfile) }
     val maxMonitoredCoins = SimBotProfileMatrix.maxMonitoredCoins
@@ -367,12 +371,12 @@ fun SimBotActivationSheet(
                                 RippleTextField(
                                     value = equityInput,
                                     onValueChange = { equityInput = it },
-                                    label = stringResource(R.string.simbot_field_initial_equity),
-                                    placeholder = existingEquity?.let { formatEquityForInput(it) }
+                                    label = stringResource(R.string.simbot_field_initial_equity_currency, displayCurrency.code),
+                                    placeholder = existingEquity?.let { formatEquityForInput(it, displayCurrency) }
                                         ?: stringResource(R.string.simbot_field_initial_equity_hint),
                                     prefix = {
                                         Text(
-                                            text = "$",
+                                            text = displayCurrency.symbol,
                                             style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

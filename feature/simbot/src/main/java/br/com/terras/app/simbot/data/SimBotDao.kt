@@ -101,6 +101,27 @@ interface SimBotDao {
         return tradeId
     }
 
+    @Query("SELECT * FROM sim_pair_locks WHERE lockedUntilMillis > :nowMillis ORDER BY lockedUntilMillis DESC")
+    suspend fun getActivePairLocks(nowMillis: Long): List<SimPairLockEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPairLock(lock: SimPairLockEntity): Long
+
+    @Query("DELETE FROM sim_pair_locks WHERE lockedUntilMillis <= :nowMillis")
+    suspend fun deleteExpiredPairLocks(nowMillis: Long)
+
+    @Query("SELECT cooldownUntilMillis FROM sim_coin_cooldowns WHERE coinId = :coinId AND cooldownUntilMillis > :nowMillis LIMIT 1")
+    suspend fun getActiveCoinCooldownUntil(coinId: String, nowMillis: Long): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCoinCooldown(cooldown: SimCoinCooldownEntity)
+
+    @Query("DELETE FROM sim_coin_cooldowns WHERE cooldownUntilMillis <= :nowMillis")
+    suspend fun deleteExpiredCoinCooldowns(nowMillis: Long)
+
+    @Query("DELETE FROM sim_coin_cooldowns")
+    suspend fun deleteAllCoinCooldowns()
+
     @Transaction
     suspend fun resetSession(
         newAccount: SimBotAccountEntity,

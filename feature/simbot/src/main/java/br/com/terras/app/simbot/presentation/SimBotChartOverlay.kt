@@ -43,7 +43,8 @@ fun SimBotChartOverlay(
     overlay: SimBotChartOverlay,
     minChartPrice: Double,
     maxChartPrice: Double,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     val trades = overlay.activeTrades.ifEmpty { listOfNotNull(overlay.activeTrade) }
     val markers = overlay.markers
@@ -138,22 +139,22 @@ fun SimBotChartOverlay(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         SimLevelTag(
-                            label = "$prefix${active.direction.name} ${formatSimPrice(displayEntryPrice)}",
+                            label = "$prefix${active.direction.name} ${formatSimPrice(displayEntryPrice, displayCurrency)}",
                             color = entryColor
                         )
                         if (isPositionOpen) {
                             SimLevelTag(
-                                label = "${prefix}SL ${formatSimPrice(active.currentStopLossPrice)}",
+                                label = "${prefix}SL ${formatSimPrice(active.currentStopLossPrice, displayCurrency)}",
                                 color = stopColor
                             )
                             if (showTp1) {
                                 SimLevelTag(
-                                    label = "${prefix}TP1 ${formatSimPrice(active.target1Price)}",
+                                    label = "${prefix}TP1 ${formatSimPrice(active.target1Price, displayCurrency)}",
                                     color = targetColor
                                 )
                             }
                             SimLevelTag(
-                                label = "${prefix}TP2 ${formatSimPrice(active.target2Price)}",
+                                label = "${prefix}TP2 ${formatSimPrice(active.target2Price, displayCurrency)}",
                                 color = targetColor
                             )
                         }
@@ -191,7 +192,8 @@ private fun SimLevelTag(
 fun SimBotMarkersFooter(
     markers: List<SimBotChartMarker>,
     onOpenReport: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
 ) {
     if (markers.isEmpty()) return
     var selected by remember(markers) { mutableStateOf<SimBotChartMarker?>(null) }
@@ -250,7 +252,7 @@ fun SimBotMarkersFooter(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = stringResource(R.string.simbot_overlay_marker_title, "${m.label} · ${formatSimPrice(m.price)}"),
+                            text = stringResource(R.string.simbot_overlay_marker_title, "${m.label} · ${formatSimPrice(m.price, displayCurrency)}"),
                             style = MaterialTheme.typography.labelMedium.asMoneyStyle(),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.surface
@@ -260,7 +262,7 @@ fun SimBotMarkersFooter(
                                 R.string.simbot_overlay_marker_meta,
                                 formatSimQty(m.quantity),
                                 m.score,
-                                formatSignedUsd(m.pnlUsd)
+                                formatSignedUsd(m.pnlUsd, displayCurrency)
                             ),
                             style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant

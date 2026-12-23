@@ -10,7 +10,8 @@ enum class MarketRegime {
 enum class HigherTimeframeTrend {
     BULLISH,
     BEARISH,
-    NEUTRAL
+    NEUTRAL,
+    UNKNOWN
 }
 
 enum class ConfluenceSmartAlert {

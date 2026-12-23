@@ -2,6 +2,11 @@ package br.com.terras.app.simbot.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
+import br.com.terras.app.coingecko.fx.UsdFxRateService
+import br.com.terras.app.common.settings.AppCurrency
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.market.network.MarketCoinCatalogService
 import br.com.terras.app.simbot.domain.SIM_BOT_DEFAULT_INITIAL_EQUITY_USD
@@ -40,7 +45,9 @@ data class SimBotCoinPickerState(
 @HiltViewModel
 class SimBotViewModel @Inject constructor(
     private val sessionManager: SimBotSessionManager,
-    private val coinCatalogService: MarketCoinCatalogService
+    private val coinCatalogService: MarketCoinCatalogService,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
+    private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : ViewModel() {
 
     val account: StateFlow<SimBotAccount?> = sessionManager.account
@@ -59,6 +66,45 @@ class SimBotViewModel @Inject constructor(
 
     private val _reportFilter = MutableStateFlow(SimReportFilter())
     val reportFilter: StateFlow<SimReportFilter> = _reportFilter.asStateFlow()
+
+    private val _usdToBrlRate = MutableStateFlow<Double?>(null)
+
+    val displayCurrency: StateFlow<SimDisplayCurrency> = combine(
+        settingsRepository.currencyFlow,
+        _usdToBrlRate
+    ) { currency, brlRate ->
+        SimDisplayCurrency(
+            vsCurrency = currency.vsCurrency,
+            usdToBrlRate = if (currency == AppCurrency.BRL) brlRate else 1.0
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SimDisplayCurrency.USD
+    )
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.currencyFlow.collect { currency ->
+                if (currency == AppCurrency.BRL) {
+                    resolveBrlFxRate()
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveBrlFxRate() {
+        if (_usdToBrlRate.value == null) {
+            runCatching { fxRateService.getCachedUsdToQuoteRate("brl") }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { _usdToBrlRate.value = it }
+        }
+        runCatching { fxRateService.resolveUsdToQuoteRate("brl") }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { _usdToBrlRate.value = it }
+    }
 
     val unrealizedPnlUsd: StateFlow<Double> = activeTrades
         .combine(account) { trades, _ ->

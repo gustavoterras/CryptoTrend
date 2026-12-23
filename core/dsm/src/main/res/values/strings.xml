@@ -903,6 +903,7 @@
     <string name="simbot_sheet_title">Simulation Bot</string>
     <string name="simbot_sheet_subtitle">Runs in real time while the app stays open. Your screen stays on automatically while active.</string>
     <string name="simbot_field_initial_equity">Initial equity (USD)</string>
+    <string name="simbot_field_initial_equity_currency">Initial equity (%1$s)</string>
     <string name="simbot_field_initial_equity_hint">e.g. 1000</string>
     <string name="simbot_field_initial_equity_error">Enter a valid amount greater than 0</string>
     <string name="simbot_coin_section_title">Cryptocurrencies to monitor</string>
