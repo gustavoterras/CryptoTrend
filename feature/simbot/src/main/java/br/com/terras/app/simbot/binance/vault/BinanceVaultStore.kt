@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +38,8 @@ interface BinanceVaultStore {
         verifiedAtMillis: Long,
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
-        riskAckAcceptedAtMillis: Long
+        riskAckAcceptedAtMillis: Long,
+        trackedCoins: List<MarketCoinTarget> = emptyList()
     )
     suspend fun loadCredentials(): BinanceCredentials?
     suspend fun updateLiveConfig(
@@ -45,7 +47,8 @@ interface BinanceVaultStore {
         profile: SimBotRiskProfile? = null,
         isLiveBotActive: Boolean? = null,
         lastReconciledAtMillis: Long? = null,
-        lastPauseReason: String? = null
+        lastPauseReason: String? = null,
+        trackedCoins: List<MarketCoinTarget>? = null
     )
     suspend fun revokeAndClear()
 }
@@ -55,6 +58,14 @@ private data class SerializedVaultSecret(
     val apiKey: String,
     val secretBase64: String,
     val signatureType: String
+)
+
+@Serializable
+private data class StoredTrackedCoin(
+    val coinId: String,
+    val symbol: String,
+    val name: String = "",
+    val imageUrl: String = ""
 )
 
 @Singleton
@@ -81,7 +92,8 @@ class DataStoreBinanceVaultStore @Inject constructor(
         verifiedAtMillis: Long,
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
-        riskAckAcceptedAtMillis: Long
+        riskAckAcceptedAtMillis: Long,
+        trackedCoins: List<MarketCoinTarget>
     ) {
         val secretBytes = credentials.copySecretBytes()
         val plaintextBytes = try {
@@ -100,6 +112,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
             plaintextBytes.fill(0)
         }
         val fingerprint = credentials.apiKey.trim().takeLast(4)
+        val encodedCoins = encodeTrackedCoins(trackedCoins)
         context.binanceVaultDataStore.edit { prefs ->
             prefs[KEY_CIPHERTEXT] = encrypted.ciphertextBase64
             prefs[KEY_IV] = encrypted.ivBase64
@@ -113,6 +126,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
             prefs[KEY_PROFILE] = profile.name
             prefs[KEY_RISK_ACK_AT] = riskAckAcceptedAtMillis
             prefs[KEY_LIVE_ACTIVE] = true
+            prefs[KEY_TRACKED_COINS_JSON] = encodedCoins
             prefs.remove(KEY_PAUSE_REASON)
         }
         _state.value = mapPrefsToState(context.binanceVaultDataStore.data.first())
@@ -145,13 +159,15 @@ class DataStoreBinanceVaultStore @Inject constructor(
         profile: SimBotRiskProfile?,
         isLiveBotActive: Boolean?,
         lastReconciledAtMillis: Long?,
-        lastPauseReason: String?
+        lastPauseReason: String?,
+        trackedCoins: List<MarketCoinTarget>?
     ) {
         context.binanceVaultDataStore.edit { prefs ->
             maxAllocatedCapitalUsd?.let { prefs[KEY_MAX_CAPITAL_USD] = it.coerceAtLeast(0.0) }
             profile?.let { prefs[KEY_PROFILE] = it.name }
             isLiveBotActive?.let { prefs[KEY_LIVE_ACTIVE] = it }
             lastReconciledAtMillis?.let { prefs[KEY_LAST_RECONCILED_AT] = it }
+            trackedCoins?.let { prefs[KEY_TRACKED_COINS_JSON] = encodeTrackedCoins(it) }
             if (lastPauseReason != null) {
                 prefs[KEY_PAUSE_REASON] = lastPauseReason
             } else if (isLiveBotActive == true) {
@@ -171,6 +187,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
         val profileName = prefs[KEY_PROFILE]
         val profile = SimBotRiskProfile.entries.firstOrNull { it.name == profileName }
             ?: SimBotRiskProfile.MODERATE
+        val coins = decodeTrackedCoins(prefs[KEY_TRACKED_COINS_JSON])
         return BinanceVaultState(
             isConfigured = configured,
             keyFingerprint = prefs[KEY_FINGERPRINT].orEmpty(),
@@ -183,8 +200,38 @@ class DataStoreBinanceVaultStore @Inject constructor(
             isLiveBotActive = configured && prefs[KEY_LIVE_ACTIVE] == true,
             riskAckAcceptedAtMillis = prefs[KEY_RISK_ACK_AT],
             lastReconciledAtMillis = prefs[KEY_LAST_RECONCILED_AT],
-            lastPauseReason = prefs[KEY_PAUSE_REASON]
+            lastPauseReason = prefs[KEY_PAUSE_REASON],
+            trackedCoins = coins
         )
+    }
+
+    private fun encodeTrackedCoins(coins: List<MarketCoinTarget>): String {
+        val cleaned = coins
+            .filter { it.coinId.isNotBlank() }
+            .distinctBy { it.coinId.lowercase() }
+            .map {
+                StoredTrackedCoin(
+                    coinId = it.coinId.trim().lowercase(),
+                    symbol = it.symbol.trim().uppercase(),
+                    name = it.name.trim(),
+                    imageUrl = it.imageUrl.trim()
+                )
+            }
+        return json.encodeToString(cleaned)
+    }
+
+    private fun decodeTrackedCoins(raw: String?): List<MarketCoinTarget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<StoredTrackedCoin>>(raw).map {
+                MarketCoinTarget(
+                    coinId = it.coinId,
+                    symbol = it.symbol,
+                    name = it.name,
+                    imageUrl = it.imageUrl
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     private companion object {
@@ -202,5 +249,6 @@ class DataStoreBinanceVaultStore @Inject constructor(
         val KEY_LIVE_ACTIVE = booleanPreferencesKey("vault_live_active")
         val KEY_LAST_RECONCILED_AT = longPreferencesKey("vault_last_reconciled_at")
         val KEY_PAUSE_REASON = stringPreferencesKey("vault_pause_reason")
+        val KEY_TRACKED_COINS_JSON = stringPreferencesKey("vault_tracked_coins_json")
     }
 }

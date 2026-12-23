@@ -573,6 +573,14 @@ fun PortfolioScreenContent(
                     onVaultRevoked = {
                         showBinanceControlSheet = false
                         selectedTab = PortfolioTabMode.PERSONAL
+                    },
+                    onCoinClick = onCoinClick,
+                    coinAvatar = { imageUrl, symbol, sizeDp ->
+                        CoinAvatar(
+                            imageUrl = imageUrl,
+                            symbol = symbol,
+                            sizeDp = sizeDp
+                        )
                     }
                 )
             } else if (isSimulatedTab) {
@@ -655,6 +663,13 @@ fun PortfolioScreenContent(
 
     if (showBinanceWizardFromPersonal) {
         BinanceVaultWizardSheet(
+            coinAvatar = { imageUrl, symbol, sizeDp ->
+                CoinAvatar(
+                    imageUrl = imageUrl,
+                    symbol = symbol,
+                    sizeDp = sizeDp
+                )
+            },
             onConnected = {
                 showBinanceWizardFromPersonal = false
                 selectedTab = PortfolioTabMode.BINANCE
@@ -801,18 +816,42 @@ private fun PersonalBinanceControlSheetHost(
 ) {
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.loadPopularCoins()
+    }
 
     BinanceControlSheet(
         vaultState = vaultState,
         displayCurrency = displayCurrency,
         isBusy = isBusy,
+        coinPickerQuery = coinPickerState.query,
+        coinPickerResults = coinPickerState.coins,
+        isCoinPickerLoading = coinPickerState.isLoading,
+        onCoinPickerQueryChange = viewModel::updateCoinSearchQuery,
+        onSaveTrackedCoins = { coins ->
+            viewModel.updateTrackedCoins(coins)
+            viewModel.resetCoinSearch()
+        },
+        onSelectProfile = viewModel::updateProfile,
+        coinAvatar = { imageUrl, symbol, sizeDp ->
+            CoinAvatar(
+                imageUrl = imageUrl,
+                symbol = symbol,
+                sizeDp = sizeDp
+            )
+        },
         onReconcileNow = viewModel::reconcileNow,
         onToggleActive = viewModel::toggleLiveEntries,
         onUpdateMaxCapital = viewModel::updateMaxCapital,
         onEmergencyCloseAll = { viewModel.emergencyCloseAll() },
         onRevokeVault = { viewModel.revokeVault(onRevoked = onVaultRevoked) },
-        onDismiss = onDismiss
+        onDismiss = {
+            viewModel.resetCoinSearch()
+            onDismiss()
+        }
     )
 }
 

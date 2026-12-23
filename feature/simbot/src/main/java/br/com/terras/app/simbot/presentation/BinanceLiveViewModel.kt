@@ -7,6 +7,8 @@ import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.common.settings.AppCurrency
 import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
+import br.com.terras.app.market.model.MarketCoinTarget
+import br.com.terras.app.market.network.MarketCoinCatalogService
 import br.com.terras.app.simbot.binance.execution.BinanceLiveAccountSnapshot
 import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
@@ -15,15 +17,22 @@ import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimCalibrationReport
+import br.com.terras.app.simbot.domain.SimCalibrationReportBuilder
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,6 +46,7 @@ sealed interface BinanceVerificationUiState {
 class BinanceLiveViewModel @Inject constructor(
     private val coordinator: BinanceLiveSessionCoordinator,
     private val repository: SimBotRepository,
+    private val coinCatalogService: MarketCoinCatalogService,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
     private val fxRateService: UsdFxRateService = NoOpUsdFxRateService
 ) : ViewModel() {
@@ -77,6 +87,29 @@ class BinanceLiveViewModel @Inject constructor(
 
     private val _verificationState = MutableStateFlow<BinanceVerificationUiState>(BinanceVerificationUiState.Idle)
     val verificationState: StateFlow<BinanceVerificationUiState> = _verificationState.asStateFlow()
+
+    private val _coinPickerState = MutableStateFlow(SimBotCoinPickerState())
+    val coinPickerState: StateFlow<SimBotCoinPickerState> = _coinPickerState.asStateFlow()
+    private var coinSearchJob: Job? = null
+
+    val report: StateFlow<SimCalibrationReport> = combine(
+        liveTrades,
+        vaultState
+    ) { trades, vault ->
+        SimCalibrationReportBuilder.build(
+            allTrades = trades,
+            initialEquityUsd = vault.maxAllocatedCapitalUsd.takeIf { it > 0.0 } ?: 1.0
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = SimCalibrationReportBuilder.build(
+                allTrades = emptyList(),
+                initialEquityUsd = 1.0
+            )
+        )
 
     private val _isBusyAction = MutableStateFlow(false)
     val isBusyAction: StateFlow<Boolean> = _isBusyAction.asStateFlow()
@@ -126,12 +159,62 @@ class BinanceLiveViewModel @Inject constructor(
         _verificationState.value = BinanceVerificationUiState.Idle
     }
 
+    fun loadPopularCoins() {
+        val current = _coinPickerState.value
+        if (current.query.isBlank() && current.coins.isNotEmpty() && !current.isLoading) return
+        coinSearchJob?.cancel()
+        coinSearchJob = viewModelScope.launch {
+            _coinPickerState.update { it.copy(isLoading = true) }
+            val coins = coinCatalogService.getPopularCoins(limit = 25)
+            _coinPickerState.update { state ->
+                if (state.query.isBlank()) {
+                    state.copy(coins = coins, isLoading = false)
+                } else {
+                    state.copy(isLoading = false)
+                }
+            }
+        }
+    }
+
+    fun updateCoinSearchQuery(query: String) {
+        _coinPickerState.update { it.copy(query = query) }
+        coinSearchJob?.cancel()
+        coinSearchJob = viewModelScope.launch {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                _coinPickerState.update { it.copy(isLoading = true) }
+                val popular = coinCatalogService.getPopularCoins(limit = 25)
+                _coinPickerState.update { it.copy(coins = popular, isLoading = false) }
+            } else {
+                _coinPickerState.update { it.copy(isLoading = true) }
+                delay(250L)
+                val results = coinCatalogService.searchCoins(query = trimmed, limit = 20)
+                _coinPickerState.update { state ->
+                    if (state.query.trim() == trimmed) {
+                        state.copy(coins = results, isLoading = false)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetCoinSearch() {
+        if (_coinPickerState.value.query.isNotEmpty()) {
+            updateCoinSearchQuery("")
+        } else if (_coinPickerState.value.coins.isEmpty()) {
+            loadPopularCoins()
+        }
+    }
+
     fun saveVaultAndActivate(
         apiKey: String,
         secretRaw: String,
         signatureType: BinanceSignatureType,
         maxCapitalInDisplayCurrency: Double,
         profile: SimBotRiskProfile,
+        trackedCoins: List<MarketCoinTarget> = emptyList(),
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -143,7 +226,8 @@ class BinanceLiveViewModel @Inject constructor(
                 secretRaw = secretRaw,
                 signatureType = signatureType,
                 maxAllocatedCapitalUsd = capUsd,
-                profile = profile
+                profile = profile,
+                trackedCoins = trackedCoins
             )
             _isBusyAction.value = false
             result.onSuccess {
@@ -173,6 +257,18 @@ class BinanceLiveViewModel @Inject constructor(
         viewModelScope.launch {
             val usd = displayCurrency.value.convertToUsd(amountInDisplayCurrency)
             coordinator.updateMaxCapital(usd)
+        }
+    }
+
+    fun updateProfile(profile: SimBotRiskProfile) {
+        viewModelScope.launch {
+            coordinator.updateProfile(profile)
+        }
+    }
+
+    fun updateTrackedCoins(coins: List<MarketCoinTarget>) {
+        viewModelScope.launch {
+            coordinator.updateTrackedCoins(coins)
         }
     }
 

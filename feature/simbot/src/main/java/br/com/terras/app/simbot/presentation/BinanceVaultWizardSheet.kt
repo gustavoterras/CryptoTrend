@@ -74,20 +74,26 @@ import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.dsm.ui.component.SelectionTileGroup
+import androidx.compose.runtime.LaunchedEffect
 import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.asMoneyStyle
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
 import br.com.terras.app.simbot.binance.vault.BinanceQrScanner
 import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.DeviceAuthHelper
 import br.com.terras.app.simbot.binance.vault.Ed25519BinanceSigner
+import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BinanceVaultWizardSheet(
     onConnected: () -> Unit,
     onDismiss: () -> Unit,
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
     viewModel: BinanceLiveViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -95,6 +101,7 @@ fun BinanceVaultWizardSheet(
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val verificationState by viewModel.verificationState.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
 
     val clipboardManager = LocalClipboardManager.current
@@ -111,15 +118,22 @@ fun BinanceVaultWizardSheet(
     }
     var generatedPublicKeyPem by remember { mutableStateOf("") }
     var publicKeyCopied by remember { mutableStateOf(false) }
+    var selectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
     var maxCapitalText by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf(SimBotRiskProfile.MODERATE) }
     var riskAckChecked by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(step) {
+        if (step == 3) {
+            viewModel.loadPopularCoins()
+        }
+    }
+
     val authTitle = stringResource(R.string.binance_auth_title)
     val authDesc = stringResource(R.string.binance_auth_desc)
 
-    val commitSave = remember(apiKey, apiSecret, signatureType, maxCapitalText, selectedProfile) {
+    val commitSave = remember(apiKey, apiSecret, signatureType, selectedCoins, maxCapitalText, selectedProfile) {
         {
             val parsedCap = maxCapitalText.replace(',', '.').trim().toDoubleOrNull() ?: 0.0
             viewModel.saveVaultAndActivate(
@@ -128,11 +142,13 @@ fun BinanceVaultWizardSheet(
                 signatureType = signatureType,
                 maxCapitalInDisplayCurrency = parsedCap,
                 profile = selectedProfile,
+                trackedCoins = selectedCoins,
                 onSuccess = {
                     apiKey = ""
                     apiSecret = ""
                     generatedPublicKeyPem = ""
                     publicKeyCopied = false
+                    viewModel.resetCoinSearch()
                     onConnected()
                 },
                 onError = { reason -> localError = reason }
@@ -163,10 +179,17 @@ fun BinanceVaultWizardSheet(
             apiSecret = ""
             generatedPublicKeyPem = ""
             publicKeyCopied = false
+            viewModel.resetCoinSearch()
             viewModel.resetVerificationState()
             onDismiss()
         },
         sheetState = sheetState,
+        dragHandle = {
+            SimBotStepDragHandle(
+                currentStep = step,
+                totalSteps = 4
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -184,7 +207,6 @@ fun BinanceVaultWizardSheet(
                 .align(Alignment.CenterHorizontally)
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = AppBottomSpacing.BottomActionPadding),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -204,7 +226,8 @@ fun BinanceVaultWizardSheet(
                     text = when (step) {
                         1 -> stringResource(R.string.binance_wizard_step_1_title)
                         2 -> stringResource(R.string.binance_wizard_step_2_title)
-                        else -> stringResource(R.string.binance_wizard_step_3_title)
+                        3 -> stringResource(R.string.binance_wizard_step_3_title)
+                        else -> stringResource(R.string.binance_wizard_step_4_title)
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -229,6 +252,12 @@ fun BinanceVaultWizardSheet(
 
             when (step) {
                 1 -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                     Text(
                         text = stringResource(R.string.binance_wizard_step_1_body),
                         style = MaterialTheme.typography.bodyMedium,
@@ -248,9 +277,16 @@ fun BinanceVaultWizardSheet(
                         modifier = Modifier.testTag("binance_wizard_step1_next"),
                         onClick = { step = 2 }
                     )
+                    }
                 }
 
                 2 -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = stringResource(R.string.binance_wizard_sig_type),
@@ -515,10 +551,58 @@ fun BinanceVaultWizardSheet(
                             }
                         )
                     }
+                    }
+                }
+
+                3 -> {
+                    val continueLabel = if (selectedCoins.isNotEmpty()) {
+                        stringResource(R.string.simbot_step_continue_count, selectedCoins.size)
+                    } else {
+                        stringResource(R.string.simbot_step_continue)
+                    }
+                    SimBotCoinPickerStepContent(
+                        selectedCoins = selectedCoins,
+                        maxSelection = SimBotProfileMatrix.maxMonitoredCoins,
+                        query = coinPickerState.query,
+                        results = coinPickerState.coins,
+                        isLoading = coinPickerState.isLoading,
+                        confirmButtonLabel = continueLabel,
+                        confirmButtonTestTag = "binance_step3_continue_btn",
+                        onQueryChange = viewModel::updateCoinSearchQuery,
+                        onToggleCoin = { coin ->
+                            selectedCoins = toggleCoinInList(
+                                current = selectedCoins,
+                                coin = coin,
+                                maxSelection = SimBotProfileMatrix.maxMonitoredCoins
+                            )
+                        },
+                        onConfirm = {
+                            viewModel.resetCoinSearch()
+                            step = 4
+                        },
+                        coinAvatar = coinAvatar
+                    )
                 }
 
                 else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                     val freeUsdt = (verificationState as? BinanceVerificationUiState.Completed)?.result?.freeUsdtBalance ?: 0.0
+                    val selectedSpec = remember(selectedProfile) { SimBotProfileMatrix.specFor(selectedProfile) }
+                    val monitoredSummary = remember(selectedCoins) {
+                        selectedCoins.joinToString(", ") { it.symbol.ifBlank { it.coinId.uppercase(Locale.US) } }
+                    }
+                    if (monitoredSummary.isNotBlank()) {
+                        Text(
+                            text = stringResource(R.string.simbot_monitoring_label, monitoredSummary),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,29 +615,11 @@ fun BinanceVaultWizardSheet(
                         )
                         Text(
                             text = formatUsd(freeUsdt, displayCurrency),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.scrim
                         )
                     }
-
-                    OutlinedTextField(
-                        value = maxCapitalText,
-                        onValueChange = {
-                            maxCapitalText = it
-                            localError = null
-                        },
-                        label = {
-                            Text(stringResource(R.string.binance_wizard_cap_label, displayCurrency.code))
-                        },
-                        placeholder = { Text(stringResource(R.string.binance_wizard_cap_hint)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = vaultTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("binance_max_capital_input")
-                    )
 
                     SelectionTileGroup(
                         items = listOf(
@@ -583,6 +649,48 @@ fun BinanceVaultWizardSheet(
                         onSelect = { selectedProfile = it },
                         columns = 1,
                         verticalSpacing = 8.dp
+                    )
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.simbot_profile_rules_title),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.simbot_profile_rules_summary,
+                                String.format(Locale.US, "%.1f%%", selectedSpec.riskPerTradePct * 100.0),
+                                String.format(Locale.US, "1:%.1f", selectedSpec.minRiskReward),
+                                (selectedSpec.tp1Fraction * 100).toInt(),
+                                (selectedSpec.tp2Fraction * 100).toInt(),
+                                selectedSpec.maxConcurrentPositions
+                            ),
+                            style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
+                            color = MaterialTheme.colorScheme.surface
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = maxCapitalText,
+                        onValueChange = {
+                            maxCapitalText = it
+                            localError = null
+                        },
+                        label = {
+                            Text(stringResource(R.string.binance_wizard_cap_label, displayCurrency.code))
+                        },
+                        placeholder = { Text(stringResource(R.string.binance_wizard_cap_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = vaultTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("binance_max_capital_input")
                     )
 
                     Row(
@@ -627,14 +735,14 @@ fun BinanceVaultWizardSheet(
                             variant = RippleButtonVariant.SECONDARY,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("binance_wizard_step3_back"),
-                            onClick = { step = 2 }
+                                .testTag("binance_wizard_step4_back"),
+                            onClick = { step = 3 }
                         )
                         RippleButton(
                             text = stringResource(R.string.binance_wizard_activate_cta),
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.PRIMARY,
-                            enabled = riskAckChecked && parsedCap > 0.0 && !isBusy,
+                            enabled = riskAckChecked && parsedCap > 0.0 && selectedCoins.isNotEmpty() && !isBusy,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("binance_wizard_activate_btn"),
@@ -651,6 +759,7 @@ fun BinanceVaultWizardSheet(
                                 }
                             }
                         )
+                    }
                     }
                 }
             }

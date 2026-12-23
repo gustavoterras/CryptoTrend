@@ -250,7 +250,7 @@ private fun SimBotAllocationSection(
 }
 
 @Composable
-private fun SimBotHoldingRow(
+internal fun SimBotHoldingRow(
     trade: SimulatedTrade,
     currentPrice: Double,
     isHighlighted: Boolean,

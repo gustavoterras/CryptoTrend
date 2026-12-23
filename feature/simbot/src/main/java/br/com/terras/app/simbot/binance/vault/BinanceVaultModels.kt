@@ -1,5 +1,6 @@
 package br.com.terras.app.simbot.binance.vault
 
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 
 enum class BinanceSignatureType(val storageKey: String, val displayLabel: String) {
@@ -70,7 +71,8 @@ data class BinanceVaultState(
     val isLiveBotActive: Boolean = false,
     val riskAckAcceptedAtMillis: Long? = null,
     val lastReconciledAtMillis: Long? = null,
-    val lastPauseReason: String? = null
+    val lastPauseReason: String? = null,
+    val trackedCoins: List<MarketCoinTarget> = emptyList()
 )
 
 sealed interface BinanceHealthStatus {

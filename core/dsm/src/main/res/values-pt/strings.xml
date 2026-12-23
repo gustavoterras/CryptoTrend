@@ -1204,7 +1204,7 @@
     <string name="binance_revoke_confirm_title">Apagar o cofre local da Binance?</string>
     <string name="binance_revoke_confirm_body">As chaves criptografadas serão removidas deste aparelho e a aba Binance será ocultada se não houver posições abertas.</string>
     <string name="binance_revoke_confirm_cta">Apagar cofre</string>
-    <string name="binance_wizard_step_1_title">1/3 · Como criar uma chave segura</string>
+    <string name="binance_wizard_step_1_title">1/4 · Como criar uma chave segura</string>
     <string name="binance_wizard_step_1_body">No Gerenciamento de API da Binance, crie uma chave Spot sem permissão de saque. Ela ficará criptografada apenas neste aparelho.</string>
     <string name="binance_wizard_rule_read">Ativar Leitura (Reading)</string>
     <string name="binance_wizard_rule_spot">Ativar Spot &amp; Margin Trading (usaremos apenas Spot)</string>
@@ -1212,7 +1212,7 @@
     <string name="binance_wizard_rule_no_transfer">Manter Transferência Interna e Margem DESATIVADO</string>
     <string name="binance_wizard_next">Continuar</string>
     <string name="binance_wizard_back">Voltar</string>
-    <string name="binance_wizard_step_2_title">2/3 · Cofre local criptografado</string>
+    <string name="binance_wizard_step_2_title">2/4 · Cofre local criptografado</string>
     <string name="binance_wizard_sig_type">Algoritmo de assinatura</string>
     <string name="binance_wizard_ed25519_hint">Recomendado: a Binance libera Spot Trading sem restrição de IP em chaves Ed25519 autogeradas (funciona no Wi-Fi e 4G/5G).</string>
     <string name="binance_wizard_ed25519_unavailable">Ed25519 exige Android 13 ou superior. Use HMAC com o IP do seu Wi-Fi.</string>
@@ -1241,7 +1241,9 @@
     <string name="binance_wizard_err_spot">Recusada: compra e venda Spot não está ativa nesta chave.</string>
     <string name="binance_wizard_err_invalid">Recusada: API Key, assinatura ou restrição de IP inválida.</string>
     <string name="binance_wizard_err_generic">Falha na verificação: %1$s</string>
-    <string name="binance_wizard_step_3_title">3/3 · Limites de capital e ativação</string>
+    <string name="binance_wizard_step_3_title">3/4 · Escolha as criptomoedas</string>
+    <string name="binance_wizard_step_4_title">4/4 · Perfil de risco e capital máx.</string>
+    <string name="binance_selected_waiting_entry">Monitorando · aguardando entrada</string>
     <string name="binance_wizard_free_usdt">Saldo USDT livre na Binance</string>
     <string name="binance_wizard_cap_label">Capital máximo do bot (%1$s)</string>
     <string name="binance_wizard_cap_hint">Digite o limite desejado</string>

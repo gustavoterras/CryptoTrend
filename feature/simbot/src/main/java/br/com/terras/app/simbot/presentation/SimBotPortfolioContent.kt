@@ -204,6 +204,7 @@ fun SimBotPortfolioContent(
         }
         if (showBinanceSheet) {
             PortfolioBinanceSheetHost(
+                coinAvatar = coinAvatar,
                 onConnected = {
                     showBinanceSheet = false
                     onBinanceConnected()
@@ -466,6 +467,7 @@ fun SimBotPortfolioContent(
 
     if (showBinanceSheet) {
         PortfolioBinanceSheetHost(
+            coinAvatar = coinAvatar,
             onConnected = {
                 showBinanceSheet = false
                 onBinanceConnected()
@@ -1041,7 +1043,7 @@ private fun SimBotSettingsSheet(
     }
 }
 
-private fun toggleCoinInList(
+internal fun toggleCoinInList(
     current: List<MarketCoinTarget>,
     coin: MarketCoinTarget,
     maxSelection: Int
@@ -1083,7 +1085,7 @@ private fun SimMiniKpi(
 }
 
 @Composable
-private fun SimActiveTradeRow(
+internal fun SimActiveTradeRow(
     trade: SimulatedTrade,
     currentPrice: Double,
     onClick: () -> Unit,
@@ -1225,7 +1227,7 @@ private fun SimActiveTradeRow(
 }
 
 @Composable
-private fun SimProtectiveStopOrderRow(
+internal fun SimProtectiveStopOrderRow(
     trade: SimulatedTrade,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1346,7 +1348,7 @@ private fun SimProtectiveStopOrderRow(
 }
 
 @Composable
-private fun SimOrderHistoryRow(
+internal fun SimOrderHistoryRow(
     trade: SimulatedTrade,
     coinImageUrl: String,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
@@ -1798,28 +1800,48 @@ private fun PortfolioBinanceOnlySettingsSheet(
 
 @Composable
 private fun PortfolioBinanceSheetHost(
+    coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
     onConnected: () -> Unit,
     onDismiss: () -> Unit,
     viewModel: BinanceLiveViewModel = hiltViewModel()
 ) {
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
+
+    LaunchedEffect(vaultState.isConfigured) {
+        viewModel.loadPopularCoins()
+    }
 
     if (vaultState.isConfigured) {
         BinanceControlSheet(
             vaultState = vaultState,
             displayCurrency = displayCurrency,
             isBusy = isBusy,
+            coinPickerQuery = coinPickerState.query,
+            coinPickerResults = coinPickerState.coins,
+            isCoinPickerLoading = coinPickerState.isLoading,
+            onCoinPickerQueryChange = viewModel::updateCoinSearchQuery,
+            onSaveTrackedCoins = { coins ->
+                viewModel.updateTrackedCoins(coins)
+                viewModel.resetCoinSearch()
+            },
+            onSelectProfile = viewModel::updateProfile,
+            coinAvatar = coinAvatar,
             onReconcileNow = viewModel::reconcileNow,
             onToggleActive = viewModel::toggleLiveEntries,
             onUpdateMaxCapital = viewModel::updateMaxCapital,
             onEmergencyCloseAll = { viewModel.emergencyCloseAll() },
             onRevokeVault = { viewModel.revokeVault(onRevoked = onDismiss) },
-            onDismiss = onDismiss
+            onDismiss = {
+                viewModel.resetCoinSearch()
+                onDismiss()
+            }
         )
     } else {
         BinanceVaultWizardSheet(
+            coinAvatar = coinAvatar,
             onConnected = onConnected,
             onDismiss = onDismiss,
             viewModel = viewModel

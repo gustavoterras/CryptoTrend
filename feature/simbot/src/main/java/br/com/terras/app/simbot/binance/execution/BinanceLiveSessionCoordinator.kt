@@ -12,8 +12,10 @@ import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
 import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimulatedTrade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,54 @@ data class BinanceLiveAccountSnapshot(
     val syncedAtMillis: Long = 0L
 ) {
     val totalUsdtBalance: Double get() = (freeUsdt + lockedUsdt).coerceAtLeast(0.0)
+}
+
+/**
+ * Pure filter guaranteeing the Binance Assets tab mirrors SimBot: show only selected tracked
+ * coins and coins that already have executed/active bot trades (excluding USDT cash and unrelated
+ * exchange balances).
+ */
+object BinanceAssetFilter {
+    fun filterRelevantSymbols(
+        trackedCoins: List<MarketCoinTarget>,
+        liveTrades: List<SimulatedTrade>
+    ): Set<String> {
+        val tracked = trackedCoins.map { it.symbol.trim().uppercase() }.filter { it.isNotEmpty() && it != "USDT" }
+        val traded = liveTrades.map { it.coinSymbol.trim().uppercase() }.filter { it.isNotEmpty() && it != "USDT" }
+        return (tracked + traded).toSet()
+    }
+
+    fun filterBalances(
+        balances: List<BinanceAssetBalanceUi>,
+        trackedCoins: List<MarketCoinTarget>,
+        liveTrades: List<SimulatedTrade>
+    ): List<BinanceAssetBalanceUi> {
+        val allowed = filterRelevantSymbols(trackedCoins, liveTrades)
+        if (allowed.isEmpty()) return emptyList()
+        return balances.filter { it.asset.trim().uppercase() in allowed }
+    }
+
+    fun filterOrdersBySymbols(
+        orders: List<BinanceOrderResponse>,
+        allowedSymbols: Set<String>
+    ): List<BinanceOrderResponse> {
+        if (allowedSymbols.isEmpty()) return emptyList()
+        return orders.filter { order ->
+            val base = order.symbol.uppercase().removeSuffix("USDT")
+            base in allowedSymbols
+        }
+    }
+
+    fun filterOcoListsBySymbols(
+        lists: List<BinanceOcoResponse>,
+        allowedSymbols: Set<String>
+    ): List<BinanceOcoResponse> {
+        if (allowedSymbols.isEmpty()) return emptyList()
+        return lists.filter { oco ->
+            val pair = oco.orders.firstOrNull()?.symbol.orEmpty().uppercase()
+            pair.removeSuffix("USDT") in allowedSymbols
+        }
+    }
 }
 
 /**
@@ -155,7 +205,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         secretRaw: String,
         signatureType: BinanceSignatureType,
         maxAllocatedCapitalUsd: Double,
-        profile: SimBotRiskProfile
+        profile: SimBotRiskProfile,
+        trackedCoins: List<MarketCoinTarget> = emptyList()
     ): Result<BinanceKeyVerificationResult> {
         val verification = verifyCredentials(apiKey, secretRaw, signatureType)
         if (!verification.isApprovedForLiveSpot) {
@@ -174,7 +225,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 verifiedAtMillis = now,
                 maxAllocatedCapitalUsd = maxAllocatedCapitalUsd,
                 profile = profile,
-                riskAckAcceptedAtMillis = now
+                riskAckAcceptedAtMillis = now,
+                trackedCoins = trackedCoins
             )
             reconcileNow()
             ensureStreamRunning()
@@ -259,6 +311,14 @@ class BinanceLiveSessionCoordinator @Inject constructor(
 
     suspend fun updateMaxCapital(maxCapitalUsd: Double) {
         vaultStore.updateLiveConfig(maxAllocatedCapitalUsd = maxCapitalUsd.coerceAtLeast(0.0))
+    }
+
+    suspend fun updateProfile(profile: SimBotRiskProfile) {
+        vaultStore.updateLiveConfig(profile = profile)
+    }
+
+    suspend fun updateTrackedCoins(coins: List<MarketCoinTarget>) {
+        vaultStore.updateLiveConfig(trackedCoins = coins)
     }
 
     suspend fun cancelOpenOrder(symbol: String, clientOrderId: String): Boolean {
