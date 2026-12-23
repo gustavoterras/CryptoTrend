@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -37,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -54,10 +56,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,6 +77,7 @@ import br.com.terras.app.dsm.ui.component.SelectionTileGroup
 import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
+import br.com.terras.app.simbot.binance.vault.BinanceQrScanner
 import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.DeviceAuthHelper
 import br.com.terras.app.simbot.binance.vault.Ed25519BinanceSigner
@@ -91,17 +97,24 @@ fun BinanceVaultWizardSheet(
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
 
+    val clipboardManager = LocalClipboardManager.current
+    val ed25519Supported = remember { Ed25519BinanceSigner.isSupportedOnCurrentRuntime() }
+
     var step by remember { mutableIntStateOf(1) }
     // Inputs intentionally start empty (zero pre-filled credentials or capital amounts)
     var apiKey by remember { mutableStateOf("") }
     var apiSecret by remember { mutableStateOf("") }
-    var signatureType by remember { mutableStateOf(BinanceSignatureType.HMAC_SHA256) }
+    var signatureType by remember {
+        mutableStateOf(
+            if (ed25519Supported) BinanceSignatureType.ED25519 else BinanceSignatureType.HMAC_SHA256
+        )
+    }
+    var generatedPublicKeyPem by remember { mutableStateOf("") }
+    var publicKeyCopied by remember { mutableStateOf(false) }
     var maxCapitalText by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf(SimBotRiskProfile.MODERATE) }
     var riskAckChecked by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
-
-    val ed25519Supported = remember { Ed25519BinanceSigner.isSupportedOnCurrentRuntime() }
 
     val authTitle = stringResource(R.string.binance_auth_title)
     val authDesc = stringResource(R.string.binance_auth_desc)
@@ -118,6 +131,8 @@ fun BinanceVaultWizardSheet(
                 onSuccess = {
                     apiKey = ""
                     apiSecret = ""
+                    generatedPublicKeyPem = ""
+                    publicKeyCopied = false
                     onConnected()
                 },
                 onError = { reason -> localError = reason }
@@ -144,6 +159,10 @@ fun BinanceVaultWizardSheet(
 
     ModalBottomSheet(
         onDismissRequest = {
+            apiKey = ""
+            apiSecret = ""
+            generatedPublicKeyPem = ""
+            publicKeyCopied = false
             viewModel.resetVerificationState()
             onDismiss()
         },
@@ -240,22 +259,132 @@ fun BinanceVaultWizardSheet(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SignatureOptionChip(
-                                label = BinanceSignatureType.HMAC_SHA256.displayLabel,
-                                selected = signatureType == BinanceSignatureType.HMAC_SHA256,
-                                enabled = true,
-                                testTag = "binance_sig_hmac",
-                                onClick = { signatureType = BinanceSignatureType.HMAC_SHA256 }
-                            )
-                            SignatureOptionChip(
                                 label = BinanceSignatureType.ED25519.displayLabel,
                                 selected = signatureType == BinanceSignatureType.ED25519,
                                 enabled = ed25519Supported,
                                 testTag = "binance_sig_ed25519",
-                                onClick = { signatureType = BinanceSignatureType.ED25519 }
+                                onClick = {
+                                    if (signatureType != BinanceSignatureType.ED25519) {
+                                        signatureType = BinanceSignatureType.ED25519
+                                        apiSecret = ""
+                                        publicKeyCopied = false
+                                        localError = null
+                                        viewModel.resetVerificationState()
+                                    }
+                                }
+                            )
+                            SignatureOptionChip(
+                                label = BinanceSignatureType.HMAC_SHA256.displayLabel,
+                                selected = signatureType == BinanceSignatureType.HMAC_SHA256,
+                                enabled = true,
+                                testTag = "binance_sig_hmac",
+                                onClick = {
+                                    if (signatureType != BinanceSignatureType.HMAC_SHA256) {
+                                        signatureType = BinanceSignatureType.HMAC_SHA256
+                                        if (generatedPublicKeyPem.isNotEmpty()) {
+                                            apiSecret = ""
+                                        }
+                                        generatedPublicKeyPem = ""
+                                        publicKeyCopied = false
+                                        localError = null
+                                        viewModel.resetVerificationState()
+                                    }
+                                }
+                            )
+                        }
+                        if (!ed25519Supported) {
+                            Text(
+                                text = stringResource(R.string.binance_wizard_ed25519_unavailable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (signatureType == BinanceSignatureType.ED25519) {
+                            Text(
+                                text = stringResource(R.string.binance_wizard_ed25519_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
+                    if (signatureType == BinanceSignatureType.ED25519 && ed25519Supported) {
+                        val genErrPrefix = stringResource(R.string.binance_wizard_ed25519_gen_error, "%s")
+                        RippleButton(
+                            text = if (generatedPublicKeyPem.isEmpty()) {
+                                stringResource(R.string.binance_wizard_ed25519_generate)
+                            } else {
+                                stringResource(R.string.binance_wizard_ed25519_regenerate)
+                            },
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.SECONDARY,
+                            modifier = Modifier.testTag("binance_ed25519_generate_btn"),
+                            onClick = {
+                                runCatching { Ed25519BinanceSigner.generateKeyPair() }
+                                    .onSuccess { pair ->
+                                        generatedPublicKeyPem = pair.publicKeyPem
+                                        apiSecret = pair.privateKeyPkcs8Base64
+                                        publicKeyCopied = false
+                                        localError = null
+                                        viewModel.resetVerificationState()
+                                    }
+                                    .onFailure { err ->
+                                        localError = genErrPrefix.replace(
+                                            "%s",
+                                            err.message ?: err.javaClass.simpleName
+                                        )
+                                    }
+                            }
+                        )
+
+                        if (generatedPublicKeyPem.isNotEmpty()) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.binance_wizard_ed25519_pub_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                SelectionContainer {
+                                    Text(
+                                        text = generatedPublicKeyPem,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.testTag("binance_ed25519_pub_text")
+                                    )
+                                }
+                                RippleButton(
+                                    text = if (publicKeyCopied) {
+                                        stringResource(R.string.binance_wizard_ed25519_copied)
+                                    } else {
+                                        stringResource(R.string.binance_wizard_ed25519_copy_pub)
+                                    },
+                                    size = RippleButtonSize.FILL,
+                                    variant = RippleButtonVariant.PRIMARY,
+                                    modifier = Modifier.testTag("binance_ed25519_copy_pub_btn"),
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(generatedPublicKeyPem))
+                                        publicKeyCopied = true
+                                    }
+                                )
+                                Text(
+                                    text = stringResource(R.string.binance_wizard_ed25519_priv_saved),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.scrim
+                                )
+                            }
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+                    }
+
+                    val qrUnavailableText = stringResource(R.string.binance_wizard_qr_unavailable)
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = {
@@ -266,6 +395,37 @@ fun BinanceVaultWizardSheet(
                         placeholder = { Text(stringResource(R.string.binance_wizard_api_key_hint)) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    BinanceQrScanner.scan(
+                                        context = context,
+                                        onResult = { payload ->
+                                            apiKey = payload.apiKey
+                                            if (
+                                                signatureType == BinanceSignatureType.HMAC_SHA256 &&
+                                                !payload.secretKey.isNullOrBlank()
+                                            ) {
+                                                apiSecret = payload.secretKey
+                                            }
+                                            localError = null
+                                            viewModel.resetVerificationState()
+                                        },
+                                        onError = {
+                                            localError = qrUnavailableText
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("binance_api_key_qr_btn")
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
+                                    contentDescription = stringResource(R.string.binance_wizard_scan_qr_cd),
+                                    tint = MaterialTheme.colorScheme.inversePrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        },
                         colors = vaultTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -287,6 +447,14 @@ fun BinanceVaultWizardSheet(
                             .fillMaxWidth()
                             .testTag("binance_api_secret_input")
                     )
+
+                    localError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
 
                     when (val state = verificationState) {
                         BinanceVerificationUiState.Idle -> Unit
