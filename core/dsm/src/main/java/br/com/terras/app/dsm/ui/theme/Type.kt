@@ -30,6 +30,14 @@ fun TextStyle.asMoneyStyle(): TextStyle = copy(
     fontFeatureSettings = "tnum"
 )
 
+val TopBarTitleFontSize = 15.sp
+
+val TopBarTitleTextStyle = TextStyle(
+    fontFamily = avenirNextFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = TopBarTitleFontSize
+)
+
 val typography = Typography(
     headlineLarge = TextStyle(
         fontFamily = avenirNextFontFamily,

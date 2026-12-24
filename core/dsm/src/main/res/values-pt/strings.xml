@@ -1202,7 +1202,7 @@
     <string name="binance_emergency_close_confirm_cta">Confirmar venda a mercado</string>
     <string name="binance_revoke_vault">Revogar e apagar cofre</string>
     <string name="binance_revoke_confirm_title">Apagar o cofre local da Binance?</string>
-    <string name="binance_revoke_confirm_body">As chaves criptografadas serão removidas deste aparelho e a aba Binance será ocultada se não houver posições abertas.</string>
+    <string name="binance_revoke_confirm_body">As chaves criptografadas serão removidas deste aparelho e a execução real no Spot será encerrada.</string>
     <string name="binance_revoke_confirm_cta">Apagar cofre</string>
     <string name="binance_wizard_step_1_title">1/4 · Como criar uma chave segura</string>
     <string name="binance_wizard_step_1_body">No Gerenciamento de API da Binance, crie uma chave Spot sem permissão de saque. Ela ficará criptografada apenas neste aparelho.</string>
@@ -1270,4 +1270,8 @@
     <string name="binance_report_empty_title">Nenhum trade fechado na Binance</string>
     <string name="binance_report_empty_subtitle">Mantenha a integração ativa para acompanhar execuções reais, curva de patrimônio e diagnóstico dos pilares. Você já pode exportar o JSON de monitoramento acima.</string>
     <string name="binance_report_export_chooser">Exportar relatório de integração Binance</string>
+    <string name="binance_empty_title">Integração real com a Binance</string>
+    <string name="binance_empty_subtitle">Conecte uma chave Spot em um cofre local criptografado para operar em LONG com proteção OCO na corretora e sem permissão de saque.</string>
+    <string name="binance_empty_start_cta">Iniciar integração</string>
+    <string name="binance_empty_animation_cd">Emblema animado da integração com a Binance</string>
 </resources>

@@ -55,6 +55,7 @@ import br.com.terras.app.dsm.ui.component.OptionChipItem
 import br.com.terras.app.dsm.ui.component.OptionChipLayout
 import br.com.terras.app.dsm.ui.component.OptionChipStyle
 import br.com.terras.app.dsm.ui.component.WebViewScreen
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 import kotlinx.coroutines.launch
 
 private enum class CatalogCategory(val labelResId: Int) {
@@ -160,8 +161,7 @@ fun DsmCatalogScreen(
                         ) {
                             Text(
                                 text = stringResource(R.string.dsm_catalog_title),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = TopBarTitleTextStyle,
                                 color = MaterialTheme.colorScheme.surface
                             )
                             Surface(

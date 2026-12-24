@@ -46,6 +46,7 @@ import br.com.terras.app.dsm.ui.component.OptionChipItem
 import br.com.terras.app.dsm.ui.component.OptionChipLayout
 import br.com.terras.app.dsm.ui.component.OptionChipSize
 import br.com.terras.app.dsm.ui.theme.AppTopSpacing
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.simbot.binance.execution.BinanceAssetFilter
 import br.com.terras.app.simbot.binance.execution.BinanceLiveAccountSnapshot
@@ -116,8 +117,7 @@ fun BinanceLiveReportScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.simbot_report_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = TopBarTitleTextStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

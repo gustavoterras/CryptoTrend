@@ -80,6 +80,7 @@ import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import java.util.Locale
 
@@ -136,8 +137,7 @@ fun PortfolioComparisonScreenCompose(
                     title = {
                         Text(
                             text = stringResource(R.string.comparison_screen_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = TopBarTitleTextStyle,
                             color = MaterialTheme.colorScheme.surface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

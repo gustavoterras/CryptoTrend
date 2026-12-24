@@ -1202,7 +1202,7 @@
     <string name="binance_emergency_close_confirm_cta">Confirm market close</string>
     <string name="binance_revoke_vault">Revoke &amp; delete vault</string>
     <string name="binance_revoke_confirm_title">Delete local Binance vault?</string>
-    <string name="binance_revoke_confirm_body">Encrypted keys will be wiped from this device and the Binance tab will be hidden if no positions are open.</string>
+    <string name="binance_revoke_confirm_body">Encrypted keys will be wiped from this device and live Spot execution will stop.</string>
     <string name="binance_revoke_confirm_cta">Delete vault</string>
     <string name="binance_wizard_step_1_title">1/4 · How to create a safe key</string>
     <string name="binance_wizard_step_1_body">In Binance API Management, create a Spot-only key without withdrawal permission. Keep the key on this device only.</string>
@@ -1270,4 +1270,8 @@
     <string name="binance_report_empty_title">No closed Binance trades yet</string>
     <string name="binance_report_empty_subtitle">Keep the integration active to track live fills, equity curves, and pillar diagnostics. You can already export the JSON snapshot above.</string>
     <string name="binance_report_export_chooser">Export Binance integration report</string>
+    <string name="binance_empty_title">Real Binance Spot integration</string>
+    <string name="binance_empty_subtitle">Connect a Spot-only API key in an encrypted local vault to trade LONG positions with server-side OCO protection and zero withdrawal access.</string>
+    <string name="binance_empty_start_cta">Start integration</string>
+    <string name="binance_empty_animation_cd">Animated Binance integration emblem</string>
 </resources>

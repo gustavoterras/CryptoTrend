@@ -7,16 +7,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,11 +37,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,8 +58,15 @@ import br.com.terras.app.dsm.ui.component.AllocationDonutChart
 import br.com.terras.app.dsm.ui.component.AllocationSlice
 import br.com.terras.app.dsm.ui.component.AppTabBar
 import br.com.terras.app.dsm.ui.component.AppTabItem
+import br.com.terras.app.dsm.ui.component.EMPTY_STATE_WATERMARK_ALPHA
+import br.com.terras.app.dsm.ui.component.EmptyStateWatermarkSize
 import br.com.terras.app.dsm.ui.component.OdometerText
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.WatermarkEmptyStateContent
 import br.com.terras.app.dsm.ui.component.portfolioChartPalette
+import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.AppTopSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.simbot.binance.execution.BinanceAssetFilter
@@ -59,6 +75,13 @@ import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import com.airbnb.lottie.LottieProperty
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.airbnb.lottie.compose.rememberLottieDynamicProperties
+import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import java.util.Locale
 
 private const val BINANCE_CASH_SLICE_ID = "__binance_cash__"
@@ -87,6 +110,32 @@ fun BinancePortfolioContent(
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedSliceId by remember { mutableStateOf<String?>(null) }
     var showLocalControlSheet by remember { mutableStateOf(false) }
+    var showWizardSheet by remember { mutableStateOf(false) }
+
+    if (!vaultState.isConfigured) {
+        BinancePortfolioEmptyState(
+            topPadding = topPadding,
+            onStartIntegration = {
+                viewModel.resetVerificationState()
+                viewModel.resetCoinSearch()
+                viewModel.loadPopularCoins()
+                showWizardSheet = true
+            },
+            modifier = modifier
+        )
+        if (showWizardSheet) {
+            BinanceVaultWizardSheet(
+                coinAvatar = coinAvatar,
+                onConnected = { showWizardSheet = false },
+                onDismiss = {
+                    showWizardSheet = false
+                    viewModel.resetCoinSearch()
+                },
+                viewModel = viewModel
+            )
+        }
+        return
+    }
 
     val freeUsdt = snapshot?.freeUsdt ?: 0.0
     val lockedUsdt = snapshot?.lockedUsdt ?: 0.0
@@ -843,6 +892,106 @@ private fun EmptyHintRow(text: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun BinancePortfolioEmptyState(
+    topPadding: Dp,
+    onStartIntegration: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val composition by rememberLottieComposition(
+        LottieCompositionSpec.RawRes(R.raw.binance_empty_integration)
+    )
+    val watermarkBaseArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val watermarkAccentArgb = MaterialTheme.colorScheme.inversePrimary.toArgb()
+    val dynamicProperties = rememberLottieDynamicProperties(
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "BinanceBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "BinanceBaseStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "BinanceBaseFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkBaseArgb,
+            keyPath = arrayOf("**", "BinanceSoftFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "BinanceAccentFill")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "BinanceAccentStroke")
+        ),
+        rememberLottieDynamicProperty(
+            property = LottieProperty.STROKE_COLOR,
+            value = watermarkAccentArgb,
+            keyPath = arrayOf("**", "BinanceAccentStroke")
+        )
+    )
+    val emptyContentDescription = stringResource(R.string.binance_empty_animation_cd)
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val effectiveBottomPadding = maxOf(
+        imeBottom + AppBottomSpacing.BottomActionPadding,
+        navBarBottom + AppBottomSpacing.FloatingNavClearance
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = topPadding + AppTopSpacing.ContentTopPadding,
+                bottom = effectiveBottomPadding
+            )
+            .testTag("binance_empty_watermark"),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        WatermarkEmptyStateContent(
+            title = stringResource(R.string.binance_empty_title),
+            subtitle = stringResource(R.string.binance_empty_subtitle),
+            illustration = {
+                LottieAnimation(
+                    composition = composition,
+                    iterations = LottieConstants.IterateForever,
+                    speed = 0.85f,
+                    dynamicProperties = dynamicProperties,
+                    modifier = Modifier
+                        .size(EmptyStateWatermarkSize)
+                        .alpha(EMPTY_STATE_WATERMARK_ALPHA)
+                        .semantics { contentDescription = emptyContentDescription }
+                        .testTag("binance_empty_lottie")
+                )
+            },
+            bottomActions = {
+                RippleButton(
+                    text = stringResource(R.string.binance_empty_start_cta),
+                    size = RippleButtonSize.FILL,
+                    variant = RippleButtonVariant.PRIMARY,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("binance_empty_start_button"),
+                    onClick = onStartIntegration
+                )
+            }
         )
     }
 }

@@ -3,6 +3,7 @@ package br.com.terras.app.simbot.presentation
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -164,12 +165,19 @@ fun BinanceVaultWizardSheet(
         }
     }
 
-    // Apply FLAG_SECURE while vault wizard is visible so secrets cannot be screenshotted
-    DisposableEffect(context) {
+    // Apply FLAG_SECURE only in release/production builds so debug testing can capture screenshots
+    val isDebugBuild = remember(context) {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+    DisposableEffect(context, isDebugBuild) {
         val activity = context.findActivity()
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (!isDebugBuild) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (!isDebugBuild) {
+                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
     }
 

@@ -112,6 +112,7 @@ import br.com.terras.app.dsm.ui.component.SegmentedControlStyle
 import br.com.terras.app.dsm.ui.component.TrendColor
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.LocalIsDarkTheme
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
@@ -239,8 +240,7 @@ internal fun PriceAlertsScreenContent(
                 title = {
                     Text(
                         text = stringResource(R.string.alert_manager_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = TopBarTitleTextStyle,
                         color = MaterialTheme.colorScheme.surface
                     )
                 },

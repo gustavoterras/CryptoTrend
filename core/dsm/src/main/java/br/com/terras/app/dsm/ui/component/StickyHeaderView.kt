@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 
 val LocalOpenSettingsDrawer = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalIsDrawerOpen = staticCompositionLocalOf { false }
@@ -125,7 +126,7 @@ fun StickyHeaderView(
             }
         }
 
-    val startSpacing = if (centerContent != null) 2.dp else 8.dp
+    val startSpacing = 2.dp
     val headerStartContent: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -154,9 +155,7 @@ fun StickyHeaderView(
             }
 
             if (!title.isNullOrBlank()) {
-                val baseTitleStyle = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold
-                )
+                val baseTitleStyle = TopBarTitleTextStyle
                 if (centerContent != null) {
                     AutoShrinkHeaderTitle(
                         text = title,

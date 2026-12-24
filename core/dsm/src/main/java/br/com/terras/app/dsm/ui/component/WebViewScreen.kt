@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.theme.TopBarTitleTextStyle
 import kotlinx.coroutines.launch
 import java.net.URI
 import java.util.Locale
@@ -182,8 +183,7 @@ fun WebViewScreen(
                             if (headerTitle.isNotBlank()) {
                                 Text(
                                     text = headerTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = TopBarTitleTextStyle,
                                     color = MaterialTheme.colorScheme.surface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
