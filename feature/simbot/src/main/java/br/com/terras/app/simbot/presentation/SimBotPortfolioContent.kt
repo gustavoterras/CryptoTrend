@@ -119,6 +119,7 @@ import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeDirection
 import br.com.terras.app.simbot.domain.SimTradeStatus
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import java.util.Locale
 
 @Composable
@@ -139,6 +140,7 @@ fun SimBotPortfolioContent(
     val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val activeTrades by viewModel.activeTrades.collectAsStateWithLifecycle()
     val allTrades by viewModel.allTrades.collectAsStateWithLifecycle()
+    val terminalEventByTradeId by viewModel.terminalEventByTradeId.collectAsStateWithLifecycle()
     val unrealizedPnl by viewModel.unrealizedPnlUsd.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
@@ -397,6 +399,7 @@ fun SimBotPortfolioContent(
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol,
+                            terminalEvent = terminalEventByTradeId[trade.id],
                             onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                         )
                         if (index != historyTrades.lastIndex) {
@@ -1366,7 +1369,8 @@ internal fun SimOrderHistoryRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
-    quoteSymbol: String = ""
+    quoteSymbol: String = "",
+    terminalEvent: SimulatedTradeEvent? = null
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
     val pairLabel = if (quoteSymbol.isNotBlank()) "$symbolUpper/$quoteSymbol" else symbolUpper
@@ -1382,10 +1386,20 @@ internal fun SimOrderHistoryRow(
             append(trade.closeReason.shortLabel())
         }
     }
-    val priceLine = if (trade.closePrice != null && trade.status == SimTradeStatus.CLOSED) {
-        "${formatSimQty(trade.initialQuantity)} · ${formatSimPrice(trade.avgEntryPrice, displayCurrency)} → ${formatSimPrice(trade.closePrice, displayCurrency)}"
+    val isNonFilledTerminal = trade.status == SimTradeStatus.CANCELLED || trade.status == SimTradeStatus.EXPIRED
+    val eventPriceSummary = formatTerminalEventPriceSummary(trade, terminalEvent, displayCurrency)
+    val priceLine = when {
+        trade.closePrice != null && trade.status == SimTradeStatus.CLOSED ->
+            "${formatSimQty(trade.initialQuantity)} · ${formatSimPrice(trade.avgEntryPrice, displayCurrency)} → ${formatSimPrice(trade.closePrice, displayCurrency)}"
+        eventPriceSummary != null ->
+            "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice, displayCurrency)} · $eventPriceSummary"
+        else ->
+            "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice, displayCurrency)}"
+    }
+    val terminalDetail = if (isNonFilledTerminal) {
+        terminalEvent?.detail?.takeIf { it.isNotBlank() }
     } else {
-        "${formatSimQty(trade.initialQuantity)} × ${formatSimPrice(trade.avgEntryPrice, displayCurrency)}"
+        null
     }
     val openedText = stringResource(
         R.string.simbot_order_opened_at,
@@ -1450,7 +1464,7 @@ internal fun SimOrderHistoryRow(
                     style = MaterialTheme.typography.bodySmall.asMoneyStyle(),
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (eventPriceSummary != null) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -1467,6 +1481,16 @@ internal fun SimOrderHistoryRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (terminalDetail != null) {
+                    Text(
+                        text = terminalDetail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("simbot_history_event_detail_${trade.id}")
                     )
                 }
             }

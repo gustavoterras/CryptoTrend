@@ -74,6 +74,9 @@ interface SimBotDao {
     @Query("SELECT * FROM sim_trade_events WHERE tradeId = :tradeId ORDER BY timestampMillis ASC")
     fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEventEntity>>
 
+    @Query("SELECT * FROM sim_trade_events WHERE type IN ('CANCELLED', 'EXPIRED') ORDER BY timestampMillis DESC")
+    fun observeTerminalNonFilledEvents(): Flow<List<SimulatedTradeEventEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: SimulatedTradeEventEntity): Long
 

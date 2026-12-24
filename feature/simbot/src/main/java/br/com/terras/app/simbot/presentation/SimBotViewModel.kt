@@ -20,6 +20,7 @@ import br.com.terras.app.simbot.domain.SimCalibrationReportBuilder
 import br.com.terras.app.simbot.domain.SimReportFilter
 import br.com.terras.app.simbot.domain.SimulatedLedgerEntry
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ class SimBotViewModel @Inject constructor(
     val activeTrades: StateFlow<List<SimulatedTrade>> = sessionManager.activeTrades
     val allTrades: StateFlow<List<SimulatedTrade>> = sessionManager.allTrades
     val ledgerEntries: StateFlow<List<SimulatedLedgerEntry>> = sessionManager.ledgerEntries
+    val terminalEventByTradeId: StateFlow<Map<Long, SimulatedTradeEvent>> = sessionManager.terminalEventByTradeId
     val notifications: SharedFlow<SimBotNotificationEvent> = sessionManager.notifications
 
     private val _coinPickerState = MutableStateFlow(SimBotCoinPickerState())
@@ -263,7 +265,13 @@ class SimBotViewModel @Inject constructor(
         _reportFilter.value = transform(_reportFilter.value)
     }
 
-    fun exportCsv(): String = SimCalibrationReportBuilder.exportCsv(report.value.filteredTrades)
+    fun exportCsv(): String = SimCalibrationReportBuilder.exportCsv(
+        trades = report.value.filteredTrades,
+        terminalEventByTradeId = terminalEventByTradeId.value
+    )
 
-    fun exportJson(): String = SimCalibrationReportBuilder.exportJson(report.value)
+    fun exportJson(): String = SimCalibrationReportBuilder.exportJson(
+        report = report.value,
+        terminalEventByTradeId = terminalEventByTradeId.value
+    )
 }

@@ -103,6 +103,7 @@ fun BinancePortfolioContent(
     val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
     val snapshot by viewModel.accountSnapshot.collectAsStateWithLifecycle()
     val liveTrades by viewModel.liveTrades.collectAsStateWithLifecycle()
+    val terminalEventByTradeId by viewModel.terminalEventByTradeId.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
     val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
@@ -398,6 +399,7 @@ fun BinancePortfolioContent(
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol,
+                            terminalEvent = terminalEventByTradeId[trade.id],
                             onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                         )
                         if (index != historyTrades.lastIndex) {

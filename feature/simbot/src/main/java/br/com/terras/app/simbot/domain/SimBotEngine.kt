@@ -45,6 +45,7 @@ object SimBotEngine {
     const val STYLE_CONSERVATIVE_PULLBACK = "CONSERVATIVE_PULLBACK"
     const val STYLE_BREAKOUT_MOMENTUM = "BREAKOUT_MOMENTUM"
     const val STYLE_MARKET_MOMENTUM = "MARKET_MOMENTUM"
+    private const val MIN_SPLIT_NOTIONAL_REFERENCE_USD = 5.0
 
     private val MARKET_ENTRY_BLOCKED_ALERTS = setOf(
         "OVEREXTENDED_BUY",
@@ -656,9 +657,35 @@ object SimBotEngine {
     }
 
     /**
-     * Risk-based position sizing anchored to current liquid cash ([availableCashUsd]):
-     * qty = (availableCash * riskPerTradePct) / |entry - stopLoss|,
-     * capped by profile maxExposurePct * availableCash and fee-adjusted cash.
+     * Computes the effective symmetric slot count so small balances keep each order large enough
+     * for clean TP1 + TP2 partial exits above exchange `minNotionalUsd` (at least $5 reference),
+     * scaling back up to [SimBotProfileSpec.maxConcurrentPositions] as equity grows.
+     */
+    internal fun computeEffectiveSlotCount(
+        equityUsd: Double,
+        spec: SimBotProfileSpec,
+        minOrderUsd: Double
+    ): Int {
+        val maxSlots = spec.maxConcurrentPositions.coerceAtLeast(1)
+        if (maxSlots <= 1 || !equityUsd.isFinite() || equityUsd <= 0.0) return 1
+        val minLegFraction = min(spec.tp1Fraction, spec.tp2Fraction)
+        val splitReferenceMinUsd = max(minOrderUsd.coerceAtLeast(0.0), MIN_SPLIT_NOTIONAL_REFERENCE_USD)
+        val minViableSplitSlotUsd = if (minLegFraction > 0.0) {
+            splitReferenceMinUsd / minLegFraction
+        } else {
+            splitReferenceMinUsd
+        }
+        if (minViableSplitSlotUsd <= 0.0) return maxSlots
+        val affordableSlots = (equityUsd / minViableSplitSlotUsd).toInt()
+        return affordableSlots.coerceIn(1, maxSlots)
+    }
+
+    /**
+     * Equity-anchored symmetric slot-based position sizing:
+     * targetRisk = equity * riskPerTradePct, qty = targetRisk / |entry - stopLoss|,
+     * capped by min(equity * maxExposurePct, equity / effectiveSlots) and fee-adjusted cash.
+     * On small balances, `effectiveSlots` shrinks automatically so each slot stays large enough
+     * for clean TP1 + TP2 partial exits above exchange `minNotionalUsd` (at least $5 reference).
      * When [symbolFilters] is provided, floors quantity to exchange `stepSize` and verifies
      * `minQty` and `minNotionalUsd` compliance.
      */
@@ -684,9 +711,15 @@ object SimBotEngine {
 
         val spec = SimBotProfileMatrix.specFor(profile)
         val safeFeeRate = feeRate.coerceAtLeast(0.0)
-        // Symmetric slot-based sizing (wallets.py style): anchor risk & slot cap to total equity so
-        // tick arrival order doesn't shrink sequential positions 3-4x, while honoring live free cash.
-        val slotNotionalCapUsd = equityUsd / spec.maxConcurrentPositions.coerceAtLeast(1)
+        val minOrderUsd = symbolFilters?.minNotionalUsd ?: if (equityUsd < 100.0) 1.0 else 10.0
+        // Symmetric slot-based sizing anchored to total equity so tick arrival order doesn't shrink
+        // sequential positions, while collapsing slot count on small balances to keep TP1/TP2 viable.
+        val effectiveSlots = computeEffectiveSlotCount(
+            equityUsd = equityUsd,
+            spec = spec,
+            minOrderUsd = minOrderUsd
+        )
+        val slotNotionalCapUsd = equityUsd / effectiveSlots
         val targetRiskUsd = equityUsd * spec.riskPerTradePct
         val rawQty = targetRiskUsd / riskPerUnit
         val rawNotional = rawQty * entryPrice
@@ -694,7 +727,6 @@ object SimBotEngine {
         val maxNotionalByCash = availableCashUsd / (1.0 + safeFeeRate)
         val maxNotionalByExposure = min(equityUsd * spec.maxExposurePct, slotNotionalCapUsd)
         val cappedNotional = min(rawNotional, min(maxNotionalByCash, maxNotionalByExposure))
-        val minOrderUsd = symbolFilters?.minNotionalUsd ?: if (equityUsd < 100.0) 1.0 else 10.0
         if (cappedNotional < minOrderUsd) return null
 
         val rawFinalQty = cappedNotional / entryPrice
@@ -951,13 +983,14 @@ object SimBotEngine {
             symbolFilters = symbolFilters
         ) ?: return null
 
+        val spotSnapshot = formatSpotSnapshot(oldEntry, spot)
         val reasonDetail = when {
             isDirectionReversed ->
-                "Ordem renovada: direção invertida (${existingTrade.direction.name} → ${newSetup.direction.name}) · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
+                "Ordem renovada: direção invertida (${existingTrade.direction.name} → ${newSetup.direction.name}) · nova entrada $${formatEventPrice(newSetup.entryTriggerPrice)} · $spotSnapshot"
             isPullbackBetterPrice ->
-                "Ordem renovada: recuo com melhor ponto de entrada · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
+                "Ordem renovada: recuo com melhor ponto de entrada · nova entrada $${formatEventPrice(newSetup.entryTriggerPrice)} · $spotSnapshot"
             else ->
-                "Ordem renovada: preço afastou ${String.format(java.util.Locale.US, "%.2f", oldDistancePct)}% · nova entrada $${formatTinyUsd(newSetup.entryTriggerPrice)}"
+                "Ordem renovada: preço afastou ${String.format(java.util.Locale.US, "%.2f", oldDistancePct)}% · nova entrada $${formatEventPrice(newSetup.entryTriggerPrice)} · $spotSnapshot"
         }
         val cancelTransition = SimEngineTransitionResult(
             updatedAccount = cancelAccount,
@@ -1087,7 +1120,7 @@ object SimBotEngine {
                         tradeId = trade.id,
                         type = SimTradeEventType.EXPIRED,
                         price = price,
-                        detail = "Setup expirou sem atingir a entrada",
+                        detail = "Setup expirou sem atingir a entrada · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                         timestampMillis = nowMillis
                     )
                 )
@@ -1115,7 +1148,7 @@ object SimBotEngine {
                         tradeId = trade.id,
                         type = SimTradeEventType.CANCELLED,
                         price = price,
-                        detail = "Setup invalidado antes da entrada (tocou Stop)",
+                        detail = "Setup invalidado antes da entrada (tocou Stop $${formatEventPrice(trade.initialStopLossPrice)}) · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                         timestampMillis = nowMillis
                     )
                 )
@@ -1158,7 +1191,7 @@ object SimBotEngine {
                         tradeId = trade.id,
                         type = SimTradeEventType.CANCELLED,
                         price = price,
-                        detail = "Ordem armada cancelada: preço afastou ${String.format(java.util.Locale.US, "%.2f", driftedPct)}% da entrada",
+                        detail = "Ordem armada cancelada: preço afastou ${String.format(java.util.Locale.US, "%.2f", driftedPct)}% da entrada · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                         timestampMillis = nowMillis
                     )
                 )
@@ -1240,7 +1273,7 @@ object SimBotEngine {
                             tradeId = trade.id,
                             type = SimTradeEventType.CANCELLED,
                             price = price,
-                            detail = invalidReason,
+                            detail = "$invalidReason · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                             timestampMillis = nowMillis
                         )
                     )
@@ -1284,7 +1317,7 @@ object SimBotEngine {
                         tradeId = trade.id,
                         type = SimTradeEventType.CANCELLED,
                         price = price,
-                        detail = "Ordem armada cancelada no gatilho: stop real muito curto (${String.format(java.util.Locale.US, "%.2f", actualStopDistancePct)}% < ${String.format(java.util.Locale.US, "%.2f", spec.minStopDistancePct)}%)",
+                        detail = "Ordem armada cancelada no gatilho: stop real muito curto (${String.format(java.util.Locale.US, "%.2f", actualStopDistancePct)}% < ${String.format(java.util.Locale.US, "%.2f", spec.minStopDistancePct)}%) · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                         timestampMillis = nowMillis
                     )
                 )
@@ -1331,7 +1364,7 @@ object SimBotEngine {
                     tradeId = trade.id,
                     type = SimTradeEventType.CANCELLED,
                     price = price,
-                    detail = "Saldo insuficiente para executar entrada",
+                    detail = "Saldo insuficiente para executar entrada · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                     timestampMillis = nowMillis
                 )
             )
@@ -1367,7 +1400,7 @@ object SimBotEngine {
                         tradeId = trade.id,
                         type = SimTradeEventType.CANCELLED,
                         price = price,
-                        detail = "Ordem armada cancelada no gatilho: R:R líquido pós-taxas baixo (${String.format(java.util.Locale.US, "%.2f", actualNetRr)} < ${String.format(java.util.Locale.US, "%.2f", spec.minNetRiskReward)})",
+                        detail = "Ordem armada cancelada no gatilho: R:R líquido pós-taxas baixo (${String.format(java.util.Locale.US, "%.2f", actualNetRr)} < ${String.format(java.util.Locale.US, "%.2f", spec.minNetRiskReward)}) · ${formatSpotSnapshot(trade.entryTriggerPrice, price)}",
                         timestampMillis = nowMillis
                     )
                 )
@@ -2614,4 +2647,21 @@ object SimBotEngine {
     }
 
     private fun formatTinyUsd(value: Double): String = String.format(java.util.Locale.US, "%.2f", value)
+
+    private fun formatEventPrice(value: Double): String = when {
+        !value.isFinite() || value <= 0.0 -> "0.00"
+        value >= 1.0 -> String.format(java.util.Locale.US, "%.2f", value)
+        value >= 0.01 -> String.format(java.util.Locale.US, "%.4f", value)
+        else -> String.format(java.util.Locale.US, "%.6f", value)
+    }
+
+    private fun formatSpotSnapshot(entryPrice: Double, currentPrice: Double): String {
+        val currentText = "$${formatEventPrice(currentPrice)}"
+        if (!entryPrice.isFinite() || entryPrice <= 0.0 || !currentPrice.isFinite() || currentPrice <= 0.0) {
+            return "preço $currentText"
+        }
+        val diffPct = ((currentPrice - entryPrice) / entryPrice) * 100.0
+        val sign = if (diffPct >= 0.0) "+" else ""
+        return "entrada $${formatEventPrice(entryPrice)} · preço $currentText ($sign${String.format(java.util.Locale.US, "%.2f", diffPct)}%)"
+    }
 }

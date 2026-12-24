@@ -333,16 +333,24 @@ object SimCalibrationReportBuilder {
     private fun winRateOf(trades: List<SimulatedTrade>): Double =
         if (trades.isEmpty()) 0.0 else (trades.count { it.realizedPnlUsd > 0.0 }.toDouble() / trades.size) * 100.0
 
-    fun exportCsv(trades: List<SimulatedTrade>): String {
+    fun exportCsv(
+        trades: List<SimulatedTrade>,
+        terminalEventByTradeId: Map<Long, SimulatedTradeEvent> = emptyMap()
+    ): String {
         val sb = StringBuilder()
         sb.appendLine(
             "id,coin,profile,direction,status,opened_at,executed_at,closed_at,style,anchor,horizon,entry_score,verdict,agreement_pct,regime,atr_pct," +
                 "avg_entry,initial_sl,current_sl,tp1,tp2,planned_rr,risk_usd,qty,fees_usd,pnl_usd,close_reason," +
-                "tp1_hit,mfe_pct,mae_pct,duration_min,had_app_pause,smart_alerts,pillars"
+                "tp1_hit,mfe_pct,mae_pct,duration_min,had_app_pause,smart_alerts,pillars,close_price,close_distance_pct,event_detail"
         )
         trades.forEach { t ->
             val alerts = t.entrySmartAlerts.joinToString("|")
             val pillars = t.entryPillars.joinToString("|") { "${it.type}:${it.score}(${if (it.isAvailable) "1" else "0"})" }
+            val isNonFilled = t.status == SimTradeStatus.CANCELLED || t.status == SimTradeStatus.EXPIRED
+            val terminalEvent = if (isNonFilled) terminalEventByTradeId[t.id] else null
+            val closePrice = (t.closePrice ?: terminalEvent?.price)?.takeIf { it.isFinite() && it > 0.0 }
+            val closeDistancePct = computeEventDistancePct(t.avgEntryPrice, closePrice)
+            val eventDetail = terminalEvent?.detail?.takeIf { it.isNotBlank() }.orEmpty()
             sb.appendLine(
                 listOf(
                     t.id,
@@ -378,14 +386,20 @@ object SimCalibrationReportBuilder {
                     t.durationMinutes(),
                     t.hadAppPause,
                     "\"$alerts\"",
-                    "\"$pillars\""
+                    "\"$pillars\"",
+                    closePrice?.let { fmt(it, 6) }.orEmpty(),
+                    closeDistancePct?.let { fmt(it, 2) }.orEmpty(),
+                    csvQuote(eventDetail)
                 ).joinToString(",")
             )
         }
         return sb.toString()
     }
 
-    fun exportJson(report: SimCalibrationReport): String {
+    fun exportJson(
+        report: SimCalibrationReport,
+        terminalEventByTradeId: Map<Long, SimulatedTradeEvent> = emptyMap()
+    ): String {
         val sb = StringBuilder()
         sb.append("{\n")
         sb.append("  \"totalClosedTrades\": ${report.totalClosedTrades},\n")
@@ -425,6 +439,12 @@ object SimCalibrationReportBuilder {
             val executedJson = t.enteredAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
             val closedJson = t.closedAtMillis?.let { "\"${formatIsoTimestamp(it)}\"" } ?: "null"
             val fillLatencyMs = t.enteredAtMillis?.let { (it - t.createdAtMillis).coerceAtLeast(0L) }
+            val isNonFilled = t.status == SimTradeStatus.CANCELLED || t.status == SimTradeStatus.EXPIRED
+            val terminalEvent = if (isNonFilled) terminalEventByTradeId[t.id] else null
+            val closePrice = (t.closePrice ?: terminalEvent?.price)?.takeIf { it.isFinite() && it > 0.0 }
+            val closePriceJson = closePrice?.let { fmt(it, 6) } ?: "null"
+            val eventDistanceJson = computeEventDistancePct(t.avgEntryPrice, closePrice)?.let { fmt(it, 2) } ?: "null"
+            val eventDetailJson = terminalEvent?.detail?.takeIf { it.isNotBlank() }?.let { "\"${escapeJson(it)}\"" } ?: "null"
             sb.append(
                 "    {\"id\":${t.id},\"coin\":\"${t.coinSymbol}\",\"profile\":\"${t.profile.storageKey}\"," +
                     "\"direction\":\"${t.direction.name}\",\"style\":\"${t.setupStyle}\"," +
@@ -435,19 +455,37 @@ object SimCalibrationReportBuilder {
                     "\"closedAt\":$closedJson,\"closedAtMillis\":${t.closedAtMillis ?: "null"}," +
                     "\"fillLatencyMs\":${fillLatencyMs ?: "null"}," +
                     "\"score\":${t.entryScore},\"atrPct\":${fmt(t.entryAtrPct)}," +
-                    "\"avgEntry\":${fmt(t.avgEntryPrice, 6)},\"initialSl\":${fmt(t.initialStopLossPrice, 6)}," +
+                    "\"avgEntry\":${fmt(t.avgEntryPrice, 6)},\"closePrice\":$closePriceJson," +
+                    "\"eventDistancePct\":$eventDistanceJson," +
+                    "\"initialSl\":${fmt(t.initialStopLossPrice, 6)}," +
                     "\"currentSl\":${fmt(t.currentStopLossPrice, 6)},\"tp1\":${fmt(t.target1Price, 6)}," +
                     "\"tp2\":${fmt(t.target2Price, 6)},\"plannedRr\":${fmt(t.plannedRiskReward)}," +
                     "\"riskUsd\":${fmt(t.riskAllocatedUsd)},\"feesUsd\":${fmt(t.totalFeesUsd, 4)}," +
                     "\"tp1Hit\":${t.tp1Hit},\"pnlUsd\":${fmt(t.realizedPnlUsd)}," +
                     "\"mfePct\":${fmt(t.mfePct)},\"maePct\":${fmt(t.maePct)}," +
-                    "\"reason\":\"${t.closeReason.name}\",\"hadAppPause\":${t.hadAppPause}}$comma\n"
+                    "\"reason\":\"${t.closeReason.name}\",\"eventDetail\":$eventDetailJson," +
+                    "\"hadAppPause\":${t.hadAppPause}}$comma\n"
             )
         }
         sb.append("  ]\n")
         sb.append("}\n")
         return sb.toString()
     }
+
+    private fun computeEventDistancePct(entryPrice: Double, closePrice: Double?): Double? {
+        if (closePrice == null || !closePrice.isFinite() || closePrice <= 0.0) return null
+        if (!entryPrice.isFinite() || entryPrice <= 0.0) return null
+        return ((closePrice - entryPrice) / entryPrice) * 100.0
+    }
+
+    private fun csvQuote(raw: String): String =
+        if (raw.isEmpty()) "" else "\"${raw.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")}\""
+
+    private fun escapeJson(raw: String): String = raw
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
 
     private fun formatBreakdownJson(rows: List<SimBreakdownRow>): String =
         rows.joinToString(prefix = "[", postfix = "]") { r ->

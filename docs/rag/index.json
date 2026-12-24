@@ -1300,7 +1300,7 @@
         "editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"
       ],
       "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.",
-      "last_verified": "2026-12-23",
+      "last_verified": "2026-12-24",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
@@ -1316,7 +1316,7 @@
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "405468839d446976",
+      "content_hash": "cae9d7a6ff7eab57",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1332,7 +1332,7 @@
           "level": 2,
           "start_line": 24,
           "end_line": 43,
-          "char_count": 1466
+          "char_count": 1526
         },
         {
           "heading": "Execution Guards & Session Lifecycle",
@@ -1340,7 +1340,7 @@
           "level": 2,
           "start_line": 44,
           "end_line": 59,
-          "char_count": 6573
+          "char_count": 7004
         },
         {
           "heading": "Historical Calibration Log & Glossary",

@@ -74,6 +74,7 @@ fun SimCalibrationReportScreen(
     viewModel: SimBotViewModel = hiltViewModel()
 ) {
     val report by viewModel.report.collectAsStateWithLifecycle()
+    val terminalEventByTradeId by viewModel.terminalEventByTradeId.collectAsStateWithLifecycle()
     val filter by viewModel.reportFilter.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -339,6 +340,13 @@ fun SimCalibrationReportScreen(
                                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val terminalEvent = terminalEventByTradeId[t.id]
+                                val eventPriceSummary = formatTerminalEventPriceSummary(t, terminalEvent, displayCurrency)
+                                val terminalDetail = if (t.status == SimTradeStatus.CANCELLED || t.status == SimTradeStatus.EXPIRED) {
+                                    terminalEvent?.detail?.takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
                                 Text(
                                     text = if (closedLabel != null) "$openedLabel · $closedLabel" else openedLabel,
                                     style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
@@ -346,6 +354,24 @@ fun SimCalibrationReportScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (eventPriceSummary != null) {
+                                    Text(
+                                        text = "${formatSimPrice(t.avgEntryPrice, displayCurrency)} · $eventPriceSummary",
+                                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (terminalDetail != null) {
+                                    Text(
+                                        text = terminalDetail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             Text(
                                 text = formatSignedUsd(t.realizedPnlUsd, displayCurrency),

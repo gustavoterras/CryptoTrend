@@ -175,6 +175,138 @@ class SimBotEngineTest {
     }
 
     @Test
+    fun `dynamic slot sizing keeps TP1 and TP2 viable on small balances and expands with equity`() {
+        val binanceFilters = ExchangeSymbolFilters(
+            symbol = "BTC",
+            tickSize = 0.01,
+            stepSize = 0.00001,
+            minQty = 0.00001,
+            minNotionalUsd = 5.0
+        )
+
+        // With $35 equity and Binance minNotional=$5, all three profiles use 2 viable slots
+        // and maintain strictly increasing caps: Conservative ($8.75) < Moderate ($12.25) < Advanced ($17.50)
+        val conservative35 = SimBotEngine.calculatePositionSizing(
+            equityUsd = 35.0,
+            availableCashUsd = 35.0,
+            profile = SimBotRiskProfile.CONSERVATIVE,
+            entryPrice = 100.0,
+            stopLossPrice = 99.0,
+            symbolFilters = binanceFilters
+        )!!
+        val moderate35 = SimBotEngine.calculatePositionSizing(
+            equityUsd = 35.0,
+            availableCashUsd = 35.0,
+            profile = SimBotRiskProfile.MODERATE,
+            entryPrice = 100.0,
+            stopLossPrice = 99.0,
+            symbolFilters = binanceFilters
+        )!!
+        val advanced35 = SimBotEngine.calculatePositionSizing(
+            equityUsd = 35.0,
+            availableCashUsd = 35.0,
+            profile = SimBotRiskProfile.ADVANCED,
+            entryPrice = 100.0,
+            stopLossPrice = 99.0,
+            symbolFilters = binanceFilters
+        )!!
+
+        assertEquals(2, SimBotEngine.computeEffectiveSlotCount(35.0, SimBotProfileMatrix.specFor(SimBotRiskProfile.CONSERVATIVE), 5.0))
+        assertEquals(2, SimBotEngine.computeEffectiveSlotCount(35.0, SimBotProfileMatrix.specFor(SimBotRiskProfile.MODERATE), 5.0))
+        assertEquals(2, SimBotEngine.computeEffectiveSlotCount(35.0, SimBotProfileMatrix.specFor(SimBotRiskProfile.ADVANCED), 5.0))
+
+        assertEquals(8.75, conservative35.notionalUsd, 0.02)
+        assertEquals(12.25, moderate35.notionalUsd, 0.02)
+        assertEquals(17.50, advanced35.notionalUsd, 0.02)
+
+        // Both TP1 (65%) and TP2 (35%) legs on Advanced $17.50 clear Binance's $5 minimum
+        assertTrue(advanced35.notionalUsd * 0.65 >= 5.0)
+        assertTrue(advanced35.notionalUsd * 0.35 >= 5.0)
+
+        // Even without explicit filters (simulated fallback minNotional=$1), reference $5 floor keeps Advanced at 2 slots on $35
+        val advanced35Simulated = SimBotEngine.calculatePositionSizing(
+            equityUsd = 35.0,
+            availableCashUsd = 35.0,
+            profile = SimBotRiskProfile.ADVANCED,
+            entryPrice = 100.0,
+            stopLossPrice = 99.0
+        )!!
+        assertEquals(17.50, advanced35Simulated.notionalUsd, 0.02)
+
+        // At $100 with minNotional=$5, Advanced expands automatically to all 5 symmetric slots ($20 each)
+        assertEquals(5, SimBotEngine.computeEffectiveSlotCount(100.0, SimBotProfileMatrix.specFor(SimBotRiskProfile.ADVANCED), 5.0))
+        val advanced100 = SimBotEngine.calculatePositionSizing(
+            equityUsd = 100.0,
+            availableCashUsd = 100.0,
+            profile = SimBotRiskProfile.ADVANCED,
+            entryPrice = 100.0,
+            stopLossPrice = 99.0,
+            symbolFilters = binanceFilters
+        )!!
+        assertEquals(20.0, advanced100.notionalUsd, 0.02)
+
+        // Higher exchange minNotional ($10) on $35 collapses Advanced to 1 slot, still capped by maxExposurePct (50% = $17.50)
+        assertEquals(1, SimBotEngine.computeEffectiveSlotCount(35.0, SimBotProfileMatrix.specFor(SimBotRiskProfile.ADVANCED), 10.0))
+    }
+
+    @Test
+    fun `invalidated and expired orders record entry price spot price and distance in event detail`() {
+        val account = sampleAccount(equity = 1_000.0, profile = SimBotRiskProfile.ADVANCED)
+        val signal = longSignal(score = 60, price = 60.0).copy(
+            coinId = "solana",
+            coinSymbol = "SOL",
+            setups = listOf(
+                SimSetupCandidateInput(
+                    style = "CONSERVATIVE_PULLBACK",
+                    direction = SimTradeDirection.LONG,
+                    status = "READY",
+                    entryLow = 59.65,
+                    entryHigh = 59.75,
+                    entryTriggerPrice = 59.70,
+                    stopLossPrice = 59.00,
+                    target1Price = 60.90,
+                    target2Price = 61.60,
+                    riskRewardRatio = 1.71,
+                    anchor = "VWAP",
+                    isRecommended = true
+                )
+            )
+        )
+        val armed = SimBotEngine.armTrade(account, signal, signal.setups.first(), 1_000L)!!
+
+        // 1) Invalidation on delayed fill when score flips negative while entering upper edge ($59.74)
+        val reversedSignal = signal.copy(score = -25, currentPriceUsd = 59.74, timestampMillis = 5_000L)
+        val invalidated = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 59.74,
+            nowMillis = 5_000L,
+            signal = reversedSignal
+        )!!
+        assertEquals(SimTradeStatus.CANCELLED, invalidated.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.SIGNAL_INVALIDATED, invalidated.updatedTrade.closeReason)
+        assertEquals(59.74, invalidated.updatedTrade.closePrice!!, 0.001)
+        val invDetail = invalidated.events.single().detail
+        assertTrue("Expected entry price in detail: $invDetail", invDetail.contains("$59.70"))
+        assertTrue("Expected spot price in detail: $invDetail", invDetail.contains("$59.74"))
+        assertTrue("Expected signed % in detail: $invDetail", invDetail.contains("(+0.07%)"))
+
+        // 2) Expiry captures spot price and distance from entry
+        val expired = SimBotEngine.onPriceTick(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            currentPrice = 60.30,
+            nowMillis = armed.updatedTrade.expiresAtMillis + 1_000L
+        )!!
+        assertEquals(SimTradeStatus.EXPIRED, expired.updatedTrade.status)
+        assertEquals(60.30, expired.updatedTrade.closePrice!!, 0.001)
+        val expDetail = expired.events.single().detail
+        assertTrue("Expected entry price in detail: $expDetail", expDetail.contains("$59.70"))
+        assertTrue("Expected spot price in detail: $expDetail", expDetail.contains("$60.30"))
+        assertTrue("Expected signed % in detail: $expDetail", expDetail.contains("(+1.01%)"))
+    }
+
+    @Test
     fun `calibrated profile thresholds accept real confluence BUY ranges`() {
         // Conservative rejects breakout even with high score, Moderate accepts realistic breakout above spot
         val breakout = longSignal(score = 52, price = 100.0, style = "BREAKOUT_MOMENTUM").let { base ->

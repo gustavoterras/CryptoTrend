@@ -98,6 +98,13 @@ class SimBotSessionManager @Inject constructor(
     val ledgerEntries: StateFlow<List<SimulatedLedgerEntry>> = repository.observeLedgerEntries()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    val terminalEventByTradeId: StateFlow<Map<Long, SimulatedTradeEvent>> =
+        repository.observeTerminalNonFilledEvents()
+            .map { events ->
+                events.distinctBy { it.tradeId }.associateBy { it.tradeId }
+            }
+            .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
     val selectedTrackedCoins: StateFlow<List<MarketCoinTarget>> = trackedCoinsStore.selectedCoins
 
     val primaryTrackedCoin: StateFlow<MarketCoinTarget?> = trackedCoinsStore.primaryCoin

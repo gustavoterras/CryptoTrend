@@ -23,6 +23,7 @@ import br.com.terras.app.simbot.domain.SimCalibrationReport
 import br.com.terras.app.simbot.domain.SimCalibrationReportBuilder
 import br.com.terras.app.simbot.domain.SimReportFilter
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,6 +73,17 @@ class BinanceLiveViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    val terminalEventByTradeId: StateFlow<Map<Long, SimulatedTradeEvent>> =
+        repository.observeTerminalNonFilledEvents()
+            .map { events ->
+                events.distinctBy { it.tradeId }.associateBy { it.tradeId }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyMap()
+            )
 
     private val _usdToBrlRate = MutableStateFlow<Double?>(null)
     val displayCurrency: StateFlow<SimDisplayCurrency> = combine(
@@ -130,14 +142,18 @@ class BinanceLiveViewModel @Inject constructor(
         _reportFilter.value = transform(_reportFilter.value)
     }
 
-    fun exportCsv(): String = BinanceLiveReportExporter.exportCsv(report.value.filteredTrades)
+    fun exportCsv(): String = BinanceLiveReportExporter.exportCsv(
+        trades = report.value.filteredTrades,
+        terminalEventByTradeId = terminalEventByTradeId.value
+    )
 
     fun exportJson(): String = BinanceLiveReportExporter.exportJson(
         report = report.value,
         vaultState = vaultState.value,
         healthStatus = healthStatus.value,
         snapshot = accountSnapshot.value,
-        allLiveTrades = liveTrades.value
+        allLiveTrades = liveTrades.value,
+        terminalEventByTradeId = terminalEventByTradeId.value
     )
 
     private val _isBusyAction = MutableStateFlow(false)

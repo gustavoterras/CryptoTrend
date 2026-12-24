@@ -997,6 +997,10 @@
     <string name="simbot_order_opened_at">Opened %1$s</string>
     <string name="simbot_order_executed_at">Executed %1$s</string>
     <string name="simbot_order_closed_at">Closed %1$s</string>
+    <string name="simbot_order_price_at_invalidation">at invalidation: %1$s</string>
+    <string name="simbot_order_price_at_renewal">at renewal: %1$s</string>
+    <string name="simbot_order_price_at_expiry">at expiry: %1$s</string>
+    <string name="simbot_order_price_at_cancel">at cancel: %1$s</string>
     <string name="simbot_trade_entry">Entry</string>
     <string name="simbot_trade_stop">SL</string>
     <string name="simbot_trade_tp1">TP1</string>

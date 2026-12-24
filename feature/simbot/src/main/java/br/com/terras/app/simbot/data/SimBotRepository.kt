@@ -41,6 +41,7 @@ interface SimBotRepository {
 
     fun observeLedgerEntries(): Flow<List<SimulatedLedgerEntry>>
     fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>>
+    fun observeTerminalNonFilledEvents(): Flow<List<SimulatedTradeEvent>> = kotlinx.coroutines.flow.flowOf(emptyList())
 
     suspend fun commitExecution(
         account: SimBotAccount,
@@ -123,6 +124,9 @@ class SimBotRepositoryImpl @Inject constructor(
 
     override fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>> =
         dao.observeEventsForTrade(tradeId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeTerminalNonFilledEvents(): Flow<List<SimulatedTradeEvent>> =
+        dao.observeTerminalNonFilledEvents().map { list -> list.map { it.toDomain() } }
 
     override suspend fun commitExecution(
         account: SimBotAccount,

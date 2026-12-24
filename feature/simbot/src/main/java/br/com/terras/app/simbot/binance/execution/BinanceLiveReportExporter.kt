@@ -5,6 +5,7 @@ import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.domain.SimCalibrationReport
 import br.com.terras.app.simbot.domain.SimCalibrationReportBuilder
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import java.time.Instant
 import java.util.Locale
 
@@ -14,8 +15,11 @@ import java.util.Locale
  */
 object BinanceLiveReportExporter {
 
-    fun exportCsv(trades: List<SimulatedTrade>): String =
-        SimCalibrationReportBuilder.exportCsv(trades)
+    fun exportCsv(
+        trades: List<SimulatedTrade>,
+        terminalEventByTradeId: Map<Long, SimulatedTradeEvent> = emptyMap()
+    ): String =
+        SimCalibrationReportBuilder.exportCsv(trades, terminalEventByTradeId)
 
     fun exportJson(
         report: SimCalibrationReport,
@@ -23,9 +27,10 @@ object BinanceLiveReportExporter {
         healthStatus: BinanceHealthStatus,
         snapshot: BinanceLiveAccountSnapshot?,
         allLiveTrades: List<SimulatedTrade>,
-        exportedAtMillis: Long = System.currentTimeMillis()
+        exportedAtMillis: Long = System.currentTimeMillis(),
+        terminalEventByTradeId: Map<Long, SimulatedTradeEvent> = emptyMap()
     ): String {
-        val baseJson = SimCalibrationReportBuilder.exportJson(report).trim()
+        val baseJson = SimCalibrationReportBuilder.exportJson(report, terminalEventByTradeId).trim()
         val relevantSymbols = BinanceAssetFilter.filterRelevantSymbols(vaultState.trackedCoins, allLiveTrades)
         val filteredOrders = BinanceAssetFilter.filterOrdersBySymbols(
             snapshot?.openOrders.orEmpty(),

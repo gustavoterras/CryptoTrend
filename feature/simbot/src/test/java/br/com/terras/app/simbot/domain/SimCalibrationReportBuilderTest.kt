@@ -183,4 +183,45 @@ class SimCalibrationReportBuilderTest {
         assertTrue(json.contains("\"byFillType\":"))
         assertTrue(json.contains("\"byHtfAlignment\":"))
     }
+
+    @Test
+    fun `csv and json exports include close price distance and event detail for invalidated orders`() {
+        val invalidated = closedTrade(
+            id = 42L,
+            profile = SimBotRiskProfile.ADVANCED,
+            direction = SimTradeDirection.LONG,
+            pnlUsd = 0.0,
+            score = 35,
+            reason = SimTradeCloseReason.SIGNAL_INVALIDATED,
+            tp1Hit = false,
+            hadAppPause = false,
+            pillarScore = 35
+        ).copy(
+            coinId = "solana",
+            coinSymbol = "SOL",
+            status = SimTradeStatus.CANCELLED,
+            avgEntryPrice = 59.70,
+            closePrice = 59.74,
+            enteredAtMillis = null
+        )
+        val event = SimulatedTradeEvent(
+            tradeId = 42L,
+            type = SimTradeEventType.CANCELLED,
+            price = 59.74,
+            detail = "Ordem armada cancelada no gatilho: score caiu \"baixo\" · entrada $59.70 · preço $59.74 (+0.07%)",
+            timestampMillis = 5_000L
+        )
+        val eventsByTradeId = mapOf(42L to event)
+        val report = SimCalibrationReportBuilder.build(listOf(invalidated), initialEquityUsd = 1_000.0)
+
+        val csv = SimCalibrationReportBuilder.exportCsv(report.filteredTrades, eventsByTradeId)
+        assertTrue(csv.contains("close_price,close_distance_pct,event_detail"))
+        assertTrue(csv.contains("59.740000,0.07,"))
+        assertTrue(csv.contains("\"\"baixo\"\""))
+
+        val json = SimCalibrationReportBuilder.exportJson(report, eventsByTradeId)
+        assertTrue(json.contains("\"closePrice\":59.740000"))
+        assertTrue(json.contains("\"eventDistancePct\":0.07"))
+        assertTrue(json.contains("\"eventDetail\":\"Ordem armada cancelada no gatilho: score caiu \\\"baixo\\\""))
+    }
 }

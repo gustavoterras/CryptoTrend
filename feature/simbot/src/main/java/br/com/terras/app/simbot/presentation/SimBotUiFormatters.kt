@@ -11,6 +11,8 @@ import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimLedgerEntryType
 import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeStatus
+import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -191,4 +193,34 @@ internal fun SimTradeCloseReason.shortLabel(): String = when (this) {
     SimTradeCloseReason.SIGNAL_INVALIDATED -> "INVALID"
     SimTradeCloseReason.REPLACED -> "RENEWED"
     SimTradeCloseReason.NONE -> "-"
+}
+
+@Composable
+internal fun formatTerminalEventPriceSummary(
+    trade: SimulatedTrade,
+    terminalEvent: SimulatedTradeEvent?,
+    displayCurrency: SimDisplayCurrency
+): String? {
+    val isNonFilledTerminal = trade.status == SimTradeStatus.CANCELLED || trade.status == SimTradeStatus.EXPIRED
+    if (!isNonFilledTerminal) return null
+    val eventMomentPrice = (trade.closePrice ?: terminalEvent?.price)?.takeIf { it.isFinite() && it > 0.0 }
+        ?: return null
+    val diffSuffix = if (trade.avgEntryPrice.isFinite() && trade.avgEntryPrice > 0.0) {
+        val diffPct = ((eventMomentPrice - trade.avgEntryPrice) / trade.avgEntryPrice) * 100.0
+        val sign = if (diffPct >= 0.0) "+" else ""
+        " ($sign${String.format(Locale.US, "%.2f", diffPct)}%)"
+    } else {
+        ""
+    }
+    val formatted = "${formatSimPrice(eventMomentPrice, displayCurrency)}$diffSuffix"
+    return when {
+        trade.status == SimTradeStatus.EXPIRED || trade.closeReason == SimTradeCloseReason.EXPIRED ->
+            stringResource(R.string.simbot_order_price_at_expiry, formatted)
+        trade.closeReason == SimTradeCloseReason.REPLACED ->
+            stringResource(R.string.simbot_order_price_at_renewal, formatted)
+        trade.closeReason == SimTradeCloseReason.SIGNAL_INVALIDATED ->
+            stringResource(R.string.simbot_order_price_at_invalidation, formatted)
+        else ->
+            stringResource(R.string.simbot_order_price_at_cancel, formatted)
+    }
 }
