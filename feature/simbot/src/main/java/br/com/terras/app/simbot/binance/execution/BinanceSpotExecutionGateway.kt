@@ -207,12 +207,14 @@ class BinanceSpotExecutionGateway @Inject constructor(
             sequence = sequence.incrementAndGet()
         )
 
+    private fun activeQuoteAsset(): String = vaultStore.state.value.resolvedQuoteAsset.symbol
+
     override fun resolveSymbolFilters(
         coinSymbol: String,
         referencePrice: Double,
         availableEquityUsd: Double
     ): ExchangeSymbolFilters =
-        filtersCache.getCachedRule(coinSymbol)?.filters
+        filtersCache.getCachedRule(coinSymbol, activeQuoteAsset())?.filters
             ?: ExchangeSymbolCatalog.defaultFiltersFor(
                 coinSymbol = coinSymbol,
                 referencePrice = referencePrice,
@@ -223,8 +225,9 @@ class BinanceSpotExecutionGateway @Inject constructor(
         val credentials = vaultStore.loadCredentials()
             ?: return rejectedAck(request.clientOrderId, "VAULT_NOT_CONFIGURED")
         return try {
-            val pair = filtersCache.toUsdtPair(request.symbol)
-            val rule = filtersCache.getOrRefreshRule(request.symbol)
+            val quote = activeQuoteAsset()
+            val pair = filtersCache.toQuotePair(request.symbol, quote)
+            val rule = filtersCache.getOrRefreshRule(request.symbol, quote)
                 ?: return rejectedAck(request.clientOrderId, "SYMBOL_NOT_FOUND")
             if (!rule.isTrading) {
                 return rejectedAck(request.clientOrderId, "SYMBOL_NOT_TRADING")
@@ -295,7 +298,7 @@ class BinanceSpotExecutionGateway @Inject constructor(
     override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean {
         val credentials = vaultStore.loadCredentials() ?: return false
         return try {
-            val pair = filtersCache.toUsdtPair(symbol)
+            val pair = filtersCache.toQuotePair(symbol, activeQuoteAsset())
             runCatching { apiClient.cancelOrder(credentials, pair, clientOrderId) }.isSuccess
         } finally {
             credentials.wipe()
@@ -305,7 +308,7 @@ class BinanceSpotExecutionGateway @Inject constructor(
     suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean {
         val credentials = vaultStore.loadCredentials() ?: return false
         return try {
-            val pair = filtersCache.toUsdtPair(symbol)
+            val pair = filtersCache.toQuotePair(symbol, activeQuoteAsset())
             runCatching { apiClient.cancelOrderList(credentials, pair, orderListId) }.isSuccess
         } finally {
             credentials.wipe()
@@ -349,8 +352,9 @@ class BinanceSpotExecutionGateway @Inject constructor(
         val credentials = vaultStore.loadCredentials()
             ?: return listOf(rejectedAck(generateClientOrderId(symbol, "NOKEY", timestampMillis), "VAULT_NOT_CONFIGURED"))
         return try {
-            val pair = filtersCache.toUsdtPair(symbol)
-            val rule = filtersCache.getOrRefreshRule(symbol)
+            val quote = activeQuoteAsset()
+            val pair = filtersCache.toQuotePair(symbol, quote)
+            val rule = filtersCache.getOrRefreshRule(symbol, quote)
                 ?: return listOf(rejectedAck(generateClientOrderId(symbol, "NOSYM", timestampMillis), "SYMBOL_NOT_FOUND"))
             val plan = BinanceSpotMath.planDualOco(
                 remainingQty = remainingQty,
@@ -444,13 +448,14 @@ class BinanceSpotExecutionGateway @Inject constructor(
     override suspend fun fetchAccountSnapshot(): ExchangeAccountSnapshot? {
         val credentials = vaultStore.loadCredentials() ?: return null
         return try {
+            val quote = activeQuoteAsset()
             val account = apiClient.getAccount(credentials)
-            val usdt = account.balances.firstOrNull { it.asset.equals("USDT", ignoreCase = true) }
-            val freeUsdt = usdt?.free?.toDoubleOrNull() ?: 0.0
-            val lockedUsdt = usdt?.locked?.toDoubleOrNull() ?: 0.0
+            val quoteBalance = account.balances.firstOrNull { it.asset.equals(quote, ignoreCase = true) }
+            val freeQuote = quoteBalance?.free?.toDoubleOrNull() ?: 0.0
+            val lockedQuote = quoteBalance?.locked?.toDoubleOrNull() ?: 0.0
             ExchangeAccountSnapshot(
-                availableCashUsd = freeUsdt,
-                reservedMarginUsd = lockedUsdt,
+                availableCashUsd = freeQuote,
+                reservedMarginUsd = lockedQuote,
                 openPositions = emptyList(),
                 syncedAtMillis = System.currentTimeMillis()
             )
@@ -485,7 +490,8 @@ class BinanceSpotExecutionGateway @Inject constructor(
         val feeUsd = response.fills.sumOf { fill ->
             val amt = fill.commission.toDoubleOrNull() ?: 0.0
             when {
-                fill.commissionAsset.equals("USDT", ignoreCase = true) -> amt
+                fill.commissionAsset.equals("USDT", ignoreCase = true) ||
+                    fill.commissionAsset.equals("USDC", ignoreCase = true) -> amt
                 fill.commissionAsset.equals(baseAsset, ignoreCase = true) -> amt * (fill.price.toDoubleOrNull() ?: avgPrice)
                 else -> 0.0
             }

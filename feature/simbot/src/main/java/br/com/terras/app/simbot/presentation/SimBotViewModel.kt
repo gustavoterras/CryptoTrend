@@ -6,6 +6,7 @@ import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.common.settings.AppCurrency
 import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.AppTradingQuote
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.market.network.MarketCoinCatalogService
@@ -82,6 +83,13 @@ class SimBotViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SimDisplayCurrency.USD
     )
+
+    val tradingQuote: StateFlow<AppTradingQuote> = settingsRepository.tradingQuoteFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppTradingQuote.USDT
+        )
 
     init {
         viewModelScope.launch {
@@ -216,6 +224,12 @@ class SimBotViewModel @Inject constructor(
     fun updateProfile(profile: SimBotRiskProfile) {
         viewModelScope.launch {
             sessionManager.updateProfile(profile)
+        }
+    }
+
+    fun updateTradingQuote(tradingQuote: AppTradingQuote) {
+        viewModelScope.launch {
+            settingsRepository.setTradingQuote(tradingQuote)
         }
     }
 

@@ -3,6 +3,7 @@ package br.com.terras.app.simbot.binance.execution
 import br.com.terras.app.simbot.binance.network.BinanceExchangeInfoResponse
 import br.com.terras.app.simbot.binance.network.BinanceSpotApiClient
 import br.com.terras.app.simbot.binance.network.BinanceSymbolInfoDto
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
 import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,19 +87,33 @@ class BinanceSymbolFiltersCache @Inject constructor(
     @Volatile
     private var cachedAtMillis: Long = 0L
 
-    fun toUsdtPair(coinSymbol: String): String {
+    fun toQuotePair(
+        coinSymbol: String,
+        quoteAsset: String = BinanceQuoteAsset.USDT.symbol
+    ): String {
         val clean = coinSymbol.trim().uppercase(Locale.US)
-        return if (clean.endsWith("USDT")) clean else "${clean}USDT"
+        val quote = BinanceQuoteAsset.fromStorage(quoteAsset).symbol
+        val alreadyPaired = BinanceQuoteAsset.supportedSymbols.any { suffix ->
+            clean.endsWith(suffix) && clean.length > suffix.length
+        }
+        return if (alreadyPaired) clean else "$clean$quote"
     }
 
-    fun getCachedRule(coinSymbol: String): CachedBinanceSymbolRule? =
-        rulesByPair[toUsdtPair(coinSymbol)]
+    fun toUsdtPair(coinSymbol: String): String =
+        toQuotePair(coinSymbol, BinanceQuoteAsset.USDT.symbol)
+
+    fun getCachedRule(
+        coinSymbol: String,
+        quoteAsset: String = BinanceQuoteAsset.USDT.symbol
+    ): CachedBinanceSymbolRule? =
+        rulesByPair[toQuotePair(coinSymbol, quoteAsset)]
 
     suspend fun getOrRefreshRule(
         coinSymbol: String,
+        quoteAsset: String = BinanceQuoteAsset.USDT.symbol,
         nowMillis: Long = System.currentTimeMillis()
     ): CachedBinanceSymbolRule? {
-        val pair = toUsdtPair(coinSymbol)
+        val pair = toQuotePair(coinSymbol, quoteAsset)
         val fresh = (nowMillis - cachedAtMillis) < CACHE_TTL_MS && rulesByPair.isNotEmpty()
         if (fresh) {
             rulesByPair[pair]?.let { return it }
@@ -120,9 +135,10 @@ class BinanceSymbolFiltersCache @Inject constructor(
 
     suspend fun prefetchPairs(
         coinSymbols: Collection<String>,
+        quoteAsset: String = BinanceQuoteAsset.USDT.symbol,
         nowMillis: Long = System.currentTimeMillis()
     ): Map<String, CachedBinanceSymbolRule> {
-        val pairs = coinSymbols.map { toUsdtPair(it) }.distinct().filter { it.isNotBlank() }
+        val pairs = coinSymbols.map { toQuotePair(it, quoteAsset) }.distinct().filter { it.isNotBlank() }
         if (pairs.isEmpty()) return emptyMap()
         return mutex.withLock {
             val response = apiClient.getExchangeInfo(pairs)
@@ -139,9 +155,10 @@ class BinanceSymbolFiltersCache @Inject constructor(
         coinSymbol: String,
         orderPrice: Double,
         referencePrice: Double,
-        isBuy: Boolean
+        isBuy: Boolean,
+        quoteAsset: String = BinanceQuoteAsset.USDT.symbol
     ): Boolean {
-        val rule = getCachedRule(coinSymbol) ?: return true
+        val rule = getCachedRule(coinSymbol, quoteAsset) ?: return true
         if (!orderPrice.isFinite() || orderPrice <= 0.0 || !referencePrice.isFinite() || referencePrice <= 0.0) {
             return false
         }

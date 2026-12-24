@@ -481,13 +481,13 @@ private fun BinanceIntegrationMonitoringSection(
                 ),
                 Triple(stringResource(R.string.binance_report_last_sync_label), lastSyncLabel, null),
                 Triple(
-                    stringResource(R.string.binance_report_free_usdt_label),
-                    formatUsd(snapshot?.freeUsdt ?: 0.0, displayCurrency),
+                    stringResource(R.string.binance_report_free_usdt_label, vaultState.resolvedQuoteAsset.symbol),
+                    formatUsd(snapshot?.activeFreeQuote ?: 0.0, displayCurrency),
                     null
                 ),
                 Triple(
-                    stringResource(R.string.binance_report_locked_usdt_label),
-                    formatUsd(snapshot?.lockedUsdt ?: 0.0, displayCurrency),
+                    stringResource(R.string.binance_report_locked_usdt_label, vaultState.resolvedQuoteAsset.symbol),
+                    formatUsd(snapshot?.activeLockedQuote ?: 0.0, displayCurrency),
                     null
                 ),
                 Triple(

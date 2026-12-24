@@ -35,6 +35,8 @@ interface AppSettingsRepository {
         get() = settings.map { it.language }
     val currencyFlow: Flow<AppCurrency>
         get() = settings.map { it.currency }
+    val tradingQuoteFlow: Flow<AppTradingQuote>
+        get() = settings.map { it.tradingQuote }
     val chartDaysFlow: Flow<Int>
         get() = settings.map { it.selectedChartDays }
     val chartTypeFlow: Flow<AppChartType>
@@ -46,6 +48,7 @@ interface AppSettingsRepository {
     suspend fun setThemeMode(mode: AppThemeMode)
     suspend fun setLanguage(language: AppLanguage)
     suspend fun setCurrency(currency: AppCurrency)
+    suspend fun setTradingQuote(tradingQuote: AppTradingQuote)
     suspend fun setSelectedChartDays(days: Int)
     suspend fun setChartType(chartType: AppChartType)
     suspend fun setOnboardingCompleted(completed: Boolean)
@@ -67,6 +70,10 @@ class NoOpAppSettingsRepository(
 
     override suspend fun setCurrency(currency: AppCurrency) {
         mutableSettings.value = mutableSettings.value.copy(currency = currency)
+    }
+
+    override suspend fun setTradingQuote(tradingQuote: AppTradingQuote) {
+        mutableSettings.value = mutableSettings.value.copy(tradingQuote = tradingQuote)
     }
 
     override suspend fun setSelectedChartDays(days: Int) {
@@ -102,6 +109,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
                 val theme = prefs[KEY_THEME]?.let { AppThemeMode.fromStorage(it) } ?: current.themeMode
                 val lang = prefs[KEY_LANGUAGE]?.let { AppLanguage.fromStorage(it) } ?: current.language
                 val currency = prefs[KEY_CURRENCY]?.let { AppCurrency.fromStorage(it) } ?: current.currency
+                val tradingQuote = prefs[KEY_TRADING_QUOTE]?.let { AppTradingQuote.fromStorage(it) } ?: current.tradingQuote
                 val chartDays = prefs[KEY_CHART_DAYS]?.takeIf { it != 0 } ?: current.selectedChartDays
                 val chartType = prefs[KEY_CHART_TYPE]?.let { AppChartType.fromStorage(it) } ?: current.chartType
                 val onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: current.onboardingCompleted
@@ -109,6 +117,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
                     themeMode = theme,
                     language = lang,
                     currency = currency,
+                    tradingQuote = tradingQuote,
                     selectedChartDays = chartDays,
                     chartType = chartType,
                     onboardingCompleted = onboardingCompleted
@@ -121,6 +130,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
                     prefs[KEY_THEME] == null ||
                     prefs[KEY_LANGUAGE] == null ||
                     prefs[KEY_CURRENCY] == null ||
+                    prefs[KEY_TRADING_QUOTE] == null ||
                     prefs[KEY_CHART_DAYS] == null ||
                     prefs[KEY_CHART_TYPE] == null ||
                     prefs[KEY_ONBOARDING_COMPLETED] == null
@@ -154,6 +164,15 @@ class DataStoreAppSettingsRepository @Inject constructor(
         persistToDataStore(next)
     }
 
+    override suspend fun setTradingQuote(tradingQuote: AppTradingQuote) {
+        if (_settings.value.tradingQuote == tradingQuote) return
+        val next = _settings.value.copy(tradingQuote = tradingQuote)
+        _settings.value = next
+        AppSettingsRuntime.activeTradingQuote = tradingQuote
+        AppSettingsBootCache.write(context, next)
+        persistToDataStore(next)
+    }
+
     override suspend fun setSelectedChartDays(days: Int) {
         if (days == 0 || _settings.value.selectedChartDays == days) return
         val next = _settings.value.copy(selectedChartDays = days)
@@ -183,6 +202,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
             prefs[KEY_THEME] = state.themeMode.storageKey
             prefs[KEY_LANGUAGE] = state.language.storageKey
             prefs[KEY_CURRENCY] = state.currency.storageKey
+            prefs[KEY_TRADING_QUOTE] = state.tradingQuote.storageKey
             prefs[KEY_CHART_DAYS] = state.selectedChartDays
             prefs[KEY_CHART_TYPE] = state.chartType.storageKey
             prefs[KEY_ONBOARDING_COMPLETED] = state.onboardingCompleted
@@ -193,6 +213,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
         val KEY_THEME = stringPreferencesKey("theme_mode")
         val KEY_LANGUAGE = stringPreferencesKey("app_language")
         val KEY_CURRENCY = stringPreferencesKey("app_currency")
+        val KEY_TRADING_QUOTE = stringPreferencesKey("app_trading_quote")
         val KEY_CHART_DAYS = intPreferencesKey("selected_chart_days")
         val KEY_CHART_TYPE = stringPreferencesKey("selected_chart_type")
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")

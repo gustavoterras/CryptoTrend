@@ -39,11 +39,13 @@ interface BinanceVaultStore {
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
         riskAckAcceptedAtMillis: Long,
-        trackedCoins: List<MarketCoinTarget> = emptyList()
+        trackedCoins: List<MarketCoinTarget> = emptyList(),
+        quoteAsset: BinanceQuoteAsset = BinanceQuoteAsset.USDT
     )
     suspend fun loadCredentials(): BinanceCredentials?
     suspend fun updateLiveConfig(
         maxAllocatedCapitalUsd: Double? = null,
+        quoteAsset: BinanceQuoteAsset? = null,
         profile: SimBotRiskProfile? = null,
         isLiveBotActive: Boolean? = null,
         lastReconciledAtMillis: Long? = null,
@@ -93,7 +95,8 @@ class DataStoreBinanceVaultStore @Inject constructor(
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
         riskAckAcceptedAtMillis: Long,
-        trackedCoins: List<MarketCoinTarget>
+        trackedCoins: List<MarketCoinTarget>,
+        quoteAsset: BinanceQuoteAsset
     ) {
         val secretBytes = credentials.copySecretBytes()
         val plaintextBytes = try {
@@ -122,7 +125,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
             prefs[KEY_PERMISSIONS_VERIFIED_AT] = verifiedAtMillis
             prefs[KEY_WITHDRAWALS_DISABLED] = true
             prefs[KEY_MAX_CAPITAL_USD] = maxAllocatedCapitalUsd.coerceAtLeast(0.0)
-            prefs[KEY_QUOTE_ASSET] = "USDT"
+            prefs[KEY_QUOTE_ASSET] = quoteAsset.symbol
             prefs[KEY_PROFILE] = profile.name
             prefs[KEY_RISK_ACK_AT] = riskAckAcceptedAtMillis
             prefs[KEY_LIVE_ACTIVE] = true
@@ -159,6 +162,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
 
     override suspend fun updateLiveConfig(
         maxAllocatedCapitalUsd: Double?,
+        quoteAsset: BinanceQuoteAsset?,
         profile: SimBotRiskProfile?,
         isLiveBotActive: Boolean?,
         lastReconciledAtMillis: Long?,
@@ -167,6 +171,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
     ) {
         context.binanceVaultDataStore.edit { prefs ->
             maxAllocatedCapitalUsd?.let { prefs[KEY_MAX_CAPITAL_USD] = it.coerceAtLeast(0.0) }
+            quoteAsset?.let { prefs[KEY_QUOTE_ASSET] = it.symbol }
             profile?.let { prefs[KEY_PROFILE] = it.name }
             isLiveBotActive?.let { prefs[KEY_LIVE_ACTIVE] = it }
             lastReconciledAtMillis?.let { prefs[KEY_LAST_RECONCILED_AT] = it }
@@ -202,7 +207,7 @@ class DataStoreBinanceVaultStore @Inject constructor(
             permissionsVerifiedAtMillis = prefs[KEY_PERMISSIONS_VERIFIED_AT],
             withdrawalsDisabledConfirmed = configured && prefs[KEY_WITHDRAWALS_DISABLED] == true,
             maxAllocatedCapitalUsd = prefs[KEY_MAX_CAPITAL_USD] ?: 0.0,
-            quoteAsset = prefs[KEY_QUOTE_ASSET] ?: "USDT",
+            quoteAsset = BinanceQuoteAsset.fromStorage(prefs[KEY_QUOTE_ASSET]).symbol,
             profile = profile,
             isLiveBotActive = configured && prefs[KEY_LIVE_ACTIVE] == true,
             riskAckAcceptedAtMillis = prefs[KEY_RISK_ACK_AT],

@@ -99,7 +99,10 @@ fun SimBotActivationSheet(
     onCoinPickerQueryChange: (String) -> Unit = {},
     onToggleCoin: (MarketCoinTarget) -> Unit = {},
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteOptions: List<String> = emptyList(),
+    selectedQuote: String? = null,
+    onQuoteSelect: ((String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isCurrentlyActive = account?.status == SimBotAccountStatus.ACTIVE
@@ -348,7 +351,10 @@ fun SimBotActivationSheet(
                             onQueryChange = onCoinPickerQueryChange,
                             onToggleCoin = onToggleCoin,
                             onConfirm = { currentStep = SimBotActivationStep.CONFIGURE_BOT },
-                            coinAvatar = coinAvatar
+                            coinAvatar = coinAvatar,
+                            quoteOptions = quoteOptions,
+                            selectedQuote = selectedQuote,
+                            onQuoteSelect = onQuoteSelect
                         )
                     }
 

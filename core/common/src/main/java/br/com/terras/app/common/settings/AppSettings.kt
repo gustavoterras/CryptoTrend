@@ -55,6 +55,24 @@ enum class AppCurrency(
     }
 }
 
+enum class AppTradingQuote(
+    val storageKey: String,
+    val symbol: String
+) {
+    USDT(storageKey = "usdt", symbol = "USDT"),
+    USDC(storageKey = "usdc", symbol = "USDC");
+
+    companion object {
+        val supportedSymbols: Set<String> = entries.map { it.symbol }.toSet()
+
+        fun fromStorage(raw: String?): AppTradingQuote =
+            entries.firstOrNull {
+                it.storageKey.equals(raw?.trim(), ignoreCase = true) ||
+                    it.symbol.equals(raw?.trim(), ignoreCase = true)
+            } ?: USDT
+    }
+}
+
 const val DEFAULT_CHART_DAYS: Int = 1
 
 enum class AppChartType(val storageKey: String) {
@@ -77,6 +95,7 @@ data class AppSettingsState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.fromLocale(Locale.getDefault()),
     val currency: AppCurrency = AppCurrency.fromLocale(Locale.getDefault()),
+    val tradingQuote: AppTradingQuote = AppTradingQuote.USDT,
     val selectedChartDays: Int = DEFAULT_CHART_DAYS,
     val chartType: AppChartType = AppChartType.LINE,
     val onboardingCompleted: Boolean = false
@@ -87,6 +106,9 @@ object AppSettingsRuntime {
     var activeCurrency: AppCurrency? = null
 
     @Volatile
+    var activeTradingQuote: AppTradingQuote = AppTradingQuote.USDT
+
+    @Volatile
     var activeLanguage: AppLanguage? = null
 
     @Volatile
@@ -94,6 +116,7 @@ object AppSettingsRuntime {
 
     fun syncFromState(state: AppSettingsState) {
         activeCurrency = state.currency
+        activeTradingQuote = state.tradingQuote
         activeLanguage = state.language
         activeThemeMode = state.themeMode
     }
@@ -120,6 +143,7 @@ object AppSettingsBootCache {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_CURRENCY = "app_currency"
+    private const val KEY_TRADING_QUOTE = "app_trading_quote"
     private const val KEY_CHART_DAYS = "selected_chart_days"
     private const val KEY_CHART_TYPE = "selected_chart_type"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
@@ -132,6 +156,7 @@ object AppSettingsBootCache {
         val storedTheme = prefs.getString(KEY_THEME, null)
         val storedLang = prefs.getString(KEY_LANGUAGE, null)
         val storedCurrency = prefs.getString(KEY_CURRENCY, null)
+        val storedTradingQuote = prefs.getString(KEY_TRADING_QUOTE, null)
         val hasStoredChartDays = prefs.contains(KEY_CHART_DAYS)
         val storedChartDays = if (hasStoredChartDays) {
             prefs.getInt(KEY_CHART_DAYS, DEFAULT_CHART_DAYS).takeIf { it != 0 } ?: DEFAULT_CHART_DAYS
@@ -146,6 +171,7 @@ object AppSettingsBootCache {
             themeMode = AppThemeMode.fromStorage(storedTheme),
             language = AppLanguage.fromStorage(storedLang, systemLocale),
             currency = AppCurrency.fromStorage(storedCurrency, systemLocale),
+            tradingQuote = AppTradingQuote.fromStorage(storedTradingQuote),
             selectedChartDays = storedChartDays,
             chartType = AppChartType.fromStorage(storedChartType),
             onboardingCompleted = storedOnboardingCompleted
@@ -155,6 +181,7 @@ object AppSettingsBootCache {
             storedTheme == null ||
             storedLang == null ||
             storedCurrency == null ||
+            storedTradingQuote == null ||
             !hasStoredChartDays ||
             storedChartType == null ||
             !hasOnboardingCompleted
@@ -163,6 +190,7 @@ object AppSettingsBootCache {
                 .putString(KEY_THEME, resolved.themeMode.storageKey)
                 .putString(KEY_LANGUAGE, resolved.language.storageKey)
                 .putString(KEY_CURRENCY, resolved.currency.storageKey)
+                .putString(KEY_TRADING_QUOTE, resolved.tradingQuote.storageKey)
                 .putInt(KEY_CHART_DAYS, resolved.selectedChartDays)
                 .putString(KEY_CHART_TYPE, resolved.chartType.storageKey)
                 .putBoolean(KEY_ONBOARDING_COMPLETED, resolved.onboardingCompleted)
@@ -178,6 +206,7 @@ object AppSettingsBootCache {
             .putString(KEY_THEME, state.themeMode.storageKey)
             .putString(KEY_LANGUAGE, state.language.storageKey)
             .putString(KEY_CURRENCY, state.currency.storageKey)
+            .putString(KEY_TRADING_QUOTE, state.tradingQuote.storageKey)
             .putInt(KEY_CHART_DAYS, state.selectedChartDays)
             .putString(KEY_CHART_TYPE, state.chartType.storageKey)
             .putBoolean(KEY_ONBOARDING_COMPLETED, state.onboardingCompleted)

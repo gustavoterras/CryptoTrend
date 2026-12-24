@@ -152,6 +152,7 @@ fun NavigationGraph(
             val route = backStackEntry.toRoute<Screen.CoinDetail>()
             DetailActivityCompose(
                 id = route.id,
+                tradingQuote = route.tradingQuote,
                 navHostController = navController,
                 onNavigateToPortfolio = {
                     pendingPortfolioSimulatedTab = false
@@ -199,6 +200,16 @@ fun NavigationGraph(
                         )
                     )
                     navController.navigate(Screen.CoinDetail(id = coinId))
+                },
+                onCoinPairClick = { coinId, tradingQuote ->
+                    analyticsTracker.track(
+                        AnalyticsEvent.SelectContent(
+                            contentType = AnalyticsEvent.SelectContent.TYPE_COIN,
+                            itemId = coinId,
+                            source = "portfolio_bot"
+                        )
+                    )
+                    navController.navigate(Screen.CoinDetail(id = coinId, tradingQuote = tradingQuote))
                 },
                 onRequestAiAccess = gateAiWithAd,
                 onOpenSimBotReport = {

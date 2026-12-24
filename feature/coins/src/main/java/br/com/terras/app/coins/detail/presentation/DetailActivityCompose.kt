@@ -126,6 +126,7 @@ import br.com.terras.app.coins.detail.domain.DetailMapperImpl
 import br.com.terras.app.coins.detail.domain.toMarketCoinMetadata
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailPricePercentageVO
+import br.com.terras.app.coins.detail.domain.model.CoinDetailTickerVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
 import br.com.terras.app.coins.detail.domain.model.DataPoint
@@ -196,6 +197,7 @@ import com.bumptech.glide.integration.compose.GlideImage
 fun DetailActivityCompose(
     id: String,
     navHostController: NavHostController,
+    tradingQuote: String? = null,
     viewModel: DetailViewModel = hiltViewModel(),
     whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {},
@@ -346,6 +348,7 @@ fun DetailActivityCompose(
             )
             is SuccessDetail -> OnCoinDetailSuccess(
                 state = state,
+                tradingQuote = tradingQuote,
                 chartDetailState = chartDetailState,
                 newsState = newsState,
                 insightsState = insightsState,
@@ -706,6 +709,7 @@ fun DetailActivityCompose(
 @Composable
 fun OnCoinDetailSuccess(
     state: SuccessDetail,
+    tradingQuote: String? = null,
     chartDetailState: DetailViewModel.DetailState,
     newsState: DetailViewModel.DetailState,
     insightsState: DetailViewModel.DetailState,
@@ -824,7 +828,15 @@ fun OnCoinDetailSuccess(
         mutableStateOf(DetailContentTab.NEWS)
     }
     val quoteCurrency = LocalActiveQuoteCurrency.current
+    val explicitTradingQuote = remember(tradingQuote) {
+        tradingQuote?.trim()?.uppercase(Locale.US)?.takeIf { it == "USDT" || it == "USDC" }
+    }
     val activeCurrency = remember(quoteCurrency) { quoteCurrency.lowercase(Locale.US) }
+    val coinSymbolUpper = remember(state.coin.symbol) { state.coin.symbol.trim().uppercase(Locale.US) }
+    val useTradingPair = explicitTradingQuote != null &&
+        coinSymbolUpper.isNotEmpty() &&
+        !coinSymbolUpper.equals(explicitTradingQuote, ignoreCase = true)
+    val topBarQuote = if (useTradingPair) explicitTradingQuote else quoteCurrency
     val effectiveFxRate = remember(activeCurrency, usdToBrlRate) {
         if (activeCurrency == "brl" && usdToBrlRate != null && usdToBrlRate.isFinite() && usdToBrlRate > 0.0) {
             usdToBrlRate
@@ -836,14 +848,61 @@ fun OnCoinDetailSuccess(
     val moneyLocale = remember(activeCurrency, contentLocale) {
         localeForVsCurrency(activeCurrency, contentLocale)
     }
-    val displayPrice: (Double) -> String = remember(effectiveFxRate, moneyLocale) {
-        { usdPrice -> (usdPrice * effectiveFxRate).formatLivePrice(moneyLocale) }
+    val orderedTickers = remember(state.coin.tickers, useTradingPair, explicitTradingQuote, coinSymbolUpper) {
+        if (!useTradingPair || explicitTradingQuote == null) {
+            state.coin.tickers
+        } else {
+            val expectedPair = "$coinSymbolUpper/$explicitTradingQuote"
+            val exactMatches = state.coin.tickers
+                .filter { it.pairLabel.equals(expectedPair, ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<CoinDetailTickerVO> {
+                        it.marketName.contains("binance", ignoreCase = true)
+                    }.thenByDescending { it.rawVolume24hUsd ?: 0.0 }
+                )
+            val others = state.coin.tickers.filterNot { it.pairLabel.equals(expectedPair, ignoreCase = true) }
+            exactMatches + others
+        }
     }
-    val displayedHeroPrice = remember(state.coin.rawPrice, state.coin.price, effectiveFxRate, moneyLocale) {
-        if (state.coin.rawPrice.isFinite() && state.coin.rawPrice > 0.0) {
-            (state.coin.rawPrice * effectiveFxRate).formatLivePrice(moneyLocale)
+    val matchedPairTickerPrice = remember(orderedTickers, useTradingPair, explicitTradingQuote, coinSymbolUpper) {
+        if (!useTradingPair || explicitTradingQuote == null) {
+            null
+        } else {
+            val expectedPair = "$coinSymbolUpper/$explicitTradingQuote"
+            orderedTickers.firstOrNull {
+                it.pairLabel.equals(expectedPair, ignoreCase = true) &&
+                    (it.rawLastPriceUsd?.isFinite() == true && (it.rawLastPriceUsd ?: 0.0) > 0.0)
+            }?.rawLastPriceUsd
+        }
+    }
+    val heroRawPrice = matchedPairTickerPrice ?: state.coin.rawPrice
+    val tradingFxRate = if (useTradingPair) 1.0 else effectiveFxRate
+    val tradingVsCurrency = if (useTradingPair) "usd" else activeCurrency
+    val tradingMoneyLocale = remember(useTradingPair, moneyLocale) {
+        if (useTradingPair) Locale.US else moneyLocale
+    }
+    val tradingDisplayPrice: (Double) -> String = remember(tradingFxRate, tradingMoneyLocale) {
+        { usdPrice -> (usdPrice * tradingFxRate).formatLivePrice(tradingMoneyLocale) }
+    }
+    val displayedHeroPrice = remember(heroRawPrice, state.coin.price, effectiveFxRate, moneyLocale) {
+        if (heroRawPrice.isFinite() && heroRawPrice > 0.0) {
+            (heroRawPrice * effectiveFxRate).formatLivePrice(moneyLocale)
         } else {
             state.coin.price
+        }
+    }
+    val displayedTradingHeroPrice = remember(heroRawPrice, state.coin.price, tradingFxRate, tradingMoneyLocale) {
+        if (heroRawPrice.isFinite() && heroRawPrice > 0.0) {
+            (heroRawPrice * tradingFxRate).formatLivePrice(tradingMoneyLocale)
+        } else {
+            state.coin.price
+        }
+    }
+    val convertedDisplayHeroPrice = remember(useTradingPair, activeCurrency, effectiveFxRate, displayedHeroPrice) {
+        if (useTradingPair && activeCurrency == "brl" && effectiveFxRate != 1.0 && displayedHeroPrice.isNotBlank()) {
+            displayedHeroPrice
+        } else {
+            null
         }
     }
     val displayedMarketDataList = remember(
@@ -863,6 +922,26 @@ fun OnCoinDetailSuccess(
             )
         } else {
             state.coin.marketDataList
+        }
+    }
+    val tradingMarketDataList = remember(
+        useTradingPair,
+        state.coin.rawMarketData,
+        displayedMarketDataList,
+        tradingFxRate,
+        tradingMoneyLocale,
+        contentLocale
+    ) {
+        val raw = state.coin.rawMarketData
+        if (useTradingPair && raw != null) {
+            DetailMapperImpl.buildMarketDataList(
+                raw = raw,
+                fxRate = tradingFxRate,
+                moneyLocale = tradingMoneyLocale,
+                contentLocale = contentLocale
+            )
+        } else {
+            displayedMarketDataList
         }
     }
 
@@ -926,31 +1005,31 @@ fun OnCoinDetailSuccess(
                     R.string.simbot_snackbar_trade_armed,
                     event.symbol.uppercase(Locale.US),
                     event.direction.name,
-                    event.entryPrice.formatLivePrice(moneyLocale)
+                    event.entryPrice.formatLivePrice(tradingMoneyLocale)
                 )
                 is SimBotNotificationEvent.TradeReplaced -> context.getString(
                     R.string.simbot_snackbar_trade_replaced,
                     event.symbol.uppercase(Locale.US),
                     event.direction.name,
-                    event.oldEntryPrice.formatLivePrice(moneyLocale),
-                    event.newEntryPrice.formatLivePrice(moneyLocale)
+                    event.oldEntryPrice.formatLivePrice(tradingMoneyLocale),
+                    event.newEntryPrice.formatLivePrice(tradingMoneyLocale)
                 )
                 is SimBotNotificationEvent.TradeOpened -> context.getString(
                     R.string.simbot_snackbar_trade_opened,
                     event.symbol.uppercase(Locale.US),
                     event.direction.name,
-                    event.entryPrice.formatLivePrice(moneyLocale)
+                    event.entryPrice.formatLivePrice(tradingMoneyLocale)
                 )
                 is SimBotNotificationEvent.TradeTp1Hit -> context.getString(
                     R.string.simbot_snackbar_trade_tp1,
                     event.symbol.uppercase(Locale.US),
-                    event.price.formatLivePrice(moneyLocale)
+                    event.price.formatLivePrice(tradingMoneyLocale)
                 )
                 is SimBotNotificationEvent.TradeClosed -> context.getString(
                     R.string.simbot_snackbar_trade_closed,
                     event.symbol.uppercase(Locale.US),
                     event.reason.name,
-                    String.format(Locale.US, "%+.2f USD", event.pnlUsd)
+                    String.format(Locale.US, "%+.2f %s", event.pnlUsd, explicitTradingQuote ?: "USD")
                 )
                 is SimBotNotificationEvent.DailyLossLimitReached -> context.getString(
                     R.string.simbot_snackbar_daily_loss_limit,
@@ -990,22 +1069,22 @@ fun OnCoinDetailSuccess(
     var selectedCandleIndex by remember(isBarChart, currentSelectedDays, state.coin.symbol) {
         mutableStateOf<Int?>(null)
     }
-    val volume24h = remember(displayedMarketDataList) {
-        displayedMarketDataList
+    val volume24h = remember(tradingMarketDataList) {
+        tradingMarketDataList
             .firstOrNull { it.first == "Trading Volume 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
             ?: "-"
     }
-    val highPrice24h = remember(displayedMarketDataList) {
-        displayedMarketDataList
+    val highPrice24h = remember(tradingMarketDataList) {
+        tradingMarketDataList
             .firstOrNull { it.first == "Highest Price 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
             ?: "-"
     }
-    val lowPrice24h = remember(displayedMarketDataList) {
-        displayedMarketDataList
+    val lowPrice24h = remember(tradingMarketDataList) {
+        tradingMarketDataList
             .firstOrNull { it.first == "Lowest Price 24h" }
             ?.second
             ?.takeIf { it.isNotBlank() }
@@ -1014,13 +1093,13 @@ fun OnCoinDetailSuccess(
     val change24h = remember(state.coin.priceChangePercentageList) {
         state.coin.priceChangePercentageList.firstOrNull()?.priceChangeValue.orEmpty()
     }
-    val referencePrice = remember(chartDetailState, displayedHeroPrice, effectiveFxRate, moneyLocale) {
+    val referencePrice = remember(chartDetailState, displayedTradingHeroPrice, tradingFxRate, tradingMoneyLocale) {
         val firstPoint = (chartDetailState as? SuccessChart)?.chart?.chartData?.firstOrNull()
         when {
             firstPoint != null && firstPoint.y.isFinite() && firstPoint.y > 0.0 ->
-                (firstPoint.y * effectiveFxRate).formatLivePrice(moneyLocale)
+                (firstPoint.y * tradingFxRate).formatLivePrice(tradingMoneyLocale)
             firstPoint != null && !firstPoint.yLabel.isNullOrBlank() -> firstPoint.yLabel.orEmpty()
-            else -> displayedHeroPrice
+            else -> displayedTradingHeroPrice
         }
     }
 
@@ -1046,7 +1125,7 @@ fun OnCoinDetailSuccess(
                             .clip(CircleShape)
                     )
                     Text(
-                        text = "${state.coin.symbol.uppercase()}/$quoteCurrency",
+                        text = "${state.coin.symbol.uppercase()}/$topBarQuote",
                         style = TopBarTitleTextStyle,
                         color = MaterialTheme.colorScheme.surface,
                         maxLines = 1,
@@ -1182,9 +1261,9 @@ fun OnCoinDetailSuccess(
                         HeroPriceDisplay(
                             symbol = state.coin.symbol,
                             name = state.coin.name,
-                            rawPrice = state.coin.rawPrice,
-                            effectiveFxRate = effectiveFxRate,
-                            displayedHeroPrice = displayedHeroPrice
+                            rawPrice = heroRawPrice,
+                            effectiveFxRate = tradingFxRate,
+                            displayedHeroPrice = displayedTradingHeroPrice
                         )
 
                         Row(
@@ -1198,7 +1277,7 @@ fun OnCoinDetailSuccess(
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1224,6 +1303,17 @@ fun OnCoinDetailSuccess(
                                             color = state.coin.trendColor.textColor
                                         )
                                     }
+                                }
+                                if (convertedDisplayHeroPrice != null) {
+                                    Text(
+                                        text = "≈ $convertedDisplayHeroPrice",
+                                        style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("detail_hero_display_currency_equiv")
+                                    )
                                 }
                                 if (updatedTimeLabel != null) {
                                     Text(
@@ -1576,9 +1666,9 @@ fun OnCoinDetailSuccess(
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
                                         wallsData = wallsOverlay,
-                                        fxRate = effectiveFxRate,
-                                        priceLocale = moneyLocale,
-                                        vsCurrency = activeCurrency,
+                                        fxRate = tradingFxRate,
+                                        priceLocale = tradingMoneyLocale,
+                                        vsCurrency = tradingVsCurrency,
                                         modifier = Modifier.padding(
                                             bottom = if (
                                                 indicatorOverlay != null ||
@@ -1632,9 +1722,9 @@ fun OnCoinDetailSuccess(
                                                 isLoadingOlderHistory = isLoadingOlderChartHistory,
                                                 hasMoreOlderHistory = hasMoreOlderChartHistory,
                                                 onLoadOlderHistory = onLoadOlderChartHistory,
-                                                fxRate = effectiveFxRate,
-                                                priceLocale = moneyLocale,
-                                                vsCurrency = activeCurrency
+                                                fxRate = tradingFxRate,
+                                                priceLocale = tradingMoneyLocale,
+                                                vsCurrency = tradingVsCurrency
                                             )
                                         } else {
                                             LineChartCompose(
@@ -1660,9 +1750,9 @@ fun OnCoinDetailSuccess(
                                                 isLoadingOlderHistory = isLoadingOlderChartHistory,
                                                 hasMoreOlderHistory = hasMoreOlderChartHistory,
                                                 onLoadOlderHistory = onLoadOlderChartHistory,
-                                                fxRate = effectiveFxRate,
-                                                priceLocale = moneyLocale,
-                                                vsCurrency = activeCurrency
+                                                fxRate = tradingFxRate,
+                                                priceLocale = tradingMoneyLocale,
+                                                vsCurrency = tradingVsCurrency
                                             )
                                         }
                                     }
@@ -1814,7 +1904,7 @@ fun OnCoinDetailSuccess(
                                 }
 
                                 WhereToTradeSection(
-                                    tickers = state.coin.tickers,
+                                    tickers = orderedTickers,
                                     onTickerClick = onArticleClick,
                                     fxRate = effectiveFxRate,
                                     priceLocale = moneyLocale
@@ -1851,9 +1941,9 @@ fun OnCoinDetailSuccess(
                             TradingConfluenceSection(
                                 result = confluenceResult,
                                 onHelpClick = { activeHelpTopic = it },
-                                priceFormatter = displayPrice,
-                                fxRate = effectiveFxRate,
-                                vsCurrency = activeCurrency,
+                                priceFormatter = tradingDisplayPrice,
+                                fxRate = tradingFxRate,
+                                vsCurrency = tradingVsCurrency,
                                 timelineEvents = timelineEvents,
                                 scoreHistory = confluenceSession.scoreHistory,
                                 timeframeLabel = activeTimeframeLabel
@@ -1893,9 +1983,9 @@ fun OnCoinDetailSuccess(
                                 onSelectOrderBookMultiplier = onSelectOrderBookMultiplier,
                                 onHelpClick = { activeHelpTopic = it },
                                 embeddedInTab = true,
-                                fxRate = effectiveFxRate,
-                                priceLocale = moneyLocale,
-                                vsCurrency = activeCurrency
+                                fxRate = tradingFxRate,
+                                priceLocale = tradingMoneyLocale,
+                                vsCurrency = tradingVsCurrency
                             )
                         }
                     }

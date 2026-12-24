@@ -324,12 +324,29 @@ class DetailMapperImpl @Inject constructor() : DetailMapper {
     ): List<CoinDetailTickerVO> {
         if (tickers.isNullOrEmpty()) return emptyList()
 
-        return tickers
+        val validTickers = tickers
             .asSequence()
             .filter { it.isStale != true && it.isAnomaly != true }
             .filter { !it.market?.name.isNullOrBlank() && !it.base.isNullOrBlank() && !it.target.isNullOrBlank() }
             .sortedByDescending { it.convertedVolume?.get("usd") ?: it.volume ?: 0.0 }
-            .take(20)
+            .toList()
+
+        val selectedTickers = buildList {
+            val seen = mutableSetOf<String>()
+            fun addUnique(ticker: CoinDetailTickerResponse) {
+                val key = "${ticker.market?.name.orEmpty().trim().lowercase(Locale.US)}|" +
+                    "${ticker.base.orEmpty().trim().uppercase(Locale.US)}/" +
+                    ticker.target.orEmpty().trim().uppercase(Locale.US)
+                if (seen.add(key)) {
+                    add(ticker)
+                }
+            }
+            validTickers.take(20).forEach(::addUnique)
+            validTickers.filter { it.target.equals("USDT", ignoreCase = true) }.take(5).forEach(::addUnique)
+            validTickers.filter { it.target.equals("USDC", ignoreCase = true) }.take(5).forEach(::addUnique)
+        }
+
+        return selectedTickers
             .map { ticker ->
                 val marketName = ticker.market?.name.orEmpty().trim()
                 val pairLabel = "${ticker.base.orEmpty().uppercase()}/${ticker.target.orEmpty().uppercase()}"

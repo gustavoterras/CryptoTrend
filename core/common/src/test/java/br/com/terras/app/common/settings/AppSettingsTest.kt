@@ -123,4 +123,13 @@ class AppSettingsTest {
             assertEquals("usd", currency)
         }
     }
+
+    @Test
+    fun `trading quote fromStorage resolves USDT and USDC and defaults to USDT`() {
+        assertEquals(AppTradingQuote.USDT, AppTradingQuote.fromStorage("usdt"))
+        assertEquals(AppTradingQuote.USDC, AppTradingQuote.fromStorage("USDC"))
+        assertEquals(AppTradingQuote.USDC, AppTradingQuote.fromStorage(" usdc "))
+        assertEquals(AppTradingQuote.USDT, AppTradingQuote.fromStorage(null))
+        assertEquals(AppTradingQuote.USDT, AppTradingQuote.fromStorage("brl"))
+    }
 }

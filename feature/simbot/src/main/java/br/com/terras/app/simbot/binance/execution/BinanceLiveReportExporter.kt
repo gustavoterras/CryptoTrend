@@ -73,6 +73,8 @@ object BinanceLiveReportExporter {
             append("    \"healthDetail\": ${nullableString(healthDetail)},\n")
             append("    \"freeUsdt\": ${fmt(snapshot?.freeUsdt ?: 0.0)},\n")
             append("    \"lockedUsdt\": ${fmt(snapshot?.lockedUsdt ?: 0.0)},\n")
+            append("    \"freeQuote\": ${fmt(snapshot?.activeFreeQuote ?: 0.0)},\n")
+            append("    \"lockedQuote\": ${fmt(snapshot?.activeLockedQuote ?: 0.0)},\n")
             append("    \"trackedCoins\": $trackedSymbolsJson,\n")
             append("    \"activeTradesCount\": $activeTradesCount,\n")
             append("    \"openPositionsCount\": $openPositionsCount,\n")

@@ -6,6 +6,7 @@ import br.com.terras.app.coingecko.fx.NoOpUsdFxRateService
 import br.com.terras.app.coingecko.fx.UsdFxRateService
 import br.com.terras.app.common.settings.AppCurrency
 import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.AppTradingQuote
 import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.market.network.MarketCoinCatalogService
@@ -14,7 +15,7 @@ import br.com.terras.app.simbot.binance.execution.BinanceLiveReportExporter
 import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
-import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
@@ -86,6 +87,13 @@ class BinanceLiveViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SimDisplayCurrency.USD
     )
+
+    val tradingQuote: StateFlow<AppTradingQuote> = settingsRepository.tradingQuoteFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppTradingQuote.USDT
+        )
 
     private val _verificationState = MutableStateFlow<BinanceVerificationUiState>(BinanceVerificationUiState.Idle)
     val verificationState: StateFlow<BinanceVerificationUiState> = _verificationState.asStateFlow()
@@ -234,6 +242,7 @@ class BinanceLiveViewModel @Inject constructor(
         maxCapitalInDisplayCurrency: Double,
         profile: SimBotRiskProfile,
         trackedCoins: List<MarketCoinTarget> = emptyList(),
+        quoteAsset: BinanceQuoteAsset = BinanceQuoteAsset.USDT,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -245,7 +254,8 @@ class BinanceLiveViewModel @Inject constructor(
                 secretRaw = secretRaw,
                 maxAllocatedCapitalUsd = capUsd,
                 profile = profile,
-                trackedCoins = trackedCoins
+                trackedCoins = trackedCoins,
+                quoteAsset = quoteAsset
             )
             _isBusyAction.value = false
             result.onSuccess {
@@ -287,6 +297,14 @@ class BinanceLiveViewModel @Inject constructor(
     fun updateTrackedCoins(coins: List<MarketCoinTarget>) {
         viewModelScope.launch {
             coordinator.updateTrackedCoins(coins)
+        }
+    }
+
+    fun updateQuoteAsset(quoteAsset: BinanceQuoteAsset) {
+        viewModelScope.launch {
+            _isBusyAction.value = true
+            coordinator.updateQuoteAsset(quoteAsset)
+            _isBusyAction.value = false
         }
     }
 

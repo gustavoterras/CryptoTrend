@@ -873,7 +873,8 @@
     <string name="drawer_currency_usd_symbol">$</string>
     <string name="drawer_currency_brl">BRL</string>
     <string name="drawer_currency_brl_symbol">R$</string>
-    <string name="drawer_footer_independent_hint">Idioma e moeda funcionam de forma independente em Mercado, Gráficos, Alertas e Portfólio.</string>
+    <string name="drawer_footer_independent_hint">Idioma e moeda funcionam de forma independente no app.</string>
+    <string name="coin_picker_pair_cd">Par de operação: %1$s</string>
 
     <!-- Fluxo Executado (CVD) -->
     <string name="whale_tape_title">Fluxo Executado (CVD)</string>
@@ -1198,7 +1199,7 @@
     <string name="binance_emergency_zone_title">Zona de emergência</string>
     <string name="binance_emergency_close_all">Encerrar tudo a mercado</string>
     <string name="binance_emergency_close_confirm_title">Encerrar todas as posições agora?</string>
-    <string name="binance_emergency_close_confirm_body">Isso pausa o bot, cancela ordens OCO abertas e envia MARKET SELL para os saldos Spot diferentes de USDT.</string>
+    <string name="binance_emergency_close_confirm_body">Isso pausa o bot, cancela ordens OCO abertas e envia MARKET SELL para os saldos Spot diferentes de USDT e USDC.</string>
     <string name="binance_emergency_close_confirm_cta">Confirmar venda a mercado</string>
     <string name="binance_revoke_vault">Revogar e apagar cofre</string>
     <string name="binance_revoke_confirm_title">Apagar o cofre local da Binance?</string>
@@ -1243,7 +1244,8 @@
     <string name="binance_wizard_step_3_title">Escolha as criptomoedas</string>
     <string name="binance_wizard_step_4_title">Perfil de risco e capital máx.</string>
     <string name="binance_selected_waiting_entry">Monitorando · aguardando entrada</string>
-    <string name="binance_wizard_free_usdt">Saldo USDT livre na Binance</string>
+    <string name="binance_quote_asset_title">Moeda de operação</string>
+    <string name="binance_wizard_free_usdt">Saldo %1$s livre na Binance</string>
     <string name="binance_wizard_cap_label">Capital máximo do bot (%1$s)</string>
     <string name="binance_wizard_cap_hint">Digite o limite desejado</string>
     <string name="binance_wizard_risk_ack">Entendo que as ordens usam saldo real na Binance Spot (apenas LONG) com proteção OCO no servidor.</string>
@@ -1261,8 +1263,8 @@
     <string name="binance_report_signature_label">Assinatura</string>
     <string name="binance_report_last_sync_label">Última sincronização</string>
     <string name="binance_report_never_synced">Ainda não sincronizado</string>
-    <string name="binance_report_free_usdt_label">USDT livre</string>
-    <string name="binance_report_locked_usdt_label">Em ordens (USDT)</string>
+    <string name="binance_report_free_usdt_label">%1$s livre</string>
+    <string name="binance_report_locked_usdt_label">Em ordens (%1$s)</string>
     <string name="binance_report_active_orders_label">Atividade ao vivo</string>
     <string name="binance_report_active_orders_value">%1$d pos · %2$d ordens · %3$d OCO</string>
     <string name="binance_report_monitored_coins_label">Moedas monitoradas</string>

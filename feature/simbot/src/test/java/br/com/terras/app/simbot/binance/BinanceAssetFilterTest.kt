@@ -1,9 +1,14 @@
 package br.com.terras.app.simbot.binance
 
+import br.com.terras.app.common.settings.AppTradingQuote
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.execution.BinanceAssetBalanceUi
 import br.com.terras.app.simbot.binance.execution.BinanceAssetFilter
+import br.com.terras.app.simbot.binance.execution.BinanceLiveAccountSnapshot
 import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
+import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
+import br.com.terras.app.simbot.binance.vault.toBinanceQuoteAsset
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimTradeCloseReason
 import br.com.terras.app.simbot.domain.SimTradeDirection
@@ -105,5 +110,50 @@ class BinanceAssetFilterTest {
         val balances = listOf(BinanceAssetBalanceUi("DOGE", free = 10.0, locked = 0.0))
         assertTrue(BinanceAssetFilter.filterRelevantSymbols(emptyList(), emptyList()).isEmpty())
         assertTrue(BinanceAssetFilter.filterBalances(balances, emptyList(), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `filter supports USDC pairs and excludes USDC cash reserve`() {
+        val tracked = listOf(
+            MarketCoinTarget(coinId = "ethereum", symbol = "ETH", name = "Ethereum", imageUrl = ""),
+            MarketCoinTarget(coinId = "usd-coin", symbol = "USDC", name = "USD Coin", imageUrl = "")
+        )
+        assertEquals(setOf("ETH"), BinanceAssetFilter.filterRelevantSymbols(tracked, emptyList()))
+
+        val orders = listOf(
+            BinanceOrderResponse(symbol = "ETHUSDC", orderId = 10L, clientOrderId = "c", status = "NEW", type = "LIMIT", side = "BUY", price = "3000", origQty = "0.1"),
+            BinanceOrderResponse(symbol = "DOGEUSDC", orderId = 11L, clientOrderId = "d", status = "NEW", type = "LIMIT", side = "BUY", price = "0.2", origQty = "100")
+        )
+        val filtered = BinanceAssetFilter.filterOrdersBySymbols(orders, setOf("ETH"))
+        assertEquals(1, filtered.size)
+        assertEquals("ETHUSDC", filtered.first().symbol)
+    }
+
+    @Test
+    fun `verification suggests USDC when only USDC balance exists and snapshot resolves active quote`() {
+        val onlyUsdc = BinanceKeyVerificationResult(freeUsdtBalance = 0.0, freeUsdcBalance = 42.5)
+        assertEquals(BinanceQuoteAsset.USDC, onlyUsdc.suggestedQuoteAsset())
+        assertEquals(42.5, onlyUsdc.freeBalanceFor(BinanceQuoteAsset.USDC), 1e-6)
+
+        val both = BinanceKeyVerificationResult(freeUsdtBalance = 17.0, freeUsdcBalance = 42.5)
+        assertEquals(BinanceQuoteAsset.USDT, both.suggestedQuoteAsset())
+
+        val usdcSnapshot = BinanceLiveAccountSnapshot(
+            quoteAsset = BinanceQuoteAsset.USDC.symbol,
+            freeUsdt = 10.0,
+            lockedUsdt = 2.0,
+            freeUsdc = 75.0,
+            lockedUsdc = 5.0
+        )
+        assertEquals(75.0, usdcSnapshot.activeFreeQuote, 1e-6)
+        assertEquals(5.0, usdcSnapshot.activeLockedQuote, 1e-6)
+    }
+
+    @Test
+    fun `global AppTradingQuote maps losslessly to and from BinanceQuoteAsset`() {
+        assertEquals(BinanceQuoteAsset.USDT, AppTradingQuote.USDT.toBinanceQuoteAsset())
+        assertEquals(BinanceQuoteAsset.USDC, AppTradingQuote.USDC.toBinanceQuoteAsset())
+        assertEquals(AppTradingQuote.USDT, BinanceQuoteAsset.USDT.toAppTradingQuote())
+        assertEquals(AppTradingQuote.USDC, BinanceQuoteAsset.USDC.toAppTradingQuote())
     }
 }

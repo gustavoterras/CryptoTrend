@@ -188,6 +188,7 @@ fun PortfolioActivityCompose(
     onConsumeRequestedSimulatedTab: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
     onCoinClick: (String) -> Unit,
+    onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
     onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
     onOpenSimBotReport: () -> Unit = {},
     onOpenBinanceReport: () -> Unit = {}
@@ -242,6 +243,7 @@ fun PortfolioActivityCompose(
         onConsumeRequestedSimulatedTab = onConsumeRequestedSimulatedTab,
         onIntent = onIntent,
         onCoinClick = onCoinClick,
+        onCoinPairClick = onCoinPairClick,
         onOpenAiAnalysis = onOpenAiAnalysis,
         onOpenComparison = onOpenComparison,
         onStartEmptyImport = onStartEmptyImport,
@@ -423,6 +425,7 @@ fun PortfolioScreenContent(
     uiState: PortfolioUiState,
     onIntent: (PortfolioIntent) -> Unit,
     onCoinClick: (String) -> Unit,
+    onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
     onOpenAiAnalysis: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
     isAddTransactionOpen: Boolean = false,
@@ -615,6 +618,7 @@ fun PortfolioScreenContent(
                         showBinanceControlSheet = false
                     },
                     onCoinClick = onCoinClick,
+                    onCoinPairClick = onCoinPairClick,
                     coinAvatar = { imageUrl, symbol, sizeDp ->
                         CoinAvatar(
                             imageUrl = imageUrl,
@@ -628,6 +632,7 @@ fun PortfolioScreenContent(
                     topPadding = innerPadding.calculateTopPadding(),
                     onOpenReport = onOpenSimBotReport,
                     onCoinClick = onCoinClick,
+                    onCoinPairClick = onCoinPairClick,
                     showSettingsSheet = showSimBotSettingsSheet,
                     onDismissSettingsSheet = { showSimBotSettingsSheet = false },
                     coinAvatar = { imageUrl, symbol, sizeDp ->

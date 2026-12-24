@@ -1,5 +1,6 @@
 package br.com.terras.app.simbot.binance.vault
 
+import br.com.terras.app.common.settings.AppTradingQuote
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 
@@ -38,6 +39,28 @@ class BinanceCredentials(
     override fun toString(): String = "BinanceCredentials(signatureType=$signatureType, key=****${apiKey.takeLast(4)})"
 }
 
+enum class BinanceQuoteAsset(val symbol: String) {
+    USDT("USDT"),
+    USDC("USDC");
+
+    fun toAppTradingQuote(): AppTradingQuote = when (this) {
+        USDT -> AppTradingQuote.USDT
+        USDC -> AppTradingQuote.USDC
+    }
+
+    companion object {
+        val supportedSymbols: Set<String> = entries.map { it.symbol }.toSet()
+
+        fun fromStorage(raw: String?): BinanceQuoteAsset =
+            entries.firstOrNull { it.symbol.equals(raw?.trim(), ignoreCase = true) } ?: USDT
+    }
+}
+
+fun AppTradingQuote.toBinanceQuoteAsset(): BinanceQuoteAsset = when (this) {
+    AppTradingQuote.USDT -> BinanceQuoteAsset.USDT
+    AppTradingQuote.USDC -> BinanceQuoteAsset.USDC
+}
+
 data class BinanceKeyVerificationResult(
     val clockSynced: Boolean = false,
     val serverTimeOffsetMs: Long = 0L,
@@ -46,6 +69,7 @@ data class BinanceKeyVerificationResult(
     val internalTransferDisabled: Boolean = false,
     val marginDisabled: Boolean = false,
     val freeUsdtBalance: Double = 0.0,
+    val freeUsdcBalance: Double = 0.0,
     val rejectionReason: String? = null
 ) {
     val isApprovedForLiveSpot: Boolean
@@ -55,6 +79,18 @@ data class BinanceKeyVerificationResult(
             internalTransferDisabled &&
             marginDisabled &&
             rejectionReason == null
+
+    fun freeBalanceFor(quoteAsset: BinanceQuoteAsset): Double = when (quoteAsset) {
+        BinanceQuoteAsset.USDT -> freeUsdtBalance
+        BinanceQuoteAsset.USDC -> freeUsdcBalance
+    }
+
+    fun suggestedQuoteAsset(): BinanceQuoteAsset =
+        if (freeUsdtBalance <= 0.0 && freeUsdcBalance > 0.0) {
+            BinanceQuoteAsset.USDC
+        } else {
+            BinanceQuoteAsset.USDT
+        }
 }
 
 data class BinanceVaultState(
@@ -64,14 +100,17 @@ data class BinanceVaultState(
     val permissionsVerifiedAtMillis: Long? = null,
     val withdrawalsDisabledConfirmed: Boolean = false,
     val maxAllocatedCapitalUsd: Double = 0.0,
-    val quoteAsset: String = "USDT",
+    val quoteAsset: String = BinanceQuoteAsset.USDT.symbol,
     val profile: SimBotRiskProfile = SimBotRiskProfile.MODERATE,
     val isLiveBotActive: Boolean = false,
     val riskAckAcceptedAtMillis: Long? = null,
     val lastReconciledAtMillis: Long? = null,
     val lastPauseReason: String? = null,
     val trackedCoins: List<MarketCoinTarget> = emptyList()
-)
+) {
+    val resolvedQuoteAsset: BinanceQuoteAsset
+        get() = BinanceQuoteAsset.fromStorage(quoteAsset)
+}
 
 sealed interface BinanceHealthStatus {
     data object Disconnected : BinanceHealthStatus

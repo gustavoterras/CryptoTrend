@@ -95,6 +95,7 @@ fun BinancePortfolioContent(
     onVaultRevoked: () -> Unit,
     modifier: Modifier = Modifier,
     onCoinClick: (String) -> Unit = {},
+    onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
     viewModel: BinanceLiveViewModel = hiltViewModel()
 ) {
@@ -137,8 +138,9 @@ fun BinancePortfolioContent(
         return
     }
 
-    val freeUsdt = snapshot?.freeUsdt ?: 0.0
-    val lockedUsdt = snapshot?.lockedUsdt ?: 0.0
+    val activeQuoteSymbol = vaultState.resolvedQuoteAsset.symbol
+    val freeUsdt = snapshot?.activeFreeQuote ?: 0.0
+    val lockedUsdt = snapshot?.activeLockedQuote ?: 0.0
     val openPositions = remember(liveTrades) {
         liveTrades.filter { it.status.isPositionOpen }
     }
@@ -254,6 +256,7 @@ fun BinancePortfolioContent(
                     BinanceAllocationSection(
                         freeUsdt = freeUsdt,
                         lockedUsdt = lockedUsdt,
+                        quoteSymbol = activeQuoteSymbol,
                         openPositions = openPositions,
                         totalEquity = totalEquity,
                         selectedSliceId = selectedSliceId,
@@ -281,9 +284,10 @@ fun BinancePortfolioContent(
                             trade = trade,
                             currentPrice = trade.lastObservedPrice,
                             isHighlighted = selectedSliceId == trade.coinId,
-                            onClick = { onCoinClick(trade.coinId) },
+                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             coinAvatar = coinAvatar,
-                            displayCurrency = displayCurrency
+                            displayCurrency = displayCurrency,
+                            quoteSymbol = activeQuoteSymbol
                         )
                         if (index != openPositions.lastIndex) {
                             HorizontalDivider(
@@ -310,9 +314,10 @@ fun BinancePortfolioContent(
                             trade = trade,
                             currentPrice = trade.lastObservedPrice,
                             displayCurrency = displayCurrency,
-                            onClick = { onCoinClick(trade.coinId) },
+                            quoteSymbol = activeQuoteSymbol,
+                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             onClose = {
-                                viewModel.cancelOrder("${trade.coinSymbol.uppercase(Locale.US)}USDT", "CTL_${trade.id}")
+                                viewModel.cancelOrder("${trade.coinSymbol.uppercase(Locale.US)}$activeQuoteSymbol", "CTL_${trade.id}")
                             }
                         )
                         if (trade.status.isPositionOpen) {
@@ -324,7 +329,8 @@ fun BinancePortfolioContent(
                             SimProtectiveStopOrderRow(
                                 trade = trade,
                                 displayCurrency = displayCurrency,
-                                onClick = { onCoinClick(trade.coinId) }
+                                quoteSymbol = activeQuoteSymbol,
+                                onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                             )
                         }
                         if (index != activeTrades.lastIndex || filteredOcos.isNotEmpty() || filteredOpenOrders.isNotEmpty()) {
@@ -391,7 +397,8 @@ fun BinancePortfolioContent(
                             coinImageUrl = trade.coinImageUrl.ifBlank { coinImagesById[trade.coinId].orEmpty() },
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency,
-                            onClick = { onCoinClick(trade.coinId) }
+                            quoteSymbol = activeQuoteSymbol,
+                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                         )
                         if (index != historyTrades.lastIndex) {
                             HorizontalDivider(
@@ -429,6 +436,7 @@ fun BinancePortfolioContent(
                 viewModel.resetCoinSearch()
             },
             onSelectProfile = viewModel::updateProfile,
+            onSelectQuoteAsset = viewModel::updateQuoteAsset,
             coinAvatar = coinAvatar,
             onReconcileNow = viewModel::reconcileNow,
             onToggleActive = viewModel::toggleLiveEntries,
@@ -515,7 +523,9 @@ private fun BinanceAccountSummaryHeader(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    SimBadgePill(text = stringResource(R.string.binance_badge_spot_long))
+                    SimBadgePill(
+                        text = "${stringResource(R.string.binance_badge_spot_long)} · ${vaultState.resolvedQuoteAsset.symbol}"
+                    )
                 }
                 OdometerText(
                     text = displayedBalance,
@@ -675,6 +685,7 @@ private fun BinanceMetricInlineRow(
 private fun BinanceAllocationSection(
     freeUsdt: Double,
     lockedUsdt: Double,
+    quoteSymbol: String,
     openPositions: List<SimulatedTrade>,
     totalEquity: Double,
     selectedSliceId: String?,
@@ -684,7 +695,7 @@ private fun BinanceAllocationSection(
     val palette = portfolioChartPalette()
     val ordersSliceColor = MaterialTheme.colorScheme.inversePrimary
     val cashLabel = stringResource(R.string.simbot_allocation_cash_label)
-    val cashSymbol = stringResource(R.string.simbot_allocation_cash_symbol)
+    val cashSymbol = quoteSymbol.ifBlank { stringResource(R.string.simbot_allocation_cash_symbol) }
     val ordersLabel = stringResource(R.string.simbot_allocation_orders_label)
     val ordersSymbol = stringResource(R.string.simbot_allocation_orders_symbol)
 

@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -153,7 +154,10 @@ internal fun SimBotCoinPickerStepContent(
     onToggleCoin: (MarketCoinTarget) -> Unit,
     onConfirm: () -> Unit,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quoteOptions: List<String> = emptyList(),
+    selectedQuote: String? = null,
+    onQuoteSelect: ((String) -> Unit)? = null
 ) {
     val selectedIds = remember(selectedCoins) {
         selectedCoins.map { it.coinId.lowercase(Locale.US) }.toSet()
@@ -161,6 +165,8 @@ internal fun SimBotCoinPickerStepContent(
     val safeMaxSelection = maxSelection.coerceAtLeast(1)
     val isOverLimit = selectedCoins.size > safeMaxSelection
     val isLimitReached = selectedCoins.size >= safeMaxSelection
+    val showQuoteSelector = quoteOptions.isNotEmpty() && onQuoteSelect != null
+    val activeQuote = selectedQuote?.takeIf { it.isNotBlank() } ?: quoteOptions.firstOrNull().orEmpty()
 
     Column(modifier = modifier.fillMaxWidth()) {
         RippleTextField(
@@ -257,38 +263,55 @@ internal fun SimBotCoinPickerStepContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(if (showQuoteSelector) 2.dp else 6.dp))
 
-        Text(
-            text = when {
-                isOverLimit -> stringResource(
-                    R.string.simbot_coin_limit_exceeded_settings,
-                    safeMaxSelection,
-                    selectedCoins.size
-                )
-                isLimitReached -> stringResource(
-                    R.string.simbot_coin_limit_reached,
-                    selectedCoins.size,
-                    safeMaxSelection
-                )
-                else -> stringResource(
-                    R.string.simbot_coin_limit_counter,
-                    selectedCoins.size,
-                    safeMaxSelection
-                )
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = when {
-                isOverLimit -> MaterialTheme.colorScheme.error
-                isLimitReached -> MaterialTheme.colorScheme.inversePrimary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("simbot_coin_limit_label")
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = when {
+                    isOverLimit -> stringResource(
+                        R.string.simbot_coin_limit_exceeded_settings,
+                        safeMaxSelection,
+                        selectedCoins.size
+                    )
+                    isLimitReached -> stringResource(
+                        R.string.simbot_coin_limit_reached,
+                        selectedCoins.size,
+                        safeMaxSelection
+                    )
+                    else -> stringResource(
+                        R.string.simbot_coin_limit_counter,
+                        selectedCoins.size,
+                        safeMaxSelection
+                    )
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                    isOverLimit -> MaterialTheme.colorScheme.error
+                    isLimitReached -> MaterialTheme.colorScheme.inversePrimary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = if (showQuoteSelector) 8.dp else 0.dp)
+                    .testTag("simbot_coin_limit_label")
+            )
 
-        Spacer(modifier = Modifier.height(8.dp))
+            if (showQuoteSelector) {
+                MinimalQuotePairToggle(
+                    options = quoteOptions,
+                    selectedOption = activeQuote,
+                    onSelect = onQuoteSelect
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (showQuoteSelector) 2.dp else 8.dp))
 
         when {
             isLoading && results.isEmpty() -> {
@@ -347,6 +370,77 @@ internal fun SimBotCoinPickerStepContent(
                 .testTag(confirmButtonTestTag),
             onClick = onConfirm
         )
+    }
+}
+
+@Composable
+private fun MinimalQuotePairToggle(
+    options: List<String>,
+    selectedOption: String,
+    onSelect: (String) -> Unit
+) {
+    val pairCd = stringResource(R.string.coin_picker_pair_cd, selectedOption)
+    Row(
+        modifier = Modifier
+            .semantics { contentDescription = pairCd }
+            .testTag("coin_picker_pair_selector"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEach { option ->
+            val isSelected = option.equals(selectedOption, ignoreCase = true)
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.14f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(160),
+                label = "CoinPickerQuoteBg_$option"
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                animationSpec = tween(160),
+                label = "CoinPickerQuoteBorder_$option"
+            )
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(
+                        role = Role.RadioButton,
+                        onClick = { if (!isSelected) onSelect(option) }
+                    )
+                    .testTag("coin_picker_quote_${option.lowercase(Locale.US)}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(bgColor)
+                        .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = option,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.scrim
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }
 

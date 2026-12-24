@@ -84,8 +84,10 @@ import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
 import br.com.terras.app.simbot.binance.vault.DeviceAuthHelper
 import br.com.terras.app.simbot.binance.vault.Ed25519BinanceSigner
+import br.com.terras.app.simbot.binance.vault.toBinanceQuoteAsset
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import java.util.Locale
@@ -103,6 +105,7 @@ fun BinanceVaultWizardSheet(
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val verificationState by viewModel.verificationState.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val globalTradingQuote by viewModel.tradingQuote.collectAsStateWithLifecycle()
     val coinPickerState by viewModel.coinPickerState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
 
@@ -118,10 +121,34 @@ fun BinanceVaultWizardSheet(
     var generatedPublicKeyPem by remember { mutableStateOf("") }
     var publicKeyCopied by remember { mutableStateOf(false) }
     var selectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
+    var selectedQuoteAsset by remember { mutableStateOf(globalTradingQuote.toBinanceQuoteAsset()) }
+    var quoteManuallySelected by remember { mutableStateOf(false) }
     var maxCapitalText by remember { mutableStateOf("") }
     var selectedProfile by remember { mutableStateOf(SimBotRiskProfile.MODERATE) }
     var riskAckChecked by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(globalTradingQuote) {
+        if (!quoteManuallySelected) {
+            selectedQuoteAsset = globalTradingQuote.toBinanceQuoteAsset()
+        }
+    }
+
+    LaunchedEffect(verificationState) {
+        val verified = (verificationState as? BinanceVerificationUiState.Completed)?.result
+        if (verified != null && verified.isApprovedForLiveSpot && !quoteManuallySelected) {
+            if (verified.freeBalanceFor(selectedQuoteAsset) <= 0.0) {
+                val other = if (selectedQuoteAsset == BinanceQuoteAsset.USDT) {
+                    BinanceQuoteAsset.USDC
+                } else {
+                    BinanceQuoteAsset.USDT
+                }
+                if (verified.freeBalanceFor(other) > 0.0) {
+                    selectedQuoteAsset = other
+                }
+            }
+        }
+    }
 
     LaunchedEffect(step) {
         if (step == 3) {
@@ -132,7 +159,7 @@ fun BinanceVaultWizardSheet(
     val authTitle = stringResource(R.string.binance_auth_title)
     val authDesc = stringResource(R.string.binance_auth_desc)
 
-    val commitSave = remember(apiKey, apiSecret, selectedCoins, maxCapitalText, selectedProfile) {
+    val commitSave = remember(apiKey, apiSecret, selectedCoins, selectedQuoteAsset, maxCapitalText, selectedProfile) {
         {
             val parsedCap = maxCapitalText.replace(',', '.').trim().toDoubleOrNull() ?: 0.0
             viewModel.saveVaultAndActivate(
@@ -141,6 +168,7 @@ fun BinanceVaultWizardSheet(
                 maxCapitalInDisplayCurrency = parsedCap,
                 profile = selectedProfile,
                 trackedCoins = selectedCoins,
+                quoteAsset = selectedQuoteAsset,
                 onSuccess = {
                     apiKey = ""
                     apiSecret = ""
@@ -583,7 +611,13 @@ fun BinanceVaultWizardSheet(
                             viewModel.resetCoinSearch()
                             step = 4
                         },
-                        coinAvatar = coinAvatar
+                        coinAvatar = coinAvatar,
+                        quoteOptions = remember { BinanceQuoteAsset.entries.map { it.symbol } },
+                        selectedQuote = selectedQuoteAsset.symbol,
+                        onQuoteSelect = { symbol ->
+                            quoteManuallySelected = true
+                            selectedQuoteAsset = BinanceQuoteAsset.fromStorage(symbol)
+                        }
                     )
                 }
 
@@ -594,14 +628,15 @@ fun BinanceVaultWizardSheet(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                    val freeUsdt = (verificationState as? BinanceVerificationUiState.Completed)?.result?.freeUsdtBalance ?: 0.0
+                    val verificationResult = (verificationState as? BinanceVerificationUiState.Completed)?.result
+                    val freeQuoteBalance = verificationResult?.freeBalanceFor(selectedQuoteAsset) ?: 0.0
                     val selectedSpec = remember(selectedProfile) { SimBotProfileMatrix.specFor(selectedProfile) }
                     val monitoredSummary = remember(selectedCoins) {
                         selectedCoins.joinToString(", ") { it.symbol.ifBlank { it.coinId.uppercase(Locale.US) } }
                     }
                     if (monitoredSummary.isNotBlank()) {
                         Text(
-                            text = stringResource(R.string.simbot_monitoring_label, monitoredSummary),
+                            text = "${stringResource(R.string.simbot_monitoring_label, monitoredSummary)} · ${selectedQuoteAsset.symbol}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -612,12 +647,12 @@ fun BinanceVaultWizardSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(R.string.binance_wizard_free_usdt),
+                            text = stringResource(R.string.binance_wizard_free_usdt, selectedQuoteAsset.symbol),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = formatUsd(freeUsdt, displayCurrency),
+                            text = formatUsd(freeQuoteBalance, displayCurrency),
                             style = MaterialTheme.typography.titleMedium.asMoneyStyle(),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.scrim

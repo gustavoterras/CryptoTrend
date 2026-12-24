@@ -1,5 +1,8 @@
 package br.com.terras.app.simbot.binance.execution
 
+import br.com.terras.app.common.settings.AppSettingsRepository
+import br.com.terras.app.common.settings.NoOpAppSettingsRepository
+import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.network.BinanceApiError
 import br.com.terras.app.simbot.binance.network.BinanceApiRestrictionsResponse
 import br.com.terras.app.simbot.binance.network.BinanceOcoResponse
@@ -10,10 +13,11 @@ import br.com.terras.app.simbot.binance.network.BinanceUserDataStreamClient
 import br.com.terras.app.simbot.binance.vault.BinanceCredentials
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
 import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
-import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
+import br.com.terras.app.simbot.binance.vault.toBinanceQuoteAsset
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -36,28 +41,56 @@ data class BinanceAssetBalanceUi(
 }
 
 data class BinanceLiveAccountSnapshot(
+    val quoteAsset: String = BinanceQuoteAsset.USDT.symbol,
     val freeUsdt: Double = 0.0,
     val lockedUsdt: Double = 0.0,
+    val freeUsdc: Double = 0.0,
+    val lockedUsdc: Double = 0.0,
     val balances: List<BinanceAssetBalanceUi> = emptyList(),
     val openOrders: List<BinanceOrderResponse> = emptyList(),
     val openOrderLists: List<BinanceOcoResponse> = emptyList(),
     val syncedAtMillis: Long = 0L
 ) {
+    val activeFreeQuote: Double
+        get() = when (BinanceQuoteAsset.fromStorage(quoteAsset)) {
+            BinanceQuoteAsset.USDT -> freeUsdt
+            BinanceQuoteAsset.USDC -> freeUsdc
+        }
+
+    val activeLockedQuote: Double
+        get() = when (BinanceQuoteAsset.fromStorage(quoteAsset)) {
+            BinanceQuoteAsset.USDT -> lockedUsdt
+            BinanceQuoteAsset.USDC -> lockedUsdc
+        }
+
+    val totalQuoteBalance: Double get() = (activeFreeQuote + activeLockedQuote).coerceAtLeast(0.0)
     val totalUsdtBalance: Double get() = (freeUsdt + lockedUsdt).coerceAtLeast(0.0)
 }
 
 /**
  * Pure filter guaranteeing the Binance Assets tab mirrors SimBot: show only selected tracked
- * coins and coins that already have executed/active bot trades (excluding USDT cash and unrelated
- * exchange balances).
+ * coins and coins that already have executed/active bot trades (excluding USDT/USDC cash and
+ * unrelated exchange balances).
  */
 object BinanceAssetFilter {
+    private fun stripSupportedQuoteSuffix(pair: String): String {
+        val upper = pair.trim().uppercase()
+        val matchedSuffix = BinanceQuoteAsset.supportedSymbols.firstOrNull { suffix ->
+            upper.endsWith(suffix) && upper.length > suffix.length
+        }
+        return if (matchedSuffix != null) upper.removeSuffix(matchedSuffix) else upper
+    }
+
     fun filterRelevantSymbols(
         trackedCoins: List<MarketCoinTarget>,
         liveTrades: List<SimulatedTrade>
     ): Set<String> {
-        val tracked = trackedCoins.map { it.symbol.trim().uppercase() }.filter { it.isNotEmpty() && it != "USDT" }
-        val traded = liveTrades.map { it.coinSymbol.trim().uppercase() }.filter { it.isNotEmpty() && it != "USDT" }
+        val tracked = trackedCoins
+            .map { it.symbol.trim().uppercase() }
+            .filter { it.isNotEmpty() && it !in BinanceQuoteAsset.supportedSymbols }
+        val traded = liveTrades
+            .map { it.coinSymbol.trim().uppercase() }
+            .filter { it.isNotEmpty() && it !in BinanceQuoteAsset.supportedSymbols }
         return (tracked + traded).toSet()
     }
 
@@ -77,8 +110,7 @@ object BinanceAssetFilter {
     ): List<BinanceOrderResponse> {
         if (allowedSymbols.isEmpty()) return emptyList()
         return orders.filter { order ->
-            val base = order.symbol.uppercase().removeSuffix("USDT")
-            base in allowedSymbols
+            stripSupportedQuoteSuffix(order.symbol) in allowedSymbols
         }
     }
 
@@ -88,8 +120,8 @@ object BinanceAssetFilter {
     ): List<BinanceOcoResponse> {
         if (allowedSymbols.isEmpty()) return emptyList()
         return lists.filter { oco ->
-            val pair = oco.orders.firstOrNull()?.symbol.orEmpty().uppercase()
-            pair.removeSuffix("USDT") in allowedSymbols
+            val pair = oco.orders.firstOrNull()?.symbol.orEmpty()
+            stripSupportedQuoteSuffix(pair) in allowedSymbols
         }
     }
 }
@@ -102,7 +134,8 @@ object BinancePermissionGate {
     fun evaluate(
         restrictions: BinanceApiRestrictionsResponse,
         clockOffsetMs: Long,
-        freeUsdtBalance: Double
+        freeUsdtBalance: Double,
+        freeUsdcBalance: Double = 0.0
     ): BinanceKeyVerificationResult {
         val rejection = when {
             restrictions.enableWithdrawals -> "WITHDRAWALS_ENABLED"
@@ -119,6 +152,7 @@ object BinancePermissionGate {
             internalTransferDisabled = !restrictions.enableInternalTransfer && !restrictions.permitsUniversalTransfer,
             marginDisabled = !restrictions.enableMargin,
             freeUsdtBalance = freeUsdtBalance,
+            freeUsdcBalance = freeUsdcBalance,
             rejectionReason = rejection
         )
     }
@@ -130,7 +164,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
     private val userDataStreamClient: BinanceUserDataStreamClient,
     private val vaultStore: BinanceVaultStore,
     private val executionGateway: BinanceSpotExecutionGateway,
-    private val rateLimiter: BinanceRateLimiter
+    private val rateLimiter: BinanceRateLimiter,
+    private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var streamJob: Job? = null
@@ -156,6 +191,20 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 reconcileNow()
             }
         }
+        scope.launch {
+            settingsRepository.tradingQuoteFlow
+                .distinctUntilChanged()
+                .collect { appQuote ->
+                    val targetQuote = appQuote.toBinanceQuoteAsset()
+                    if (vaultState.value.resolvedQuoteAsset != targetQuote) {
+                        vaultStore.updateLiveConfig(quoteAsset = targetQuote)
+                        _accountSnapshot.value = _accountSnapshot.value?.copy(quoteAsset = targetQuote.symbol)
+                        if (vaultState.value.isConfigured) {
+                            reconcileNow()
+                        }
+                    }
+                }
+        }
     }
 
     suspend fun verifyCredentials(
@@ -178,12 +227,16 @@ class BinanceLiveSessionCoordinator @Inject constructor(
             val restrictions = apiClient.getApiRestrictions(credentials)
             val account = apiClient.getAccount(credentials)
             val freeUsdt = account.balances
-                .firstOrNull { it.asset.equals("USDT", ignoreCase = true) }
+                .firstOrNull { it.asset.equals(BinanceQuoteAsset.USDT.symbol, ignoreCase = true) }
+                ?.free?.toDoubleOrNull() ?: 0.0
+            val freeUsdc = account.balances
+                .firstOrNull { it.asset.equals(BinanceQuoteAsset.USDC.symbol, ignoreCase = true) }
                 ?.free?.toDoubleOrNull() ?: 0.0
             BinancePermissionGate.evaluate(
                 restrictions = restrictions,
                 clockOffsetMs = offsetMs,
-                freeUsdtBalance = freeUsdt
+                freeUsdtBalance = freeUsdt,
+                freeUsdcBalance = freeUsdc
             )
         } catch (err: BinanceApiError.InvalidKeyOrPermissions) {
             BinanceKeyVerificationResult(clockSynced = true, rejectionReason = "INVALID_KEY_OR_SIGNATURE")
@@ -204,7 +257,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         secretRaw: String,
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
-        trackedCoins: List<MarketCoinTarget> = emptyList()
+        trackedCoins: List<MarketCoinTarget> = emptyList(),
+        quoteAsset: BinanceQuoteAsset = BinanceQuoteAsset.USDT
     ): Result<BinanceKeyVerificationResult> {
         val verification = verifyCredentials(apiKey, secretRaw)
         if (!verification.isApprovedForLiveSpot) {
@@ -224,8 +278,10 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 maxAllocatedCapitalUsd = maxAllocatedCapitalUsd,
                 profile = profile,
                 riskAckAcceptedAtMillis = now,
-                trackedCoins = trackedCoins
+                trackedCoins = trackedCoins,
+                quoteAsset = quoteAsset
             )
+            settingsRepository.setTradingQuote(quoteAsset.toAppTradingQuote())
             reconcileNow()
             ensureStreamRunning()
             Result.success(verification)
@@ -261,7 +317,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
             val account = apiClient.getAccount(credentials)
             val openOrders = runCatching { apiClient.getOpenOrders(credentials) }.getOrDefault(emptyList())
             val openLists = runCatching { apiClient.getOpenOrderLists(credentials) }.getOrDefault(emptyList())
-            val usdt = account.balances.firstOrNull { it.asset.equals("USDT", ignoreCase = true) }
+            val usdt = account.balances.firstOrNull { it.asset.equals(BinanceQuoteAsset.USDT.symbol, ignoreCase = true) }
+            val usdc = account.balances.firstOrNull { it.asset.equals(BinanceQuoteAsset.USDC.symbol, ignoreCase = true) }
             val balances = account.balances.mapNotNull { dto ->
                 val free = dto.free.toDoubleOrNull() ?: 0.0
                 val locked = dto.locked.toDoubleOrNull() ?: 0.0
@@ -271,8 +328,11 @@ class BinanceLiveSessionCoordinator @Inject constructor(
             }
             val now = System.currentTimeMillis()
             _accountSnapshot.value = BinanceLiveAccountSnapshot(
+                quoteAsset = vaultState.value.resolvedQuoteAsset.symbol,
                 freeUsdt = usdt?.free?.toDoubleOrNull() ?: 0.0,
                 lockedUsdt = usdt?.locked?.toDoubleOrNull() ?: 0.0,
+                freeUsdc = usdc?.free?.toDoubleOrNull() ?: 0.0,
+                lockedUsdc = usdc?.locked?.toDoubleOrNull() ?: 0.0,
                 balances = balances,
                 openOrders = openOrders,
                 openOrderLists = openLists,
@@ -319,6 +379,13 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         vaultStore.updateLiveConfig(trackedCoins = coins)
     }
 
+    suspend fun updateQuoteAsset(quoteAsset: BinanceQuoteAsset) {
+        vaultStore.updateLiveConfig(quoteAsset = quoteAsset)
+        settingsRepository.setTradingQuote(quoteAsset.toAppTradingQuote())
+        _accountSnapshot.value = _accountSnapshot.value?.copy(quoteAsset = quoteAsset.symbol)
+        reconcileNow()
+    }
+
     suspend fun cancelOpenOrder(symbol: String, clientOrderId: String): Boolean {
         val ok = executionGateway.cancelOrder(symbol, clientOrderId)
         if (ok) reconcileNow()
@@ -352,7 +419,9 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         reconcileNow()
         val refreshed = _accountSnapshot.value ?: return false
         refreshed.balances
-            .filter { !it.asset.equals("USDT", ignoreCase = true) && it.free > 0.0 }
+            .filter { bal ->
+                bal.asset.trim().uppercase() !in BinanceQuoteAsset.supportedSymbols && bal.free > 0.0
+            }
             .forEach { bal ->
                 executionGateway.emergencyMarketSell(
                     symbol = bal.asset,

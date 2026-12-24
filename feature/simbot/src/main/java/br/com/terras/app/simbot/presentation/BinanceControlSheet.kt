@@ -68,6 +68,7 @@ import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.market.model.MarketCoinTarget
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
@@ -96,12 +97,15 @@ fun BinanceControlSheet(
     onCoinPickerQueryChange: (String) -> Unit = {},
     onSaveTrackedCoins: (List<MarketCoinTarget>) -> Unit = {},
     onSelectProfile: (SimBotRiskProfile) -> Unit = {},
+    onSelectQuoteAsset: (BinanceQuoteAsset) -> Unit = {},
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var currentStep by remember { mutableStateOf(BinanceControlStep.MAIN) }
     var draftCoins by remember(vaultState.trackedCoins) { mutableStateOf(vaultState.trackedCoins) }
+    var draftQuoteAsset by remember(vaultState.resolvedQuoteAsset) { mutableStateOf(vaultState.resolvedQuoteAsset) }
+    val quoteOptions = remember { BinanceQuoteAsset.entries.map { it.symbol } }
     var capInput by remember { mutableStateOf("") }
     var showEmergencyConfirm by remember { mutableStateOf(false) }
     var showRevokeConfirm by remember { mutableStateOf(false) }
@@ -120,6 +124,7 @@ fun BinanceControlSheet(
     ) {
         BackHandler(enabled = currentStep == BinanceControlStep.EDIT_COINS) {
             draftCoins = vaultState.trackedCoins
+            draftQuoteAsset = vaultState.resolvedQuoteAsset
             onCoinPickerQueryChange("")
             currentStep = BinanceControlStep.MAIN
         }
@@ -246,6 +251,7 @@ fun BinanceControlSheet(
                                         .defaultMinSize(minHeight = 48.dp)
                                         .clickable {
                                             draftCoins = vaultState.trackedCoins
+                                            draftQuoteAsset = vaultState.resolvedQuoteAsset
                                             currentStep = BinanceControlStep.EDIT_COINS
                                         }
                                         .padding(vertical = 4.dp)
@@ -254,7 +260,9 @@ fun BinanceControlSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = monitoredSummary.ifEmpty {
+                                        text = if (monitoredSummary.isNotEmpty()) {
+                                            "$monitoredSummary · ${vaultState.resolvedQuoteAsset.symbol}"
+                                        } else {
                                             stringResource(R.string.simbot_no_coin_selected)
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -273,6 +281,7 @@ fun BinanceControlSheet(
                                     TextButton(
                                         onClick = {
                                             draftCoins = vaultState.trackedCoins
+                                            draftQuoteAsset = vaultState.resolvedQuoteAsset
                                             currentStep = BinanceControlStep.EDIT_COINS
                                         },
                                         modifier = Modifier
@@ -469,10 +478,18 @@ fun BinanceControlSheet(
                                 )
                             },
                             onConfirm = {
+                                if (draftQuoteAsset != vaultState.resolvedQuoteAsset) {
+                                    onSelectQuoteAsset(draftQuoteAsset)
+                                }
                                 onSaveTrackedCoins(draftCoins)
                                 currentStep = BinanceControlStep.MAIN
                             },
-                            coinAvatar = coinAvatar
+                            coinAvatar = coinAvatar,
+                            quoteOptions = quoteOptions,
+                            selectedQuote = draftQuoteAsset.symbol,
+                            onQuoteSelect = { symbol ->
+                                draftQuoteAsset = BinanceQuoteAsset.fromStorage(symbol)
+                            }
                         )
                     }
                 }

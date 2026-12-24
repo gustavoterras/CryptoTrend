@@ -873,7 +873,8 @@
     <string name="drawer_currency_usd_symbol">$</string>
     <string name="drawer_currency_brl">BRL</string>
     <string name="drawer_currency_brl_symbol">R$</string>
-    <string name="drawer_footer_independent_hint">Language and currency update independently across Market, Charts, Alerts, and Portfolio.</string>
+    <string name="drawer_footer_independent_hint">Language and currency apply independently across the app.</string>
+    <string name="coin_picker_pair_cd">Trading pair: %1$s</string>
 
     <!-- Executed Flow (CVD) -->
     <string name="whale_tape_title">Executed Flow (CVD)</string>
@@ -1198,7 +1199,7 @@
     <string name="binance_emergency_zone_title">Emergency zone</string>
     <string name="binance_emergency_close_all">Close all at market</string>
     <string name="binance_emergency_close_confirm_title">Close all positions now?</string>
-    <string name="binance_emergency_close_confirm_body">This pauses the bot, cancels open OCO orders, and submits MARKET SELL for non-USDT Spot balances.</string>
+    <string name="binance_emergency_close_confirm_body">This pauses the bot, cancels open OCO orders, and submits MARKET SELL for non-USDT/USDC Spot balances.</string>
     <string name="binance_emergency_close_confirm_cta">Confirm market close</string>
     <string name="binance_revoke_vault">Revoke &amp; delete vault</string>
     <string name="binance_revoke_confirm_title">Delete local Binance vault?</string>
@@ -1243,7 +1244,8 @@
     <string name="binance_wizard_step_3_title">Choose cryptocurrencies</string>
     <string name="binance_wizard_step_4_title">Risk profile &amp; max capital</string>
     <string name="binance_selected_waiting_entry">Monitored · awaiting entry</string>
-    <string name="binance_wizard_free_usdt">Available USDT on Binance</string>
+    <string name="binance_quote_asset_title">Trading quote currency</string>
+    <string name="binance_wizard_free_usdt">Available %1$s on Binance</string>
     <string name="binance_wizard_cap_label">Max bot capital (%1$s)</string>
     <string name="binance_wizard_cap_hint">Leave no default — enter amount</string>
     <string name="binance_wizard_risk_ack">I understand orders execute with real funds on Binance Spot (LONG-only) using server-side OCO protection.</string>
@@ -1261,8 +1263,8 @@
     <string name="binance_report_signature_label">Signature</string>
     <string name="binance_report_last_sync_label">Last sync</string>
     <string name="binance_report_never_synced">Not synced yet</string>
-    <string name="binance_report_free_usdt_label">Free USDT</string>
-    <string name="binance_report_locked_usdt_label">In orders (USDT)</string>
+    <string name="binance_report_free_usdt_label">Free %1$s</string>
+    <string name="binance_report_locked_usdt_label">In orders (%1$s)</string>
     <string name="binance_report_active_orders_label">Live activity</string>
     <string name="binance_report_active_orders_value">%1$d pos · %2$d orders · %3$d OCO</string>
     <string name="binance_report_monitored_coins_label">Monitored coins</string>

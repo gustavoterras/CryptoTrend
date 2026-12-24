@@ -50,6 +50,7 @@ import br.com.terras.app.dsm.ui.component.ShimmerEffect
 import br.com.terras.app.dsm.ui.component.StickyHeaderView
 import br.com.terras.app.dsm.ui.component.sortWithMarketState
 import br.com.terras.app.dsm.ui.theme.DSMTheme
+import br.com.terras.app.dsm.ui.theme.LocalActiveQuoteCurrency
 import br.com.terras.app.favorites.domain.model.CoinVO
 import br.com.terras.app.favorites.presentation.FavoritesViewModel.FavoritesIntent
 import br.com.terras.app.favorites.presentation.FavoritesViewModel.FavoritesState.Error
@@ -130,6 +131,7 @@ private fun FavoritesContentBody(
     onItemClick: (String) -> Unit
 ) {
     var sortState by remember { mutableStateOf(MarketSortState()) }
+    val activeQuoteCurrency = LocalActiveQuoteCurrency.current
 
     Column(
         modifier = Modifier
@@ -169,6 +171,7 @@ private fun FavoritesContentBody(
                         OnCoinsListSuccess(
                             coinsList = sortedCoins,
                             animatePriceFlash = isLiveTickerConnected,
+                            activeQuoteCurrency = activeQuoteCurrency,
                             onItemClick = onItemClick
                         )
                     }
@@ -314,6 +317,7 @@ private fun OnFavoritesError(onRetry: () -> Unit) {
 private fun OnCoinsListSuccess(
     coinsList: List<CoinVO>,
     animatePriceFlash: Boolean,
+    activeQuoteCurrency: String,
     onItemClick: (String) -> Unit
 ) {
     LazyColumn(
@@ -341,6 +345,7 @@ private fun OnCoinsListSuccess(
                     trendColor = trendColor,
                     coinVolume = volume,
                     sparklinePrices = sparklinePrices,
+                    quoteCurrency = activeQuoteCurrency,
                     rawPrice = rawPrice,
                     rawPriceChangePercentage = rawPriceChangePercentage,
                     animatePriceFlash = animatePriceFlash,

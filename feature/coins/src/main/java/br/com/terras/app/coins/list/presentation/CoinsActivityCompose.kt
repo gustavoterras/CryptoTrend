@@ -716,6 +716,7 @@ private fun OnCoinsListSuccess(
             key = { coin -> coin.id },
             contentType = { "coin_row" }
         ) { coin ->
+            val rowQuoteCurrency = coin.quoteCurrencyCode.ifBlank { quoteCurrency }
             CoinListItemView(
                 coinId = coin.id,
                 coinPosition = coin.marketCapRank,
@@ -727,7 +728,7 @@ private fun OnCoinsListSuccess(
                 trendColor = coin.trendColor,
                 coinVolume = coin.volume,
                 sparklinePrices = coin.sparklinePrices,
-                quoteCurrency = coin.quoteCurrencyCode.ifBlank { quoteCurrency },
+                quoteCurrency = rowQuoteCurrency,
                 isFavorite = coin.id in favoriteIds,
                 onItemClick = onItemClick
             )

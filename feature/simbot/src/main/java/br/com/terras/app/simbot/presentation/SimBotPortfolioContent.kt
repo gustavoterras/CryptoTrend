@@ -90,6 +90,7 @@ import com.airbnb.lottie.compose.rememberLottieDynamicProperties
 import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.terras.app.common.settings.AppTradingQuote
 import br.com.terras.app.common.toCompactDateTime
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.AppTabBar
@@ -126,6 +127,7 @@ fun SimBotPortfolioContent(
     onOpenReport: () -> Unit,
     onCoinClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
     showSettingsSheet: Boolean = false,
     onDismissSettingsSheet: () -> Unit = {},
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
@@ -140,11 +142,14 @@ fun SimBotPortfolioContent(
     val unrealizedPnl by viewModel.unrealizedPnlUsd.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
+    val tradingQuote by viewModel.tradingQuote.collectAsStateWithLifecycle()
+    val activeQuoteSymbol = tradingQuote.symbol
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showLocalSettingsSheet by remember { mutableStateOf(false) }
     var showStartSheet by remember { mutableStateOf(false) }
     var pendingSelectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
+    var pendingTradingQuote by remember { mutableStateOf(tradingQuote) }
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedSliceId by remember { mutableStateOf<String?>(null) }
 
@@ -154,6 +159,7 @@ fun SimBotPortfolioContent(
             topPadding = topPadding,
             onStart = {
                 pendingSelectedCoins = selectedTrackedCoins
+                pendingTradingQuote = tradingQuote
                 viewModel.resetCoinSearch()
                 viewModel.loadPopularCoins()
                 showStartSheet = true
@@ -179,8 +185,14 @@ fun SimBotPortfolioContent(
                     )
                 },
                 coinAvatar = coinAvatar,
+                quoteOptions = remember { AppTradingQuote.entries.map { it.symbol } },
+                selectedQuote = pendingTradingQuote.symbol,
+                onQuoteSelect = { symbol ->
+                    pendingTradingQuote = AppTradingQuote.fromStorage(symbol)
+                },
                 onStartOrResume = { equity, profile ->
                     if (pendingSelectedCoins.isEmpty()) return@SimBotActivationSheet
+                    viewModel.updateTradingQuote(pendingTradingQuote)
                     viewModel.activateBot(
                         initialEquityUsd = equity,
                         profile = profile,
@@ -266,6 +278,7 @@ fun SimBotPortfolioContent(
                 isActive = isActive,
                 trackedCoins = trackedCoins,
                 displayCurrency = displayCurrency,
+                quoteSymbol = activeQuoteSymbol,
                 onOpenSettings = { showLocalSettingsSheet = true }
             )
             HorizontalDivider(
@@ -292,9 +305,10 @@ fun SimBotPortfolioContent(
                     selectedSliceId = selectedSliceId,
                     onSelectSlice = { selectedSliceId = it },
                     latestPriceFor = viewModel::latestPriceFor,
-                    onCoinClick = onCoinClick,
+                    onCoinClick = { coinId -> onCoinPairClick(coinId, activeQuoteSymbol) },
                     coinAvatar = coinAvatar,
-                    displayCurrency = displayCurrency
+                    displayCurrency = displayCurrency,
+                    quoteSymbol = activeQuoteSymbol
                 )
             }
             1 -> {
@@ -321,7 +335,8 @@ fun SimBotPortfolioContent(
                             trade = trade,
                             currentPrice = livePrice,
                             displayCurrency = displayCurrency,
-                            onClick = { onCoinClick(trade.coinId) },
+                            quoteSymbol = activeQuoteSymbol,
+                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             onClose = { viewModel.closeTradeManually(trade.id) }
                         )
                         if (trade.status.isPositionOpen) {
@@ -333,7 +348,8 @@ fun SimBotPortfolioContent(
                             SimProtectiveStopOrderRow(
                                 trade = trade,
                                 displayCurrency = displayCurrency,
-                                onClick = { onCoinClick(trade.coinId) }
+                                quoteSymbol = activeQuoteSymbol,
+                                onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                             )
                         }
                         if (index != activeTrades.lastIndex) {
@@ -380,7 +396,8 @@ fun SimBotPortfolioContent(
                             coinImageUrl = trade.coinImageUrl.ifBlank { coinImagesById[trade.coinId].orEmpty() },
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency,
-                            onClick = { onCoinClick(trade.coinId) }
+                            quoteSymbol = activeQuoteSymbol,
+                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
                         )
                         if (index != historyTrades.lastIndex) {
                             HorizontalDivider(
@@ -419,6 +436,8 @@ fun SimBotPortfolioContent(
                 viewModel.resetCoinSearch()
             },
             coinAvatar = coinAvatar,
+            tradingQuote = tradingQuote,
+            onSelectTradingQuote = viewModel::updateTradingQuote,
             onSelectProfile = { profile -> viewModel.updateProfile(profile) },
             onToggleActive = {
                 if (isActive) {
@@ -470,7 +489,8 @@ private fun SimAccountSummaryHeader(
     isActive: Boolean,
     trackedCoins: List<MarketCoinTarget>,
     onOpenSettings: () -> Unit,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = AppTradingQuote.USDT.symbol
 ) {
     val displayedBalance = formatUsd(totalEquity, displayCurrency)
     val balanceFontSize = when {
@@ -512,7 +532,13 @@ private fun SimAccountSummaryHeader(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    SimBadgePill(text = stringResource(R.string.simbot_badge_simulated))
+                    SimBadgePill(
+                        text = if (quoteSymbol.isNotBlank()) {
+                            "${stringResource(R.string.simbot_badge_simulated)} · $quoteSymbol"
+                        } else {
+                            stringResource(R.string.simbot_badge_simulated)
+                        }
+                    )
                 }
                 OdometerText(
                     text = displayedBalance,
@@ -691,6 +717,8 @@ private fun SimBotSettingsSheet(
     onCoinPickerQueryChange: (String) -> Unit,
     onSaveMonitoredCoins: (List<MarketCoinTarget>) -> Unit,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
+    tradingQuote: AppTradingQuote,
+    onSelectTradingQuote: (AppTradingQuote) -> Unit,
     onSelectProfile: (SimBotRiskProfile) -> Unit,
     onToggleActive: () -> Unit,
     onOpenReset: () -> Unit,
@@ -700,6 +728,8 @@ private fun SimBotSettingsSheet(
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var currentStep by remember { mutableStateOf(SimBotSettingsStep.MAIN) }
     var draftCoins by remember(monitoredCoins) { mutableStateOf(monitoredCoins) }
+    var draftQuote by remember(tradingQuote) { mutableStateOf(tradingQuote) }
+    val quoteOptions = remember { AppTradingQuote.entries.map { it.symbol } }
     val maxMonitoredCoins = SimBotProfileMatrix.maxMonitoredCoins
     val maxPositionsForProfile = remember(account.profile) {
         SimBotProfileMatrix.specFor(account.profile).maxConcurrentPositions
@@ -719,6 +749,7 @@ private fun SimBotSettingsSheet(
     ) {
         BackHandler(enabled = currentStep == SimBotSettingsStep.EDIT_COINS) {
             draftCoins = monitoredCoins
+            draftQuote = tradingQuote
             onCoinPickerQueryChange("")
             currentStep = SimBotSettingsStep.MAIN
         }
@@ -836,6 +867,7 @@ private fun SimBotSettingsSheet(
                                         .defaultMinSize(minHeight = 48.dp)
                                         .clickable {
                                             draftCoins = monitoredCoins
+                                            draftQuote = tradingQuote
                                             currentStep = SimBotSettingsStep.EDIT_COINS
                                         }
                                         .padding(vertical = 4.dp)
@@ -844,7 +876,9 @@ private fun SimBotSettingsSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = monitoredSummary.ifEmpty {
+                                        text = if (monitoredSummary.isNotEmpty()) {
+                                            "$monitoredSummary · ${tradingQuote.symbol}"
+                                        } else {
                                             stringResource(R.string.simbot_no_coin_selected)
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -863,6 +897,7 @@ private fun SimBotSettingsSheet(
                                     TextButton(
                                         onClick = {
                                             draftCoins = monitoredCoins
+                                            draftQuote = tradingQuote
                                             currentStep = SimBotSettingsStep.EDIT_COINS
                                         },
                                         modifier = Modifier
@@ -994,10 +1029,18 @@ private fun SimBotSettingsSheet(
                                 )
                             },
                             onConfirm = {
+                                if (draftQuote != tradingQuote) {
+                                    onSelectTradingQuote(draftQuote)
+                                }
                                 onSaveMonitoredCoins(draftCoins)
                                 currentStep = SimBotSettingsStep.MAIN
                             },
-                            coinAvatar = coinAvatar
+                            coinAvatar = coinAvatar,
+                            quoteOptions = quoteOptions,
+                            selectedQuote = draftQuote.symbol,
+                            onQuoteSelect = { symbol ->
+                                draftQuote = AppTradingQuote.fromStorage(symbol)
+                            }
                         )
                     }
                 }
@@ -1054,11 +1097,14 @@ internal fun SimActiveTradeRow(
     onClick: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     val isLong = trade.direction == SimTradeDirection.LONG
     val directionColor = if (isLong) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.error
     val unrealized = trade.unrealizedPnlUsd(currentPrice)
+    val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val pairLabel = if (quoteSymbol.isNotBlank()) "$symbolUpper/$quoteSymbol" else symbolUpper
 
     Column(
         modifier = modifier
@@ -1078,7 +1124,7 @@ internal fun SimActiveTradeRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = trade.coinSymbol.uppercase(Locale.US),
+                    text = pairLabel,
                     style = MaterialTheme.typography.bodyLarge,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -1194,9 +1240,11 @@ internal fun SimProtectiveStopOrderRow(
     trade: SimulatedTrade,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val pairLabel = if (quoteSymbol.isNotBlank()) "$symbolUpper/$quoteSymbol" else symbolUpper
     val stopSideLabel = if (trade.direction == SimTradeDirection.LONG) {
         stringResource(R.string.simbot_stop_side_sell)
     } else {
@@ -1223,7 +1271,7 @@ internal fun SimProtectiveStopOrderRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = symbolUpper,
+                    text = pairLabel,
                     style = MaterialTheme.typography.bodyLarge,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -1317,9 +1365,11 @@ internal fun SimOrderHistoryRow(
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val pairLabel = if (quoteSymbol.isNotBlank()) "$symbolUpper/$quoteSymbol" else symbolUpper
     val directionColor = if (trade.direction == SimTradeDirection.LONG) {
         TrendColor.UP.textColor
     } else {
@@ -1374,7 +1424,7 @@ internal fun SimOrderHistoryRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = symbolUpper,
+                        text = pairLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface,

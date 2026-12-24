@@ -61,7 +61,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
     latestPriceFor: (String) -> Double?,
     onCoinClick: (String) -> Unit,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     item(key = "simbot_allocation_section", contentType = "simbot_allocation_section") {
         SimBotAllocationSection(
@@ -71,7 +72,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
             selectedSliceId = selectedSliceId,
             onSelectSlice = onSelectSlice,
             latestPriceFor = latestPriceFor,
-            displayCurrency = displayCurrency
+            displayCurrency = displayCurrency,
+            quoteSymbol = quoteSymbol
         )
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 18.dp),
@@ -109,7 +111,8 @@ internal fun LazyListScope.simBotAssetsTabItems(
                 isHighlighted = selectedSliceId == trade.coinId,
                 onClick = { onCoinClick(trade.coinId) },
                 coinAvatar = coinAvatar,
-                displayCurrency = displayCurrency
+                displayCurrency = displayCurrency,
+                quoteSymbol = quoteSymbol
             )
             if (index != openPositions.lastIndex) {
                 HorizontalDivider(
@@ -130,12 +133,13 @@ private fun SimBotAllocationSection(
     selectedSliceId: String?,
     onSelectSlice: (String?) -> Unit,
     latestPriceFor: (String) -> Double?,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     val palette = portfolioChartPalette()
     val ordersSliceColor = MaterialTheme.colorScheme.inversePrimary
     val cashLabel = stringResource(R.string.simbot_allocation_cash_label)
-    val cashSymbol = stringResource(R.string.simbot_allocation_cash_symbol)
+    val cashSymbol = quoteSymbol.ifBlank { stringResource(R.string.simbot_allocation_cash_symbol) }
     val ordersLabel = stringResource(R.string.simbot_allocation_orders_label)
     val ordersSymbol = stringResource(R.string.simbot_allocation_orders_symbol)
 
@@ -256,9 +260,11 @@ internal fun SimBotHoldingRow(
     isHighlighted: Boolean,
     onClick: () -> Unit,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit,
-    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD
+    displayCurrency: SimDisplayCurrency = SimDisplayCurrency.USD,
+    quoteSymbol: String = ""
 ) {
     val symbolUpper = trade.coinSymbol.uppercase(Locale.US)
+    val pairLabel = if (quoteSymbol.isNotBlank()) "$symbolUpper/$quoteSymbol" else symbolUpper
     val notionalValue = (trade.remainingQuantity * currentPrice).coerceAtLeast(0.0)
     val unrealized = trade.unrealizedPnlUsd(currentPrice)
     val costBasis = (trade.remainingQuantity * trade.avgEntryPrice).coerceAtLeast(0.0)
@@ -301,7 +307,7 @@ internal fun SimBotHoldingRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = symbolUpper,
+                        text = pairLabel,
                         style = MaterialTheme.typography.bodyLarge,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
