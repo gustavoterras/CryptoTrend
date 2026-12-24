@@ -8,17 +8,18 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -33,6 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,9 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,6 +75,8 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SelectionTileGroup
 import androidx.compose.runtime.LaunchedEffect
 import br.com.terras.app.dsm.ui.component.SelectionTileItem
@@ -81,8 +84,6 @@ import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
 import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceKeyVerificationResult
-import br.com.terras.app.simbot.binance.vault.BinanceQrScanner
-import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.DeviceAuthHelper
 import br.com.terras.app.simbot.binance.vault.Ed25519BinanceSigner
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
@@ -112,11 +113,8 @@ fun BinanceVaultWizardSheet(
     // Inputs intentionally start empty (zero pre-filled credentials or capital amounts)
     var apiKey by remember { mutableStateOf("") }
     var apiSecret by remember { mutableStateOf("") }
-    var signatureType by remember {
-        mutableStateOf(
-            if (ed25519Supported) BinanceSignatureType.ED25519 else BinanceSignatureType.HMAC_SHA256
-        )
-    }
+    var showApiKey by remember { mutableStateOf(false) }
+    var showApiSecret by remember { mutableStateOf(false) }
     var generatedPublicKeyPem by remember { mutableStateOf("") }
     var publicKeyCopied by remember { mutableStateOf(false) }
     var selectedCoins by remember { mutableStateOf<List<MarketCoinTarget>>(emptyList()) }
@@ -134,19 +132,20 @@ fun BinanceVaultWizardSheet(
     val authTitle = stringResource(R.string.binance_auth_title)
     val authDesc = stringResource(R.string.binance_auth_desc)
 
-    val commitSave = remember(apiKey, apiSecret, signatureType, selectedCoins, maxCapitalText, selectedProfile) {
+    val commitSave = remember(apiKey, apiSecret, selectedCoins, maxCapitalText, selectedProfile) {
         {
             val parsedCap = maxCapitalText.replace(',', '.').trim().toDoubleOrNull() ?: 0.0
             viewModel.saveVaultAndActivate(
                 apiKey = apiKey,
                 secretRaw = apiSecret,
-                signatureType = signatureType,
                 maxCapitalInDisplayCurrency = parsedCap,
                 profile = selectedProfile,
                 trackedCoins = selectedCoins,
                 onSuccess = {
                     apiKey = ""
                     apiSecret = ""
+                    showApiKey = false
+                    showApiSecret = false
                     generatedPublicKeyPem = ""
                     publicKeyCopied = false
                     viewModel.resetCoinSearch()
@@ -185,6 +184,8 @@ fun BinanceVaultWizardSheet(
         onDismissRequest = {
             apiKey = ""
             apiSecret = ""
+            showApiKey = false
+            showApiSecret = false
             generatedPublicKeyPem = ""
             publicKeyCopied = false
             viewModel.resetCoinSearch()
@@ -224,12 +225,28 @@ fun BinanceVaultWizardSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_binance_24dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.inversePrimary,
-                    modifier = Modifier.size(22.dp)
-                )
+                if (step == 3) {
+                    IconButton(
+                        onClick = {
+                            viewModel.resetCoinSearch()
+                            step = 2
+                        },
+                        modifier = Modifier.testTag("binance_wizard_step3_back")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.simbot_step_back_cd),
+                            tint = MaterialTheme.colorScheme.surface
+                        )
+                    }
+                } else {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_binance_24dp),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.inversePrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 Text(
                     text = when (step) {
                         1 -> stringResource(R.string.binance_wizard_step_1_title)
@@ -242,18 +259,7 @@ fun BinanceVaultWizardSheet(
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = stringResource(R.string.binance_badge_spot_long),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.inversePrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                SimBadgePill(text = stringResource(R.string.binance_badge_spot_long))
             }
 
             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -295,63 +301,21 @@ fun BinanceVaultWizardSheet(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.binance_wizard_sig_type),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SignatureOptionChip(
-                                label = BinanceSignatureType.ED25519.displayLabel,
-                                selected = signatureType == BinanceSignatureType.ED25519,
-                                enabled = ed25519Supported,
-                                testTag = "binance_sig_ed25519",
-                                onClick = {
-                                    if (signatureType != BinanceSignatureType.ED25519) {
-                                        signatureType = BinanceSignatureType.ED25519
-                                        apiSecret = ""
-                                        publicKeyCopied = false
-                                        localError = null
-                                        viewModel.resetVerificationState()
-                                    }
-                                }
-                            )
-                            SignatureOptionChip(
-                                label = BinanceSignatureType.HMAC_SHA256.displayLabel,
-                                selected = signatureType == BinanceSignatureType.HMAC_SHA256,
-                                enabled = true,
-                                testTag = "binance_sig_hmac",
-                                onClick = {
-                                    if (signatureType != BinanceSignatureType.HMAC_SHA256) {
-                                        signatureType = BinanceSignatureType.HMAC_SHA256
-                                        if (generatedPublicKeyPem.isNotEmpty()) {
-                                            apiSecret = ""
-                                        }
-                                        generatedPublicKeyPem = ""
-                                        publicKeyCopied = false
-                                        localError = null
-                                        viewModel.resetVerificationState()
-                                    }
-                                }
-                            )
+                    Text(
+                        text = if (ed25519Supported) {
+                            stringResource(R.string.binance_wizard_ed25519_hint)
+                        } else {
+                            stringResource(R.string.binance_wizard_ed25519_unavailable)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ed25519Supported) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
                         }
-                        if (!ed25519Supported) {
-                            Text(
-                                text = stringResource(R.string.binance_wizard_ed25519_unavailable),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else if (signatureType == BinanceSignatureType.ED25519) {
-                            Text(
-                                text = stringResource(R.string.binance_wizard_ed25519_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    )
 
-                    if (signatureType == BinanceSignatureType.ED25519 && ed25519Supported) {
+                    if (ed25519Supported) {
                         val genErrPrefix = stringResource(R.string.binance_wizard_ed25519_gen_error, "%s")
                         RippleButton(
                             text = if (generatedPublicKeyPem.isEmpty()) {
@@ -408,7 +372,7 @@ fun BinanceVaultWizardSheet(
                                         stringResource(R.string.binance_wizard_ed25519_copy_pub)
                                     },
                                     size = RippleButtonSize.FILL,
-                                    variant = RippleButtonVariant.PRIMARY,
+                                    variant = RippleButtonVariant.SECONDARY,
                                     modifier = Modifier.testTag("binance_ed25519_copy_pub_btn"),
                                     onClick = {
                                         clipboardManager.setText(AnnotatedString(generatedPublicKeyPem))
@@ -428,68 +392,90 @@ fun BinanceVaultWizardSheet(
                         }
                     }
 
-                    val qrUnavailableText = stringResource(R.string.binance_wizard_qr_unavailable)
-                    OutlinedTextField(
+                    RippleTextField(
                         value = apiKey,
                         onValueChange = {
                             apiKey = it
                             localError = null
                         },
-                        label = { Text(stringResource(R.string.binance_wizard_api_key_label)) },
-                        placeholder = { Text(stringResource(R.string.binance_wizard_api_key_hint)) },
+                        label = stringResource(R.string.binance_wizard_api_key_label),
+                        placeholder = stringResource(R.string.binance_wizard_api_key_hint),
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        size = RippleTextFieldSize.FILL,
+                        visualTransformation = if (showApiKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
                         trailingIcon = {
                             IconButton(
-                                onClick = {
-                                    BinanceQrScanner.scan(
-                                        context = context,
-                                        onResult = { payload ->
-                                            apiKey = payload.apiKey
-                                            if (
-                                                signatureType == BinanceSignatureType.HMAC_SHA256 &&
-                                                !payload.secretKey.isNullOrBlank()
-                                            ) {
-                                                apiSecret = payload.secretKey
-                                            }
-                                            localError = null
-                                            viewModel.resetVerificationState()
-                                        },
-                                        onError = {
-                                            localError = qrUnavailableText
-                                        }
-                                    )
-                                },
-                                modifier = Modifier.testTag("binance_api_key_qr_btn")
+                                onClick = { showApiKey = !showApiKey },
+                                modifier = Modifier.testTag("binance_api_key_visibility_btn")
                             ) {
                                 Icon(
-                                    painter = painterResource(id = R.drawable.ic_qr_code_scanner_24dp),
-                                    contentDescription = stringResource(R.string.binance_wizard_scan_qr_cd),
-                                    tint = MaterialTheme.colorScheme.inversePrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    painter = painterResource(
+                                        id = if (showApiKey) {
+                                            R.drawable.ic_visibility_off_24dp
+                                        } else {
+                                            R.drawable.ic_visibility_24dp
+                                        }
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (showApiKey) {
+                                            R.string.binance_wizard_hide_key_cd
+                                        } else {
+                                            R.string.binance_wizard_show_key_cd
+                                        }
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         },
-                        colors = vaultTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("binance_api_key_input")
+                        modifier = Modifier.testTag("binance_api_key_input")
                     )
 
-                    OutlinedTextField(
+                    RippleTextField(
                         value = apiSecret,
                         onValueChange = {
                             apiSecret = it
                             localError = null
                         },
-                        label = { Text(stringResource(R.string.binance_wizard_api_secret_label)) },
-                        placeholder = { Text(stringResource(R.string.binance_wizard_api_secret_hint)) },
+                        label = stringResource(R.string.binance_wizard_api_secret_label),
+                        placeholder = stringResource(R.string.binance_wizard_api_secret_hint),
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        colors = vaultTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("binance_api_secret_input")
+                        size = RippleTextFieldSize.FILL,
+                        visualTransformation = if (showApiSecret) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showApiSecret = !showApiSecret },
+                                modifier = Modifier.testTag("binance_api_secret_visibility_btn")
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showApiSecret) {
+                                            R.drawable.ic_visibility_off_24dp
+                                        } else {
+                                            R.drawable.ic_visibility_24dp
+                                        }
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (showApiSecret) {
+                                            R.string.binance_wizard_hide_key_cd
+                                        } else {
+                                            R.string.binance_wizard_show_key_cd
+                                        }
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("binance_api_secret_input")
                     )
 
                     localError?.let { err ->
@@ -528,13 +514,20 @@ fun BinanceVaultWizardSheet(
                     val verifiedResult = (verificationState as? BinanceVerificationUiState.Completed)?.result
                     val isApproved = verifiedResult?.isApprovedForLiveSpot == true
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         RippleButton(
                             text = stringResource(R.string.binance_wizard_back),
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.SECONDARY,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("binance_wizard_step2_back"),
                             onClick = { step = 1 }
                         )
@@ -546,15 +539,17 @@ fun BinanceVaultWizardSheet(
                             },
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.PRIMARY,
-                            enabled = apiKey.isNotBlank() && apiSecret.isNotBlank() && verificationState !is BinanceVerificationUiState.Checking,
+                            enabled = ed25519Supported && apiKey.isNotBlank() && apiSecret.isNotBlank(),
+                            isLoading = verificationState is BinanceVerificationUiState.Checking,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("binance_wizard_verify_btn"),
                             onClick = {
                                 if (isApproved) {
                                     step = 3
                                 } else {
-                                    viewModel.verifyKey(apiKey, apiSecret, signatureType)
+                                    viewModel.verifyKey(apiKey, apiSecret)
                                 }
                             }
                         )
@@ -683,22 +678,26 @@ fun BinanceVaultWizardSheet(
                         )
                     }
 
-                    OutlinedTextField(
+                    RippleTextField(
                         value = maxCapitalText,
                         onValueChange = {
                             maxCapitalText = it
                             localError = null
                         },
-                        label = {
-                            Text(stringResource(R.string.binance_wizard_cap_label, displayCurrency.code))
+                        label = stringResource(R.string.binance_wizard_cap_label, displayCurrency.code),
+                        placeholder = stringResource(R.string.binance_wizard_cap_hint),
+                        prefix = {
+                            Text(
+                                text = displayCurrency.symbol,
+                                style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         },
-                        placeholder = { Text(stringResource(R.string.binance_wizard_cap_hint)) },
+                        textStyle = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
                         singleLine = true,
+                        size = RippleTextFieldSize.FILL,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = vaultTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("binance_max_capital_input")
+                        modifier = Modifier.testTag("binance_max_capital_input")
                     )
 
                     Row(
@@ -736,13 +735,20 @@ fun BinanceVaultWizardSheet(
                     }
 
                     val parsedCap = maxCapitalText.replace(',', '.').trim().toDoubleOrNull() ?: 0.0
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         RippleButton(
                             text = stringResource(R.string.binance_wizard_back),
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.SECONDARY,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("binance_wizard_step4_back"),
                             onClick = { step = 3 }
                         )
@@ -750,9 +756,11 @@ fun BinanceVaultWizardSheet(
                             text = stringResource(R.string.binance_wizard_activate_cta),
                             size = RippleButtonSize.FILL,
                             variant = RippleButtonVariant.PRIMARY,
-                            enabled = riskAckChecked && parsedCap > 0.0 && selectedCoins.isNotEmpty() && !isBusy,
+                            enabled = riskAckChecked && parsedCap > 0.0 && selectedCoins.isNotEmpty(),
+                            isLoading = isBusy,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("binance_wizard_activate_btn"),
                             onClick = {
                                 val intent = DeviceAuthHelper.createConfirmCredentialIntent(
@@ -793,49 +801,6 @@ private fun WizardRuleRow(text: String, isAllowed: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.surface
         )
-    }
-}
-
-@Composable
-private fun SignatureOptionChip(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.tertiary
-        },
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = when {
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    selected -> MaterialTheme.colorScheme.inversePrimary
-                    else -> MaterialTheme.colorScheme.surface
-                }
-            )
-        }
     }
 }
 
@@ -888,16 +853,6 @@ private fun CheckLine(label: String, ok: Boolean) {
         )
     }
 }
-
-@Composable
-private fun vaultTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = MaterialTheme.colorScheme.inversePrimary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-    focusedLabelColor = MaterialTheme.colorScheme.inversePrimary,
-    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    focusedTextColor = MaterialTheme.colorScheme.surface,
-    unfocusedTextColor = MaterialTheme.colorScheme.surface
-)
 
 private fun Context.findActivity(): Activity? {
     var current = this

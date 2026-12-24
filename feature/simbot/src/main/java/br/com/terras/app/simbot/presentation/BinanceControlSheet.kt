@@ -12,11 +12,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -32,16 +34,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -63,9 +61,12 @@ import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.component.RippleButton
 import br.com.terras.app.dsm.ui.component.RippleButtonSize
 import br.com.terras.app.dsm.ui.component.RippleButtonVariant
+import br.com.terras.app.dsm.ui.component.RippleTextField
+import br.com.terras.app.dsm.ui.component.RippleTextFieldSize
 import br.com.terras.app.dsm.ui.component.SelectionTileGroup
 import br.com.terras.app.dsm.ui.component.SelectionTileItem
 import br.com.terras.app.dsm.ui.theme.AppBottomSpacing
+import br.com.terras.app.dsm.ui.theme.asMoneyStyle
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
@@ -341,18 +342,21 @@ fun BinanceControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedTextField(
+                                RippleTextField(
                                     value = capInput,
                                     onValueChange = { capInput = it },
-                                    placeholder = { Text(stringResource(R.string.binance_edit_cap_hint)) },
+                                    placeholder = stringResource(R.string.binance_edit_cap_hint),
+                                    prefix = {
+                                        Text(
+                                            text = displayCurrency.symbol,
+                                            style = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    textStyle = MaterialTheme.typography.bodyLarge.asMoneyStyle(),
                                     singleLine = true,
+                                    size = RippleTextFieldSize.FILL,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = MaterialTheme.colorScheme.inversePrimary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                        focusedTextColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedTextColor = MaterialTheme.colorScheme.surface
-                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("binance_edit_cap_input")
@@ -360,7 +364,7 @@ fun BinanceControlSheet(
                                 val parsed = capInput.replace(',', '.').trim().toDoubleOrNull() ?: 0.0
                                 RippleButton(
                                     text = stringResource(R.string.binance_save_cap),
-                                    size = RippleButtonSize.MEDIUM,
+                                    size = RippleButtonSize.SMALL,
                                     variant = RippleButtonVariant.SECONDARY,
                                     enabled = parsed > 0.0 && !isBusy,
                                     modifier = Modifier.testTag("binance_save_cap_btn"),
@@ -372,8 +376,11 @@ fun BinanceControlSheet(
                             }
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RippleButton(
                                     text = stringResource(R.string.binance_reconcile_now),
@@ -382,6 +389,7 @@ fun BinanceControlSheet(
                                     enabled = !isBusy,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .testTag("binance_reconcile_btn"),
                                     onClick = onReconcileNow
                                 )
@@ -396,6 +404,7 @@ fun BinanceControlSheet(
                                     enabled = !isBusy && (vaultState.isLiveBotActive || vaultState.trackedCoins.isNotEmpty()),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .testTag("binance_toggle_live_btn"),
                                     onClick = onToggleActive
                                 )
@@ -416,24 +425,15 @@ fun BinanceControlSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Button(
-                                onClick = { showEmergencyConfirm = true },
+                            RippleButton(
+                                text = stringResource(R.string.binance_emergency_close_all),
+                                size = RippleButtonSize.FILL,
+                                variant = RippleButtonVariant.DESTRUCTIVE,
                                 enabled = !isBusy,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.surface
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("binance_emergency_close_btn")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.binance_emergency_close_all),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                isLoading = isBusy,
+                                modifier = Modifier.testTag("binance_emergency_close_btn"),
+                                onClick = { showEmergencyConfirm = true }
+                            )
 
                             RippleButton(
                                 text = stringResource(R.string.binance_revoke_vault),
@@ -484,6 +484,8 @@ fun BinanceControlSheet(
         AlertDialog(
             onDismissRequest = { showEmergencyConfirm = false },
             containerColor = MaterialTheme.colorScheme.primary,
+            titleContentColor = MaterialTheme.colorScheme.surface,
+            textContentColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             title = { Text(stringResource(R.string.binance_emergency_close_confirm_title)) },
             text = { Text(stringResource(R.string.binance_emergency_close_confirm_body)) },
             confirmButton = {
@@ -504,7 +506,10 @@ fun BinanceControlSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showEmergencyConfirm = false }) {
-                    Text(stringResource(R.string.binance_cancel))
+                    Text(
+                        text = stringResource(R.string.binance_cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         )
@@ -514,6 +519,8 @@ fun BinanceControlSheet(
         AlertDialog(
             onDismissRequest = { showRevokeConfirm = false },
             containerColor = MaterialTheme.colorScheme.primary,
+            titleContentColor = MaterialTheme.colorScheme.surface,
+            textContentColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             title = { Text(stringResource(R.string.binance_revoke_confirm_title)) },
             text = { Text(stringResource(R.string.binance_revoke_confirm_body)) },
             confirmButton = {
@@ -534,7 +541,10 @@ fun BinanceControlSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showRevokeConfirm = false }) {
-                    Text(stringResource(R.string.binance_cancel))
+                    Text(
+                        text = stringResource(R.string.binance_cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         )

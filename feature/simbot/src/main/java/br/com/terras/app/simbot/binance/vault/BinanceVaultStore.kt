@@ -141,11 +141,14 @@ class DataStoreBinanceVaultStore @Inject constructor(
         }.getOrNull() ?: return null
         return try {
             val payload = json.decodeFromString<SerializedVaultSecret>(String(decrypted, StandardCharsets.UTF_8))
+            if (!payload.signatureType.equals(BinanceSignatureType.ED25519.storageKey, ignoreCase = true)) {
+                return null
+            }
             val secretBytes = java.util.Base64.getDecoder().decode(payload.secretBase64)
             BinanceCredentials(
                 apiKey = payload.apiKey,
                 secretBytes = secretBytes,
-                signatureType = BinanceSignatureType.fromStorage(payload.signatureType)
+                signatureType = BinanceSignatureType.ED25519
             )
         } catch (_: Throwable) {
             null
@@ -183,17 +186,21 @@ class DataStoreBinanceVaultStore @Inject constructor(
     }
 
     private fun mapPrefsToState(prefs: Preferences): BinanceVaultState {
-        val configured = prefs[KEY_CONFIGURED] == true && !prefs[KEY_CIPHERTEXT].isNullOrBlank()
+        val isEd25519 = prefs[KEY_SIGNATURE_TYPE]
+            .equals(BinanceSignatureType.ED25519.storageKey, ignoreCase = true)
+        val configured = prefs[KEY_CONFIGURED] == true &&
+            !prefs[KEY_CIPHERTEXT].isNullOrBlank() &&
+            isEd25519
         val profileName = prefs[KEY_PROFILE]
         val profile = SimBotRiskProfile.entries.firstOrNull { it.name == profileName }
             ?: SimBotRiskProfile.MODERATE
         val coins = decodeTrackedCoins(prefs[KEY_TRACKED_COINS_JSON])
         return BinanceVaultState(
             isConfigured = configured,
-            keyFingerprint = prefs[KEY_FINGERPRINT].orEmpty(),
-            signatureType = BinanceSignatureType.fromStorage(prefs[KEY_SIGNATURE_TYPE]),
+            keyFingerprint = if (configured) prefs[KEY_FINGERPRINT].orEmpty() else "",
+            signatureType = BinanceSignatureType.ED25519,
             permissionsVerifiedAtMillis = prefs[KEY_PERMISSIONS_VERIFIED_AT],
-            withdrawalsDisabledConfirmed = prefs[KEY_WITHDRAWALS_DISABLED] == true,
+            withdrawalsDisabledConfirmed = configured && prefs[KEY_WITHDRAWALS_DISABLED] == true,
             maxAllocatedCapitalUsd = prefs[KEY_MAX_CAPITAL_USD] ?: 0.0,
             quoteAsset = prefs[KEY_QUOTE_ASSET] ?: "USDT",
             profile = profile,

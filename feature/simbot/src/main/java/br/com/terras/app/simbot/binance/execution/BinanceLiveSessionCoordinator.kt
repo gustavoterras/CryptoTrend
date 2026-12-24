@@ -160,8 +160,7 @@ class BinanceLiveSessionCoordinator @Inject constructor(
 
     suspend fun verifyCredentials(
         apiKey: String,
-        secretRaw: String,
-        signatureType: BinanceSignatureType
+        secretRaw: String
     ): BinanceKeyVerificationResult {
         val trimmedKey = apiKey.trim()
         val secretBytes = secretRaw.trim().toByteArray(Charsets.UTF_8)
@@ -172,7 +171,7 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         val credentials = BinanceCredentials(
             apiKey = trimmedKey,
             secretBytes = secretBytes,
-            signatureType = signatureType
+            signatureType = BinanceSignatureType.ED25519
         )
         return try {
             val offsetMs = apiClient.syncServerTime()
@@ -203,12 +202,11 @@ class BinanceLiveSessionCoordinator @Inject constructor(
     suspend fun saveVerifiedVault(
         apiKey: String,
         secretRaw: String,
-        signatureType: BinanceSignatureType,
         maxAllocatedCapitalUsd: Double,
         profile: SimBotRiskProfile,
         trackedCoins: List<MarketCoinTarget> = emptyList()
     ): Result<BinanceKeyVerificationResult> {
-        val verification = verifyCredentials(apiKey, secretRaw, signatureType)
+        val verification = verifyCredentials(apiKey, secretRaw)
         if (!verification.isApprovedForLiveSpot) {
             return Result.failure(IllegalStateException(verification.rejectionReason ?: "PERMISSION_DENIED"))
         }
@@ -216,7 +214,7 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         val credentials = BinanceCredentials(
             apiKey = apiKey.trim(),
             secretBytes = secretBytes,
-            signatureType = signatureType
+            signatureType = BinanceSignatureType.ED25519
         )
         return try {
             val now = System.currentTimeMillis()

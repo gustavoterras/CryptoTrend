@@ -4,12 +4,10 @@ import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 
 enum class BinanceSignatureType(val storageKey: String, val displayLabel: String) {
-    HMAC_SHA256("hmac_sha256", "HMAC-SHA256"),
     ED25519("ed25519", "Ed25519");
 
     companion object {
-        fun fromStorage(raw: String?): BinanceSignatureType =
-            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: HMAC_SHA256
+        fun fromStorage(raw: String?): BinanceSignatureType = ED25519
     }
 }
 
@@ -29,7 +27,7 @@ enum class BinanceExecutionMode(val storageKey: String) {
 class BinanceCredentials(
     val apiKey: String,
     private val secretBytes: ByteArray,
-    val signatureType: BinanceSignatureType
+    val signatureType: BinanceSignatureType = BinanceSignatureType.ED25519
 ) {
     fun copySecretBytes(): ByteArray = secretBytes.copyOf()
 
@@ -62,7 +60,7 @@ data class BinanceKeyVerificationResult(
 data class BinanceVaultState(
     val isConfigured: Boolean = false,
     val keyFingerprint: String = "",
-    val signatureType: BinanceSignatureType = BinanceSignatureType.HMAC_SHA256,
+    val signatureType: BinanceSignatureType = BinanceSignatureType.ED25519,
     val permissionsVerifiedAtMillis: Long? = null,
     val withdrawalsDisabledConfirmed: Boolean = false,
     val maxAllocatedCapitalUsd: Double = 0.0,

@@ -40,7 +40,7 @@ enum class RippleButtonSize {
 }
 
 enum class RippleButtonVariant {
-    PRIMARY, SECONDARY
+    PRIMARY, SECONDARY, DESTRUCTIVE
 }
 
 @Composable
@@ -57,10 +57,12 @@ fun RippleButton(
     val resolvedContainerColor = when (variant) {
         RippleButtonVariant.PRIMARY -> MaterialTheme.colorScheme.secondary
         RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer
+        RippleButtonVariant.DESTRUCTIVE -> MaterialTheme.colorScheme.error
     }
     val resolvedContentColor = when (variant) {
         RippleButtonVariant.PRIMARY -> Color.White
         RippleButtonVariant.SECONDARY -> MaterialTheme.colorScheme.onSecondaryContainer
+        RippleButtonVariant.DESTRUCTIVE -> Color.White
     }
 
     val finalModifier = modifier
@@ -88,7 +90,7 @@ fun RippleButton(
                 Text(
                     text = text,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (variant == RippleButtonVariant.PRIMARY) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (variant == RippleButtonVariant.SECONDARY) FontWeight.SemiBold else FontWeight.Bold,
                     color = if (effectiveEnabled) resolvedContentColor else resolvedContentColor.copy(alpha = 0.55f),
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -138,6 +140,7 @@ private fun RippleButtonPreview() {
                 RippleButton(text = "Medium", size = MEDIUM) {}
                 RippleButton(text = "Primary Fill", size = FILL) {}
                 RippleButton(text = "Secondary Fill", size = FILL, variant = RippleButtonVariant.SECONDARY) {}
+                RippleButton(text = "Destructive Fill", size = FILL, variant = RippleButtonVariant.DESTRUCTIVE) {}
                 RippleButton(text = "Loading", size = FILL, isLoading = true) {}
             }
         }

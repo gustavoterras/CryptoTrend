@@ -338,12 +338,13 @@ internal fun RippleButtonsCatalogSection() {
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
             Text(
-                text = "Variants (PRIMARY, SECONDARY)",
+                text = "Variants (PRIMARY, SECONDARY, DESTRUCTIVE)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             RippleButton(text = "PRIMARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.PRIMARY) { clickCount++ }
             RippleButton(text = "SECONDARY Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.SECONDARY) { clickCount++ }
+            RippleButton(text = "DESTRUCTIVE Variant", size = RippleButtonSize.LARGE, variant = RippleButtonVariant.DESTRUCTIVE) { clickCount++ }
         }
     }
 }

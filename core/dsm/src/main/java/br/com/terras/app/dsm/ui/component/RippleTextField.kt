@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.FILL
 import br.com.terras.app.dsm.ui.component.RippleTextFieldSize.LARGE
@@ -64,6 +65,7 @@ fun RippleTextField(
     textStyle: TextStyle? = null,
     size: RippleTextFieldSize = FILL,
     variant: RippleTextFieldVariant = RippleTextFieldVariant.OUTLINED,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
@@ -185,6 +187,7 @@ fun RippleTextField(
         maxLines = maxLines,
         shape = shape,
         colors = colors,
+        visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions
     )

@@ -32,8 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,6 +61,9 @@ import br.com.terras.app.common.settings.AppSettingsRepository
 import br.com.terras.app.common.settings.AppSettingsRuntime
 import br.com.terras.app.common.settings.AppThemeMode
 import br.com.terras.app.cryptotrend.core.dsm.R
+import br.com.terras.app.dsm.ui.component.RippleButton
+import br.com.terras.app.dsm.ui.component.RippleButtonSize
+import br.com.terras.app.dsm.ui.component.RippleButtonVariant
 import br.com.terras.app.cryptotrend.widget.data.WidgetDomainLogic
 import br.com.terras.app.cryptotrend.widget.data.WidgetMarketBatchFetcher
 import br.com.terras.app.cryptotrend.widget.data.WidgetRefreshEngine
@@ -321,7 +322,13 @@ class WidgetConfigActivity : ComponentActivity() {
                             .align(Alignment.CenterHorizontally)
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                     ) {
-                        Button(
+                        RippleButton(
+                            text = stringResource(R.string.widget_config_save),
+                            size = RippleButtonSize.FILL,
+                            variant = RippleButtonVariant.PRIMARY,
+                            enabled = canSave,
+                            isLoading = isSaving,
+                            modifier = Modifier.testTag("widget_config_save_button"),
                             onClick = {
                                 isSaving = true
                                 val config = WidgetInstanceConfig(
@@ -335,32 +342,8 @@ class WidgetConfigActivity : ComponentActivity() {
                                 scope.launch {
                                     onSave(config, intervalMinutes, privacyHidden)
                                 }
-                            },
-                            enabled = canSave,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("widget_config_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onSecondary
-                                )
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.widget_config_save),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
-                        }
+                        )
                     }
                 }
             }

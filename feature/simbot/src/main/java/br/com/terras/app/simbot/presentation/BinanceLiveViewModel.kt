@@ -166,12 +166,11 @@ class BinanceLiveViewModel @Inject constructor(
 
     fun verifyKey(
         apiKey: String,
-        secretRaw: String,
-        signatureType: BinanceSignatureType
+        secretRaw: String
     ) {
         viewModelScope.launch {
             _verificationState.value = BinanceVerificationUiState.Checking
-            val result = coordinator.verifyCredentials(apiKey, secretRaw, signatureType)
+            val result = coordinator.verifyCredentials(apiKey, secretRaw)
             _verificationState.value = BinanceVerificationUiState.Completed(result)
         }
     }
@@ -232,7 +231,6 @@ class BinanceLiveViewModel @Inject constructor(
     fun saveVaultAndActivate(
         apiKey: String,
         secretRaw: String,
-        signatureType: BinanceSignatureType,
         maxCapitalInDisplayCurrency: Double,
         profile: SimBotRiskProfile,
         trackedCoins: List<MarketCoinTarget> = emptyList(),
@@ -245,7 +243,6 @@ class BinanceLiveViewModel @Inject constructor(
             val result = coordinator.saveVerifiedVault(
                 apiKey = apiKey,
                 secretRaw = secretRaw,
-                signatureType = signatureType,
                 maxAllocatedCapitalUsd = capUsd,
                 profile = profile,
                 trackedCoins = trackedCoins

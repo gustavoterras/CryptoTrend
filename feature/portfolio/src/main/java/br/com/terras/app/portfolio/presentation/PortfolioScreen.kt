@@ -512,25 +512,25 @@ fun PortfolioScreenContent(
                         }
                     }
                     isSimulatedTab -> {
-                        {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                IconButton(
-                                    onClick = onOpenSimBotReport,
-                                    modifier = Modifier
-                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("simbot_topbar_report_btn")
+                        if (hasSimBotSession) {
+                            {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
-                                        contentDescription = stringResource(R.string.simbot_action_report),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                if (hasSimBotSession) {
+                                    IconButton(
+                                        onClick = onOpenSimBotReport,
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("simbot_topbar_report_btn")
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_bar_chart_24dp),
+                                            contentDescription = stringResource(R.string.simbot_action_report),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { showSimBotSettingsSheet = true },
                                         modifier = Modifier
@@ -546,6 +546,8 @@ fun PortfolioScreenContent(
                                     }
                                 }
                             }
+                        } else {
+                            null
                         }
                     }
                     else -> {

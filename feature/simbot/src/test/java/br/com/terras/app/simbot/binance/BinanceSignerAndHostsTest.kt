@@ -6,7 +6,7 @@ import br.com.terras.app.simbot.binance.vault.BinanceCredentials
 import br.com.terras.app.simbot.binance.vault.BinanceQrParser
 import br.com.terras.app.simbot.binance.vault.BinanceSignatureType
 import br.com.terras.app.simbot.binance.vault.Ed25519BinanceSigner
-import br.com.terras.app.simbot.binance.vault.HmacSha256BinanceSigner
+import br.com.terras.app.simbot.binance.vault.signer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,13 +21,12 @@ import java.util.Base64
 class BinanceSignerAndHostsTest {
 
     @Test
-    fun `hmac sha256 matches official binance sample vector`() {
-        val secret = "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j"
-        val query = "symbol=LTCBTC&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1&price=0.1&recvWindow=5000&timestamp=1499827319559"
-        val expected = "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
-
-        val actual = HmacSha256BinanceSigner.sign(query, secret.toByteArray(StandardCharsets.UTF_8))
-        assertEquals(expected, actual)
+    fun `signature type always resolves exclusively to Ed25519`() {
+        assertEquals(listOf(BinanceSignatureType.ED25519), BinanceSignatureType.entries)
+        assertEquals(BinanceSignatureType.ED25519, BinanceSignatureType.fromStorage("ed25519"))
+        assertEquals(BinanceSignatureType.ED25519, BinanceSignatureType.fromStorage("hmac_sha256"))
+        assertEquals(BinanceSignatureType.ED25519, BinanceSignatureType.fromStorage(null))
+        assertEquals(Ed25519BinanceSigner, BinanceSignatureType.ED25519.signer())
     }
 
     @Test
@@ -59,7 +58,7 @@ class BinanceSignerAndHostsTest {
     @Test
     fun `credentials wipe zeroes secret bytes and masks toString`() {
         val secret = "super-secret-value".toByteArray(StandardCharsets.UTF_8)
-        val creds = BinanceCredentials("my_api_key_9876", secret, BinanceSignatureType.HMAC_SHA256)
+        val creds = BinanceCredentials("my_api_key_9876", secret, BinanceSignatureType.ED25519)
         assertFalse(creds.toString().contains("my_api_key_9876"))
         assertTrue(creds.toString().contains("****9876"))
 
