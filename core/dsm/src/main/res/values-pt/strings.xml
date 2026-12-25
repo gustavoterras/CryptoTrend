@@ -999,6 +999,7 @@
     <string name="simbot_order_closed_at">Fechada %1$s</string>
     <string name="simbot_order_price_at_invalidation">ao invalidar: %1$s</string>
     <string name="simbot_order_price_at_renewal">ao renovar: %1$s</string>
+    <string name="simbot_order_price_at_preemption">ao preemptar: %1$s</string>
     <string name="simbot_order_price_at_expiry">ao expirar: %1$s</string>
     <string name="simbot_order_price_at_cancel">ao cancelar: %1$s</string>
     <string name="simbot_trade_entry">Entrada</string>

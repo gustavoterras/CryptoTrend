@@ -1,0 +1,421 @@
+package br.com.terras.app.simbot.binance.execution
+
+import br.com.terras.app.market.model.MarketCoinTarget
+import br.com.terras.app.simbot.binance.network.BinanceRateLimiter
+import br.com.terras.app.simbot.binance.network.BinanceSpotApiClient
+import br.com.terras.app.simbot.binance.network.BinanceUserDataStreamClient
+import br.com.terras.app.simbot.binance.vault.BinanceCredentials
+import br.com.terras.app.simbot.binance.vault.BinanceQuoteAsset
+import br.com.terras.app.simbot.binance.vault.BinanceVaultState
+import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
+import br.com.terras.app.simbot.data.SimBotRepository
+import br.com.terras.app.simbot.domain.ExchangeExecutionConfig
+import br.com.terras.app.simbot.domain.ExchangeMarketMode
+import br.com.terras.app.simbot.domain.ExchangeOrderAck
+import br.com.terras.app.simbot.domain.ExchangeOrderRequest
+import br.com.terras.app.simbot.domain.ExchangeOrderStatus
+import br.com.terras.app.simbot.domain.ExchangeOrderType
+import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
+import br.com.terras.app.simbot.domain.SimBotAccount
+import br.com.terras.app.simbot.domain.SimBotRiskProfile
+import br.com.terras.app.simbot.domain.SimConfluenceSignalInput
+import br.com.terras.app.simbot.domain.SimPillarSnapshot
+import br.com.terras.app.simbot.domain.SimSetupCandidateInput
+import br.com.terras.app.simbot.domain.SimTradeCloseReason
+import br.com.terras.app.simbot.domain.SimTradeDirection
+import br.com.terras.app.simbot.domain.SimTradeStatus
+import br.com.terras.app.simbot.domain.SimulatedLedgerEntry
+import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.domain.SimulatedTradeEvent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BinanceLiveExecutionManagerTest {
+
+    private class FakeVaultStore(initialState: BinanceVaultState) : BinanceVaultStore {
+        private val _state = MutableStateFlow(initialState)
+        override val state: StateFlow<BinanceVaultState> = _state.asStateFlow()
+
+        override suspend fun saveCredentials(
+            credentials: BinanceCredentials,
+            verifiedAtMillis: Long,
+            maxAllocatedCapitalUsd: Double,
+            profile: SimBotRiskProfile,
+            riskAckAcceptedAtMillis: Long,
+            trackedCoins: List<MarketCoinTarget>,
+            quoteAsset: BinanceQuoteAsset
+        ) = Unit
+
+        override suspend fun loadCredentials(): BinanceCredentials? = null
+
+        override suspend fun updateLiveConfig(
+            maxAllocatedCapitalUsd: Double?,
+            quoteAsset: BinanceQuoteAsset?,
+            profile: SimBotRiskProfile?,
+            isLiveBotActive: Boolean?,
+            lastReconciledAtMillis: Long?,
+            lastPauseReason: String?,
+            trackedCoins: List<MarketCoinTarget>?
+        ) {
+            val cur = _state.value
+            _state.value = cur.copy(
+                maxAllocatedCapitalUsd = maxAllocatedCapitalUsd ?: cur.maxAllocatedCapitalUsd,
+                quoteAsset = quoteAsset?.symbol ?: cur.quoteAsset,
+                profile = profile ?: cur.profile,
+                isLiveBotActive = isLiveBotActive ?: cur.isLiveBotActive,
+                lastReconciledAtMillis = lastReconciledAtMillis ?: cur.lastReconciledAtMillis,
+                lastPauseReason = if (isLiveBotActive == true) null else (lastPauseReason ?: cur.lastPauseReason),
+                trackedCoins = trackedCoins ?: cur.trackedCoins
+            )
+        }
+
+        override suspend fun revokeAndClear() = Unit
+    }
+
+    private class FakeLiveRepository : SimBotRepository {
+        val liveTrades = mutableListOf<SimulatedTrade>()
+        val events = mutableListOf<SimulatedTradeEvent>()
+        private val cooldowns = mutableMapOf<String, Long>()
+        private var nextId = 1L
+
+        override fun observeAccount(): Flow<SimBotAccount?> = flowOf(null)
+        override suspend fun getAccount(): SimBotAccount? = null
+        override suspend fun saveAccount(account: SimBotAccount) = Unit
+        override fun observeAllTrades(): Flow<List<SimulatedTrade>> = flowOf(emptyList())
+        override fun observeLiveTrades(): Flow<List<SimulatedTrade>> = flowOf(liveTrades.toList())
+        override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> = flowOf(emptyList())
+        override fun observeActiveTrades(): Flow<List<SimulatedTrade>> = flowOf(emptyList())
+        override suspend fun getActiveTrades(): List<SimulatedTrade> = emptyList()
+        override suspend fun getTradeById(id: Long): SimulatedTrade? = liveTrades.firstOrNull { it.id == id }
+        override suspend fun getLastClosedTimestampForCoin(coinId: String): Long? = null
+        override suspend fun getActiveLiveTrades(): List<SimulatedTrade> =
+            liveTrades.filter { it.status.isActive && !it.isArchivedSession && it.executionMode == "LIVE" }
+        override suspend fun getLastClosedLiveTradeForCoin(coinId: String): SimulatedTrade? =
+            liveTrades.filter { it.coinId == coinId && it.status == SimTradeStatus.CLOSED && it.executionMode == "LIVE" }
+                .maxByOrNull { it.closedAtMillis ?: 0L }
+        override suspend fun getClosedLiveTradesSince(sinceMillis: Long): List<SimulatedTrade> =
+            liveTrades.filter { it.status == SimTradeStatus.CLOSED && it.executionMode == "LIVE" && (it.closedAtMillis ?: 0L) >= sinceMillis }
+        override suspend fun updateTrade(trade: SimulatedTrade) {
+            val idx = liveTrades.indexOfFirst { it.id == trade.id }
+            if (idx >= 0) liveTrades[idx] = trade
+        }
+        override suspend fun markOpenTradesHadAppPause() = Unit
+        override fun observeLedgerEntries(): Flow<List<SimulatedLedgerEntry>> = flowOf(emptyList())
+        override fun observeEventsForTrade(tradeId: Long): Flow<List<SimulatedTradeEvent>> =
+            flowOf(events.filter { it.tradeId == tradeId })
+        override suspend fun commitExecution(
+            account: SimBotAccount,
+            trade: SimulatedTrade,
+            ledgerEntries: List<SimulatedLedgerEntry>,
+            events: List<SimulatedTradeEvent>,
+            isNewTrade: Boolean
+        ): Long = 0L
+        override suspend fun commitLiveTrade(
+            trade: SimulatedTrade,
+            events: List<SimulatedTradeEvent>,
+            isNewTrade: Boolean
+        ): Long {
+            val id = if (isNewTrade) {
+                val assigned = nextId++
+                liveTrades.add(trade.copy(id = assigned, executionMode = "LIVE"))
+                assigned
+            } else {
+                updateTrade(trade.copy(executionMode = "LIVE"))
+                trade.id
+            }
+            this.events.addAll(events.map { it.copy(tradeId = id) })
+            return id
+        }
+        override suspend fun resetSession(
+            newAccount: SimBotAccount,
+            resetLedgerEntry: SimulatedLedgerEntry,
+            keepReportHistory: Boolean
+        ) = Unit
+        override suspend fun getActiveCoinCooldownUntil(coinId: String, nowMillis: Long): Long? =
+            cooldowns[coinId]?.takeIf { it > nowMillis }
+        override suspend fun saveCoinCooldown(coinId: String, cooldownUntilMillis: Long, reason: String) {
+            cooldowns[coinId] = cooldownUntilMillis
+        }
+    }
+
+    private class FakeExecutionPort : BinanceLiveExecutionPort {
+        override val executionConfig = ExchangeExecutionConfig(
+            marketMode = ExchangeMarketMode.SPOT_ONLY,
+            makerFeeRate = 0.001,
+            takerFeeRate = 0.001,
+            enforceSymbolFilters = true,
+            enableDailyLossKillSwitch = true
+        )
+        val submittedOrders = mutableListOf<ExchangeOrderRequest>()
+        val emergencySells = mutableListOf<Pair<String, Double>>()
+        var ocoShouldFail = false
+        var queriedStatusAck: ExchangeOrderAck? = null
+        var submitStatus = ExchangeOrderStatus.OPEN
+        var fillPriceOverride: Double? = null
+        private var seq = 1L
+
+        override fun generateClientOrderId(coinSymbol: String, action: String, timestampMillis: Long): String =
+            "CTL_${coinSymbol}_${action}_${seq++}"
+
+        override suspend fun getOrRefreshFilters(coinSymbol: String): CachedBinanceSymbolRule =
+            CachedBinanceSymbolRule(
+                pairSymbol = "${coinSymbol}USDT",
+                baseAsset = coinSymbol,
+                quoteAsset = "USDT",
+                filters = ExchangeSymbolFilters(
+                    symbol = coinSymbol,
+                    tickSize = 0.01,
+                    stepSize = 0.001,
+                    minQty = 0.001,
+                    minNotionalUsd = 5.0
+                ),
+                priceBand = BinancePriceBand(),
+                isTrading = true
+            )
+
+        override suspend fun submitOrder(request: ExchangeOrderRequest): ExchangeOrderAck {
+            submittedOrders.add(request)
+            val isMarket = request.orderType == ExchangeOrderType.MARKET
+            val status = if (isMarket) ExchangeOrderStatus.FILLED else submitStatus
+            val px = fillPriceOverride ?: request.price ?: 100.0
+            return ExchangeOrderAck(
+                clientOrderId = request.clientOrderId,
+                exchangeOrderId = "EX_${seq++}",
+                status = status,
+                executedQty = if (status == ExchangeOrderStatus.FILLED) request.quantity else 0.0,
+                avgFillPrice = px,
+                feeUsd = if (status == ExchangeOrderStatus.FILLED) request.quantity * px * 0.001 else 0.0
+            )
+        }
+
+        override suspend fun queryOrderStatus(symbol: String, clientOrderId: String): ExchangeOrderAck? = queriedStatusAck
+
+        override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean = true
+
+        override suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean = true
+
+        override suspend fun syncProtectiveOrders(
+            symbol: String,
+            remainingQty: Double,
+            stopLossPrice: Double,
+            tp1Price: Double?,
+            tp1Qty: Double,
+            tp2Price: Double,
+            tp2Qty: Double,
+            timestampMillis: Long
+        ): List<ExchangeOrderAck> {
+            if (ocoShouldFail) {
+                return listOf(
+                    ExchangeOrderAck(
+                        clientOrderId = "CTL_${symbol}_OC1_${seq++}",
+                        exchangeOrderId = "",
+                        status = ExchangeOrderStatus.REJECTED,
+                        rejectReason = "-2010: Insufficient balance"
+                    )
+                )
+            }
+            val list = mutableListOf<ExchangeOrderAck>()
+            if (tp1Price != null && tp1Qty > 0.0) {
+                list += ExchangeOrderAck(
+                    clientOrderId = "CTL_${symbol}_OC1_${seq++}",
+                    exchangeOrderId = "1001",
+                    status = ExchangeOrderStatus.OPEN
+                )
+            }
+            if (tp2Qty > 0.0) {
+                list += ExchangeOrderAck(
+                    clientOrderId = "CTL_${symbol}_OC2_${seq++}",
+                    exchangeOrderId = "1002",
+                    status = ExchangeOrderStatus.OPEN
+                )
+            }
+            return list
+        }
+
+        override suspend fun emergencyMarketSell(
+            symbol: String,
+            quantity: Double,
+            timestampMillis: Long
+        ): ExchangeOrderAck {
+            emergencySells.add(symbol to quantity)
+            return ExchangeOrderAck(
+                clientOrderId = "CTL_${symbol}_EMG_${seq++}",
+                exchangeOrderId = "EMG_${seq++}",
+                status = ExchangeOrderStatus.FILLED,
+                executedQty = quantity,
+                avgFillPrice = 100.0,
+                feeUsd = quantity * 100.0 * 0.001
+            )
+        }
+    }
+
+    private fun buildCoordinator(vaultStore: FakeVaultStore, freeUsdt: Double = 500.0): BinanceLiveSessionCoordinator {
+        val rateLimiter = BinanceRateLimiter()
+        val apiClient = BinanceSpotApiClient(rateLimiter)
+        val streamClient = BinanceUserDataStreamClient(apiClient)
+        val filtersCache = BinanceSymbolFiltersCache(apiClient)
+        val gateway = BinanceSpotExecutionGateway(apiClient, vaultStore, filtersCache)
+        return BinanceLiveSessionCoordinator(apiClient, streamClient, vaultStore, gateway, rateLimiter).also {
+            it.setAccountSnapshotForTest(
+                BinanceLiveAccountSnapshot(
+                    quoteAsset = "USDT",
+                    freeUsdt = freeUsdt,
+                    syncedAtMillis = 10_000L
+                )
+            )
+        }
+    }
+
+    private fun activeVault(maxCapital: Double = 500.0) = BinanceVaultState(
+        isConfigured = true,
+        isLiveBotActive = true,
+        maxAllocatedCapitalUsd = maxCapital,
+        profile = SimBotRiskProfile.ADVANCED,
+        quoteAsset = "USDT",
+        trackedCoins = listOf(MarketCoinTarget("bitcoin", "BTC", "Bitcoin", ""))
+    )
+
+    private fun bullishPullbackSignal(
+        score: Int = 36,
+        price: Double = 100.0,
+        ts: Long = 10_000L,
+        htf: String = "BULLISH",
+        regime: String = "TRENDING_UP"
+    ) = SimConfluenceSignalInput(
+        coinId = "bitcoin",
+        coinSymbol = "BTC",
+        coinName = "Bitcoin",
+        coinImageUrl = "",
+        currentPriceUsd = price,
+        timestampMillis = ts,
+        horizon = "SHORT_TERM",
+        score = score,
+        verdict = if (score > 0) "BUY" else "SELL",
+        agreementPercent = 82,
+        marketRegime = regime,
+        higherTimeframeTrend = htf,
+        atrPercent = 1.4,
+        vwapPrice = 99.6,
+        smartAlerts = emptyList(),
+        pillars = listOf(SimPillarSnapshot("TECHNICAL", true, score, 30, 30)),
+        setups = listOf(
+            SimSetupCandidateInput(
+                style = "CONSERVATIVE_PULLBACK",
+                direction = if (score > 0) SimTradeDirection.LONG else SimTradeDirection.SHORT,
+                status = "READY",
+                entryLow = 99.3,
+                entryHigh = 99.8,
+                entryTriggerPrice = 99.55,
+                stopLossPrice = if (score > 0) 98.5 else 101.2,
+                target1Price = if (score > 0) 103.0 else 96.5,
+                target2Price = if (score > 0) 105.0 else 94.0,
+                riskRewardRatio = 3.29,
+                anchor = "VWAP",
+                isRecommended = true
+            )
+        ),
+        hasConflict = false,
+        isLoadingInitial = false
+    )
+
+    @Test
+    fun `market momentum executes real MARKET BUY saves LIVE trade with HTF trend and attaches Dual OCO`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply { fillPriceOverride = 100.05 }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+
+        assertEquals(1, port.submittedOrders.size)
+        assertEquals(ExchangeOrderType.MARKET, port.submittedOrders.single().orderType)
+        val saved = repo.liveTrades.single()
+        assertEquals("LIVE", saved.executionMode)
+        assertEquals(SimTradeStatus.OPEN, saved.status)
+        assertEquals("BULLISH", saved.entryHtfTrend)
+        assertEquals(1001L, saved.tp1OrderListId)
+        assertEquals(1002L, saved.tp2OrderListId)
+        assertTrue(port.emergencySells.isEmpty())
+    }
+
+    @Test
+    fun `when protective OCO fails manager emergency sells pauses bot with OCO_FAILED`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply { ocoShouldFail = true }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+
+        assertEquals(1, port.emergencySells.size)
+        val saved = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.CLOSED, saved.status)
+        assertEquals(SimTradeCloseReason.EMERGENCY_CLOSE, saved.closeReason)
+        assertFalse(vault.state.value.isLiveBotActive)
+        assertEquals("OCO_FAILED", vault.state.value.lastPauseReason)
+    }
+
+    @Test
+    fun `limit pullback submits LIMIT order then reconciliation promotes FILLED order and places OCO`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 34, price = 100.0))
+
+        assertEquals(1, port.submittedOrders.size)
+        val req = port.submittedOrders.single()
+        assertEquals(ExchangeOrderType.LIMIT, req.orderType)
+        assertFalse(req.postOnly)
+        val armed = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.ARMED, armed.status)
+        assertEquals("LIVE", armed.executionMode)
+        assertNotNull(armed.clientOrderId)
+
+        // Simulate fill on Binance discovered during reconciliation
+        port.queriedStatusAck = ExchangeOrderAck(
+            clientOrderId = armed.clientOrderId!!,
+            exchangeOrderId = armed.exchangeOrderId!!,
+            status = ExchangeOrderStatus.FILLED,
+            executedQty = armed.initialQuantity,
+            avgFillPrice = 99.55,
+            feeUsd = armed.initialQuantity * 99.55 * 0.001
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 25_000L)
+
+        val opened = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.OPEN, opened.status)
+        assertEquals(99.55, opened.avgEntryPrice, 0.0001)
+        assertEquals(1001L, opened.tp1OrderListId)
+        assertEquals(1002L, opened.tp2OrderListId)
+    }
+
+    @Test
+    fun `SHORT signals are strictly blocked on Binance Spot without submitting orders`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(
+            bullishPullbackSignal(score = -45, price = 100.0, htf = "BEARISH", regime = "TRENDING_DOWN")
+        )
+
+        assertTrue(port.submittedOrders.isEmpty())
+        assertTrue(repo.liveTrades.isEmpty())
+    }
+}

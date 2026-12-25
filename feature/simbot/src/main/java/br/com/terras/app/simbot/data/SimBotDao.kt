@@ -47,6 +47,15 @@ interface SimBotDao {
     @Query("SELECT * FROM sim_trades WHERE status = 'CLOSED' AND isArchivedSession = 0 AND executionMode = 'SIMULATED' AND closedAtMillis >= :sinceMillis ORDER BY closedAtMillis ASC")
     suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTradeEntity>
 
+    @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 AND executionMode = 'LIVE' ORDER BY createdAtMillis DESC")
+    suspend fun getActiveLiveTrades(): List<SimulatedTradeEntity>
+
+    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND isArchivedSession = 0 AND executionMode = 'LIVE' AND closedAtMillis IS NOT NULL AND status = 'CLOSED' ORDER BY closedAtMillis DESC LIMIT 1")
+    suspend fun getLastClosedLiveTradeForCoin(coinId: String): SimulatedTradeEntity?
+
+    @Query("SELECT * FROM sim_trades WHERE status = 'CLOSED' AND isArchivedSession = 0 AND executionMode = 'LIVE' AND closedAtMillis >= :sinceMillis ORDER BY closedAtMillis ASC")
+    suspend fun getClosedLiveTradesSince(sinceMillis: Long): List<SimulatedTradeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrade(trade: SimulatedTradeEntity): Long
 
@@ -100,6 +109,25 @@ interface SimBotDao {
         }
         ledgerEntries.forEach { entry ->
             insertLedgerEntry(entry.copy(tradeId = tradeId))
+        }
+        events.forEach { event ->
+            insertEvent(event.copy(tradeId = tradeId))
+        }
+        return tradeId
+    }
+
+    @Transaction
+    suspend fun commitLiveTrade(
+        trade: SimulatedTradeEntity,
+        events: List<SimulatedTradeEventEntity>,
+        isNewTrade: Boolean
+    ): Long {
+        val liveTrade = trade.copy(executionMode = "LIVE")
+        val tradeId = if (isNewTrade) {
+            insertTrade(liveTrade)
+        } else {
+            updateTrade(liveTrade)
+            liveTrade.id
         }
         events.forEach { event ->
             insertEvent(event.copy(tradeId = tradeId))

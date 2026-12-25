@@ -72,6 +72,7 @@ data class SimulatedTradeEntity(
     val entryVerdict: String,
     val entryAgreementPct: Int,
     val entryMarketRegime: String,
+    val entryHtfTrend: String = "UNKNOWN",
     val entryAtrPct: Double,
     val entryVwapDistancePct: Double?,
     val entrySmartAlertsJson: String,

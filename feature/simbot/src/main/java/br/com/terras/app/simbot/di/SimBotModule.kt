@@ -2,6 +2,8 @@ package br.com.terras.app.simbot.di
 
 import android.content.Context
 import androidx.room.Room
+import br.com.terras.app.simbot.binance.execution.BinanceLiveExecutionPort
+import br.com.terras.app.simbot.binance.execution.BinanceSpotLiveExecutionPort
 import br.com.terras.app.simbot.binance.vault.AndroidKeystoreSecretCipher
 import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
 import br.com.terras.app.simbot.binance.vault.DataStoreBinanceVaultStore
@@ -38,7 +40,8 @@ object SimBotDatabaseModule {
         .addMigrations(
             SimBotDatabase.MIGRATION_1_2,
             SimBotDatabase.MIGRATION_2_3,
-            SimBotDatabase.MIGRATION_3_4
+            SimBotDatabase.MIGRATION_3_4,
+            SimBotDatabase.MIGRATION_4_5
         )
         .build()
 
@@ -81,4 +84,10 @@ abstract class SimBotBindingModule {
     abstract fun bindBinanceVaultStore(
         impl: DataStoreBinanceVaultStore
     ): BinanceVaultStore
+
+    @Binds
+    @Singleton
+    abstract fun bindBinanceLiveExecutionPort(
+        impl: BinanceSpotLiveExecutionPort
+    ): BinanceLiveExecutionPort
 }

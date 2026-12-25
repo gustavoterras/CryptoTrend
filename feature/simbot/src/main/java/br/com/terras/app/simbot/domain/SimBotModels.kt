@@ -317,7 +317,8 @@ enum class SimTradeCloseReason {
     EMERGENCY_CLOSE,
     EXPIRED,
     SIGNAL_INVALIDATED,
-    REPLACED;
+    REPLACED,
+    PREEMPTED;
 
     companion object {
         fun fromStorage(raw: String): SimTradeCloseReason =
@@ -474,6 +475,7 @@ data class SimulatedTrade(
     val entryVerdict: String,
     val entryAgreementPct: Int,
     val entryMarketRegime: String,
+    val entryHtfTrend: String = "UNKNOWN",
     val entryAtrPct: Double,
     val entryVwapDistancePct: Double?,
     val entrySmartAlerts: List<String>,

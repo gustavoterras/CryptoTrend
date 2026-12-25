@@ -36,6 +36,9 @@ interface SimBotRepository {
     suspend fun getLastClosedTimestampForCoin(coinId: String): Long?
     suspend fun getLastClosedTradeForCoin(coinId: String): SimulatedTrade? = null
     suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTrade> = emptyList()
+    suspend fun getActiveLiveTrades(): List<SimulatedTrade> = emptyList()
+    suspend fun getLastClosedLiveTradeForCoin(coinId: String): SimulatedTrade? = null
+    suspend fun getClosedLiveTradesSince(sinceMillis: Long): List<SimulatedTrade> = emptyList()
     suspend fun updateTrade(trade: SimulatedTrade)
     suspend fun markOpenTradesHadAppPause()
 
@@ -50,6 +53,12 @@ interface SimBotRepository {
         events: List<SimulatedTradeEvent>,
         isNewTrade: Boolean
     ): Long
+
+    suspend fun commitLiveTrade(
+        trade: SimulatedTrade,
+        events: List<SimulatedTradeEvent>,
+        isNewTrade: Boolean
+    ): Long = 0L
 
     suspend fun resetSession(
         newAccount: SimBotAccount,
@@ -111,6 +120,15 @@ class SimBotRepositoryImpl @Inject constructor(
     override suspend fun getClosedTradesSince(sinceMillis: Long): List<SimulatedTrade> =
         dao.getClosedTradesSince(sinceMillis).map { it.toDomain() }
 
+    override suspend fun getActiveLiveTrades(): List<SimulatedTrade> =
+        dao.getActiveLiveTrades().map { it.toDomain() }
+
+    override suspend fun getLastClosedLiveTradeForCoin(coinId: String): SimulatedTrade? =
+        dao.getLastClosedLiveTradeForCoin(coinId)?.toDomain()
+
+    override suspend fun getClosedLiveTradesSince(sinceMillis: Long): List<SimulatedTrade> =
+        dao.getClosedLiveTradesSince(sinceMillis).map { it.toDomain() }
+
     override suspend fun updateTrade(trade: SimulatedTrade) {
         dao.updateTrade(trade.toEntity())
     }
@@ -138,6 +156,16 @@ class SimBotRepositoryImpl @Inject constructor(
         account = account.toEntity(),
         trade = trade.toEntity(),
         ledgerEntries = ledgerEntries.map { it.toEntity() },
+        events = events.map { it.toEntity() },
+        isNewTrade = isNewTrade
+    )
+
+    override suspend fun commitLiveTrade(
+        trade: SimulatedTrade,
+        events: List<SimulatedTradeEvent>,
+        isNewTrade: Boolean
+    ): Long = dao.commitLiveTrade(
+        trade = trade.toEntity(),
         events = events.map { it.toEntity() },
         isNewTrade = isNewTrade
     )
@@ -262,6 +290,7 @@ class SimBotRepositoryImpl @Inject constructor(
             entryVerdict = entryVerdict,
             entryAgreementPct = entryAgreementPct,
             entryMarketRegime = entryMarketRegime,
+            entryHtfTrend = entryHtfTrend,
             entryAtrPct = entryAtrPct,
             entryVwapDistancePct = entryVwapDistancePct,
             entrySmartAlerts = alerts,
@@ -324,6 +353,7 @@ class SimBotRepositoryImpl @Inject constructor(
         entryVerdict = entryVerdict,
         entryAgreementPct = entryAgreementPct,
         entryMarketRegime = entryMarketRegime,
+        entryHtfTrend = entryHtfTrend,
         entryAtrPct = entryAtrPct,
         entryVwapDistancePct = entryVwapDistancePct,
         entrySmartAlertsJson = json.encodeToString(entrySmartAlerts),

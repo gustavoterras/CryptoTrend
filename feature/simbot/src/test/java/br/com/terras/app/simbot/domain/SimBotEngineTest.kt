@@ -2656,5 +2656,55 @@ class SimBotEngineTest {
             closed.updatedTrade.realizedPnlUsd > 0.0
         )
     }
+
+    @Test
+    fun `armTrade persists normalized entryHtfTrend and preemptArmedTrade records PREEMPTED with snapshot`() {
+        val account = SimBotAccount(
+            initialEquityUsd = 1_000.0,
+            cashAvailableUsd = 1_000.0,
+            profile = SimBotRiskProfile.ADVANCED,
+            status = SimBotAccountStatus.ACTIVE
+        )
+        val setup = SimSetupCandidateInput(
+            style = "CONSERVATIVE_PULLBACK",
+            direction = SimTradeDirection.LONG,
+            status = "READY",
+            entryLow = 98.5,
+            entryHigh = 99.2,
+            entryTriggerPrice = 99.0,
+            stopLossPrice = 97.5,
+            target1Price = 102.0,
+            target2Price = 104.0,
+            riskRewardRatio = 2.0,
+            anchor = "VWAP",
+            isRecommended = true
+        )
+        val signal = shortSignal(score = 35, price = 100.0).copy(
+            verdict = "BUY",
+            marketRegime = "TRENDING_UP",
+            higherTimeframeTrend = "bullish",
+            setups = listOf(setup)
+        )
+        val armed = SimBotEngine.armTrade(account, signal, setup, nowMillis = 10_000L)!!
+        assertEquals("BULLISH", armed.updatedTrade.entryHtfTrend)
+
+        val preempted = SimBotEngine.preemptArmedTrade(
+            account = armed.updatedAccount,
+            trade = armed.updatedTrade,
+            exitPrice = 99.50,
+            nowMillis = 60_000L,
+            replacementSymbol = "BTC",
+            replacementScore = 52
+        )!!
+        assertEquals(SimTradeStatus.CANCELLED, preempted.updatedTrade.status)
+        assertEquals(SimTradeCloseReason.PREEMPTED, preempted.updatedTrade.closeReason)
+        assertEquals(99.50, preempted.updatedTrade.closePrice!!, 0.0001)
+        assertEquals(0.0, preempted.updatedTrade.reservedMarginUsd, 0.0001)
+        val detail = preempted.events.single().detail
+        assertTrue("Expected preemption detail, got: $detail", detail.contains("preempção"))
+        assertTrue("Expected replacement coin BTC, got: $detail", detail.contains("BTC"))
+        assertTrue("Expected price snapshot, got: $detail", detail.contains("entrada $99.00"))
+        assertTrue("Expected manual text absent, got: $detail", !detail.contains("manualmente"))
+    }
 }
 

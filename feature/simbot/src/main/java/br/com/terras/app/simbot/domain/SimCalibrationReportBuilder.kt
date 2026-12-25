@@ -250,7 +250,7 @@ object SimCalibrationReportBuilder {
             byCloseReason = breakdownBy(closed) { it.closeReason.name },
             bySessionIntegrity = breakdownBy(closed) { if (it.hadAppPause) "PAUSA_APP" else "CONTINUA" },
             byFillType = breakdownBy(closed) { fillTypeOf(it) },
-            byHtfAlignment = breakdownBy(closed) { htfAlignmentOf(it, htfTrendByTradeId[it.id]) },
+            byHtfAlignment = breakdownBy(closed) { htfAlignmentOf(it, htfTrendByTradeId[it.id] ?: it.entryHtfTrend) },
             filteredTrades = filtered
         )
     }
@@ -341,7 +341,7 @@ object SimCalibrationReportBuilder {
         sb.appendLine(
             "id,coin,profile,direction,status,opened_at,executed_at,closed_at,style,anchor,horizon,entry_score,verdict,agreement_pct,regime,atr_pct," +
                 "avg_entry,initial_sl,current_sl,tp1,tp2,planned_rr,risk_usd,qty,fees_usd,pnl_usd,close_reason," +
-                "tp1_hit,mfe_pct,mae_pct,duration_min,had_app_pause,smart_alerts,pillars,close_price,close_distance_pct,event_detail"
+                "tp1_hit,mfe_pct,mae_pct,duration_min,had_app_pause,smart_alerts,pillars,close_price,close_distance_pct,event_detail,htf_trend,htf_alignment"
         )
         trades.forEach { t ->
             val alerts = t.entrySmartAlerts.joinToString("|")
@@ -389,7 +389,9 @@ object SimCalibrationReportBuilder {
                     "\"$pillars\"",
                     closePrice?.let { fmt(it, 6) }.orEmpty(),
                     closeDistancePct?.let { fmt(it, 2) }.orEmpty(),
-                    csvQuote(eventDetail)
+                    csvQuote(eventDetail),
+                    t.entryHtfTrend,
+                    htfAlignmentOf(t, t.entryHtfTrend)
                 ).joinToString(",")
             )
         }
@@ -464,6 +466,7 @@ object SimCalibrationReportBuilder {
                     "\"tp1Hit\":${t.tp1Hit},\"pnlUsd\":${fmt(t.realizedPnlUsd)}," +
                     "\"mfePct\":${fmt(t.mfePct)},\"maePct\":${fmt(t.maePct)}," +
                     "\"reason\":\"${t.closeReason.name}\",\"eventDetail\":$eventDetailJson," +
+                    "\"htfTrend\":\"${escapeJson(t.entryHtfTrend)}\",\"htfAlignment\":\"${htfAlignmentOf(t, t.entryHtfTrend)}\"," +
                     "\"hadAppPause\":${t.hadAppPause}}$comma\n"
             )
         }

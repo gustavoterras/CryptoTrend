@@ -773,11 +773,13 @@ class SimBotSessionManager @Inject constructor(
             )
             if (staleArmed != null) {
                 val stalePrice = lastObservedPriceByCoin[staleArmed.coinId] ?: staleArmed.lastObservedPrice
-                val cancelTransition = SimBotEngine.closeTradeManually(
+                val cancelTransition = SimBotEngine.preemptArmedTrade(
                     account = currentAccount,
                     trade = staleArmed,
                     exitPrice = stalePrice,
-                    nowMillis = now
+                    nowMillis = now,
+                    replacementSymbol = signal.coinSymbol,
+                    replacementScore = signal.score
                 )
                 if (cancelTransition != null) {
                     val oldClientId = staleArmed.clientOrderId ?: clientOrderIdByTradeId.remove(staleArmed.id)
@@ -787,7 +789,7 @@ class SimBotSessionManager @Inject constructor(
                     clientOrderIdByTradeId.remove(staleArmed.id)
                     repository.commitExecution(
                         account = cancelTransition.updatedAccount,
-                        trade = cancelTransition.updatedTrade.copy(closeReason = SimTradeCloseReason.REPLACED),
+                        trade = cancelTransition.updatedTrade,
                         ledgerEntries = cancelTransition.ledgerEntries,
                         events = cancelTransition.events,
                         isNewTrade = false

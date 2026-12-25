@@ -315,6 +315,24 @@ class BinanceSpotExecutionGateway @Inject constructor(
         }
     }
 
+    suspend fun getOrRefreshFilters(coinSymbol: String): CachedBinanceSymbolRule? =
+        filtersCache.getOrRefreshRule(coinSymbol, activeQuoteAsset())
+
+    suspend fun queryOrderStatus(symbol: String, clientOrderId: String): ExchangeOrderAck? {
+        val credentials = vaultStore.loadCredentials() ?: return null
+        return try {
+            val quote = activeQuoteAsset()
+            val pair = filtersCache.toQuotePair(symbol, quote)
+            val rule = filtersCache.getOrRefreshRule(symbol, quote) ?: return null
+            val response = runCatching {
+                apiClient.queryOrderByClientId(credentials, pair, clientOrderId)
+            }.getOrNull() ?: return null
+            mapOrderResponse(response, rule.filters, rule.baseAsset)
+        } finally {
+            credentials.wipe()
+        }
+    }
+
     suspend fun emergencyMarketSell(
         symbol: String,
         quantity: Double,

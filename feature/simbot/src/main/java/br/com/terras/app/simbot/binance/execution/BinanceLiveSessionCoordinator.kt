@@ -178,6 +178,10 @@ class BinanceLiveSessionCoordinator @Inject constructor(
     private val _accountSnapshot = MutableStateFlow<BinanceLiveAccountSnapshot?>(null)
     val accountSnapshot: StateFlow<BinanceLiveAccountSnapshot?> = _accountSnapshot.asStateFlow()
 
+    internal fun setAccountSnapshotForTest(snapshot: BinanceLiveAccountSnapshot?) {
+        _accountSnapshot.value = snapshot
+    }
+
     init {
         scope.launch {
             userDataStreamClient.streamHealth.collect { status ->
@@ -364,7 +368,10 @@ class BinanceLiveSessionCoordinator @Inject constructor(
             isLiveBotActive = active,
             lastPauseReason = if (active) null else (reason ?: "USER_PAUSED")
         )
-        if (active) ensureStreamRunning()
+        if (active) {
+            ensureStreamRunning()
+            reconcileNow()
+        }
     }
 
     suspend fun updateMaxCapital(maxCapitalUsd: Double) {

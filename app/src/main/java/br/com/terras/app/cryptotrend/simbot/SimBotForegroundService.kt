@@ -26,6 +26,8 @@ import br.com.terras.app.simbot.domain.SimBotPauseReason
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.binance.execution.BinanceLiveMarketCoordinator
+import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 import br.com.terras.app.simbot.session.SimBotMarketCoordinator
 import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -59,6 +61,12 @@ class SimBotForegroundService : Service() {
     @Inject
     lateinit var simBotMarketCoordinator: SimBotMarketCoordinator
 
+    @Inject
+    lateinit var binanceLiveSessionCoordinator: BinanceLiveSessionCoordinator
+
+    @Inject
+    lateinit var binanceLiveMarketCoordinator: BinanceLiveMarketCoordinator
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
     private var rotationJob: Job? = null
@@ -74,6 +82,9 @@ class SimBotForegroundService : Service() {
         if (intent?.action == ACTION_PAUSE_BOT) {
             serviceScope.launch {
                 simBotSessionManager.pauseBot(SimBotPauseReason.USER)
+                if (binanceLiveSessionCoordinator.vaultState.value.isLiveBotActive) {
+                    binanceLiveSessionCoordinator.toggleLiveBotActive(false, reason = "USER_PAUSED")
+                }
                 stopSelfSafely()
             }
             return START_NOT_STICKY
@@ -112,6 +123,7 @@ class SimBotForegroundService : Service() {
 
         simBotSessionManager.setBackgroundServiceActive(true)
         simBotMarketCoordinator.ensureStarted()
+        binanceLiveMarketCoordinator.ensureStarted()
         observeBotState()
         startChipRotation()
         return START_STICKY
@@ -139,14 +151,16 @@ class SimBotForegroundService : Service() {
                 simBotSessionManager.isBotActive,
                 simBotSessionManager.trackedCoins,
                 simBotSessionManager.activeTrades,
-                simBotSessionManager.account
-            ) { active, tracked, trades, account ->
+                simBotSessionManager.account,
+                binanceLiveSessionCoordinator.vaultState
+            ) { active, tracked, trades, account, binanceVault ->
+                val liveActive = binanceVault.isConfigured && binanceVault.isLiveBotActive
                 NotificationSnapshot(
-                    isActive = active,
-                    trackedCoins = tracked,
+                    isActive = active || liveActive,
+                    trackedCoins = if (active) tracked else binanceVault.trackedCoins,
                     activeTrades = trades,
                     startedAtMillis = account?.lastActiveAtMillis,
-                    profile = account?.profile ?: SimBotRiskProfile.MODERATE
+                    profile = if (active) (account?.profile ?: SimBotRiskProfile.MODERATE) else binanceVault.profile
                 )
             }.collect { snapshot ->
                 latestSnapshot = snapshot

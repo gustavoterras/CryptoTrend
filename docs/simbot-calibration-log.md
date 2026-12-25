@@ -15,6 +15,7 @@
 | **#2 (Limpo pós-M1..M4)** | 2026-12-21 15:04 → 2026-12-21 22:02 | `ADVANCED` | BTC, SOL, HYPE | `15m` puro (`M0`–`M4` ativos) | 6 | **50,00%** | **-$0,82** | -0,08% | **0,89** | -$0,14 | — | **+0,70%** | **-0,27%** | 6 (50% WR, -$0,82) | 0 (—) | 0 / 193 (false) |
 | **#3 (Limpo pós-M5..M8)** | 2026-12-22 00:24 → 2026-12-22 10:49 | `ADVANCED` | BTC, ETH, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M8` ativos) | **1** *(5,6% fill rate)* | 0,00% *(n=1)* | -$6,77 | -0,68% | 0,00 *(n=1)* | -$6,77 | 0,68% | +0,50% | -1,16% | **0** | 1 (0% WR, -$6,77, 55s) | 0 / 18 (false) |
 | **#4 (Limpo pós-M9..M11)** | 2026-12-22 12:36 → 2026-12-23 10:15 | `ADVANCED` | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M11` + fricção realista) | **9** *(21,2% fill incl. 2 abertos)* | 11,11% *(1W / 8L)* | -$15,86 | -1,59% | 0,49 | -$1,76 | 2,60% | **+0,78%** | -1,37% | 6 (16,7% WR, -$9,76) | 3 (0% WR, -$6,09) | 0 / 52 (false) |
+| **#5 (Limpo pós-M12..M14/P2)** | 2026-12-24 04:33 → 2026-12-25 13:02 | `ADVANCED` | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M14`, `S0`–`P2`) | **6** *(9,0% fill; 10,4% incl. 1 aberto)* | **83,33%** *(5W / 1L)* | **+$6,38** | **+0,64%** | **3,28** | **+$1,06** | **0,28%** | **+1,70%** | **-0,41%** | 2 (100% WR, +$1,00) | 4 (75% WR, +$5,38) | 0 / 67 (false) |
 
 ---
 
@@ -347,6 +348,88 @@ Implementados em `2026-12-23` sem novos controles na UI, mantendo `SimBotEngine`
 - **`P0` (Integridade & Proteções):** remoção de `.fallbackToDestructiveMigration()` + `MIGRATION_1_2` (v2); `scoreBucket()` corrigido (`30-34`, `35-44`, `<30`) + JSON enriquecido; kill-switch diário em janela móvel `24h` com PnL não realizado; `SimBotProtectionEngine` puro + tabela `sim_pair_locks`.
 - **`P1` (Execução Segura & Precisão Quantitativa):** consumo de `ExchangeOrderAck` (cancelamento/cooldown em entrada `REJECTED` e fechamento de emergência em stop protetivo rejeitado); sizing simétrico por slot (`equityUsd / maxConcurrentPositions`) com teto de risco `1.15x` em gap; preempção de `ARMED` estagnadas (`findPreemptableArmedTrade`); `HigherTimeframeTrend.UNKNOWN` no warm-up `1h` e teto `1.8x` em `SQUEEZE_BREAKOUT`; ATR ao vivo no trailing, `PRE_TP1_PROFIT_LOCK` vs `DEFENSIVE_BE` e `TIME_STOP` pré-TP1; persistência de `sim_coin_cooldowns` e `clientOrderId`/`exchangeOrderId` via `MIGRATION_2_3` (v3); `SimBotReplayHarness`, `SimBotP1InvariantsTest` e `LookaheadAndRecursiveStabilityTest`.
 - **`P2` (Ciclo Global, Métricas Institucionais & Prontidão Live):** `sharpeRatio`, `sortinoRatio`, `calmarRatio`, `sqn`, `maxDrawdownDurationMinutes`, `maxConsecutiveLosses`, `byFillType` e `byHtfAlignment` em `SimCalibrationReport` + `exportJson()`; ciclo global *exits-before-entries* (`SimBotSessionManager.processGlobalBatch()`); reconciliação de boot (`reconcileWithExchangeSnapshot()`); máquina `ExchangeOrderLifecycleState` e helper `computeStopLimitPrice` (`stoplossOnExchangeLimitRatio = 0.995`).
+
+---
+
+## Relatório #5 — Pós-M12..M14 + Upgrades S0..P2 (2026-12-24 → 2026-12-25)
+
+### Metadados da Execução
+- **Janela observada:** `2026-12-24T04:33:30.791Z` (`#1 BTC`) → `2026-12-25T13:02:59.532Z` (`#67 SOL`) (~**32h30m** contínuas)
+- **Perfil:** `ADVANCED` (`M0`–`M14` e upgrades `S0`–`P2` ativos)
+- **Moedas monitoradas:** `BTC`, `ETH`, `HYPE`, `NEAR`, `SOL`
+- **Estabilidade em background:** `hadAppPause = false` em **67/67** registros (100% estável)
+- **Total de registros no JSON:** `67` (`6` `CLOSED`, `1` `OPEN` `#67 SOL LONG`, `60` `CANCELLED`/`EXPIRED`)
+- **Observação de telemetria:** no meio da janela (a partir de `#35`, `2026-12-24T20:49Z`), passou a aparecer o novo formato `eventDetail` (`entrada $X · preço $Y (±Z%)`), permitindo auditar exatamente a causa de cada cancelamento/expiração.
+
+### KPIs Principais (e Delta vs Relatório #4 Limpo, n=9)
+| Métrica | Relatório #5 | Delta vs #4 |
+|---|---:|---:|
+| Trades fechados | **6** (5W / 1L) | -3 *(taxa de execução 9,0% fechados / 10,4% c/ aberto vs 21,2%)* |
+| Win Rate | **83,33%** | **+72,22 pp** *(11,11% → 83,33%)* |
+| Net PnL / Retorno | **+$6,38 (+0,64%)** | **+$22,24 (+2,23 pp)** *(de -$15,86)* |
+| Taxas totais | $2,2278 | — |
+| Profit Factor | **3,28** | **+2,79** *(de 0,49)* |
+| Expectancy por trade | **+$1,06** | **+$2,82** *(de -$1,76)* |
+| Max Drawdown | **0,28%** (180m) | **-2,32 pp** *(de 2,60%)* |
+| Sharpe / Sortino / Calmar / SQN | 0,4316 / 0,9342 / 2,2889 / 1,0483 | — |
+| Máx. perdas consecutivas | 1 | — |
+| Duração média | 116,33m | — |
+| R:R planejado médio / R realizado médio | 2,02 / **0,49** | — |
+| Lucro bruto / Prejuízo bruto | +$9,19 *(arred. $0,01)* / -$2,80 | — |
+| Ganho médio / Perda média | +$1,84 / -$2,80 | — |
+| **Payoff / R:R realizado (`avgWin / |avgLoss|`)** | **0,66** | menor que #4 (3,88) por travas antecipadas pré-TP1 |
+| TP1 / TP2 Hit Rate | 33,33% (2/6) / 16,67% (1/6) | — |
+| Avg MFE / Avg MAE | **+1,70% / -0,41%** | **melhor da série** *(vs +0,78% / -1,37%)* |
+
+### Trades Fechados (6)
+| ID | Moeda | Dir. | Estilo | Regime | Score | Latência | Entrada → Saída | Motivo | Fees | PnL | MFE / MAE |
+|---:|---|---|---|---|---:|---:|---|---|---:|---:|---|
+| #1 | BTC | LONG | `MARKET_MOMENTUM` | `SQUEEZE_BREAKOUT` | 41 | 0ms | 47191,59 → 47461,24 | `PRE_TP1_PROFIT_LOCK` | $0,4013 | +$0,74 | +1,54% / -0,19% |
+| #6 | NEAR | LONG | `CONSERVATIVE_PULLBACK` | `SQUEEZE_BREAKOUT` | 30 | 48,2s | 2,206 → 2,251 *(TP1)* | `TP1_TRAILING` | $0,3376 | +$3,63 | +2,95% / 0,00% |
+| #16 | ETH | LONG | `MARKET_MOMENTUM` | `SQUEEZE_BREAKOUT` | 46 | 0ms | 1564,35 → 1569,53 | `DEFENSIVE_BE` | $0,4024 | +$0,26 | +0,84% / -0,46% |
+| #20 | SOL | LONG | `BREAKOUT_MOMENTUM` | `SQUEEZE_BREAKOUT` | 41 | 61,0s | 61,20 → 61,52 | `PRE_TP1_PROFIT_LOCK` | $0,4025 | +$0,65 | +1,60% / -0,39% |
+| #25 | BTC | LONG | `CONSERVATIVE_PULLBACK` | `TRENDING_UP` | 31 | 383,9s | 49575,41 → 48973,51 *(SL 49015,17)* | `SL_FULL` | $0,3599 | -$2,80 | +0,67% / -1,14% |
+| #33 | SOL | LONG | `CONSERVATIVE_PULLBACK` | `TRENDING_DOWN` | 30 | 414,4s | 59,74 → 61,29 *(TP1)* | `TP2` | $0,3241 | +$3,91 | +2,59% / -0,30% |
+
+*Aberto ao final da janela:* `#67 SOL LONG` (`BREAKOUT_MOMENTUM`, `SQUEEZE_BREAKOUT`, score `52`, entrada `62,20`, SL `61,55`, TP1 `63,57`, TP2 `64,42`).
+
+### Quebras Obrigatórias
+- **Latência de execução (`byFillType`):**
+  - `INSTANT (<1s)`: **2** (100,00% WR, `+$1,00`, PF `99,90`)
+  - `DELAYED (>=1s)`: **4** (75,00% WR, `+$5,38`, PF `2,92`)
+- **Faixa de Score:**
+  - `|score| == 30`: **2** (`#6 +$3,63`, `#33 +$3,91` → 100% WR, `+$7,54`)
+  - `|score| > 30`: **4** (`#1 +$0,74`, `#16 +$0,26`, `#20 +$0,65`, `#25 -$2,80` → 75% WR, `-$1,15`)
+  - Buckets do relatório: `30-34` (3, 66,67% WR, `+$4,73`), `35-44` (2, 100% WR, `+$1,39`), `45-54` (1, 100% WR, `+$0,26`).
+- **Por Moeda:** `SOL` 2 (2W, `+$4,56`), `NEAR` 1 (1W, `+$3,63`), `ETH` 1 (1W, `+$0,26`), `BTC` 2 (1W/1L, `-$2,06`), `HYPE` 0 fechados.
+- **Por Direção:** `LONG` 6 (5W/1L, 83,33% WR, `+$6,38`); `SHORT` 0 fechados (`#35`, `#37`, `#38` NEAR SHORT canceladas).
+- **Por Estilo:** `CONSERVATIVE_PULLBACK` 3 (66,67% WR, `+$4,73`, PF `2,69`), `MARKET_MOMENTUM` 2 (100% WR, `+$1,00`), `BREAKOUT_MOMENTUM` 1 (100% WR, `+$0,65`).
+- **Por Regime:** `SQUEEZE_BREAKOUT` 4 (100% WR, `+$5,28`), `TRENDING_DOWN` 1 (100% WR, `+$3,91`), `TRENDING_UP` 1 (0% WR, `-$2,80`).
+- **Por Motivo de Fechamento:** `PRE_TP1_PROFIT_LOCK` 2 (`+$1,39`), `TP1_TRAILING` 1 (`+$3,63`), `DEFENSIVE_BE` 1 (`+$0,26`), `TP2` 1 (`+$3,91`), `SL_FULL` 1 (`-$2,80`).
+- **Por Alinhamento HTF (`byHtfAlignment`):** **`UNKNOWN` em 6/6 (100%)** — ver item `P14`.
+
+### Funil das 60 Ordens Canceladas / Expiradas
+- **`EXPIRED` (45m):** **21** (`31,3%` de 67) — `#2, #9, #11, #12, #15, #18, #27, #34, #36, #42, #43, #45, #46, #49, #52, #55, #56, #57, #62, #64, #65`.
+- **`REPLACED`:** **13** (`19,4%` de 67) — **8** renovações reais (`#3, #29, #30, #37, #41, #47, #59, #63`) + **5** rotuladas como `"Ordem aberta fechada manualmente"` (`#4, #7, #8, #50, #51`) — ver item `P15`.
+- **`SIGNAL_INVALIDATED`:** **26** (`38,8%` de 67):
+  - **Tocou Stop antes da entrada (`9`, todas `BREAKOUT_MOMENTUM`, distância ≈ `±1,05%`–`1,09%`):** `#10, #13, #23, #26, #35, #38, #53, #61, #66`.
+  - **Score caiu no gatilho (`15`, piso `±25`):** `#5 (10), #14 (24), #17 (14), #21 (20), #22 (21), #28 (5), #31 (24), #32 (4), #39 (8), #40 (22), #44 (20), #48 (8), #54 (21), #58 (16), #60 (5)`. **7 de 15** caíram para `20–24` (apenas 1–5 pts abaixo de `±25`).
+    - *Caso observado em tela (`#31 SOL LONG`, entrada `59,70`):* invalidada a `$59,80 (+0,17%)` por score `24` (1 pt abaixo do piso `±25`). Apenas 3 minutos depois, abriu `#33 SOL LONG` (`59,74`), que bateu **`TP2` (`$61,29`, `+$3,91`)**.
+  - **Direção virou no gatilho (`2`):** `#19 (Score -9)`, `#24 (Score -14)`.
+
+### Validação de Invariantes Ativas (`M0`–`M14`, `S0`–`P2`)
+- **`M12` (fim de `isMarketUpgrade` + `maxSameDirectionCoins = 2`):** **CONFIRMADO** — 0 perdas por upgrade tardio e 0 rajadas de 4 LONGs correlacionados.
+- **`M13` (teto de stop `1,80%` em `MARKET_MOMENTUM`):** **CONFIRMADO** — maior perda caiu de `-$13,83` (`#30 BTC` no #4) para `-$2,80` (`#25 BTC`), MAE máx `-1,14%`.
+- **`M14` (`DEFENSIVE_BE` ~`0,42%` + `PRE_TP1_PROFIT_LOCK`):** **CONFIRMADO** — `#16 ETH` (`+$0,26`), `#1 BTC` (`+$0,74`) e `#20 SOL` (`+$0,65`) encerraram positivos; **0** trades com `MFE >= 0,90%` viraram prejuízo; **0** `SL_FULL` rotulados incorretamente.
+- **`M5` / `M8` (sem micro-stops `< 0,80%`):** **CONFIRMADO**.
+- **`M6` (sem churn rápido por `SIGNAL_INVALIDATED`):** **CONFIRMADO**.
+- **Estabilidade `hadAppPause`:** **0/67 (`false`)**.
+
+### Novos Itens de Backlog Diagnosticados (Pós-Relatório #5 — Pendentes)
+- [x] **P14 — `byHtfAlignment` 100% `UNKNOWN` (6/6):** corrigido — `entryHtfTrend` agora é persistido em `SimulatedTrade` / `sim_trades` (`MIGRATION_4_5`, `SimBotDatabase` v5), preenchido em `SimBotEngine.armTrade`, usado diretamente por `SimCalibrationReportBuilder.build` (`htfTrendByTradeId[it.id] ?: it.entryHtfTrend`) e exportado em CSV (`htf_trend`, `htf_alignment`) e JSON (`htfTrend`, `htfAlignment`).
+- [x] **P15 — `REPLACED` rotulado como `"Ordem aberta fechada manualmente"` (`#4, #7, #8, #50, #51`):** corrigido — preempção em `SimBotSessionManager` agora chama `SimBotEngine.preemptArmedTrade`, gravando o novo motivo `SimTradeCloseReason.PREEMPTED`, o rótulo/string de UI `simbot_order_price_at_preemption` e detalhe específico com moeda/score do setup substituto e snapshot `entrada $X · preço $Y (±Z%)`, separando preempção de `REPLACED` (renovação) e `MANUAL` (cancelamento manual).
+- [ ] **P16 — Gargalo de conversão (`6/67 = 9,0%` fechados):** 21 expirações (`45m`), 15 quedas de score no gatilho (7 entre `20–24`, incl. `#31 SOL`) e 9 `BREAKOUT_MOMENTUM` atingindo SL antes da entrada (`±1,05%`). Aguardar amostra maior (`n >= 20`) e correção de `P14` antes de afrouxar thresholds (`delayedFillScoreHysteresis`, expiração ou stop de breakout).
+- [ ] **P17 — R:R realizado (`0,66`) vs planejado (`2,02`) e piso `entryAtrPct` (`0,40%`):** `PRE_TP1_PROFIT_LOCK` encerrou `#1 BTC` (`MFE +1,54% → +$0,74`) e `#20 SOL` (`MFE +1,60% → +$0,65`) antes do `TP1`. Monitorar em amostra maior (`n >= 20`) antes de recalibrar gatilho/buffer da trava pré-TP1.
 
 ---
 

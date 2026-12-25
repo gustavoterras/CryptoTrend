@@ -192,6 +192,7 @@ internal fun SimTradeCloseReason.shortLabel(): String = when (this) {
     SimTradeCloseReason.EXPIRED -> "EXPIRED"
     SimTradeCloseReason.SIGNAL_INVALIDATED -> "INVALID"
     SimTradeCloseReason.REPLACED -> "RENEWED"
+    SimTradeCloseReason.PREEMPTED -> "PREEMPTED"
     SimTradeCloseReason.NONE -> "-"
 }
 
@@ -218,6 +219,8 @@ internal fun formatTerminalEventPriceSummary(
             stringResource(R.string.simbot_order_price_at_expiry, formatted)
         trade.closeReason == SimTradeCloseReason.REPLACED ->
             stringResource(R.string.simbot_order_price_at_renewal, formatted)
+        trade.closeReason == SimTradeCloseReason.PREEMPTED ->
+            stringResource(R.string.simbot_order_price_at_preemption, formatted)
         trade.closeReason == SimTradeCloseReason.SIGNAL_INVALIDATED ->
             stringResource(R.string.simbot_order_price_at_invalidation, formatted)
         else ->

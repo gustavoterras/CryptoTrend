@@ -847,6 +847,7 @@ object SimBotEngine {
             entryVerdict = signal.verdict,
             entryAgreementPct = signal.agreementPercent,
             entryMarketRegime = signal.marketRegime,
+            entryHtfTrend = signal.higherTimeframeTrend.trim().uppercase(java.util.Locale.US).ifBlank { "UNKNOWN" },
             entryAtrPct = signal.atrPercent,
             entryVwapDistancePct = vwapDistPct,
             entrySmartAlerts = signal.smartAlerts,
@@ -2334,6 +2335,46 @@ object SimBotEngine {
                     type = SimTradeEventType.CANCELLED,
                     price = exitPrice,
                     detail = "Ordem aberta fechada manualmente",
+                    timestampMillis = nowMillis
+                )
+            )
+        )
+    }
+
+    /**
+     * Cancels a stale, lower-score pending ([SimTradeStatus.ARMED]) order to free a slot
+     * for a superior READY setup on another coin. Uses [SimTradeCloseReason.PREEMPTED]
+     * and records the spot price snapshot so telemetry distinguishes preemption from
+     * manual cancellations and same-coin renewals ([SimTradeCloseReason.REPLACED]).
+     */
+    fun preemptArmedTrade(
+        account: SimBotAccount,
+        trade: SimulatedTrade,
+        exitPrice: Double,
+        nowMillis: Long,
+        replacementSymbol: String,
+        replacementScore: Int
+    ): SimEngineTransitionResult? {
+        if (trade.status != SimTradeStatus.ARMED) return null
+        val spotSnapshot = formatSpotSnapshot(trade.avgEntryPrice, exitPrice)
+        val detail = "Ordem substituída (preempção por setup superior em $replacementSymbol, " +
+            "score $replacementScore vs ${trade.entryScore}) · $spotSnapshot"
+        return SimEngineTransitionResult(
+            updatedAccount = releaseArmedReservation(account, trade, nowMillis),
+            updatedTrade = trade.copy(
+                status = SimTradeStatus.CANCELLED,
+                reservedMarginUsd = 0.0,
+                closeReason = SimTradeCloseReason.PREEMPTED,
+                closePrice = exitPrice,
+                closedAtMillis = nowMillis,
+                lastObservedPrice = exitPrice
+            ),
+            events = listOf(
+                SimulatedTradeEvent(
+                    tradeId = trade.id,
+                    type = SimTradeEventType.CANCELLED,
+                    price = exitPrice,
+                    detail = detail,
                     timestampMillis = nowMillis
                 )
             )

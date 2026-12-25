@@ -113,7 +113,7 @@ class SimBotMarketCoordinator @Inject constructor(
     }
 
     companion object {
-        internal fun MarketCoinStreamState.toSimConfluenceSignalInput(
+        fun MarketCoinStreamState.toSimConfluenceSignalInput(
             fallbackTarget: MarketCoinTarget,
             nowMillis: Long = System.currentTimeMillis()
         ): SimConfluenceSignalInput? {

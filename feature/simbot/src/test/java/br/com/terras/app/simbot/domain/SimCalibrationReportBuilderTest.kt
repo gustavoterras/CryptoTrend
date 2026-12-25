@@ -224,4 +224,63 @@ class SimCalibrationReportBuilderTest {
         assertTrue(json.contains("\"eventDistancePct\":0.07"))
         assertTrue(json.contains("\"eventDetail\":\"Ordem armada cancelada no gatilho: score caiu \\\"baixo\\\""))
     }
+
+    @Test
+    fun `byHtfAlignment and exports read persisted entryHtfTrend directly`() {
+        val aligned = closedTrade(
+            id = 10L,
+            profile = SimBotRiskProfile.ADVANCED,
+            direction = SimTradeDirection.LONG,
+            pnlUsd = 20.0,
+            score = 40,
+            reason = SimTradeCloseReason.TP2,
+            tp1Hit = true,
+            hadAppPause = false,
+            pillarScore = 40
+        ).copy(entryHtfTrend = "BULLISH")
+        val counter = closedTrade(
+            id = 11L,
+            profile = SimBotRiskProfile.ADVANCED,
+            direction = SimTradeDirection.LONG,
+            pnlUsd = -10.0,
+            score = 35,
+            reason = SimTradeCloseReason.SL_FULL,
+            tp1Hit = false,
+            hadAppPause = false,
+            pillarScore = 35
+        ).copy(entryHtfTrend = "BEARISH")
+        val neutral = closedTrade(
+            id = 12L,
+            profile = SimBotRiskProfile.ADVANCED,
+            direction = SimTradeDirection.SHORT,
+            pnlUsd = 5.0,
+            score = -35,
+            reason = SimTradeCloseReason.DEFENSIVE_BE,
+            tp1Hit = false,
+            hadAppPause = false,
+            pillarScore = -35
+        ).copy(entryHtfTrend = "NEUTRAL")
+
+        val report = SimCalibrationReportBuilder.build(
+            allTrades = listOf(aligned, counter, neutral),
+            initialEquityUsd = 1_000.0
+        )
+
+        val htfKeys = report.byHtfAlignment.associateBy { it.key }
+        assertEquals(1, htfKeys["ALIGNED"]?.tradeCount)
+        assertEquals(1, htfKeys["COUNTER"]?.tradeCount)
+        assertEquals(1, htfKeys["NEUTRAL"]?.tradeCount)
+        assertEquals(null, htfKeys["UNKNOWN"])
+
+        val csv = SimCalibrationReportBuilder.exportCsv(report.filteredTrades)
+        assertTrue(csv.contains(",htf_trend,htf_alignment"))
+        assertTrue(csv.contains(",BULLISH,ALIGNED"))
+        assertTrue(csv.contains(",BEARISH,COUNTER"))
+        assertTrue(csv.contains(",NEUTRAL,NEUTRAL"))
+
+        val json = SimCalibrationReportBuilder.exportJson(report)
+        assertTrue(json.contains("\"htfTrend\":\"BULLISH\",\"htfAlignment\":\"ALIGNED\""))
+        assertTrue(json.contains("\"htfTrend\":\"BEARISH\",\"htfAlignment\":\"COUNTER\""))
+        assertTrue(json.contains("\"htfTrend\":\"NEUTRAL\",\"htfAlignment\":\"NEUTRAL\""))
+    }
 }
