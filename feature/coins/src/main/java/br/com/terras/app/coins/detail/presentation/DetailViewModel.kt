@@ -339,12 +339,24 @@ class DetailViewModel @Inject constructor(
     val simBotNotifications: kotlinx.coroutines.flow.SharedFlow<SimBotNotificationEvent> =
         simBotSessionManager.notifications
 
-    val simBotChartOverlay: StateFlow<SimBotChartOverlay> = currentCoinId
-        .flatMapLatest { coinId ->
-            if (coinId.isBlank()) {
-                flowOf(SimBotChartOverlay())
-            } else {
-                simBotSessionManager.observeChartOverlayForCoin(coinId)
+    private val currentExecutionMode: MutableStateFlow<String?> = MutableStateFlow(null)
+
+    fun setExecutionMode(mode: String?) {
+        val normalized = mode?.trim()?.uppercase(Locale.US)?.takeIf { it == "LIVE" || it == "SIMULATED" }
+        if (currentExecutionMode.value != normalized) {
+            currentExecutionMode.value = normalized
+        }
+    }
+
+    val simBotChartOverlay: StateFlow<SimBotChartOverlay> = combine(
+        currentCoinId,
+        currentExecutionMode
+    ) { coinId, mode -> coinId to mode }
+        .flatMapLatest { (coinId, mode) ->
+            when {
+                coinId.isBlank() -> flowOf(SimBotChartOverlay())
+                mode == "LIVE" -> simBotSessionManager.observeLiveChartOverlayForCoin(coinId)
+                else -> simBotSessionManager.observeChartOverlayForCoin(coinId)
             }
         }
         .stateIn(
@@ -490,12 +502,15 @@ class DetailViewModel @Inject constructor(
         initialValue = null
     )
 
-    private val simBotTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> = currentCoinId
-        .flatMapLatest { coinId ->
-            if (coinId.isBlank()) {
-                flowOf(emptyList())
-            } else {
-                simBotSessionManager.observeTradesForCoin(coinId)
+    private val simBotTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> = combine(
+        currentCoinId,
+        currentExecutionMode
+    ) { coinId, mode -> coinId to mode }
+        .flatMapLatest { (coinId, mode) ->
+            when {
+                coinId.isBlank() -> flowOf(emptyList())
+                mode == "LIVE" -> flowOf(emptyList())
+                else -> simBotSessionManager.observeTradesForCoin(coinId)
             }
         }
 

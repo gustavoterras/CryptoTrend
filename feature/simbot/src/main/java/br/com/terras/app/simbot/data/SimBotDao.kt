@@ -29,6 +29,9 @@ interface SimBotDao {
     @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND executionMode = 'SIMULATED' ORDER BY createdAtMillis DESC")
     fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTradeEntity>>
 
+    @Query("SELECT * FROM sim_trades WHERE coinId = :coinId AND executionMode = 'LIVE' ORDER BY createdAtMillis DESC")
+    fun observeLiveTradesByCoin(coinId: String): Flow<List<SimulatedTradeEntity>>
+
     @Query("SELECT * FROM sim_trades WHERE status IN ('ARMED', 'OPEN', 'PARTIAL_TP1') AND isArchivedSession = 0 AND executionMode = 'SIMULATED' ORDER BY createdAtMillis DESC")
     fun observeActiveTrades(): Flow<List<SimulatedTradeEntity>>
 

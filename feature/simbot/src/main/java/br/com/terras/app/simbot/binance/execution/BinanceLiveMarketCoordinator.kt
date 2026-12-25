@@ -4,6 +4,7 @@ import br.com.terras.app.market.analysis.TradingHorizon
 import br.com.terras.app.market.hub.MarketStreamHub
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.binance.network.BinanceUserDataStreamClient
+import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.session.SimBotMarketCoordinator.Companion.toSimConfluenceSignalInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -25,15 +25,15 @@ import javax.inject.Singleton
 
 /**
  * Connects [MarketStreamHub] and [BinanceUserDataStreamClient] to [BinanceLiveExecutionManager]
- * whenever the user's Binance Live bot is active. Cancels every stream subscription immediately
- * when Live entries are paused or credentials are revoked.
+ * whenever the user's Binance Live bot is active or still holds active LIVE trades.
  */
 @Singleton
 class BinanceLiveMarketCoordinator @Inject constructor(
     private val sessionCoordinator: BinanceLiveSessionCoordinator,
     private val executionManager: BinanceLiveExecutionManager,
     private val userDataStreamClient: BinanceUserDataStreamClient,
-    private val marketStreamHub: MarketStreamHub
+    private val marketStreamHub: MarketStreamHub,
+    private val repository: SimBotRepository
 ) {
     internal var coordinatorScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal var nowProvider: () -> Long = { System.currentTimeMillis() }
@@ -58,10 +58,24 @@ class BinanceLiveMarketCoordinator @Inject constructor(
             }
         }
         supervisorJob = coordinatorScope.launch {
-            sessionCoordinator.vaultState
-                .map { state ->
-                    if (state.isConfigured && state.isLiveBotActive) state.trackedCoins else emptyList()
-                }
+            combine(
+                sessionCoordinator.vaultState,
+                repository.observeLiveTrades()
+            ) { state, liveTrades ->
+                if (!state.isConfigured) return@combine emptyList()
+                val activeTradeTargets = liveTrades
+                    .filter { it.status.isActive && !it.isArchivedSession }
+                    .map { trade ->
+                        MarketCoinTarget(
+                            coinId = trade.coinId,
+                            symbol = trade.coinSymbol,
+                            name = trade.coinName,
+                            imageUrl = trade.coinImageUrl
+                        )
+                    }
+                val entryTargets = if (state.isLiveBotActive) state.trackedCoins else emptyList()
+                (entryTargets + activeTradeTargets).distinctBy { it.coinId.trim().lowercase(Locale.US) }
+            }
                 .distinctUntilChanged()
                 .collect { desiredTargets ->
                     if (desiredTargets.isNotEmpty()) {
@@ -97,7 +111,9 @@ class BinanceLiveMarketCoordinator @Inject constructor(
             while (isActive) {
                 delay(RECONCILE_INTERVAL_MS)
                 val vault = sessionCoordinator.vaultState.value
-                if (!vault.isConfigured || !vault.isLiveBotActive) continue
+                if (!vault.isConfigured) continue
+                val hasActiveTargets = _activeStreamCoinIds.value.isNotEmpty()
+                if (!vault.isLiveBotActive && !hasActiveTargets) continue
                 sessionCoordinator.reconcileNow()
                 executionManager.reconcileActiveTradesWithExchange(nowProvider())
             }

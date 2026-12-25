@@ -140,8 +140,25 @@ class BinanceUserDataStreamClient @Inject constructor(
         return """{"id":"$reqId","method":"userDataStream.subscribe"}"""
     }
 
-    private fun escapeJson(raw: String): String =
-        raw.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun escapeJson(raw: String): String = buildString(raw.length + 8) {
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u")
+                    append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
 
     companion object {
         private const val LOGON_REQUEST_ID = "ct-logon-1"

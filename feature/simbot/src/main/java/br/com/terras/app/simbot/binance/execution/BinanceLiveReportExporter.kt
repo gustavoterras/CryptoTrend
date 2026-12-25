@@ -126,11 +126,25 @@ object BinanceLiveReportExporter {
     private fun nullableString(value: String?): String =
         if (value.isNullOrBlank()) "null" else "\"${escapeJson(value)}\""
 
-    private fun escapeJson(raw: String): String = raw
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
+    private fun escapeJson(raw: String): String = buildString(raw.length + 8) {
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u")
+                    append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
 
     private fun fmt(value: Double): String =
         String.format(Locale.US, "%.2f", value)

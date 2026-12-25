@@ -1048,6 +1048,8 @@
     <string name="simbot_fgs_channel_name">Active simulation bot</string>
     <string name="simbot_fgs_channel_description">Keeps real-time market monitoring active while the simulation bot is running.</string>
     <string name="simbot_fgs_notification_title">The bot is working for you</string>
+    <string name="simbot_fgs_notification_title_binance">Binance Spot is running</string>
+    <string name="simbot_fgs_notification_title_both">Binance &amp; SimBot active</string>
     <string name="simbot_fgs_notification_monitoring">Monitoring %1$s in real time</string>
     <string name="simbot_fgs_notification_monitoring_with_trades">Monitoring %1$s • %2$d active</string>
     <string name="simbot_fgs_notification_idle">Connected to real-time market feed</string>
@@ -1057,6 +1059,20 @@
     <string name="simbot_fgs_chip_active_trades">%1$d act</string>
     <string name="simbot_fgs_chip_monitoring">%1$d on</string>
     <string name="simbot_fgs_expanded_metrics">Open PnL: %1$s  •  Positions: %2$d/%3$d  •  %4$s</string>
+    <string name="bot_events_channel_name">Order executions</string>
+    <string name="bot_events_channel_description">Alerts when Binance Spot or simulation orders are filled, hit TP1, or close.</string>
+    <string name="bot_event_title_opened_binance">Binance order executed · %1$s %2$s</string>
+    <string name="bot_event_title_opened_sim">SIM order executed · %1$s %2$s</string>
+    <string name="bot_event_body_opened">Filled at %1$s</string>
+    <string name="bot_event_title_tp1_binance">Binance TP1 hit · %1$s</string>
+    <string name="bot_event_title_tp1_sim">SIM TP1 hit · %1$s</string>
+    <string name="bot_event_body_tp1">Price %1$s · PnL %2$s</string>
+    <string name="bot_event_title_closed_binance">Binance position closed · %1$s</string>
+    <string name="bot_event_title_closed_sim">SIM position closed · %1$s</string>
+    <string name="bot_event_body_closed">%1$s · PnL %2$s</string>
+    <string name="bot_event_title_daily_limit_binance">Binance paused · Daily loss limit</string>
+    <string name="bot_event_title_daily_limit_sim">SimBot paused · Daily loss limit</string>
+    <string name="bot_event_body_daily_limit">Loss reached %1$s (limit %2$s)</string>
 
     <!-- Home Screen Widgets -->
     <string name="widget_portfolio_label">Portfolio Total</string>

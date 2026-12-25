@@ -38,12 +38,15 @@ fun NavigationGraph(
     rewardedAdController: RewardedAdController = NoOpRewardedAdController,
     openSimBotRequest: Boolean = false,
     onConsumeOpenSimBotRequest: () -> Unit = {},
+    openBinanceRequest: Boolean = false,
+    onConsumeOpenBinanceRequest: () -> Unit = {},
     openPortfolioRequest: Boolean = false,
     onConsumeOpenPortfolioRequest: () -> Unit = {}
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     var lastTrackedScreen by remember { mutableStateOf<String?>(null) }
     var pendingPortfolioSimulatedTab by remember { mutableStateOf<Boolean?>(null) }
+    var pendingPortfolioBinanceTab by remember { mutableStateOf(false) }
     val gateAiWithAd: (() -> Unit) -> Unit = remember(rewardedAdController) {
         { onUnlocked ->
             rewardedAdController.showForAiAnalysis(onRewardGranted = onUnlocked)
@@ -61,6 +64,21 @@ fun NavigationGraph(
                 restoreState = true
             }
             onConsumeOpenSimBotRequest()
+        }
+    }
+
+    LaunchedEffect(openBinanceRequest) {
+        if (openBinanceRequest) {
+            pendingPortfolioSimulatedTab = null
+            pendingPortfolioBinanceTab = true
+            navController.navigate(Screen.Portfolio) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onConsumeOpenBinanceRequest()
         }
     }
 
@@ -153,6 +171,7 @@ fun NavigationGraph(
             DetailActivityCompose(
                 id = route.id,
                 tradingQuote = route.tradingQuote,
+                executionMode = route.executionMode,
                 navHostController = navController,
                 onNavigateToPortfolio = {
                     pendingPortfolioSimulatedTab = false
@@ -186,6 +205,8 @@ fun NavigationGraph(
             PortfolioActivityCompose(
                 requestedSimulatedTab = pendingPortfolioSimulatedTab,
                 onConsumeRequestedSimulatedTab = { pendingPortfolioSimulatedTab = null },
+                requestedBinanceTab = pendingPortfolioBinanceTab,
+                onConsumeRequestedBinanceTab = { pendingPortfolioBinanceTab = false },
                 onOpenComparison = {
                     navController.navigate(Screen.PortfolioComparison) {
                         launchSingleTop = true
@@ -210,6 +231,22 @@ fun NavigationGraph(
                         )
                     )
                     navController.navigate(Screen.CoinDetail(id = coinId, tradingQuote = tradingQuote))
+                },
+                onBinanceCoinPairClick = { coinId, tradingQuote ->
+                    analyticsTracker.track(
+                        AnalyticsEvent.SelectContent(
+                            contentType = AnalyticsEvent.SelectContent.TYPE_COIN,
+                            itemId = coinId,
+                            source = "portfolio_binance"
+                        )
+                    )
+                    navController.navigate(
+                        Screen.CoinDetail(
+                            id = coinId,
+                            tradingQuote = tradingQuote,
+                            executionMode = "LIVE"
+                        )
+                    )
                 },
                 onRequestAiAccess = gateAiWithAd,
                 onOpenSimBotReport = {

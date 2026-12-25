@@ -26,8 +26,10 @@ import br.com.terras.app.simbot.domain.SimBotPauseReason
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import br.com.terras.app.simbot.binance.execution.BinanceLiveExecutionManager
 import br.com.terras.app.simbot.binance.execution.BinanceLiveMarketCoordinator
 import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
+import br.com.terras.app.simbot.data.SimBotRepository
 import br.com.terras.app.simbot.session.SimBotMarketCoordinator
 import br.com.terras.app.simbot.session.SimBotSessionManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -38,6 +40,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -67,10 +70,22 @@ class SimBotForegroundService : Service() {
     @Inject
     lateinit var binanceLiveMarketCoordinator: BinanceLiveMarketCoordinator
 
+    @Inject
+    lateinit var binanceLiveExecutionManager: BinanceLiveExecutionManager
+
+    @Inject
+    lateinit var simBotRepository: SimBotRepository
+
+    @Inject
+    lateinit var executionNotificationHelper: BotExecutionNotificationHelper
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
+    private var simEventsJob: Job? = null
+    private var liveEventsJob: Job? = null
     private var rotationJob: Job? = null
     private var latestSnapshot: NotificationSnapshot? = null
+    private var sessionStartedAtMillis: Long? = null
     private var rotationStep: Int = 0
     private var cachedLargeIcon: Bitmap? = null
 
@@ -93,12 +108,27 @@ class SimBotForegroundService : Service() {
         // Always promote to foreground immediately so Android never raises
         // ForegroundServiceDidNotStartInTimeException, even if the bot pauses moments later.
         val initialAccount = simBotSessionManager.account.value
+        val initialVault = binanceLiveSessionCoordinator.vaultState.value
+        val initialSimActive = simBotSessionManager.isBotActive.value
+        val initialBinanceActive = initialVault.isConfigured && initialVault.isLiveBotActive
+        if (sessionStartedAtMillis == null && (initialSimActive || initialBinanceActive)) {
+            sessionStartedAtMillis = initialAccount?.lastActiveAtMillis?.takeIf { it > 0L }
+                ?: System.currentTimeMillis()
+        }
         val initialSnapshot = NotificationSnapshot(
-            isActive = simBotSessionManager.isBotActive.value,
-            trackedCoins = simBotSessionManager.trackedCoins.value,
-            activeTrades = simBotSessionManager.activeTrades.value,
-            startedAtMillis = initialAccount?.lastActiveAtMillis,
-            profile = initialAccount?.profile ?: SimBotRiskProfile.MODERATE
+            isSimActive = initialSimActive,
+            isBinanceActive = initialBinanceActive,
+            trackedCoins = mergeTrackedCoins(
+                simActive = initialSimActive,
+                simCoins = simBotSessionManager.trackedCoins.value,
+                binanceActive = initialBinanceActive,
+                binanceCoins = initialVault.trackedCoins
+            ),
+            simTrades = if (initialSimActive) simBotSessionManager.activeTrades.value else emptyList(),
+            liveTrades = emptyList(),
+            startedAtMillis = initialAccount?.lastActiveAtMillis ?: sessionStartedAtMillis,
+            simProfile = initialAccount?.profile ?: SimBotRiskProfile.MODERATE,
+            binanceProfile = initialVault.profile
         )
         latestSnapshot = initialSnapshot
         val initialNotification = buildNotification(initialSnapshot, currentChipMode(initialSnapshot))
@@ -125,6 +155,7 @@ class SimBotForegroundService : Service() {
         simBotMarketCoordinator.ensureStarted()
         binanceLiveMarketCoordinator.ensureStarted()
         observeBotState()
+        observeExecutionEvents()
         startChipRotation()
         return START_STICKY
     }
@@ -140,27 +171,81 @@ class SimBotForegroundService : Service() {
         simBotSessionManager.setBackgroundServiceActive(false)
         rotationJob?.cancel()
         stateObserverJob?.cancel()
+        simEventsJob?.cancel()
+        liveEventsJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun observeExecutionEvents() {
+        executionNotificationHelper.ensureChannel()
+        if (liveEventsJob?.isActive != true) {
+            liveEventsJob = serviceScope.launch {
+                binanceLiveExecutionManager.notifications.collect { event ->
+                    executionNotificationHelper.showExecutionEvent(event, isLive = true)
+                }
+            }
+        }
+        if (simEventsJob?.isActive != true) {
+            simEventsJob = serviceScope.launch {
+                simBotSessionManager.notifications.collect { event ->
+                    executionNotificationHelper.showExecutionEvent(event, isLive = false)
+                }
+            }
+        }
     }
 
     private fun observeBotState() {
         if (stateObserverJob?.isActive == true) return
         stateObserverJob = serviceScope.launch {
-            combine(
+            val activeLiveTradesFlow = simBotRepository.observeLiveTrades().map { list ->
+                list.filter { it.status.isActive && !it.isArchivedSession }
+            }
+            val simStateFlow = combine(
                 simBotSessionManager.isBotActive,
                 simBotSessionManager.trackedCoins,
                 simBotSessionManager.activeTrades,
-                simBotSessionManager.account,
-                binanceLiveSessionCoordinator.vaultState
-            ) { active, tracked, trades, account, binanceVault ->
-                val liveActive = binanceVault.isConfigured && binanceVault.isLiveBotActive
-                NotificationSnapshot(
-                    isActive = active || liveActive,
-                    trackedCoins = if (active) tracked else binanceVault.trackedCoins,
+                simBotSessionManager.account
+            ) { active, tracked, trades, account ->
+                SimStateSlice(
+                    isActive = active,
+                    trackedCoins = tracked,
                     activeTrades = trades,
-                    startedAtMillis = account?.lastActiveAtMillis,
-                    profile = if (active) (account?.profile ?: SimBotRiskProfile.MODERATE) else binanceVault.profile
+                    account = account
+                )
+            }
+            combine(
+                simStateFlow,
+                binanceLiveSessionCoordinator.vaultState,
+                activeLiveTradesFlow
+            ) { sim, binanceVault, liveTrades ->
+                val liveActive = binanceVault.isConfigured && binanceVault.isLiveBotActive
+                val anyActive = sim.isActive || liveActive
+                if (anyActive && sessionStartedAtMillis == null) {
+                    sessionStartedAtMillis = sim.account?.lastActiveAtMillis?.takeIf { it > 0L }
+                        ?: System.currentTimeMillis()
+                }
+                val visibleSimTrades = if (sim.isActive) sim.activeTrades else emptyList()
+                val visibleLiveTrades = if (liveActive) liveTrades else emptyList()
+                val mergedTracked = mergeTrackedCoins(
+                    simActive = sim.isActive,
+                    simCoins = sim.trackedCoins,
+                    binanceActive = liveActive,
+                    binanceCoins = binanceVault.trackedCoins
+                )
+                NotificationSnapshot(
+                    isSimActive = sim.isActive,
+                    isBinanceActive = liveActive,
+                    trackedCoins = mergedTracked,
+                    simTrades = visibleSimTrades,
+                    liveTrades = visibleLiveTrades,
+                    startedAtMillis = if (sim.isActive) {
+                        sim.account?.lastActiveAtMillis?.takeIf { it > 0L } ?: sessionStartedAtMillis
+                    } else {
+                        sessionStartedAtMillis
+                    },
+                    simProfile = sim.account?.profile ?: SimBotRiskProfile.MODERATE,
+                    binanceProfile = binanceVault.profile
                 )
             }.collect { snapshot ->
                 latestSnapshot = snapshot
@@ -172,6 +257,35 @@ class SimBotForegroundService : Service() {
             }
         }
     }
+
+    private fun mergeTrackedCoins(
+        simActive: Boolean,
+        simCoins: List<MarketCoinTarget>,
+        binanceActive: Boolean,
+        binanceCoins: List<MarketCoinTarget>
+    ): List<MarketCoinTarget> {
+        val byId = LinkedHashMap<String, MarketCoinTarget>()
+        if (binanceActive) {
+            binanceCoins.forEach { coin ->
+                val key = coin.coinId.trim().lowercase(Locale.US)
+                if (key.isNotEmpty()) byId[key] = coin
+            }
+        }
+        if (simActive) {
+            simCoins.forEach { coin ->
+                val key = coin.coinId.trim().lowercase(Locale.US)
+                if (key.isNotEmpty() && key !in byId) byId[key] = coin
+            }
+        }
+        return byId.values.toList()
+    }
+
+    private data class SimStateSlice(
+        val isActive: Boolean,
+        val trackedCoins: List<MarketCoinTarget>,
+        val activeTrades: List<SimulatedTrade>,
+        val account: br.com.terras.app.simbot.domain.SimBotAccount?
+    )
 
     private fun startChipRotation() {
         if (rotationJob?.isActive == true) return
@@ -216,15 +330,23 @@ class SimBotForegroundService : Service() {
     }
 
     private data class NotificationSnapshot(
-        val isActive: Boolean,
+        val isSimActive: Boolean,
+        val isBinanceActive: Boolean,
         val trackedCoins: List<MarketCoinTarget>,
-        val activeTrades: List<SimulatedTrade>,
+        val simTrades: List<SimulatedTrade>,
+        val liveTrades: List<SimulatedTrade>,
         val startedAtMillis: Long?,
-        val profile: SimBotRiskProfile
-    )
+        val simProfile: SimBotRiskProfile,
+        val binanceProfile: SimBotRiskProfile
+    ) {
+        val isActive: Boolean get() = isSimActive || isBinanceActive
+        val activeTrades: List<SimulatedTrade> get() = simTrades + liveTrades
+        val primaryProfile: SimBotRiskProfile get() = if (isBinanceActive) binanceProfile else simProfile
+    }
 
     private fun stopSelfSafely() {
         rotationJob?.cancel()
+        sessionStartedAtMillis = null
         simBotSessionManager.setBackgroundServiceActive(false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -259,7 +381,11 @@ class SimBotForegroundService : Service() {
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(MainActivity.EXTRA_OPEN_SIMBOT, true)
+            if (snapshot.isBinanceActive && !snapshot.isSimActive) {
+                putExtra(MainActivity.EXTRA_OPEN_BINANCE, true)
+            } else {
+                putExtra(MainActivity.EXTRA_OPEN_SIMBOT, true)
+            }
         }
         val contentPendingIntent = PendingIntent.getActivity(
             this,
@@ -303,14 +429,31 @@ class SimBotForegroundService : Service() {
             }
         }
 
-        val totalOpenPnlUsd = snapshot.activeTrades
+        val totalSimOpenPnlUsd = snapshot.simTrades
             .filter { it.status.isPositionOpen }
             .sumOf { trade ->
                 val livePrice = simBotSessionManager.latestPriceFor(trade.coinId) ?: trade.lastObservedPrice
                 trade.unrealizedPnlUsd(livePrice)
             }
-        val maxPositions = SimBotProfileMatrix.specFor(snapshot.profile).maxConcurrentPositions
-        val profileLabel = getString(profileLabelRes(snapshot.profile))
+        val totalLiveOpenPnlUsd = snapshot.liveTrades
+            .filter { it.status.isPositionOpen }
+            .sumOf { trade ->
+                val livePrice = binanceLiveExecutionManager.latestPriceFor(trade.coinId)
+                    ?: simBotSessionManager.latestPriceFor(trade.coinId)
+                    ?: trade.lastObservedPrice
+                trade.unrealizedPnlUsd(livePrice)
+            }
+        val totalOpenPnlUsd = totalSimOpenPnlUsd + totalLiveOpenPnlUsd
+        val maxPositions = when {
+            snapshot.isBinanceActive && snapshot.isSimActive ->
+                SimBotProfileMatrix.specFor(snapshot.binanceProfile).maxConcurrentPositions +
+                    SimBotProfileMatrix.specFor(snapshot.simProfile).maxConcurrentPositions
+            snapshot.isBinanceActive ->
+                SimBotProfileMatrix.specFor(snapshot.binanceProfile).maxConcurrentPositions
+            else ->
+                SimBotProfileMatrix.specFor(snapshot.simProfile).maxConcurrentPositions
+        }
+        val profileLabel = getString(profileLabelRes(snapshot.primaryProfile))
         val metricsLine = getString(
             R.string.simbot_fgs_expanded_metrics,
             formatExpandedPnl(totalOpenPnlUsd),
@@ -342,11 +485,17 @@ class SimBotForegroundService : Service() {
             }
         }
 
+        val notificationTitleRes = when {
+            snapshot.isBinanceActive && snapshot.isSimActive -> R.string.simbot_fgs_notification_title_both
+            snapshot.isBinanceActive -> R.string.simbot_fgs_notification_title_binance
+            else -> R.string.simbot_fgs_notification_title
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sim_bot_24dp)
             .setLargeIcon(getOrCreateLargeIcon())
             .setColor(STATUS_ACCENT_COLOR)
-            .setContentTitle(getString(R.string.simbot_fgs_notification_title))
+            .setContentTitle(getString(notificationTitleRes))
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
             .setSubText(subText)

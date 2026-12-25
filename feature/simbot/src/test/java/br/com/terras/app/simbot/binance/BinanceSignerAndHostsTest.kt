@@ -35,11 +35,13 @@ class BinanceSignerAndHostsTest {
         assertTrue(BinanceHosts.isAllowedUrl("https://api-gcp.binance.com/api/v3/exchangeInfo"))
         assertTrue(BinanceHosts.isAllowedUrl("wss://ws-api.binance.com:443/ws-api/v3"))
 
-        // Reject testnet, plaintext HTTP, and phishing/unknown hosts
+        // Reject testnet, plaintext HTTP, userInfo smuggling, unexpected ports, and phishing hosts
         assertFalse(BinanceHosts.isAllowedUrl("https://testnet.binance.vision/api/v3/time"))
         assertFalse(BinanceHosts.isAllowedUrl("http://api.binance.com/api/v3/time"))
         assertFalse(BinanceHosts.isAllowedUrl("https://evil.binance.com.attacker.io/api/v3/order"))
         assertFalse(BinanceHosts.isAllowedUrl("ws://ws-api.binance.com:443/ws-api/v3"))
+        assertFalse(BinanceHosts.isAllowedUrl("https://api.binance.com@attacker.io/api/v3/order"))
+        assertFalse(BinanceHosts.isAllowedUrl("https://api.binance.com:8443/api/v3/order"))
     }
 
     @Test

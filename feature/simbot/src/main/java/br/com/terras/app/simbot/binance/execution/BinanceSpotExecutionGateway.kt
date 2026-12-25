@@ -20,6 +20,8 @@ import br.com.terras.app.simbot.domain.ExchangeOrderType
 import br.com.terras.app.simbot.domain.ExchangeSymbolCatalog
 import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
 import br.com.terras.app.simbot.domain.SimTradeDirection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
@@ -235,7 +237,13 @@ class BinanceSpotExecutionGateway @Inject constructor(
             val filters = rule.filters
             val qty = filters.roundQtyDown(request.quantity)
             val refPrice = request.price ?: request.stopPrice ?: 0.0
-            if (request.orderType != ExchangeOrderType.MARKET && !filters.isOrderQuantityValid(qty, refPrice)) {
+            if (request.orderType == ExchangeOrderType.MARKET) {
+                val belowMinQty = qty <= 0.0 || qty < filters.minQty
+                val belowNotional = refPrice > 0.0 && !filters.isOrderQuantityValid(qty, refPrice)
+                if (belowMinQty || belowNotional) {
+                    return rejectedAck(request.clientOrderId, "ORDER_BELOW_EXCHANGE_FILTERS")
+                }
+            } else if (!filters.isOrderQuantityValid(qty, refPrice)) {
                 return rejectedAck(request.clientOrderId, "ORDER_BELOW_EXCHANGE_FILTERS")
             }
 
@@ -250,19 +258,25 @@ class BinanceSpotExecutionGateway @Inject constructor(
                         add("newOrderRespType" to "FULL")
                     }
                     ExchangeOrderType.LIMIT -> {
-                        val px = filters.roundPrice(requireNotNull(request.price))
+                        val rawPx = request.price
+                            ?: return rejectedAck(request.clientOrderId, "MISSING_LIMIT_PRICE")
+                        val px = filters.roundPrice(rawPx)
                         add("type" to if (request.postOnly) "LIMIT_MAKER" else "LIMIT")
                         if (!request.postOnly) add("timeInForce" to "GTC")
                         add("price" to BinanceSpotMath.formatDecimal(px, filters.tickSize))
                         add("newOrderRespType" to "FULL")
                     }
                     ExchangeOrderType.TAKE_PROFIT_LIMIT -> {
-                        val px = filters.roundPrice(requireNotNull(request.price))
+                        val rawPx = request.price
+                            ?: return rejectedAck(request.clientOrderId, "MISSING_TP_PRICE")
+                        val px = filters.roundPrice(rawPx)
                         add("type" to "LIMIT_MAKER")
                         add("price" to BinanceSpotMath.formatDecimal(px, filters.tickSize))
                     }
                     ExchangeOrderType.STOP_MARKET -> {
-                        val stopPx = filters.roundPrice(requireNotNull(request.stopPrice), RoundingMode.FLOOR)
+                        val rawStop = request.stopPrice
+                            ?: return rejectedAck(request.clientOrderId, "MISSING_STOP_PRICE")
+                        val stopPx = filters.roundPrice(rawStop, RoundingMode.FLOOR)
                         val limitPx = ExchangeExecutionMath.computeStopLimitPrice(
                             stopPrice = stopPx,
                             direction = SimTradeDirection.LONG,
@@ -279,14 +293,26 @@ class BinanceSpotExecutionGateway @Inject constructor(
 
             val response = try {
                 apiClient.placeOrder(credentials, params)
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (err: BinanceApiError) {
                 return rejectedAck(request.clientOrderId, "${err.code ?: "ERR"}: ${err.message}")
             } catch (_: Throwable) {
-                // Reconcile ambiguous timeout via origClientOrderId before surfacing rejection
+                // Reconcile ambiguous timeout via origClientOrderId before surfacing status
                 val recovered = runCatching {
                     apiClient.queryOrderByClientId(credentials, pair, request.clientOrderId)
-                }.getOrNull()
-                recovered ?: return rejectedAck(request.clientOrderId, "NETWORK_TIMEOUT_UNRECONCILED")
+                }.getOrNull() ?: run {
+                    delay(500L)
+                    runCatching {
+                        apiClient.queryOrderByClientId(credentials, pair, request.clientOrderId)
+                    }.getOrNull()
+                }
+                recovered ?: return ExchangeOrderAck(
+                    clientOrderId = request.clientOrderId,
+                    exchangeOrderId = "",
+                    status = ExchangeOrderStatus.SUBMITTED,
+                    rejectReason = "NETWORK_TIMEOUT_UNRECONCILED"
+                )
             }
 
             mapOrderResponse(response, filters, rule.baseAsset)
@@ -414,6 +440,23 @@ class BinanceSpotExecutionGateway @Inject constructor(
                     timestampMillis = timestampMillis
                 )
             }
+            // If Dual-OCO partially failed, immediately cancel any accepted sibling leg so we never
+            // leave the position half-protected on Binance.
+            val hasRejected = acks.any { it.status == ExchangeOrderStatus.REJECTED || it.exchangeOrderId.isBlank() }
+            if (hasRejected && acks.size > 1) {
+                val rolledBack = acks.map { ack ->
+                    if (ack.status != ExchangeOrderStatus.REJECTED && ack.exchangeOrderId.isNotBlank()) {
+                        val listId = ack.exchangeOrderId.toLongOrNull()
+                        if (listId != null) {
+                            runCatching { apiClient.cancelOrderList(credentials, pair, listId) }
+                        }
+                        rejectedAck(ack.clientOrderId, "PARTIAL_OCO_ROLLED_BACK")
+                    } else {
+                        ack
+                    }
+                }
+                return rolledBack
+            }
             acks
         } finally {
             credentials.wipe()
@@ -456,6 +499,8 @@ class BinanceSpotExecutionGateway @Inject constructor(
                 feeUsd = 0.0,
                 liquidityRole = ExchangeLiquidityRole.MAKER
             )
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (err: BinanceApiError) {
             rejectedAck(listClientId, "${err.code ?: "ERR"}: ${err.message}")
         } catch (err: Throwable) {
@@ -477,6 +522,8 @@ class BinanceSpotExecutionGateway @Inject constructor(
                 openPositions = emptyList(),
                 syncedAtMillis = System.currentTimeMillis()
             )
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Throwable) {
             null
         } finally {

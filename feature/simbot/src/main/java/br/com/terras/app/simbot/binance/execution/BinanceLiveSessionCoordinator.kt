@@ -20,6 +20,7 @@ import br.com.terras.app.simbot.binance.vault.BinanceVaultStore
 import br.com.terras.app.simbot.binance.vault.toBinanceQuoteAsset
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimulatedTrade
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +50,8 @@ data class BinanceLiveAccountSnapshot(
     val balances: List<BinanceAssetBalanceUi> = emptyList(),
     val openOrders: List<BinanceOrderResponse> = emptyList(),
     val openOrderLists: List<BinanceOcoResponse> = emptyList(),
+    val openOrdersLoaded: Boolean = true,
+    val openOrderListsLoaded: Boolean = true,
     val syncedAtMillis: Long = 0L
 ) {
     val activeFreeQuote: Double
@@ -242,6 +245,8 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 freeUsdtBalance = freeUsdt,
                 freeUsdcBalance = freeUsdc
             )
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (err: BinanceApiError.InvalidKeyOrPermissions) {
             BinanceKeyVerificationResult(clockSynced = true, rejectionReason = "INVALID_KEY_OR_SIGNATURE")
         } catch (err: BinanceApiError.RateLimited) {
@@ -319,8 +324,25 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         return try {
             apiClient.syncServerTime()
             val account = apiClient.getAccount(credentials)
-            val openOrders = runCatching { apiClient.getOpenOrders(credentials) }.getOrDefault(emptyList())
-            val openLists = runCatching { apiClient.getOpenOrderLists(credentials) }.getOrDefault(emptyList())
+            val openOrdersResult = try {
+                Result.success(apiClient.getOpenOrders(credentials))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Throwable) {
+                Result.failure(err)
+            }
+            val openListsResult = try {
+                Result.success(apiClient.getOpenOrderLists(credentials))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Throwable) {
+                Result.failure(err)
+            }
+            val previous = _accountSnapshot.value
+            val openOrdersLoaded = openOrdersResult.isSuccess
+            val openListsLoaded = openListsResult.isSuccess
+            val openOrders = openOrdersResult.getOrElse { previous?.openOrders.orEmpty() }
+            val openLists = openListsResult.getOrElse { previous?.openOrderLists.orEmpty() }
             val usdt = account.balances.firstOrNull { it.asset.equals(BinanceQuoteAsset.USDT.symbol, ignoreCase = true) }
             val usdc = account.balances.firstOrNull { it.asset.equals(BinanceQuoteAsset.USDC.symbol, ignoreCase = true) }
             val balances = account.balances.mapNotNull { dto ->
@@ -340,14 +362,26 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 balances = balances,
                 openOrders = openOrders,
                 openOrderLists = openLists,
+                openOrdersLoaded = openOrdersLoaded,
+                openOrderListsLoaded = openListsLoaded,
                 syncedAtMillis = now
             )
-            vaultStore.updateLiveConfig(lastReconciledAtMillis = now)
-            _healthStatus.value = BinanceHealthStatus.Online(
-                syncedAtMillis = now,
-                usedWeight1m = rateLimiter.currentUsedWeight1m()
-            )
-            true
+            if (openOrdersLoaded && openListsLoaded) {
+                vaultStore.updateLiveConfig(lastReconciledAtMillis = now)
+                _healthStatus.value = BinanceHealthStatus.Online(
+                    syncedAtMillis = now,
+                    usedWeight1m = rateLimiter.currentUsedWeight1m()
+                )
+                true
+            } else {
+                val errMsg = openOrdersResult.exceptionOrNull()?.message
+                    ?: openListsResult.exceptionOrNull()?.message
+                    ?: "OPEN_ORDERS_SYNC_FAILED"
+                _healthStatus.value = BinanceHealthStatus.Desynced(errMsg)
+                false
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (err: BinanceApiError.InvalidKeyOrPermissions) {
             vaultStore.updateLiveConfig(isLiveBotActive = false, lastPauseReason = "KEY_INVALID")
             _healthStatus.value = BinanceHealthStatus.KeyInvalid(err.message ?: "HTTP -2015")
@@ -406,35 +440,65 @@ class BinanceLiveSessionCoordinator @Inject constructor(
     }
 
     /**
-     * Emergency close: pauses new live entries, cancels open protective OCO lists and orders,
-     * and submits MARKET SELL for any non-USDT base balances held in the Spot account.
+     * Emergency close: pauses new live entries, cancels bot-managed open protective OCO lists and
+     * orders (`CTL_`-prefixed or linked to active live trades), and submits MARKET SELL strictly
+     * for quantities belonging to active bot positions (never touching unrelated Spot holdings).
      */
-    suspend fun emergencyCloseAll(): Boolean {
+    suspend fun emergencyCloseAll(activeLiveTrades: List<SimulatedTrade> = emptyList()): Boolean {
         vaultStore.updateLiveConfig(isLiveBotActive = false, lastPauseReason = "EMERGENCY_CLOSE")
-        val snapshot = _accountSnapshot.value ?: run {
-            reconcileNow()
-            _accountSnapshot.value
-        } ?: return false
-        val now = System.currentTimeMillis()
-        snapshot.openOrderLists.forEach { oco ->
-            val sym = oco.orders.firstOrNull()?.symbol ?: return@forEach
-            executionGateway.cancelOrderList(sym, oco.orderListId)
-        }
-        snapshot.openOrders.forEach { order ->
-            executionGateway.cancelOrder(order.symbol, order.clientOrderId)
-        }
+        if (!reconcileNow() && _accountSnapshot.value == null) return false
+        val snapshot = _accountSnapshot.value ?: return false
+
+        val trackedListIds = activeLiveTrades
+            .flatMap { listOfNotNull(it.tp1OrderListId, it.tp2OrderListId) }
+            .toSet()
+        val trackedClientIds = activeLiveTrades
+            .mapNotNull { it.clientOrderId?.takeIf { cid -> cid.isNotBlank() } }
+            .toSet()
+
+        snapshot.openOrderLists
+            .filter { oco ->
+                oco.orderListId in trackedListIds ||
+                    oco.listClientOrderId.startsWith("CTL_") ||
+                    oco.orders.any { it.clientOrderId.startsWith("CTL_") }
+            }
+            .forEach { oco ->
+                val sym = oco.orders.firstOrNull()?.symbol ?: return@forEach
+                executionGateway.cancelOrderList(sym, oco.orderListId)
+            }
+        snapshot.openOrders
+            .filter { order ->
+                order.clientOrderId in trackedClientIds || order.clientOrderId.startsWith("CTL_")
+            }
+            .forEach { order ->
+                executionGateway.cancelOrder(order.symbol, order.clientOrderId)
+            }
+
         reconcileNow()
         val refreshed = _accountSnapshot.value ?: return false
+        val openQtyByAsset = activeLiveTrades
+            .filter { it.status.isPositionOpen && it.remainingQuantity > 0.0 }
+            .groupBy { it.coinSymbol.trim().uppercase() }
+            .mapValues { (_, trades) -> trades.sumOf { it.remainingQuantity } }
+
+        var sellIdx = 0L
         refreshed.balances
             .filter { bal ->
-                bal.asset.trim().uppercase() !in BinanceQuoteAsset.supportedSymbols && bal.free > 0.0
+                val sym = bal.asset.trim().uppercase()
+                sym !in BinanceQuoteAsset.supportedSymbols &&
+                    bal.free > 0.0 &&
+                    (openQtyByAsset[sym] ?: 0.0) > 0.0
             }
             .forEach { bal ->
-                executionGateway.emergencyMarketSell(
-                    symbol = bal.asset,
-                    quantity = bal.free,
-                    timestampMillis = now
-                )
+                val sym = bal.asset.trim().uppercase()
+                val qtyToSell = minOf(bal.free, openQtyByAsset[sym] ?: 0.0)
+                if (qtyToSell > 0.0) {
+                    executionGateway.emergencyMarketSell(
+                        symbol = sym,
+                        quantity = qtyToSell,
+                        timestampMillis = System.currentTimeMillis() + (sellIdx++)
+                    )
+                }
             }
         reconcileNow()
         return true

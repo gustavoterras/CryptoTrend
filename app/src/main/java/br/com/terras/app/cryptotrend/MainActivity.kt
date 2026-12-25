@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
     private var startSplashEntrance by mutableStateOf(false)
     private var pendingAlertCoinId by mutableStateOf<String?>(null)
     private var pendingOpenSimBot by mutableStateOf(false)
+    private var pendingOpenBinance by mutableStateOf(false)
     private var pendingOpenPortfolio by mutableStateOf(false)
     private var lastKnownNotificationPermissionGranted: Boolean? = null
     private val settingsViewModel: AppSettingsViewModel by viewModels()
@@ -140,6 +141,9 @@ class MainActivity : ComponentActivity() {
 
     @javax.inject.Inject
     lateinit var simBotSessionManager: SimBotSessionManager
+
+    @javax.inject.Inject
+    lateinit var binanceLiveSessionCoordinator: br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 
     @javax.inject.Inject
     lateinit var simBotServiceController: SimBotServiceController
@@ -165,6 +169,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         pendingAlertCoinId = extractAlertCoinId(intent)
         pendingOpenSimBot = extractOpenSimBot(intent)
+        pendingOpenBinance = extractOpenBinance(intent)
         pendingOpenPortfolio = extractOpenPortfolio(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -175,6 +180,8 @@ class MainActivity : ComponentActivity() {
             val activeAlertsCount by settingsViewModel.activeAlertsCount.collectAsStateWithLifecycle()
             val isLoadingRewardedAd by rewardedAdController.isLoadingAd.collectAsStateWithLifecycle()
             val isSimBotActive by simBotSessionManager.isBotActive.collectAsStateWithLifecycle()
+            val binanceVaultState by binanceLiveSessionCoordinator.vaultState.collectAsStateWithLifecycle()
+            val isAnyBotActive = isSimBotActive || (binanceVaultState.isConfigured && binanceVaultState.isLiveBotActive)
 
             var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -186,8 +193,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            DisposableEffect(isSimBotActive) {
-                if (isSimBotActive) {
+            DisposableEffect(isAnyBotActive) {
+                if (isAnyBotActive) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -223,9 +230,9 @@ class MainActivity : ComponentActivity() {
 
                 // Request POST_NOTIFICATIONS on Android 13+ when the bot starts so the status-bar
                 // icon beside the notch stays visible outside the app.
-                LaunchedEffect(isSimBotActive, showSplash, showOnboarding) {
+                LaunchedEffect(isAnyBotActive, showSplash, showOnboarding) {
                     if (
-                        isSimBotActive &&
+                        isAnyBotActive &&
                         !showSplash &&
                         !showOnboarding &&
                         !hasRequestedNotificationPermission &&
@@ -290,6 +297,8 @@ class MainActivity : ComponentActivity() {
                                 onConsumePendingAlertCoinId = { pendingAlertCoinId = null },
                                 pendingOpenSimBot = pendingOpenSimBot,
                                 onConsumePendingOpenSimBot = { pendingOpenSimBot = false },
+                                pendingOpenBinance = pendingOpenBinance,
+                                onConsumePendingOpenBinance = { pendingOpenBinance = false },
                                 pendingOpenPortfolio = pendingOpenPortfolio,
                                 onConsumePendingOpenPortfolio = { pendingOpenPortfolio = false },
                                 settingsState = settingsState,
@@ -419,6 +428,9 @@ class MainActivity : ComponentActivity() {
         if (extractOpenSimBot(intent)) {
             pendingOpenSimBot = true
         }
+        if (extractOpenBinance(intent)) {
+            pendingOpenBinance = true
+        }
         if (extractOpenPortfolio(intent)) {
             pendingOpenPortfolio = true
         }
@@ -430,6 +442,9 @@ class MainActivity : ComponentActivity() {
     private fun extractOpenSimBot(intent: Intent?): Boolean =
         intent?.getBooleanExtra(EXTRA_OPEN_SIMBOT, false) == true
 
+    private fun extractOpenBinance(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_OPEN_BINANCE, false) == true
+
     private fun extractOpenPortfolio(intent: Intent?): Boolean =
         intent?.getBooleanExtra(EXTRA_OPEN_PORTFOLIO, false) == true
 
@@ -440,6 +455,8 @@ class MainActivity : ComponentActivity() {
         onConsumePendingAlertCoinId: () -> Unit = {},
         pendingOpenSimBot: Boolean = false,
         onConsumePendingOpenSimBot: () -> Unit = {},
+        pendingOpenBinance: Boolean = false,
+        onConsumePendingOpenBinance: () -> Unit = {},
         pendingOpenPortfolio: Boolean = false,
         onConsumePendingOpenPortfolio: () -> Unit = {},
         settingsState: AppSettingsState = AppSettingsState(),
@@ -603,12 +620,19 @@ class MainActivity : ComponentActivity() {
                 LocalLiquidGlassBackdrop provides liquidGlassBackdrop
             ) {
                 var localOpenSimBotRequest by remember { mutableStateOf(false) }
+                var localOpenBinanceRequest by remember { mutableStateOf(false) }
                 var localOpenPortfolioRequest by remember { mutableStateOf(false) }
 
                 LaunchedEffect(pendingOpenSimBot, showSplash) {
                     if (pendingOpenSimBot && !showSplash) {
                         localOpenSimBotRequest = true
                         onConsumePendingOpenSimBot()
+                    }
+                }
+                LaunchedEffect(pendingOpenBinance, showSplash) {
+                    if (pendingOpenBinance && !showSplash) {
+                        localOpenBinanceRequest = true
+                        onConsumePendingOpenBinance()
                     }
                 }
                 LaunchedEffect(pendingOpenPortfolio, showSplash) {
@@ -637,6 +661,8 @@ class MainActivity : ComponentActivity() {
                             rewardedAdController = rewardedAdController,
                             openSimBotRequest = localOpenSimBotRequest,
                             onConsumeOpenSimBotRequest = { localOpenSimBotRequest = false },
+                            openBinanceRequest = localOpenBinanceRequest,
+                            onConsumeOpenBinanceRequest = { localOpenBinanceRequest = false },
                             openPortfolioRequest = localOpenPortfolioRequest,
                             onConsumeOpenPortfolioRequest = { localOpenPortfolioRequest = false }
                         )
@@ -730,6 +756,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ALERT_COIN_ID = "extra_alert_coin_id"
         const val EXTRA_OPEN_SIMBOT = "extra_open_simbot"
+        const val EXTRA_OPEN_BINANCE = "extra_open_binance"
         const val EXTRA_OPEN_PORTFOLIO = "extra_open_portfolio"
     }
 }

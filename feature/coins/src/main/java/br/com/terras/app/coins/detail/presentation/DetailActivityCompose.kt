@@ -198,6 +198,7 @@ fun DetailActivityCompose(
     id: String,
     navHostController: NavHostController,
     tradingQuote: String? = null,
+    executionMode: String? = null,
     viewModel: DetailViewModel = hiltViewModel(),
     whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {},
@@ -254,6 +255,10 @@ fun DetailActivityCompose(
     val activeDays = (chartDetailState as? SuccessChart)?.days ?: persistedSelectedDays
     val loadedCoin = (coinDetailState as? SuccessDetail)?.coin
     val loadedCoinName = loadedCoin?.name
+
+    LaunchedEffect(id, executionMode) {
+        viewModel.setExecutionMode(executionMode)
+    }
 
     LaunchedEffect(id) {
         viewModel.handleIntent(DetailViewModel.DetailIntent.LoadDetail(id))

@@ -11,6 +11,7 @@ import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
 import br.com.terras.app.simbot.domain.SimBotAccount
 import br.com.terras.app.simbot.domain.SimBotAccountStatus
 import br.com.terras.app.simbot.domain.SimBotEngine
+import br.com.terras.app.simbot.domain.SimBotNotificationEvent
 import br.com.terras.app.simbot.domain.SimBotProfileMatrix
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import br.com.terras.app.simbot.domain.SimConfluenceSignalInput
@@ -20,8 +21,11 @@ import br.com.terras.app.simbot.domain.SimTradeEventType
 import br.com.terras.app.simbot.domain.SimTradeStatus
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import br.com.terras.app.simbot.domain.SimulatedTradeEvent
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,16 +143,26 @@ class BinanceLiveExecutionManager @Inject constructor(
     private val _lastSkipReasonByCoin = MutableStateFlow<Map<String, String>>(emptyMap())
     val lastSkipReasonByCoin: StateFlow<Map<String, String>> = _lastSkipReasonByCoin.asStateFlow()
 
+    private val _notifications = MutableSharedFlow<SimBotNotificationEvent>(extraBufferCapacity = 16)
+    val notifications: SharedFlow<SimBotNotificationEvent> = _notifications.asSharedFlow()
+
+    fun latestPriceFor(coinId: String): Double? = lastObservedPriceByCoin[coinId]
+
     suspend fun onSignalAndPriceUpdate(signal: SimConfluenceSignalInput) {
         if (!signal.currentPriceUsd.isFinite() || signal.currentPriceUsd <= 0.0) return
         val vault = coordinator.vaultState.value
-        if (!vault.isConfigured || !vault.isLiveBotActive) return
+        if (!vault.isConfigured) return
 
         lastObservedPriceByCoin[signal.coinId] = signal.currentPriceUsd
 
         evalMutex.withLock {
             val freshVault = coordinator.vaultState.value
-            if (!freshVault.isConfigured || !freshVault.isLiveBotActive) return@withLock
+            if (!freshVault.isConfigured) return@withLock
+
+            val activeLiveTrades = repository.getActiveLiveTrades().toMutableList()
+            val existingForCoin = activeLiveTrades.firstOrNull { it.coinId == signal.coinId }
+            // Strictly block NEW entries when paused, while continuing to manage existing active positions
+            if (!freshVault.isLiveBotActive && existingForCoin == null) return@withLock
 
             val now = signal.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
             val snapshot = coordinator.accountSnapshot.value ?: run {
@@ -156,14 +170,17 @@ class BinanceLiveExecutionManager @Inject constructor(
                 coordinator.accountSnapshot.value
             } ?: return@withLock
 
-            val activeLiveTrades = repository.getActiveLiveTrades().toMutableList()
             val maxCapital = freshVault.maxAllocatedCapitalUsd.coerceAtLeast(0.0)
-            if (maxCapital <= 0.0) {
+            if (maxCapital <= 0.0 && existingForCoin == null) {
                 recordSkip(signal.coinId, "CAPITAL_ZERO")
                 return@withLock
             }
 
-            if (checkDailyLossLimitAndPause(freshVault.profile, maxCapital, activeLiveTrades, now)) {
+            if (freshVault.isLiveBotActive &&
+                maxCapital > 0.0 &&
+                checkDailyLossLimitAndPause(freshVault.profile, maxCapital, activeLiveTrades, now) &&
+                existingForCoin == null
+            ) {
                 return@withLock
             }
 
@@ -176,13 +193,12 @@ class BinanceLiveExecutionManager @Inject constructor(
             val filters = rule.filters
             val syntheticAccount = buildSyntheticAccount(
                 profile = freshVault.profile,
-                maxCapitalUsd = maxCapital,
+                maxCapitalUsd = maxCapital.coerceAtLeast(1.0),
                 freeQuoteUsd = snapshot.activeFreeQuote,
                 activeLiveTrades = activeLiveTrades,
                 nowMillis = now
             )
 
-            val existingForCoin = activeLiveTrades.firstOrNull { it.coinId == signal.coinId }
             if (existingForCoin != null) {
                 handleExistingLiveTrade(
                     account = syntheticAccount,
@@ -277,11 +293,95 @@ class BinanceLiveExecutionManager @Inject constructor(
             for (trade in activeLiveTrades) {
                 when (trade.status) {
                     SimTradeStatus.ARMED -> reconcileArmedLiveTrade(trade, nowMillis)
-                    SimTradeStatus.OPEN, SimTradeStatus.PARTIAL_TP1 ->
-                        reconcileOpenLiveTrade(trade, snapshot, openOrderListIds, nowMillis)
+                    SimTradeStatus.OPEN, SimTradeStatus.PARTIAL_TP1 -> {
+                        if (snapshot.openOrderListsLoaded) {
+                            reconcileOpenLiveTrade(trade, snapshot, openOrderListIds, nowMillis)
+                        }
+                    }
                     else -> Unit
                 }
             }
+        }
+    }
+
+    suspend fun cancelLocalArmedTrade(tradeId: Long, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return evalMutex.withLock {
+            val trade = repository.getTradeById(tradeId) ?: return@withLock false
+            if (trade.executionMode != MODE_LIVE || trade.status != SimTradeStatus.ARMED) return@withLock false
+            val exitPrice = lastObservedPriceByCoin[trade.coinId] ?: trade.lastObservedPrice
+            repository.commitLiveTrade(
+                trade = trade.copy(
+                    status = SimTradeStatus.CANCELLED,
+                    closeReason = SimTradeCloseReason.MANUAL,
+                    closePrice = exitPrice,
+                    closedAtMillis = nowMillis,
+                    reservedMarginUsd = 0.0,
+                    executionMode = MODE_LIVE,
+                    syncStatus = SYNC_SYNCED
+                ),
+                events = listOf(
+                    SimulatedTradeEvent(
+                        tradeId = trade.id,
+                        type = SimTradeEventType.CANCELLED,
+                        price = exitPrice,
+                        detail = "Ordem armada cancelada manualmente pelo usuário",
+                        timestampMillis = nowMillis
+                    )
+                ),
+                isNewTrade = false
+            )
+            true
+        }
+    }
+
+    suspend fun emergencyCloseAllActiveTrades(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return evalMutex.withLock {
+            val activeLiveTrades = repository.getActiveLiveTrades()
+            val ok = coordinator.emergencyCloseAll(activeLiveTrades)
+            if (ok) {
+                for (trade in activeLiveTrades) {
+                    val exitPrice = lastObservedPriceByCoin[trade.coinId] ?: trade.lastObservedPrice
+                    val pnl = if (trade.status.isPositionOpen && trade.remainingQuantity > 0.0) {
+                        trade.realizedPnlUsd + ((exitPrice - trade.avgEntryPrice) * trade.remainingQuantity)
+                    } else {
+                        trade.realizedPnlUsd
+                    }
+                    repository.commitLiveTrade(
+                        trade = trade.copy(
+                            status = SimTradeStatus.CLOSED,
+                            closeReason = SimTradeCloseReason.EMERGENCY_CLOSE,
+                            closePrice = exitPrice,
+                            closedAtMillis = nowMillis,
+                            remainingQuantity = 0.0,
+                            reservedMarginUsd = 0.0,
+                            realizedPnlUsd = pnl,
+                            tp1OrderListId = null,
+                            tp2OrderListId = null,
+                            executionMode = MODE_LIVE,
+                            syncStatus = SYNC_SYNCED
+                        ),
+                        events = listOf(
+                            SimulatedTradeEvent(
+                                tradeId = trade.id,
+                                type = SimTradeEventType.STOP_LOSS_HIT,
+                                price = exitPrice,
+                                detail = "Fechamento de emergência acionado pelo usuário",
+                                timestampMillis = nowMillis
+                            )
+                        ),
+                        isNewTrade = false
+                    )
+                    lastExcursionPersistAt.remove(trade.id)
+                    _notifications.tryEmit(
+                        SimBotNotificationEvent.TradeClosed(
+                            symbol = trade.coinSymbol,
+                            reason = SimTradeCloseReason.EMERGENCY_CLOSE,
+                            pnlUsd = pnl
+                        )
+                    )
+                }
+            }
+            ok
         }
     }
 
@@ -371,8 +471,17 @@ class BinanceLiveExecutionManager @Inject constructor(
         if (tickTransition != null) {
             val next = tickTransition.updatedTrade
             if (next.status == SimTradeStatus.CLOSED && next.closeReason == SimTradeCloseReason.TIME_STOP) {
-                cancelProtectiveOcos(trade)
+                val cancelled = cancelProtectiveOcos(trade)
+                if (!cancelled) {
+                    coordinator.reconcileNow()
+                    return
+                }
                 val sellAck = executionPort.emergencyMarketSell(trade.coinSymbol, trade.remainingQuantity, nowMillis)
+                if (sellAck.status == ExchangeOrderStatus.REJECTED || sellAck.executedQty <= 0.0) {
+                    // Re-protect position or reconcile instead of falsely closing an unsold trade
+                    placeProtectiveOcosOrEmergencyExit(trade, emptyList(), filters, nowMillis, isNewTrade = false)
+                    return
+                }
                 val closedPrice = sellAck.avgFillPrice.takeIf { it > 0.0 } ?: signal.currentPriceUsd
                 val fee = trade.totalFeesUsd + sellAck.feeUsd
                 val gross = (closedPrice - trade.avgEntryPrice) * trade.remainingQuantity
@@ -386,12 +495,24 @@ class BinanceLiveExecutionManager @Inject constructor(
                     syncStatus = SYNC_SYNCED
                 )
                 repository.commitLiveTrade(closedTrade, tickTransition.events, isNewTrade = false)
+                _notifications.tryEmit(
+                    SimBotNotificationEvent.TradeClosed(
+                        symbol = trade.coinSymbol,
+                        reason = SimTradeCloseReason.TIME_STOP,
+                        pnlUsd = closedTrade.realizedPnlUsd
+                    )
+                )
                 lastExcursionPersistAt.remove(trade.id)
                 return
             }
             val stopTightened = next.status.isPositionOpen && next.currentStopLossPrice > trade.currentStopLossPrice * 1.0005
             if (stopTightened) {
-                cancelProtectiveOcos(trade)
+                val cancelled = cancelProtectiveOcos(trade)
+                if (!cancelled) {
+                    // OCO may have already filled right before cancel; reconcile instead of double-selling
+                    coordinator.reconcileNow()
+                    return
+                }
                 val updatedTrade = trade.copy(
                     currentStopLossPrice = next.currentStopLossPrice,
                     mfePct = next.mfePct,
@@ -485,7 +606,16 @@ class BinanceLiveExecutionManager @Inject constructor(
                 detail = "Ordem LIMIT executada na Binance (qty ${formatQty(ack.executedQty)})",
                 timestampMillis = nowMillis
             )
-            placeProtectiveOcosOrEmergencyExit(openedTrade, armedEvents + fillEvent, filters, nowMillis, isNewTrade = true)
+            val protected = placeProtectiveOcosOrEmergencyExit(openedTrade, armedEvents + fillEvent, filters, nowMillis, isNewTrade = true)
+            if (protected) {
+                _notifications.tryEmit(
+                    SimBotNotificationEvent.TradeOpened(
+                        symbol = openedTrade.coinSymbol,
+                        direction = openedTrade.direction,
+                        entryPrice = fillPrice
+                    )
+                )
+            }
             return
         }
 
@@ -520,6 +650,21 @@ class BinanceLiveExecutionManager @Inject constructor(
                 timestampMillis = nowMillis
             )
         )
+        if (ack.status == ExchangeOrderStatus.SUBMITTED && ack.executedQty <= 0.0) {
+            // Unconfirmed network timeout: keep ARMED with clientOrderId so reconciliation resolves it
+            // without risking a duplicate BUY order on the next tick.
+            repository.commitLiveTrade(
+                trade = armedTrade.copy(
+                    status = SimTradeStatus.ARMED,
+                    clientOrderId = clientId,
+                    executionMode = MODE_LIVE,
+                    syncStatus = SYNC_EXCHANGE_OPEN
+                ),
+                events = armedEvents,
+                isNewTrade = isNewTrade
+            )
+            return
+        }
         if (ack.status == ExchangeOrderStatus.REJECTED || ack.executedQty <= 0.0) {
             val detail = "Entrada MARKET rejeitada pela Binance: ${ack.rejectReason ?: ack.status.name}"
             repository.commitLiveTrade(
@@ -566,7 +711,16 @@ class BinanceLiveExecutionManager @Inject constructor(
             detail = "Entrada MARKET executada na Binance (qty ${formatQty(ack.executedQty)})",
             timestampMillis = nowMillis
         )
-        placeProtectiveOcosOrEmergencyExit(openedTrade, armedEvents + fillEvent, filters, nowMillis, isNewTrade = isNewTrade)
+        val protected = placeProtectiveOcosOrEmergencyExit(openedTrade, armedEvents + fillEvent, filters, nowMillis, isNewTrade = isNewTrade)
+        if (protected) {
+            _notifications.tryEmit(
+                SimBotNotificationEvent.TradeOpened(
+                    symbol = openedTrade.coinSymbol,
+                    direction = openedTrade.direction,
+                    entryPrice = fillPrice
+                )
+            )
+        }
     }
 
     private suspend fun placeProtectiveOcosOrEmergencyExit(
@@ -575,7 +729,7 @@ class BinanceLiveExecutionManager @Inject constructor(
         filters: ExchangeSymbolFilters,
         nowMillis: Long,
         isNewTrade: Boolean
-    ) {
+    ): Boolean {
         val (tp1Qty, tp2Qty) = if (!openTrade.tp1Hit) {
             filters.sanitizeTp1Split(
                 totalQty = openTrade.remainingQuantity,
@@ -597,7 +751,14 @@ class BinanceLiveExecutionManager @Inject constructor(
             timestampMillis = nowMillis
         )
         val accepted = acks.filter { it.status != ExchangeOrderStatus.REJECTED && it.exchangeOrderId.isNotBlank() }
-        if (accepted.isEmpty()) {
+        val allAccepted = acks.isNotEmpty() && accepted.size == acks.size
+        if (!allAccepted) {
+            // Cancel any partial OCO leg that was accepted so we never leave half the position unprotected
+            accepted.forEach { partial ->
+                partial.exchangeOrderId.toLongOrNull()?.let { listId ->
+                    executionPort.cancelOrderList(openTrade.coinSymbol, listId)
+                }
+            }
             val reasons = acks.mapNotNull { it.rejectReason }.joinToString("; ").ifBlank { "OCO_FAILED" }
             val panicAck = executionPort.emergencyMarketSell(openTrade.coinSymbol, openTrade.remainingQuantity, nowMillis)
             val exitPrice = panicAck.avgFillPrice.takeIf { it > 0.0 } ?: openTrade.lastObservedPrice
@@ -627,7 +788,14 @@ class BinanceLiveExecutionManager @Inject constructor(
                 isNewTrade = isNewTrade
             )
             coordinator.toggleLiveBotActive(active = false, reason = "OCO_FAILED")
-            return
+            _notifications.tryEmit(
+                SimBotNotificationEvent.TradeClosed(
+                    symbol = openTrade.coinSymbol,
+                    reason = SimTradeCloseReason.EMERGENCY_CLOSE,
+                    pnlUsd = pnl
+                )
+            )
+            return false
         }
 
         val tp1ListId = accepted.firstOrNull { it.clientOrderId.contains("_OC1_") }?.exchangeOrderId?.toLongOrNull()
@@ -642,6 +810,7 @@ class BinanceLiveExecutionManager @Inject constructor(
             events = priorEvents,
             isNewTrade = isNewTrade
         )
+        return true
     }
 
     private suspend fun reconcileArmedLiveTrade(trade: SimulatedTrade, nowMillis: Long) {
@@ -669,7 +838,16 @@ class BinanceLiveExecutionManager @Inject constructor(
                     detail = "Ordem LIMIT confirmada como executada na reconciliação",
                     timestampMillis = nowMillis
                 )
-                placeProtectiveOcosOrEmergencyExit(opened, listOf(fillEvent), rule.filters, nowMillis, isNewTrade = false)
+                val protected = placeProtectiveOcosOrEmergencyExit(opened, listOf(fillEvent), rule.filters, nowMillis, isNewTrade = false)
+                if (protected) {
+                    _notifications.tryEmit(
+                        SimBotNotificationEvent.TradeOpened(
+                            symbol = opened.coinSymbol,
+                            direction = opened.direction,
+                            entryPrice = fillPrice
+                        )
+                    )
+                }
             }
             ExchangeOrderStatus.CANCELLED, ExchangeOrderStatus.EXPIRED, ExchangeOrderStatus.REJECTED -> {
                 val reason = if (statusAck.status == ExchangeOrderStatus.EXPIRED) {
@@ -744,6 +922,13 @@ class BinanceLiveExecutionManager @Inject constructor(
                 ),
                 isNewTrade = false
             )
+            _notifications.tryEmit(
+                SimBotNotificationEvent.TradeTp1Hit(
+                    symbol = updated.coinSymbol,
+                    price = trade.target1Price,
+                    pnlUsd = tp1Pnl
+                )
+            )
             return
         }
 
@@ -787,6 +972,13 @@ class BinanceLiveExecutionManager @Inject constructor(
             ),
             isNewTrade = false
         )
+        _notifications.tryEmit(
+            SimBotNotificationEvent.TradeClosed(
+                symbol = trade.coinSymbol,
+                reason = reason,
+                pnlUsd = realizedPnl
+            )
+        )
         lastExcursionPersistAt.remove(trade.id)
         if (reason == SimTradeCloseReason.SL_FULL) {
             val slCooldown = SimBotProfileMatrix.specFor(trade.profile).stopLossCooldownMillis
@@ -818,7 +1010,16 @@ class BinanceLiveExecutionManager @Inject constructor(
                         executionMode = MODE_LIVE,
                         syncStatus = SYNC_SYNCED
                     )
-                    placeProtectiveOcosOrEmergencyExit(opened, emptyList(), filters, nowMillis, isNewTrade = false)
+                    val protected = placeProtectiveOcosOrEmergencyExit(opened, emptyList(), filters, nowMillis, isNewTrade = false)
+                    if (protected) {
+                        _notifications.tryEmit(
+                            SimBotNotificationEvent.TradeOpened(
+                                symbol = opened.coinSymbol,
+                                direction = opened.direction,
+                                entryPrice = fillPrice
+                            )
+                        )
+                    }
                     return false
                 }
             }
@@ -831,9 +1032,16 @@ class BinanceLiveExecutionManager @Inject constructor(
         return true
     }
 
-    private suspend fun cancelProtectiveOcos(trade: SimulatedTrade) {
-        trade.tp1OrderListId?.let { executionPort.cancelOrderList(trade.coinSymbol, it) }
-        trade.tp2OrderListId?.let { executionPort.cancelOrderList(trade.coinSymbol, it) }
+    private suspend fun cancelProtectiveOcos(trade: SimulatedTrade): Boolean {
+        val ids = listOfNotNull(trade.tp1OrderListId, trade.tp2OrderListId)
+        if (ids.isEmpty()) return true
+        var allCancelled = true
+        for (listId in ids) {
+            if (!executionPort.cancelOrderList(trade.coinSymbol, listId)) {
+                allCancelled = false
+            }
+        }
+        return allCancelled
     }
 
     private suspend fun checkDailyLossLimitAndPause(
@@ -854,6 +1062,12 @@ class BinanceLiveExecutionManager @Inject constructor(
             val lossPct = (abs(net24h) / maxCapitalUsd) * 100.0
             if (lossPct >= maxDailyLossPct) {
                 coordinator.toggleLiveBotActive(active = false, reason = "DAILY_LOSS_LIMIT")
+                _notifications.tryEmit(
+                    SimBotNotificationEvent.DailyLossLimitReached(
+                        dailyLossPct = lossPct,
+                        limitPct = maxDailyLossPct
+                    )
+                )
                 return true
             }
         }

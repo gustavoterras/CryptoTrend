@@ -186,9 +186,12 @@ fun PortfolioActivityCompose(
     binanceLiveViewModel: BinanceLiveViewModel = hiltViewModel(),
     requestedSimulatedTab: Boolean? = null,
     onConsumeRequestedSimulatedTab: () -> Unit = {},
+    requestedBinanceTab: Boolean = false,
+    onConsumeRequestedBinanceTab: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
     onCoinClick: (String) -> Unit,
     onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
+    onBinanceCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = onCoinPairClick,
     onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
     onOpenSimBotReport: () -> Unit = {},
     onOpenBinanceReport: () -> Unit = {}
@@ -241,9 +244,12 @@ fun PortfolioActivityCompose(
         isBinanceLiveActive = binanceVaultState.isLiveBotActive,
         requestedSimulatedTab = requestedSimulatedTab,
         onConsumeRequestedSimulatedTab = onConsumeRequestedSimulatedTab,
+        requestedBinanceTab = requestedBinanceTab,
+        onConsumeRequestedBinanceTab = onConsumeRequestedBinanceTab,
         onIntent = onIntent,
         onCoinClick = onCoinClick,
         onCoinPairClick = onCoinPairClick,
+        onBinanceCoinPairClick = onBinanceCoinPairClick,
         onOpenAiAnalysis = onOpenAiAnalysis,
         onOpenComparison = onOpenComparison,
         onStartEmptyImport = onStartEmptyImport,
@@ -426,6 +432,7 @@ fun PortfolioScreenContent(
     onIntent: (PortfolioIntent) -> Unit,
     onCoinClick: (String) -> Unit,
     onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
+    onBinanceCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = onCoinPairClick,
     onOpenAiAnalysis: () -> Unit = {},
     onOpenComparison: () -> Unit = {},
     isAddTransactionOpen: Boolean = false,
@@ -443,6 +450,8 @@ fun PortfolioScreenContent(
     isBinanceLiveActive: Boolean = false,
     requestedSimulatedTab: Boolean? = null,
     onConsumeRequestedSimulatedTab: () -> Unit = {},
+    requestedBinanceTab: Boolean = false,
+    onConsumeRequestedBinanceTab: () -> Unit = {},
     onOpenSimBotReport: () -> Unit = {},
     onOpenBinanceReport: () -> Unit = {}
 ) {
@@ -456,6 +465,12 @@ fun PortfolioScreenContent(
         val target = requestedSimulatedTab ?: return@LaunchedEffect
         selectedTab = if (target) PortfolioTabMode.SIMULATED else PortfolioTabMode.PERSONAL
         onConsumeRequestedSimulatedTab()
+    }
+
+    LaunchedEffect(requestedBinanceTab) {
+        if (!requestedBinanceTab) return@LaunchedEffect
+        selectedTab = PortfolioTabMode.BINANCE
+        onConsumeRequestedBinanceTab()
     }
 
     val isSimulatedTab = selectedTab == PortfolioTabMode.SIMULATED
@@ -619,6 +634,7 @@ fun PortfolioScreenContent(
                     },
                     onCoinClick = onCoinClick,
                     onCoinPairClick = onCoinPairClick,
+                    onLiveCoinPairClick = onBinanceCoinPairClick,
                     coinAvatar = { imageUrl, symbol, sizeDp ->
                         CoinAvatar(
                             imageUrl = imageUrl,

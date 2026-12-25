@@ -159,11 +159,40 @@ class SimBotSessionManager @Inject constructor(
         repository.observeTradesByCoin(coinId)
             .map { trades -> trades.filter { !it.isArchivedSession } }
 
+    fun observeLiveTradesForCoin(coinId: String): Flow<List<SimulatedTrade>> =
+        repository.observeLiveTradesByCoin(coinId)
+            .map { trades -> trades.filter { !it.isArchivedSession } }
+
     fun observeChartOverlayForCoin(coinId: String): Flow<SimBotChartOverlay> = combine(
         repository.observeTradesByCoin(coinId),
         isBotActive,
         lastSkipReasonByCoin
     ) { trades, active, skipReasons ->
+        buildChartOverlay(
+            trades = trades,
+            active = active,
+            skipReason = skipReasons[coinId],
+            markerPrefix = "SIM"
+        )
+    }
+
+    fun observeLiveChartOverlayForCoin(coinId: String): Flow<SimBotChartOverlay> =
+        repository.observeLiveTradesByCoin(coinId)
+            .map { trades ->
+                buildChartOverlay(
+                    trades = trades,
+                    active = false,
+                    skipReason = null,
+                    markerPrefix = "LIVE"
+                )
+            }
+
+    private fun buildChartOverlay(
+        trades: List<SimulatedTrade>,
+        active: Boolean,
+        skipReason: SimSetupSkipReason?,
+        markerPrefix: String
+    ): SimBotChartOverlay {
         val currentSessionTrades = trades.filter { !it.isArchivedSession }
         val activeTrades = currentSessionTrades
             .filter { it.status.isActive }
@@ -173,17 +202,20 @@ class SimBotSessionManager @Inject constructor(
                     .thenBy { it.id }
             )
         val activeTrade = activeTrades.firstOrNull()
-        val markers = buildChartMarkers(currentSessionTrades)
-        SimBotChartOverlay(
+        val markers = buildChartMarkers(currentSessionTrades, markerPrefix)
+        return SimBotChartOverlay(
             activeTrade = activeTrade,
             activeTrades = activeTrades,
             markers = markers,
             isBotActive = active,
-            lastSkipReason = if (activeTrades.isEmpty()) skipReasons[coinId] else null
+            lastSkipReason = if (activeTrades.isEmpty()) skipReason else null
         )
     }
 
-    private fun buildChartMarkers(trades: List<SimulatedTrade>): List<SimBotChartMarker> {
+    private fun buildChartMarkers(
+        trades: List<SimulatedTrade>,
+        markerPrefix: String = "SIM"
+    ): List<SimBotChartMarker> {
         val result = ArrayList<SimBotChartMarker>(trades.size * 3)
         trades.forEach { t ->
             val enteredAt = t.enteredAtMillis
@@ -193,7 +225,7 @@ class SimBotSessionManager @Inject constructor(
                         tradeId = t.id,
                         timestampMillis = enteredAt,
                         price = t.avgEntryPrice,
-                        label = "SIM ${if (t.direction.name == "LONG") "L" else "S"}",
+                        label = "$markerPrefix ${if (t.direction.name == "LONG") "L" else "S"}",
                         direction = t.direction,
                         isEntry = true,
                         isWin = null,

@@ -16,6 +16,7 @@ import br.com.terras.app.simbot.domain.SimulatedTrade
 import br.com.terras.app.simbot.domain.SimulatedTradeEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -39,7 +40,9 @@ class SimBotSessionManagerTest {
 
         override fun observeAllTrades(): Flow<List<SimulatedTrade>> = flowOf(trades.toList())
         override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
-            flowOf(trades.filter { it.coinId == coinId })
+            flowOf(trades.filter { it.coinId == coinId && it.executionMode == "SIMULATED" })
+        override fun observeLiveTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
+            flowOf(trades.filter { it.coinId == coinId && it.executionMode == "LIVE" })
         override fun observeActiveTrades(): Flow<List<SimulatedTrade>> =
             flowOf(trades.filter { it.status.isActive })
         override suspend fun getActiveTrades(): List<SimulatedTrade> =
@@ -263,6 +266,79 @@ class SimBotSessionManagerTest {
         assertEquals("MARKET_MOMENTUM", trade.setupStyle)
         assertEquals(100.05, trade.avgEntryPrice, 0.0001)
         assertEquals(10_000L, trade.enteredAtMillis)
+    }
+
+    @Test
+    fun `observeLiveChartOverlayForCoin exposes LIVE OPEN trade SL TP1 TP2 isolated from SIMULATED`() = runBlocking {
+        val repo = FakeSimBotRepository()
+        val manager = SimBotSessionManager(repo)
+
+        repo.trades.add(
+            SimulatedTrade(
+                id = 10L,
+                coinId = "solana",
+                coinSymbol = "SOL",
+                coinName = "Solana",
+                coinImageUrl = "",
+                profile = SimBotRiskProfile.ADVANCED,
+                direction = SimTradeDirection.LONG,
+                status = SimTradeStatus.OPEN,
+                setupStyle = "CONSERVATIVE_PULLBACK",
+                setupAnchor = "ORDER_BOOK_WALL",
+                horizon = "SHORT_TERM",
+                entryLow = 59.8,
+                entryHigh = 60.2,
+                entryTriggerPrice = 60.0,
+                avgEntryPrice = 60.0,
+                initialStopLossPrice = 59.0,
+                currentStopLossPrice = 59.0,
+                target1Price = 62.0,
+                target2Price = 64.0,
+                plannedRiskReward = 2.0,
+                riskAllocatedUsd = 1.0,
+                initialQuantity = 1.0,
+                remainingQuantity = 1.0,
+                reservedMarginUsd = 60.0,
+                totalFeesUsd = 0.0,
+                realizedPnlUsd = 0.0,
+                closePrice = null,
+                closeReason = SimTradeCloseReason.NONE,
+                tp1Hit = false,
+                tp1FillPrice = null,
+                tp1FilledAtMillis = null,
+                createdAtMillis = 1_000L,
+                enteredAtMillis = 1_100L,
+                closedAtMillis = null,
+                expiresAtMillis = 5_000L,
+                lastObservedPrice = 60.5,
+                mfePct = 0.0,
+                maePct = 0.0,
+                hadAppPause = false,
+                entryScore = 45,
+                entryVerdict = "BUY",
+                entryAgreementPct = 80,
+                entryMarketRegime = "TRENDING_UP",
+                entryHtfTrend = "BULLISH",
+                entryAtrPct = 0.8,
+                entryVwapDistancePct = 0.1,
+                entrySmartAlerts = emptyList(),
+                entryPillars = emptyList(),
+                tp1Fraction = 0.5,
+                executionMode = "LIVE"
+            )
+        )
+
+        val simOverlay = manager.observeChartOverlayForCoin("solana").first()
+        assertTrue(simOverlay.activeTrades.isEmpty())
+        assertTrue(simOverlay.markers.isEmpty())
+
+        val liveOverlay = manager.observeLiveChartOverlayForCoin("solana").first()
+        assertEquals(1, liveOverlay.activeTrades.size)
+        val liveTrade = liveOverlay.activeTrade!!
+        assertEquals(59.0, liveTrade.currentStopLossPrice, 0.0001)
+        assertEquals(62.0, liveTrade.target1Price, 0.0001)
+        assertEquals(64.0, liveTrade.target2Price, 0.0001)
+        assertEquals("LIVE L", liveOverlay.markers.single().label)
     }
 }
 

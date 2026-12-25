@@ -15,6 +15,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -74,7 +75,11 @@ class BinanceSpotApiClient @Inject constructor(
 
     suspend fun getExchangeInfo(symbols: List<String>? = null): BinanceExchangeInfoResponse {
         val params = if (!symbols.isNullOrEmpty()) {
-            val encodedSymbols = symbols.joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" }
+            val safeSymbols = symbols
+                .map { it.trim().uppercase() }
+                .filter { it.matches(SYMBOL_REGEX) }
+            require(safeSymbols.isNotEmpty()) { "Invalid Binance symbol format" }
+            val encodedSymbols = safeSymbols.joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" }
             listOf("symbols" to encodedSymbols)
         } else {
             emptyList()
@@ -211,6 +216,8 @@ class BinanceSpotApiClient @Inject constructor(
         val primaryUrl = "$activeBaseUrl$path"
         return try {
             dispatchPublicGet(primaryUrl, params)
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (err: Throwable) {
             if (err is BinanceApiError) throw err
             val fallback = if (activeBaseUrl == BinanceHosts.PRIMARY_REST_BASE_URL) {
@@ -307,5 +314,6 @@ class BinanceSpotApiClient @Inject constructor(
 
     companion object {
         const val DEFAULT_RECV_WINDOW_MS = 5_000L
+        private val SYMBOL_REGEX = Regex("^[A-Z0-9]{2,20}$")
     }
 }

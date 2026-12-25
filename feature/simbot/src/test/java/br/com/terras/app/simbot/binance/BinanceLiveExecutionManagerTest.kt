@@ -157,9 +157,12 @@ class BinanceLiveExecutionManagerTest {
         )
         val submittedOrders = mutableListOf<ExchangeOrderRequest>()
         val emergencySells = mutableListOf<Pair<String, Double>>()
+        val cancelledOcoIds = mutableListOf<Long>()
         var ocoShouldFail = false
+        var partialOcoShouldFail = false
         var queriedStatusAck: ExchangeOrderAck? = null
         var submitStatus = ExchangeOrderStatus.OPEN
+        var marketSubmitStatusOverride: ExchangeOrderStatus? = null
         var fillPriceOverride: Double? = null
         private var seq = 1L
 
@@ -185,11 +188,11 @@ class BinanceLiveExecutionManagerTest {
         override suspend fun submitOrder(request: ExchangeOrderRequest): ExchangeOrderAck {
             submittedOrders.add(request)
             val isMarket = request.orderType == ExchangeOrderType.MARKET
-            val status = if (isMarket) ExchangeOrderStatus.FILLED else submitStatus
+            val status = if (isMarket) (marketSubmitStatusOverride ?: ExchangeOrderStatus.FILLED) else submitStatus
             val px = fillPriceOverride ?: request.price ?: 100.0
             return ExchangeOrderAck(
                 clientOrderId = request.clientOrderId,
-                exchangeOrderId = "EX_${seq++}",
+                exchangeOrderId = if (status == ExchangeOrderStatus.SUBMITTED) "" else "EX_${seq++}",
                 status = status,
                 executedQty = if (status == ExchangeOrderStatus.FILLED) request.quantity else 0.0,
                 avgFillPrice = px,
@@ -201,7 +204,10 @@ class BinanceLiveExecutionManagerTest {
 
         override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean = true
 
-        override suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean = true
+        override suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean {
+            cancelledOcoIds.add(orderListId)
+            return true
+        }
 
         override suspend fun syncProtectiveOrders(
             symbol: String,
@@ -232,11 +238,20 @@ class BinanceLiveExecutionManagerTest {
                 )
             }
             if (tp2Qty > 0.0) {
-                list += ExchangeOrderAck(
-                    clientOrderId = "CTL_${symbol}_OC2_${seq++}",
-                    exchangeOrderId = "1002",
-                    status = ExchangeOrderStatus.OPEN
-                )
+                list += if (partialOcoShouldFail) {
+                    ExchangeOrderAck(
+                        clientOrderId = "CTL_${symbol}_OC2_${seq++}",
+                        exchangeOrderId = "",
+                        status = ExchangeOrderStatus.REJECTED,
+                        rejectReason = "-2010: Partial reject"
+                    )
+                } else {
+                    ExchangeOrderAck(
+                        clientOrderId = "CTL_${symbol}_OC2_${seq++}",
+                        exchangeOrderId = "1002",
+                        status = ExchangeOrderStatus.OPEN
+                    )
+                }
             }
             return list
         }
@@ -417,5 +432,86 @@ class BinanceLiveExecutionManagerTest {
 
         assertTrue(port.submittedOrders.isEmpty())
         assertTrue(repo.liveTrades.isEmpty())
+    }
+
+    @Test
+    fun `partial Dual-OCO failure cancels accepted leg emergency sells and pauses with OCO_FAILED`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply { partialOcoShouldFail = true }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+
+        assertEquals(listOf(1001L), port.cancelledOcoIds)
+        assertEquals(1, port.emergencySells.size)
+        val saved = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.CLOSED, saved.status)
+        assertEquals(SimTradeCloseReason.EMERGENCY_CLOSE, saved.closeReason)
+        assertFalse(vault.state.value.isLiveBotActive)
+        assertEquals("OCO_FAILED", vault.state.value.lastPauseReason)
+    }
+
+    @Test
+    fun `transient openOrderLists sync failure never falsely closes open LIVE trade`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+        val opened = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.OPEN, opened.status)
+
+        // Simulate transient API failure returning empty openOrderLists with openOrderListsLoaded = false
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 400.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = false,
+                syncedAtMillis = 20_000L
+            )
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 21_000L)
+
+        assertEquals(SimTradeStatus.OPEN, repo.liveTrades.single().status)
+    }
+
+    @Test
+    fun `unresolved MARKET timeout keeps trade ARMED for reconciliation without duplicate reject cooldown`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply { marketSubmitStatusOverride = ExchangeOrderStatus.SUBMITTED }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+
+        val saved = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.ARMED, saved.status)
+        assertNotNull(saved.clientOrderId)
+        assertEquals("EXCHANGE_OPEN", saved.syncStatus)
+        assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 10_000L))
+    }
+
+    @Test
+    fun `cancelLocalArmedTrade cancels local stop-watch ARMED live order cleanly`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 34, price = 100.0))
+        val armed = repo.liveTrades.single()
+        assertTrue(manager.cancelLocalArmedTrade(armed.id, nowMillis = 20_000L))
+
+        val updated = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.CANCELLED, updated.status)
+        assertEquals(SimTradeCloseReason.MANUAL, updated.closeReason)
+        assertEquals(0.0, updated.reservedMarginUsd, 0.0001)
     }
 }

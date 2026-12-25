@@ -7,7 +7,11 @@ sealed interface Screen {
     data object CoinsList : Screen
 
     @Serializable
-    data class CoinDetail(val id: String, val tradingQuote: String? = null) : Screen
+    data class CoinDetail(
+        val id: String,
+        val tradingQuote: String? = null,
+        val executionMode: String? = null
+    ) : Screen
 
     @Serializable
     data object Portfolio : Screen

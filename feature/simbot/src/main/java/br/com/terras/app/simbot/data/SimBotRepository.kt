@@ -30,6 +30,8 @@ interface SimBotRepository {
     fun observeAllTrades(): Flow<List<SimulatedTrade>>
     fun observeLiveTrades(): Flow<List<SimulatedTrade>> = kotlinx.coroutines.flow.flowOf(emptyList())
     fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>>
+    fun observeLiveTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
     fun observeActiveTrades(): Flow<List<SimulatedTrade>>
     suspend fun getActiveTrades(): List<SimulatedTrade>
     suspend fun getTradeById(id: Long): SimulatedTrade?
@@ -101,6 +103,9 @@ class SimBotRepositoryImpl @Inject constructor(
 
     override fun observeTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
         dao.observeTradesByCoin(coinId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeLiveTradesByCoin(coinId: String): Flow<List<SimulatedTrade>> =
+        dao.observeLiveTradesByCoin(coinId).map { list -> list.map { it.toDomain() } }
 
     override fun observeActiveTrades(): Flow<List<SimulatedTrade>> =
         dao.observeActiveTrades().map { list -> list.map { it.toDomain() } }

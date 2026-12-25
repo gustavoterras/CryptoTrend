@@ -74,6 +74,7 @@ import br.com.terras.app.simbot.binance.network.BinanceOcoResponse
 import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
 import br.com.terras.app.simbot.binance.vault.BinanceVaultState
+import br.com.terras.app.simbot.domain.SimTradeStatus
 import br.com.terras.app.simbot.domain.SimulatedTrade
 import com.airbnb.lottie.LottieProperty
 import com.airbnb.lottie.compose.LottieAnimation
@@ -96,6 +97,7 @@ fun BinancePortfolioContent(
     modifier: Modifier = Modifier,
     onCoinClick: (String) -> Unit = {},
     onCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = { coinId, _ -> onCoinClick(coinId) },
+    onLiveCoinPairClick: (coinId: String, tradingQuote: String) -> Unit = onCoinPairClick,
     coinAvatar: @Composable (imageUrl: String, symbol: String, sizeDp: Int) -> Unit = { _, _, _ -> },
     viewModel: BinanceLiveViewModel = hiltViewModel()
 ) {
@@ -285,7 +287,7 @@ fun BinancePortfolioContent(
                             trade = trade,
                             currentPrice = trade.lastObservedPrice,
                             isHighlighted = selectedSliceId == trade.coinId,
-                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) },
+                            onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             coinAvatar = coinAvatar,
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol
@@ -316,9 +318,14 @@ fun BinancePortfolioContent(
                             currentPrice = trade.lastObservedPrice,
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol,
-                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) },
+                            onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             onClose = {
-                                viewModel.cancelOrder("${trade.coinSymbol.uppercase(Locale.US)}$activeQuoteSymbol", "CTL_${trade.id}")
+                                val realClientOrderId = trade.clientOrderId?.takeIf { it.isNotBlank() }
+                                if (realClientOrderId != null) {
+                                    viewModel.cancelOrder("${trade.coinSymbol.uppercase(Locale.US)}$activeQuoteSymbol", realClientOrderId)
+                                } else if (trade.status == SimTradeStatus.ARMED) {
+                                    viewModel.cancelLocalArmedTrade(trade.id)
+                                }
                             }
                         )
                         if (trade.status.isPositionOpen) {
@@ -331,7 +338,7 @@ fun BinancePortfolioContent(
                                 trade = trade,
                                 displayCurrency = displayCurrency,
                                 quoteSymbol = activeQuoteSymbol,
-                                onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
+                                onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) }
                             )
                         }
                         if (index != activeTrades.lastIndex || filteredOcos.isNotEmpty() || filteredOpenOrders.isNotEmpty()) {
@@ -400,7 +407,7 @@ fun BinancePortfolioContent(
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol,
                             terminalEvent = terminalEventByTradeId[trade.id],
-                            onClick = { onCoinPairClick(trade.coinId, activeQuoteSymbol) }
+                            onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) }
                         )
                         if (index != historyTrades.lastIndex) {
                             HorizontalDivider(

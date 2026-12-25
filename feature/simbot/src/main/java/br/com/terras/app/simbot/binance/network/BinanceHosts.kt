@@ -21,6 +21,7 @@ object BinanceHosts {
         val uri = URI(rawUrl)
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.lowercase() ?: return false
-        (scheme == "https" || scheme == "wss") && host in ALLOWED_HOSTS
+        val portValid = uri.port == -1 || uri.port == 443
+        uri.userInfo == null && portValid && (scheme == "https" || scheme == "wss") && host in ALLOWED_HOSTS
     }.getOrDefault(false)
 }

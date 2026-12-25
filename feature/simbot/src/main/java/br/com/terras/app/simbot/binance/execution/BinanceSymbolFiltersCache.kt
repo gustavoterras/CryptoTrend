@@ -85,7 +85,7 @@ class BinanceSymbolFiltersCache @Inject constructor(
     @Volatile
     private var rulesByPair: Map<String, CachedBinanceSymbolRule> = emptyMap()
     @Volatile
-    private var cachedAtMillis: Long = 0L
+    private var cachedAtByPair: Map<String, Long> = emptyMap()
 
     fun toQuotePair(
         coinSymbol: String,
@@ -108,26 +108,29 @@ class BinanceSymbolFiltersCache @Inject constructor(
     ): CachedBinanceSymbolRule? =
         rulesByPair[toQuotePair(coinSymbol, quoteAsset)]
 
+    private fun isPairFresh(pair: String, nowMillis: Long): Boolean {
+        val fetchedAt = cachedAtByPair[pair] ?: return false
+        return (nowMillis - fetchedAt) < CACHE_TTL_MS && rulesByPair.containsKey(pair)
+    }
+
     suspend fun getOrRefreshRule(
         coinSymbol: String,
         quoteAsset: String = BinanceQuoteAsset.USDT.symbol,
         nowMillis: Long = System.currentTimeMillis()
     ): CachedBinanceSymbolRule? {
         val pair = toQuotePair(coinSymbol, quoteAsset)
-        val fresh = (nowMillis - cachedAtMillis) < CACHE_TTL_MS && rulesByPair.isNotEmpty()
-        if (fresh) {
-            rulesByPair[pair]?.let { return it }
+        if (isPairFresh(pair, nowMillis)) {
+            return rulesByPair[pair]
         }
         return mutex.withLock {
-            val stillFresh = (nowMillis - cachedAtMillis) < CACHE_TTL_MS && rulesByPair.isNotEmpty()
-            if (stillFresh && rulesByPair.containsKey(pair)) {
+            if (isPairFresh(pair, nowMillis)) {
                 return@withLock rulesByPair[pair]
             }
             val response = apiClient.getExchangeInfo(listOf(pair))
             val parsed = BinanceSymbolFilterParser.parseAll(response)
             if (parsed.isNotEmpty()) {
                 rulesByPair = rulesByPair + parsed
-                cachedAtMillis = nowMillis
+                cachedAtByPair = cachedAtByPair + parsed.keys.associateWith { nowMillis }
             }
             rulesByPair[pair]
         }
@@ -145,7 +148,7 @@ class BinanceSymbolFiltersCache @Inject constructor(
             val parsed = BinanceSymbolFilterParser.parseAll(response)
             if (parsed.isNotEmpty()) {
                 rulesByPair = rulesByPair + parsed
-                cachedAtMillis = nowMillis
+                cachedAtByPair = cachedAtByPair + parsed.keys.associateWith { nowMillis }
             }
             parsed
         }
@@ -172,7 +175,7 @@ class BinanceSymbolFiltersCache @Inject constructor(
 
     fun seedForTesting(rules: Map<String, CachedBinanceSymbolRule>, timestampMillis: Long) {
         rulesByPair = rules
-        cachedAtMillis = timestampMillis
+        cachedAtByPair = rules.keys.associateWith { timestampMillis }
     }
 
     companion object {

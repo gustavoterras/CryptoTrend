@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.simbot.domain.SimBotRiskProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -153,6 +154,8 @@ class DataStoreBinanceVaultStore @Inject constructor(
                 secretBytes = secretBytes,
                 signatureType = BinanceSignatureType.ED25519
             )
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Throwable) {
             null
         } finally {

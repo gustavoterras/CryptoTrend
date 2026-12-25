@@ -11,6 +11,7 @@ import br.com.terras.app.common.settings.NoOpAppSettingsRepository
 import br.com.terras.app.market.model.MarketCoinTarget
 import br.com.terras.app.market.network.MarketCoinCatalogService
 import br.com.terras.app.simbot.binance.execution.BinanceLiveAccountSnapshot
+import br.com.terras.app.simbot.binance.execution.BinanceLiveExecutionManager
 import br.com.terras.app.simbot.binance.execution.BinanceLiveReportExporter
 import br.com.terras.app.simbot.binance.execution.BinanceLiveSessionCoordinator
 import br.com.terras.app.simbot.binance.vault.BinanceHealthStatus
@@ -49,6 +50,7 @@ sealed interface BinanceVerificationUiState {
 @HiltViewModel
 class BinanceLiveViewModel @Inject constructor(
     private val coordinator: BinanceLiveSessionCoordinator,
+    private val executionManager: BinanceLiveExecutionManager,
     private val repository: SimBotRepository,
     private val coinCatalogService: MarketCoinCatalogService,
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository(),
@@ -340,10 +342,18 @@ class BinanceLiveViewModel @Inject constructor(
         }
     }
 
+    fun cancelLocalArmedTrade(tradeId: Long) {
+        viewModelScope.launch {
+            _isBusyAction.value = true
+            executionManager.cancelLocalArmedTrade(tradeId)
+            _isBusyAction.value = false
+        }
+    }
+
     fun emergencyCloseAll(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusyAction.value = true
-            coordinator.emergencyCloseAll()
+            executionManager.emergencyCloseAllActiveTrades()
             _isBusyAction.value = false
             onDone()
         }
