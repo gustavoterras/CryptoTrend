@@ -502,15 +502,12 @@ class DetailViewModel @Inject constructor(
         initialValue = null
     )
 
-    private val simBotTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> = combine(
-        currentCoinId,
-        currentExecutionMode
-    ) { coinId, mode -> coinId to mode }
-        .flatMapLatest { (coinId, mode) ->
-            when {
-                coinId.isBlank() -> flowOf(emptyList())
-                mode == "LIVE" -> flowOf(emptyList())
-                else -> simBotSessionManager.observeTradesForCoin(coinId)
+    private val simBotTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> =
+        currentCoinId.flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                simBotSessionManager.observeTradesForCoin(coinId)
             }
         }
 
@@ -518,6 +515,49 @@ class DetailViewModel @Inject constructor(
         currentCoinId,
         _detail,
         simBotTradesForCoin,
+        activeVsCurrency,
+        _usdToBrlRate,
+        settingsRepository.languageFlow
+    ) { values ->
+        val coinId = values[0] as String
+        val detailState = values[1] as DetailState
+        @Suppress("UNCHECKED_CAST")
+        val trades = values[2] as List<SimulatedTrade>
+        val vsCurrency = values[3] as String
+        val fxRate = values[4] as Double?
+        if (coinId.isBlank() || trades.isEmpty()) {
+            null
+        } else {
+            val livePriceUsd = (detailState as? DetailState.SuccessDetail)?.coin?.rawPrice
+            val moneyLocale = localeForVsCurrency(vsCurrency, defaultContentLocale())
+            portfolioCalculator.calculateFromSimTrades(
+                coinId = coinId,
+                trades = trades,
+                livePriceUsd = livePriceUsd,
+                locale = moneyLocale,
+                targetVsCurrency = vsCurrency,
+                usdToBrlRate = fxRate
+            )
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
+    private val binanceTradesForCoin: kotlinx.coroutines.flow.Flow<List<SimulatedTrade>> =
+        currentCoinId.flatMapLatest { coinId ->
+            if (coinId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                simBotSessionManager.observeLiveTradesForCoin(coinId)
+            }
+        }
+
+    val binancePortfolioInsight: StateFlow<CoinPortfolioInsightVO?> = combine(
+        currentCoinId,
+        _detail,
+        binanceTradesForCoin,
         activeVsCurrency,
         _usdToBrlRate,
         settingsRepository.languageFlow

@@ -203,6 +203,7 @@ fun DetailActivityCompose(
     whaleViewModel: WhaleAnalysisViewModel = hiltViewModel(),
     onNavigateToPortfolio: () -> Unit = {},
     onNavigateToSimBotPortfolio: () -> Unit = {},
+    onNavigateToBinancePortfolio: () -> Unit = {},
     onRequestAiAccess: (onUnlocked: () -> Unit) -> Unit = { it() },
     onOpenSimBotReport: () -> Unit = {}
 ) {
@@ -213,6 +214,7 @@ fun DetailActivityCompose(
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val portfolioInsight by viewModel.portfolioInsight.collectAsStateWithLifecycle()
     val simBotPortfolioInsight by viewModel.simBotPortfolioInsight.collectAsStateWithLifecycle()
+    val binancePortfolioInsight by viewModel.binancePortfolioInsight.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val lastUpdatedAtMillis by viewModel.lastUpdatedAtMillis.collectAsStateWithLifecycle()
     val refreshErrorMessage by viewModel.refreshErrorMessage.collectAsStateWithLifecycle()
@@ -354,11 +356,13 @@ fun DetailActivityCompose(
             is SuccessDetail -> OnCoinDetailSuccess(
                 state = state,
                 tradingQuote = tradingQuote,
+                executionMode = executionMode,
                 chartDetailState = chartDetailState,
                 newsState = newsState,
                 insightsState = insightsState,
                 portfolioInsight = portfolioInsight,
                 simBotPortfolioInsight = simBotPortfolioInsight,
+                binancePortfolioInsight = binancePortfolioInsight,
                 simBotAccount = simBotAccount,
                 isSimBotActive = isSimBotActive,
                 simBotOverlay = simBotOverlay,
@@ -673,6 +677,7 @@ fun DetailActivityCompose(
                 },
                 onNavigateToPortfolio = onNavigateToPortfolio,
                 onNavigateToSimBotPortfolio = onNavigateToSimBotPortfolio,
+                onNavigateToBinancePortfolio = onNavigateToBinancePortfolio,
                 onSyncConfluenceSession = { snapshot ->
                     viewModel.handleIntent(
                         DetailViewModel.DetailIntent.SyncConfluenceSession(
@@ -715,11 +720,13 @@ fun DetailActivityCompose(
 fun OnCoinDetailSuccess(
     state: SuccessDetail,
     tradingQuote: String? = null,
+    executionMode: String? = null,
     chartDetailState: DetailViewModel.DetailState,
     newsState: DetailViewModel.DetailState,
     insightsState: DetailViewModel.DetailState,
     portfolioInsight: CoinPortfolioInsightVO? = null,
     simBotPortfolioInsight: CoinPortfolioInsightVO? = null,
+    binancePortfolioInsight: CoinPortfolioInsightVO? = null,
     orderBookState: OrderBookUiState = OrderBookUiState.Hidden,
     orderBookStateFlow: StateFlow<OrderBookUiState>? = null,
     isOrderBookAvailable: Boolean = orderBookState !is OrderBookUiState.Hidden,
@@ -794,6 +801,7 @@ fun OnCoinDetailSuccess(
     onNavigateToAlerts: () -> Unit = {},
     onNavigateToPortfolio: () -> Unit = {},
     onNavigateToSimBotPortfolio: () -> Unit = {},
+    onNavigateToBinancePortfolio: () -> Unit = {},
     onSyncConfluenceSession: (ConfluenceSessionSnapshot) -> Unit = {},
     simBotAccount: SimBotAccount? = null,
     isSimBotActive: Boolean = false,
@@ -1792,18 +1800,53 @@ fun OnCoinDetailSuccess(
                 }
             }
 
-            val hasRealInsight = portfolioInsight != null
-            val hasBotInsight = simBotPortfolioInsight != null
-            if (hasRealInsight || hasBotInsight) {
-                var selectedSimPortfolio by rememberSaveable(state.coin.symbol, isSimBotActive) {
-                    mutableStateOf(isSimBotActive)
+            val availablePortfolioModes = remember(
+                portfolioInsight != null,
+                simBotPortfolioInsight != null,
+                binancePortfolioInsight != null
+            ) {
+                buildList {
+                    if (portfolioInsight != null) add(DetailPortfolioMode.REAL)
+                    if (simBotPortfolioInsight != null) add(DetailPortfolioMode.SIMULATED)
+                    if (binancePortfolioInsight != null) add(DetailPortfolioMode.BINANCE)
                 }
-                val showingSimulated = when {
-                    hasRealInsight && hasBotInsight -> selectedSimPortfolio
-                    hasBotInsight -> true
-                    else -> false
+            }
+            if (availablePortfolioModes.isNotEmpty()) {
+                val normalizedExecMode = executionMode?.trim()?.uppercase()
+                val preferredMode = remember(
+                    availablePortfolioModes,
+                    normalizedExecMode,
+                    isSimBotActive
+                ) {
+                    when {
+                        normalizedExecMode == "LIVE" && DetailPortfolioMode.BINANCE in availablePortfolioModes ->
+                            DetailPortfolioMode.BINANCE
+                        normalizedExecMode == "SIMULATED" && DetailPortfolioMode.SIMULATED in availablePortfolioModes ->
+                            DetailPortfolioMode.SIMULATED
+                        isSimBotActive && DetailPortfolioMode.SIMULATED in availablePortfolioModes ->
+                            DetailPortfolioMode.SIMULATED
+                        DetailPortfolioMode.REAL in availablePortfolioModes ->
+                            DetailPortfolioMode.REAL
+                        DetailPortfolioMode.BINANCE in availablePortfolioModes ->
+                            DetailPortfolioMode.BINANCE
+                        else -> availablePortfolioModes.first()
+                    }
                 }
-                val activeInsight = if (showingSimulated) simBotPortfolioInsight else portfolioInsight
+                var userSelectedModeName by rememberSaveable(
+                    state.coin.symbol,
+                    normalizedExecMode
+                ) {
+                    mutableStateOf<String?>(null)
+                }
+                val activeMode = userSelectedModeName
+                    ?.let { name -> DetailPortfolioMode.entries.firstOrNull { it.name == name } }
+                    ?.takeIf { it in availablePortfolioModes }
+                    ?: preferredMode
+                val activeInsight = when (activeMode) {
+                    DetailPortfolioMode.REAL -> portfolioInsight
+                    DetailPortfolioMode.SIMULATED -> simBotPortfolioInsight
+                    DetailPortfolioMode.BINANCE -> binancePortfolioInsight
+                }
                 if (activeInsight != null) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 18.dp),
@@ -1813,14 +1856,14 @@ fun OnCoinDetailSuccess(
 
                     CoinPortfolioSummaryCard(
                         insight = activeInsight,
-                        isSimulated = showingSimulated,
-                        showModeToggle = hasRealInsight && hasBotInsight,
-                        onSelectSimulated = { selectedSimPortfolio = it },
+                        activeMode = activeMode,
+                        availableModes = availablePortfolioModes,
+                        onSelectMode = { mode -> userSelectedModeName = mode.name },
                         onNavigateToPortfolio = {
-                            if (showingSimulated) {
-                                onNavigateToSimBotPortfolio()
-                            } else {
-                                onNavigateToPortfolio()
+                            when (activeMode) {
+                                DetailPortfolioMode.REAL -> onNavigateToPortfolio()
+                                DetailPortfolioMode.SIMULATED -> onNavigateToSimBotPortfolio()
+                                DetailPortfolioMode.BINANCE -> onNavigateToBinancePortfolio()
                             }
                         }
                     )

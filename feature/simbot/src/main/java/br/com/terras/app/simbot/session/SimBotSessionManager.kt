@@ -1318,7 +1318,7 @@ class SimBotSessionManager @Inject constructor(
     suspend fun resetAccount(
         newInitialEquityUsd: Double,
         newProfile: SimBotRiskProfile,
-        keepReportHistory: Boolean
+        keepReportHistory: Boolean = false
     ) {
         evalMutex.withLock {
             val now = System.currentTimeMillis()

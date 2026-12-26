@@ -106,7 +106,19 @@ fun BinanceControlSheet(
     var draftCoins by remember(vaultState.trackedCoins) { mutableStateOf(vaultState.trackedCoins) }
     var draftQuoteAsset by remember(vaultState.resolvedQuoteAsset) { mutableStateOf(vaultState.resolvedQuoteAsset) }
     val quoteOptions = remember { BinanceQuoteAsset.entries.map { it.symbol } }
-    var capInput by remember { mutableStateOf("") }
+    val formattedCurrentCap = remember(vaultState.maxAllocatedCapitalUsd, displayCurrency) {
+        if (vaultState.maxAllocatedCapitalUsd > 0.0) {
+            val converted = displayCurrency.convertFromUsd(vaultState.maxAllocatedCapitalUsd)
+            if (kotlin.math.abs(converted - kotlin.math.round(converted)) < 0.005) {
+                kotlin.math.round(converted).toLong().toString()
+            } else {
+                String.format(Locale.US, "%.2f", converted)
+            }
+        } else {
+            ""
+        }
+    }
+    var capInput by remember(formattedCurrentCap) { mutableStateOf(formattedCurrentCap) }
     var showEmergencyConfirm by remember { mutableStateOf(false) }
     var showRevokeConfirm by remember { mutableStateOf(false) }
     val maxMonitoredCoins = SimBotProfileMatrix.maxMonitoredCoins
@@ -379,7 +391,6 @@ fun BinanceControlSheet(
                                     modifier = Modifier.testTag("binance_save_cap_btn"),
                                     onClick = {
                                         onUpdateMaxCapital(parsed)
-                                        capInput = ""
                                     }
                                 )
                             }

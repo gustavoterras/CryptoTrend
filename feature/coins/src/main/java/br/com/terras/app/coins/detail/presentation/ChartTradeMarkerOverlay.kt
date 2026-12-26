@@ -788,6 +788,12 @@ internal fun TradeDirectionArrowIcon(
     }
 }
 
+enum class DetailPortfolioMode {
+    REAL,
+    SIMULATED,
+    BINANCE
+}
+
 @Composable
 fun CoinPortfolioSummaryCard(
     insight: CoinPortfolioInsightVO,
@@ -795,17 +801,49 @@ fun CoinPortfolioSummaryCard(
     modifier: Modifier = Modifier,
     isSimulated: Boolean = false,
     showModeToggle: Boolean = false,
-    onSelectSimulated: ((Boolean) -> Unit)? = null
+    onSelectSimulated: ((Boolean) -> Unit)? = null,
+    activeMode: DetailPortfolioMode = if (isSimulated) DetailPortfolioMode.SIMULATED else DetailPortfolioMode.REAL,
+    availableModes: List<DetailPortfolioMode> = if (showModeToggle) {
+        listOf(DetailPortfolioMode.REAL, DetailPortfolioMode.SIMULATED)
+    } else {
+        listOf(activeMode)
+    },
+    onSelectMode: ((DetailPortfolioMode) -> Unit)? = onSelectSimulated?.let { cb ->
+        { mode -> cb(mode == DetailPortfolioMode.SIMULATED) }
+    }
 ) {
     val realCd = stringResource(R.string.simbot_mode_real_cd)
     val botCd = stringResource(R.string.simbot_mode_bot_cd)
+    val binanceCd = stringResource(R.string.binance_mode_cd)
+    val displayToggle = availableModes.size > 1 && onSelectMode != null
+
+    val cardTestTag = when (activeMode) {
+        DetailPortfolioMode.REAL -> "detail_portfolio_card"
+        DetailPortfolioMode.SIMULATED -> "detail_simbot_portfolio_card"
+        DetailPortfolioMode.BINANCE -> "detail_binance_portfolio_card"
+    }
+    val headerIconRes = when (activeMode) {
+        DetailPortfolioMode.REAL -> R.drawable.ic_portfolio_24dp
+        DetailPortfolioMode.SIMULATED -> R.drawable.ic_sim_bot_24dp
+        DetailPortfolioMode.BINANCE -> R.drawable.ic_binance_24dp
+    }
+    val headerIconTint = when (activeMode) {
+        DetailPortfolioMode.REAL -> MaterialTheme.colorScheme.scrim
+        DetailPortfolioMode.SIMULATED,
+        DetailPortfolioMode.BINANCE -> MaterialTheme.colorScheme.inversePrimary
+    }
+    val badgeText = when (activeMode) {
+        DetailPortfolioMode.REAL -> null
+        DetailPortfolioMode.SIMULATED -> stringResource(R.string.simbot_badge_simulated)
+        DetailPortfolioMode.BINANCE -> stringResource(R.string.binance_badge_live)
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onNavigateToPortfolio)
             .padding(horizontal = 18.dp)
-            .testTag(if (isSimulated) "detail_simbot_portfolio_card" else "detail_portfolio_card"),
+            .testTag(cardTestTag),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -818,11 +856,9 @@ fun CoinPortfolioSummaryCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    painter = painterResource(
-                        id = if (isSimulated) R.drawable.ic_sim_bot_24dp else R.drawable.ic_portfolio_24dp
-                    ),
+                    painter = painterResource(id = headerIconRes),
                     contentDescription = null,
-                    tint = if (isSimulated) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.scrim,
+                    tint = headerIconTint,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
@@ -831,9 +867,9 @@ fun CoinPortfolioSummaryCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.surface
                 )
-                if (isSimulated && !showModeToggle) {
+                if (badgeText != null && !displayToggle) {
                     Text(
-                        text = stringResource(R.string.simbot_badge_simulated),
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.inversePrimary,
@@ -843,77 +879,67 @@ fun CoinPortfolioSummaryCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-                if (showModeToggle && onSelectSimulated != null) {
+                if (displayToggle) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(role = Role.Tab, onClick = { onSelectSimulated(false) })
-                                .semantics { contentDescription = realCd }
-                                .testTag("detail_portfolio_tab_real"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 26.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (!isSimulated) {
-                                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f)
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.person_24dp),
-                                    contentDescription = null,
-                                    tint = if (!isSimulated) {
-                                        MaterialTheme.colorScheme.scrim
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
+                        availableModes.forEach { mode ->
+                            val isSelected = mode == activeMode
+                            val tabCd = when (mode) {
+                                DetailPortfolioMode.REAL -> realCd
+                                DetailPortfolioMode.SIMULATED -> botCd
+                                DetailPortfolioMode.BINANCE -> binanceCd
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(role = Role.Tab, onClick = { onSelectSimulated(true) })
-                                .semantics { contentDescription = botCd }
-                                .testTag("detail_portfolio_tab_simulated"),
-                            contentAlignment = Alignment.Center
-                        ) {
+                            val tabTag = when (mode) {
+                                DetailPortfolioMode.REAL -> "detail_portfolio_tab_real"
+                                DetailPortfolioMode.SIMULATED -> "detail_portfolio_tab_simulated"
+                                DetailPortfolioMode.BINANCE -> "detail_portfolio_tab_binance"
+                            }
+                            val tabIcon = when (mode) {
+                                DetailPortfolioMode.REAL -> R.drawable.person_24dp
+                                DetailPortfolioMode.SIMULATED -> R.drawable.ic_sim_bot_24dp
+                                DetailPortfolioMode.BINANCE -> R.drawable.ic_binance_24dp
+                            }
+                            val accentColor = when (mode) {
+                                DetailPortfolioMode.REAL -> MaterialTheme.colorScheme.scrim
+                                DetailPortfolioMode.SIMULATED,
+                                DetailPortfolioMode.BINANCE -> MaterialTheme.colorScheme.inversePrimary
+                            }
+                            val pillAlpha = if (mode == DetailPortfolioMode.REAL) 0.16f else 0.2f
                             Box(
                                 modifier = Modifier
-                                    .size(width = 34.dp, height = 26.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isSimulated) {
-                                            MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.2f)
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    ),
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(role = Role.Tab, onClick = { onSelectMode(mode) })
+                                    .semantics { contentDescription = tabCd }
+                                    .testTag(tabTag),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_sim_bot_24dp),
-                                    contentDescription = null,
-                                    tint = if (isSimulated) {
-                                        MaterialTheme.colorScheme.inversePrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 34.dp, height = 26.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) {
+                                                accentColor.copy(alpha = pillAlpha)
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = tabIcon),
+                                        contentDescription = null,
+                                        tint = if (isSelected) {
+                                            accentColor
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }

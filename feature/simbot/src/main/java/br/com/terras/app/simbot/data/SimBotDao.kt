@@ -71,6 +71,9 @@ interface SimBotDao {
     @Query("UPDATE sim_trades SET isArchivedSession = 1 WHERE isArchivedSession = 0 AND executionMode = 'SIMULATED'")
     suspend fun archiveCurrentSessionTrades()
 
+    @Query("DELETE FROM sim_trades WHERE executionMode = 'SIMULATED'")
+    suspend fun deleteAllSimulatedTrades()
+
     @Query("DELETE FROM sim_trades")
     suspend fun deleteAllTrades()
 
@@ -91,6 +94,9 @@ interface SimBotDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: SimulatedTradeEventEntity): Long
+
+    @Query("DELETE FROM sim_trade_events WHERE tradeId IN (SELECT id FROM sim_trades WHERE executionMode = 'SIMULATED')")
+    suspend fun deleteSimulatedTradeEvents()
 
     @Query("DELETE FROM sim_trade_events")
     suspend fun deleteAllEvents()
@@ -147,6 +153,9 @@ interface SimBotDao {
     @Query("DELETE FROM sim_pair_locks WHERE lockedUntilMillis <= :nowMillis")
     suspend fun deleteExpiredPairLocks(nowMillis: Long)
 
+    @Query("DELETE FROM sim_pair_locks")
+    suspend fun deleteAllPairLocks()
+
     @Query("SELECT cooldownUntilMillis FROM sim_coin_cooldowns WHERE coinId = :coinId AND cooldownUntilMillis > :nowMillis LIMIT 1")
     suspend fun getActiveCoinCooldownUntil(coinId: String, nowMillis: Long): Long?
 
@@ -165,8 +174,17 @@ interface SimBotDao {
         resetLedgerEntry: SimulatedLedgerEntryEntity,
         keepReportHistory: Boolean
     ) {
-        // Always archive orders so historical opening/closing dates remain intact for reports
-        archiveCurrentSessionTrades()
+        if (keepReportHistory) {
+            archiveCurrentSessionTrades()
+        } else {
+            // Delete simulated events before simulated trades so the subquery resolves cleanly.
+            // Binance LIVE trades (executionMode = 'LIVE') and their events are preserved.
+            deleteSimulatedTradeEvents()
+            deleteAllSimulatedTrades()
+            deleteAllLedgerEntries()
+            deleteAllPairLocks()
+            deleteAllCoinCooldowns()
+        }
         upsertAccount(newAccount)
         insertLedgerEntry(resetLedgerEntry)
     }

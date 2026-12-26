@@ -1010,6 +1010,7 @@
     <string name="simbot_trade_be_active">BE active</string>
     <string name="simbot_trade_paused_flag">Paused</string>
     <string name="simbot_reset_dialog_title">Reset simulation session</string>
+    <string name="simbot_reset_dialog_message">All simulated history (orders, reports, and ledger) will be deleted to start fresh. Your Binance Spot Live data is not affected.</string>
     <string name="simbot_reset_dialog_confirm">Apply</string>
     <string name="simbot_reset_dialog_cancel">Cancel</string>
     <string name="simbot_report_title">Report</string>
@@ -1186,6 +1187,8 @@
     <!-- Binance Spot Live Integration -->
     <string name="binance_tab_cd">Binance Spot Portfolio</string>
     <string name="binance_badge_spot_long">SPOT · LONG</string>
+    <string name="binance_badge_live">BINANCE LIVE</string>
+    <string name="binance_mode_cd">Binance Spot Live position</string>
     <string name="binance_connect_entry_title">Connect Real Binance</string>
     <string name="binance_connect_entry_subtitle">Spot only (LONG) · Local encrypted vault · No withdrawals</string>
     <string name="binance_connect_action">Connect</string>
@@ -1207,13 +1210,13 @@
     <string name="binance_empty_history">No live Spot trades recorded yet.</string>
     <string name="binance_oco_badge">OCO #%1$d</string>
     <string name="binance_cancel_order">Cancel</string>
-    <string name="binance_reconcile_now">Reconcile balances &amp; orders</string>
+    <string name="binance_reconcile_now">Sync</string>
     <string name="binance_last_synced">Last sync: %1$s</string>
     <string name="binance_controls_title">Binance Controls</string>
     <string name="binance_controls_cd">Open Binance controls</string>
     <string name="binance_vault_fingerprint">Key ****%1$s · %2$s</string>
-    <string name="binance_pause_entries">Pause new entries</string>
-    <string name="binance_resume_entries">Resume live entries</string>
+    <string name="binance_pause_entries">Pause</string>
+    <string name="binance_resume_entries">Resume</string>
     <string name="binance_edit_cap_title">Max capital for bot (%1$s)</string>
     <string name="binance_edit_cap_hint">Enter limit</string>
     <string name="binance_save_cap">Save limit</string>

@@ -174,6 +174,7 @@ fun NavigationGraph(
                 executionMode = route.executionMode,
                 navHostController = navController,
                 onNavigateToPortfolio = {
+                    pendingPortfolioBinanceTab = false
                     pendingPortfolioSimulatedTab = false
                     navController.navigate(Screen.Portfolio) {
                         popUpTo(navController.graph.findStartDestination().id) {
@@ -184,7 +185,19 @@ fun NavigationGraph(
                     }
                 },
                 onNavigateToSimBotPortfolio = {
+                    pendingPortfolioBinanceTab = false
                     pendingPortfolioSimulatedTab = true
+                    navController.navigate(Screen.Portfolio) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onNavigateToBinancePortfolio = {
+                    pendingPortfolioBinanceTab = true
+                    pendingPortfolioSimulatedTab = false
                     navController.navigate(Screen.Portfolio) {
                         popUpTo(navController.graph.findStartDestination().id) {
                             saveState = true
@@ -230,7 +243,13 @@ fun NavigationGraph(
                             source = "portfolio_bot"
                         )
                     )
-                    navController.navigate(Screen.CoinDetail(id = coinId, tradingQuote = tradingQuote))
+                    navController.navigate(
+                        Screen.CoinDetail(
+                            id = coinId,
+                            tradingQuote = tradingQuote,
+                            executionMode = "SIMULATED"
+                        )
+                    )
                 },
                 onBinanceCoinPairClick = { coinId, tradingQuote ->
                     analyticsTracker.track(

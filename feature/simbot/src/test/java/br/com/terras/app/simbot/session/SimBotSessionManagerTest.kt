@@ -31,6 +31,7 @@ class SimBotSessionManagerTest {
         val trades = mutableListOf<SimulatedTrade>()
         private var nextTradeId = 1L
         var markedOpenTradesPausedCount = 0
+        var lastKeepReportHistory: Boolean? = null
 
         override fun observeAccount(): Flow<SimBotAccount?> = accountFlow
         override suspend fun getAccount(): SimBotAccount? = accountFlow.value
@@ -86,8 +87,11 @@ class SimBotSessionManagerTest {
             resetLedgerEntry: SimulatedLedgerEntry,
             keepReportHistory: Boolean
         ) {
+            lastKeepReportHistory = keepReportHistory
             accountFlow.value = newAccount
-            trades.clear()
+            if (!keepReportHistory) {
+                trades.removeAll { it.executionMode == "SIMULATED" }
+            }
         }
     }
 
@@ -339,6 +343,90 @@ class SimBotSessionManagerTest {
         assertEquals(62.0, liveTrade.target1Price, 0.0001)
         assertEquals(64.0, liveTrade.target2Price, 0.0001)
         assertEquals("LIVE L", liveOverlay.markers.single().label)
+    }
+
+    @Test
+    fun `resetAccount defaults to clearing simulated history without touching live trades`() = runBlocking {
+        val repo = FakeSimBotRepository(
+            SimBotAccount(
+                initialEquityUsd = 1_000.0,
+                cashAvailableUsd = 800.0,
+                reservedMarginUsd = 200.0,
+                realizedPnlUsd = 50.0,
+                profile = SimBotRiskProfile.MODERATE,
+                status = SimBotAccountStatus.ACTIVE,
+                pauseReason = SimBotPauseReason.NONE
+            )
+        )
+        val manager = SimBotSessionManager(repo)
+        val baseTrade = SimulatedTrade(
+            id = 1L,
+            coinId = "bitcoin",
+            coinSymbol = "BTC",
+            coinName = "Bitcoin",
+            coinImageUrl = "",
+            profile = SimBotRiskProfile.MODERATE,
+            direction = SimTradeDirection.LONG,
+            status = SimTradeStatus.CLOSED,
+            setupStyle = "CONSERVATIVE_PULLBACK",
+            setupAnchor = "MID_ZONE",
+            horizon = "SHORT_TERM",
+            entryLow = 99_000.0,
+            entryHigh = 100_000.0,
+            entryTriggerPrice = 99_500.0,
+            avgEntryPrice = 99_500.0,
+            initialStopLossPrice = 98_000.0,
+            currentStopLossPrice = 98_000.0,
+            target1Price = 101_000.0,
+            target2Price = 103_000.0,
+            plannedRiskReward = 1.5,
+            riskAllocatedUsd = 10.0,
+            initialQuantity = 0.01,
+            remainingQuantity = 0.0,
+            reservedMarginUsd = 0.0,
+            totalFeesUsd = 0.0,
+            realizedPnlUsd = 50.0,
+            closePrice = 101_000.0,
+            closeReason = SimTradeCloseReason.TP1_TRAILING,
+            tp1Hit = true,
+            tp1FillPrice = 101_000.0,
+            tp1FilledAtMillis = 2_000L,
+            createdAtMillis = 1_000L,
+            enteredAtMillis = 1_100L,
+            closedAtMillis = 3_000L,
+            expiresAtMillis = 5_000L,
+            lastObservedPrice = 101_000.0,
+            mfePct = 1.5,
+            maePct = -0.2,
+            hadAppPause = false,
+            entryScore = 45,
+            entryVerdict = "BUY",
+            entryAgreementPct = 80,
+            entryMarketRegime = "TRENDING_UP",
+            entryHtfTrend = "BULLISH",
+            entryAtrPct = 0.8,
+            entryVwapDistancePct = 0.1,
+            entrySmartAlerts = emptyList(),
+            entryPillars = emptyList(),
+            tp1Fraction = 0.5,
+            executionMode = "SIMULATED"
+        )
+        repo.trades.add(baseTrade)
+        repo.trades.add(baseTrade.copy(id = 2L, executionMode = "LIVE", status = SimTradeStatus.OPEN, remainingQuantity = 0.01))
+
+        manager.resetAccount(
+            newInitialEquityUsd = 2_500.0,
+            newProfile = SimBotRiskProfile.ADVANCED
+        )
+
+        assertEquals(false, repo.lastKeepReportHistory)
+        assertEquals(2_500.0, repo.accountFlow.value?.initialEquityUsd ?: 0.0, 0.0001)
+        assertEquals(2_500.0, repo.accountFlow.value?.cashAvailableUsd ?: 0.0, 0.0001)
+        assertEquals(0.0, repo.accountFlow.value?.realizedPnlUsd ?: -1.0, 0.0001)
+        assertEquals(SimBotRiskProfile.ADVANCED, repo.accountFlow.value?.profile)
+        assertEquals(SimBotAccountStatus.PAUSED, repo.accountFlow.value?.status)
+        assertEquals(1, repo.trades.size)
+        assertEquals("LIVE", repo.trades.single().executionMode)
     }
 }
 

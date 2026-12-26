@@ -1652,6 +1652,11 @@ private fun SimResetSessionDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = stringResource(R.string.simbot_reset_dialog_message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 RippleTextField(
                     value = equityInput,
                     onValueChange = { equityInput = it },
@@ -1699,7 +1704,7 @@ private fun SimResetSessionDialog(
         confirmButton = {
             TextButton(
                 enabled = parsed != null,
-                onClick = { onConfirm(parsedUsd ?: currentEquity, selectedProfile, true) },
+                onClick = { onConfirm(parsedUsd ?: currentEquity, selectedProfile, false) },
                 modifier = Modifier.testTag("simbot_reset_confirm_button")
             ) {
                 Text(

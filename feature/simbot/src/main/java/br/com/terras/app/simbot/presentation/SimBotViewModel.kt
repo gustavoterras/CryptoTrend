@@ -250,8 +250,9 @@ class SimBotViewModel @Inject constructor(
     fun resetAccount(
         newInitialEquityUsd: Double,
         newProfile: SimBotRiskProfile,
-        keepReportHistory: Boolean
+        keepReportHistory: Boolean = false
     ) {
+        _reportFilter.value = SimReportFilter()
         viewModelScope.launch {
             sessionManager.resetAccount(
                 newInitialEquityUsd = newInitialEquityUsd,
