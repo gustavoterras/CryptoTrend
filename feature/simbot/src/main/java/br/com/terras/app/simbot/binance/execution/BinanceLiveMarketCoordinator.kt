@@ -149,6 +149,9 @@ class BinanceLiveMarketCoordinator @Inject constructor(
                             horizon = TradingHorizon.SHORT_TERM,
                             includeFullPillars = true
                         ).collect { streamState ->
+                            if (streamState.spotPriceUsd.isFinite() && streamState.spotPriceUsd > 0.0) {
+                                executionManager.updateLivePrice(id, streamState.spotPriceUsd)
+                            }
                             val input = streamState.toSimConfluenceSignalInput(
                                 fallbackTarget = target,
                                 nowMillis = nowProvider()

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
@@ -140,20 +141,36 @@ class BinanceLiveExecutionManager @Inject constructor(
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
 
+    private val _latestPricesFlow = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val latestPricesFlow: StateFlow<Map<String, Double>> = _latestPricesFlow.asStateFlow()
+
     private val _lastSkipReasonByCoin = MutableStateFlow<Map<String, String>>(emptyMap())
     val lastSkipReasonByCoin: StateFlow<Map<String, String>> = _lastSkipReasonByCoin.asStateFlow()
 
     private val _notifications = MutableSharedFlow<SimBotNotificationEvent>(extraBufferCapacity = 16)
     val notifications: SharedFlow<SimBotNotificationEvent> = _notifications.asSharedFlow()
 
-    fun latestPriceFor(coinId: String): Double? = lastObservedPriceByCoin[coinId]
+    fun latestPriceFor(coinId: String): Double? {
+        val key = coinId.trim().lowercase(Locale.US)
+        return lastObservedPriceByCoin[key] ?: lastObservedPriceByCoin[coinId]
+    }
+
+    fun updateLivePrice(coinId: String, priceUsd: Double) {
+        if (!priceUsd.isFinite() || priceUsd <= 0.0) return
+        val key = coinId.trim().lowercase(Locale.US)
+        if (key.isEmpty()) return
+        lastObservedPriceByCoin[key] = priceUsd
+        _latestPricesFlow.update { current ->
+            if (current[key] == priceUsd) current else current + (key to priceUsd)
+        }
+    }
 
     suspend fun onSignalAndPriceUpdate(signal: SimConfluenceSignalInput) {
         if (!signal.currentPriceUsd.isFinite() || signal.currentPriceUsd <= 0.0) return
         val vault = coordinator.vaultState.value
         if (!vault.isConfigured) return
 
-        lastObservedPriceByCoin[signal.coinId] = signal.currentPriceUsd
+        updateLivePrice(signal.coinId, signal.currentPriceUsd)
 
         evalMutex.withLock {
             val freshVault = coordinator.vaultState.value
@@ -529,6 +546,19 @@ class BinanceLiveExecutionManager @Inject constructor(
                     trade.copy(
                         mfePct = next.mfePct,
                         maePct = next.maePct,
+                        lastObservedPrice = signal.currentPriceUsd,
+                        executionMode = MODE_LIVE
+                    )
+                )
+                lastExcursionPersistAt[trade.id] = nowMillis
+            }
+        } else {
+            val lastPersisted = lastExcursionPersistAt[trade.id] ?: 0L
+            val movedEnough = trade.lastObservedPrice <= 0.0 ||
+                abs(signal.currentPriceUsd - trade.lastObservedPrice) / trade.lastObservedPrice >= 0.0005
+            if (movedEnough && (nowMillis - lastPersisted) >= EXCURSION_PERSIST_INTERVAL_MS) {
+                repository.updateTrade(
+                    trade.copy(
                         lastObservedPrice = signal.currentPriceUsd,
                         executionMode = MODE_LIVE
                     )

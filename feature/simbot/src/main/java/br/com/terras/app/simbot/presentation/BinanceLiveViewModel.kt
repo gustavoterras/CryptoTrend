@@ -60,6 +60,9 @@ class BinanceLiveViewModel @Inject constructor(
     val vaultState: StateFlow<BinanceVaultState> = coordinator.vaultState
     val healthStatus: StateFlow<BinanceHealthStatus> = coordinator.healthStatus
     val accountSnapshot: StateFlow<BinanceLiveAccountSnapshot?> = coordinator.accountSnapshot
+    val livePricesByCoin: StateFlow<Map<String, Double>> = executionManager.latestPricesFlow
+
+    fun latestPriceFor(coinId: String): Double? = executionManager.latestPriceFor(coinId)
 
     val isBinanceConnected: StateFlow<Boolean> = vaultState
         .map { it.isConfigured }

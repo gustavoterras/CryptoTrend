@@ -514,4 +514,21 @@ class BinanceLiveExecutionManagerTest {
         assertEquals(SimTradeCloseReason.MANUAL, updated.closeReason)
         assertEquals(0.0, updated.reservedMarginUsd, 0.0001)
     }
+
+    @Test
+    fun `latestPricesFlow updates reactively on updateLivePrice and signal ticks`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.updateLivePrice("Bitcoin", 101.25)
+        assertEquals(101.25, manager.latestPricesFlow.value["bitcoin"] ?: 0.0, 0.0001)
+        assertEquals(101.25, manager.latestPriceFor("bitcoin") ?: 0.0, 0.0001)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 104.5))
+        assertEquals(104.5, manager.latestPricesFlow.value["bitcoin"] ?: 0.0, 0.0001)
+        assertEquals(104.5, manager.latestPriceFor("BITCOIN") ?: 0.0, 0.0001)
+    }
 }

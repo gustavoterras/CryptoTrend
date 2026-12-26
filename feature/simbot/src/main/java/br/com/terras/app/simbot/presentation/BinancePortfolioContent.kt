@@ -105,6 +105,7 @@ fun BinancePortfolioContent(
     val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
     val snapshot by viewModel.accountSnapshot.collectAsStateWithLifecycle()
     val liveTrades by viewModel.liveTrades.collectAsStateWithLifecycle()
+    val livePricesByCoin by viewModel.livePricesByCoin.collectAsStateWithLifecycle()
     val terminalEventByTradeId by viewModel.terminalEventByTradeId.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
@@ -155,14 +156,24 @@ fun BinancePortfolioContent(
             .sortedByDescending { it.closedAtMillis ?: it.enteredAtMillis ?: it.createdAtMillis }
             .take(120)
     }
-    val unrealizedPnl = remember(openPositions) {
-        openPositions.sumOf { it.unrealizedPnlUsd(it.lastObservedPrice) }
+    val unrealizedPnl = remember(openPositions, livePricesByCoin) {
+        openPositions.sumOf { trade ->
+            val currentPrice = livePricesByCoin[trade.coinId.trim().lowercase(Locale.US)]
+                ?: livePricesByCoin[trade.coinId]
+                ?: trade.lastObservedPrice
+            trade.unrealizedPnlUsd(currentPrice)
+        }
     }
     val realizedPnl = remember(liveTrades) {
         liveTrades.sumOf { it.realizedPnlUsd }
     }
-    val totalEquity = remember(freeUsdt, lockedUsdt, openPositions) {
-        val openNotional = openPositions.sumOf { (it.remainingQuantity * it.lastObservedPrice).coerceAtLeast(0.0) }
+    val totalEquity = remember(freeUsdt, lockedUsdt, openPositions, livePricesByCoin) {
+        val openNotional = openPositions.sumOf { trade ->
+            val currentPrice = livePricesByCoin[trade.coinId.trim().lowercase(Locale.US)]
+                ?: livePricesByCoin[trade.coinId]
+                ?: trade.lastObservedPrice
+            (trade.remainingQuantity * currentPrice).coerceAtLeast(0.0)
+        }
         (freeUsdt + lockedUsdt + openNotional).coerceAtLeast(0.0)
     }
 
@@ -261,6 +272,7 @@ fun BinancePortfolioContent(
                         lockedUsdt = lockedUsdt,
                         quoteSymbol = activeQuoteSymbol,
                         openPositions = openPositions,
+                        livePricesByCoin = livePricesByCoin,
                         totalEquity = totalEquity,
                         selectedSliceId = selectedSliceId,
                         onSelectSlice = { selectedSliceId = it },
@@ -283,9 +295,12 @@ fun BinancePortfolioContent(
                         key = { _, trade -> "bin_asset_${trade.id}" },
                         contentType = { _, _ -> "simbot_holding_row" }
                     ) { index, trade ->
+                        val livePrice = livePricesByCoin[trade.coinId.trim().lowercase(Locale.US)]
+                            ?: livePricesByCoin[trade.coinId]
+                            ?: trade.lastObservedPrice
                         SimBotHoldingRow(
                             trade = trade,
-                            currentPrice = trade.lastObservedPrice,
+                            currentPrice = livePrice,
                             isHighlighted = selectedSliceId == trade.coinId,
                             onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) },
                             coinAvatar = coinAvatar,
@@ -313,9 +328,12 @@ fun BinancePortfolioContent(
                         items = activeTrades,
                         key = { _, t -> "bin_active_${t.id}" }
                     ) { index, trade ->
+                        val livePrice = livePricesByCoin[trade.coinId.trim().lowercase(Locale.US)]
+                            ?: livePricesByCoin[trade.coinId]
+                            ?: trade.lastObservedPrice
                         SimActiveTradeRow(
                             trade = trade,
-                            currentPrice = trade.lastObservedPrice,
+                            currentPrice = livePrice,
                             displayCurrency = displayCurrency,
                             quoteSymbol = activeQuoteSymbol,
                             onClick = { onLiveCoinPairClick(trade.coinId, activeQuoteSymbol) },
@@ -696,6 +714,7 @@ private fun BinanceAllocationSection(
     lockedUsdt: Double,
     quoteSymbol: String,
     openPositions: List<SimulatedTrade>,
+    livePricesByCoin: Map<String, Double>,
     totalEquity: Double,
     selectedSliceId: String?,
     onSelectSlice: (String?) -> Unit,
@@ -712,6 +731,7 @@ private fun BinanceAllocationSection(
         freeUsdt,
         lockedUsdt,
         openPositions,
+        livePricesByCoin,
         totalEquity,
         palette,
         ordersSliceColor,
@@ -729,7 +749,12 @@ private fun BinanceAllocationSection(
             .groupBy { it.coinId }
             .map { (coinId, trades) ->
                 val sample = trades.first()
-                val notional = trades.sumOf { (it.remainingQuantity * it.lastObservedPrice).coerceAtLeast(0.0) }
+                val notional = trades.sumOf { trade ->
+                    val currentPrice = livePricesByCoin[trade.coinId.trim().lowercase(Locale.US)]
+                        ?: livePricesByCoin[trade.coinId]
+                        ?: trade.lastObservedPrice
+                    (trade.remainingQuantity * currentPrice).coerceAtLeast(0.0)
+                }
                 Triple(coinId, sample, notional)
             }
             .filter { it.third > 0.0 }
