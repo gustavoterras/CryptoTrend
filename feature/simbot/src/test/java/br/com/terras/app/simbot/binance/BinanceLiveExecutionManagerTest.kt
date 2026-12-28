@@ -160,6 +160,7 @@ class BinanceLiveExecutionManagerTest {
         val cancelledOcoIds = mutableListOf<Long>()
         var ocoShouldFail = false
         var partialOcoShouldFail = false
+        var emergencySellShouldReject = false
         var queriedStatusAck: ExchangeOrderAck? = null
         var submitStatus = ExchangeOrderStatus.OPEN
         var marketSubmitStatusOverride: ExchangeOrderStatus? = null
@@ -262,6 +263,17 @@ class BinanceLiveExecutionManagerTest {
             timestampMillis: Long
         ): ExchangeOrderAck {
             emergencySells.add(symbol to quantity)
+            if (emergencySellShouldReject) {
+                return ExchangeOrderAck(
+                    clientOrderId = "CTL_${symbol}_EMG_${seq++}",
+                    exchangeOrderId = "",
+                    status = ExchangeOrderStatus.REJECTED,
+                    executedQty = 0.0,
+                    avgFillPrice = 0.0,
+                    feeUsd = 0.0,
+                    rejectReason = "-2010: Insufficient balance"
+                )
+            }
             return ExchangeOrderAck(
                 clientOrderId = "CTL_${symbol}_EMG_${seq++}",
                 exchangeOrderId = "EMG_${seq++}",
@@ -530,5 +542,116 @@ class BinanceLiveExecutionManagerTest {
         manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 104.5))
         assertEquals(104.5, manager.latestPricesFlow.value["bitcoin"] ?: 0.0, 0.0001)
         assertEquals(104.5, manager.latestPriceFor("BITCOIN") ?: 0.0, 0.0001)
+    }
+
+    @Test
+    fun `when OCO fails and emergencyMarketSell is rejected trade stays OPEN with OCO_FAILED`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply {
+            ocoShouldFail = true
+            emergencySellShouldReject = true
+        }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0))
+
+        assertEquals(1, port.emergencySells.size)
+        val saved = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.OPEN, saved.status)
+        assertTrue(saved.remainingQuantity > 0.0)
+        assertEquals("OCO_FAILED", saved.syncStatus)
+        assertFalse(vault.state.value.isLiveBotActive)
+        assertEquals("OCO_FAILED", vault.state.value.lastPauseReason)
+        assertTrue(repo.events.any { it.detail.contains("ALERTA URGENTE") && it.detail.contains("ABERTA") })
+    }
+
+    @Test
+    fun `collapsed single-OCO TP1 close reconciles as TP1_TRAILING win with no SL_FULL cooldown`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        val tradeId = repo.commitLiveTrade(
+            trade = SimulatedTrade(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                profile = SimBotRiskProfile.ADVANCED,
+                direction = SimTradeDirection.LONG,
+                status = SimTradeStatus.OPEN,
+                setupStyle = "CONSERVATIVE_PULLBACK",
+                setupAnchor = "VWAP",
+                horizon = "SHORT_TERM",
+                entryLow = 99.8,
+                entryHigh = 100.2,
+                entryTriggerPrice = 100.0,
+                avgEntryPrice = 100.0,
+                initialStopLossPrice = 98.5,
+                currentStopLossPrice = 98.5,
+                target1Price = 103.0,
+                target2Price = 106.0,
+                plannedRiskReward = 2.0,
+                riskAllocatedUsd = 0.30,
+                initialQuantity = 0.2,
+                remainingQuantity = 0.2,
+                reservedMarginUsd = 0.0,
+                totalFeesUsd = 0.02,
+                realizedPnlUsd = 0.0,
+                closePrice = null,
+                closeReason = SimTradeCloseReason.NONE,
+                tp1Hit = false,
+                tp1FillPrice = null,
+                tp1FilledAtMillis = null,
+                createdAtMillis = 10_000L,
+                enteredAtMillis = 10_000L,
+                closedAtMillis = null,
+                expiresAtMillis = 50_000L,
+                lastObservedPrice = 103.1,
+                mfePct = 3.1,
+                maePct = 0.0,
+                hadAppPause = false,
+                entryScore = 40,
+                entryVerdict = "BUY",
+                entryAgreementPct = 80,
+                entryMarketRegime = "TRENDING_UP",
+                entryHtfTrend = "BULLISH",
+                entryAtrPct = 1.4,
+                entryVwapDistancePct = 0.0,
+                entrySmartAlerts = emptyList(),
+                entryPillars = emptyList(),
+                tp1Fraction = 1.0,
+                tp1OrderListId = 2001L,
+                tp2OrderListId = null,
+                executionMode = "LIVE",
+                syncStatus = "SYNCED"
+            ),
+            events = emptyList(),
+            isNewTrade = true
+        )
+
+        manager.updateLivePrice("bitcoin", 103.1)
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 500.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = true,
+                syncedAtMillis = 20_000L
+            )
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 21_000L)
+
+        val closed = repo.getTradeById(tradeId)!!
+        assertEquals(SimTradeStatus.CLOSED, closed.status)
+        assertEquals(SimTradeCloseReason.TP1_TRAILING, closed.closeReason)
+        assertEquals(103.0, closed.closePrice ?: 0.0, 0.0001)
+        assertTrue(closed.tp1Hit)
+        assertTrue(closed.realizedPnlUsd > 0.0)
+        assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 21_000L))
     }
 }

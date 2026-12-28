@@ -226,7 +226,7 @@
         "modifying SimBot setup, lifecycle, or analyzing a SimBot report JSON"
       ],
       "summary": "Enforces empty numeric inputs with placeholders, profile-driven SimBot defaults without extra knobs, automatic screen-on/auto-pause, and mandatory calibration log checks.",
-      "last_verified": "2026-12-21",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "docs/simbot-calibration-log.md",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt"
@@ -237,7 +237,7 @@
         "rule-charts-overlays",
         "chk-simbot-compliance"
       ],
-      "content_hash": "4126f301d8805748",
+      "content_hash": "a8ad8cf2c3ba049f",
       "sections": [
         {
           "heading": "Free Inputs & Minimal Configuration",
@@ -253,7 +253,7 @@
           "level": 2,
           "start_line": 25,
           "end_line": 34,
-          "char_count": 803
+          "char_count": 866
         },
         {
           "heading": "See Also",
@@ -1305,17 +1305,21 @@
         "tp1",
         "tp2",
         "sl",
-        "trailing"
+        "trailing",
+        "m15",
+        "oco",
+        "oco_failed"
       ],
       "triggers": [
         "editing SimBotEngine, SimBotModels, SimBotForegroundService, SimBotPortfolioContent, or analyzing SimBot reports"
       ],
-      "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules, ForegroundService live chip, and calibration log link.",
-      "last_verified": "2026-12-24",
+      "summary": "Summarizes SimBot's isolated Room DB, risk profile matrix (CONSERVATIVE/MODERATE/ADVANCED), execution & profit-lock rules (M0-M15), ForegroundService live chip, and calibration log link.",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceLiveExecutionManager.kt",
         "app/src/main/java/br/com/terras/app/cryptotrend/simbot/SimBotForegroundService.kt",
         "docs/simbot-calibration-log.md"
       ],
@@ -1327,7 +1331,7 @@
         "wf-simbot-report",
         "know-onchain-whales"
       ],
-      "content_hash": "cae9d7a6ff7eab57",
+      "content_hash": "1bc19a81134e7d1b",
       "sections": [
         {
           "heading": "Architecture & Isolation",
@@ -1343,30 +1347,30 @@
           "level": 2,
           "start_line": 24,
           "end_line": 43,
-          "char_count": 1526
+          "char_count": 1617
         },
         {
           "heading": "Execution Guards & Session Lifecycle",
           "anchor": "execution-guards-session-lifecycle",
           "level": 2,
           "start_line": 44,
-          "end_line": 59,
-          "char_count": 7004
+          "end_line": 60,
+          "char_count": 8140
         },
         {
           "heading": "Historical Calibration Log & Glossary",
           "anchor": "historical-calibration-log-glossary",
           "level": 2,
-          "start_line": 60,
-          "end_line": 64,
+          "start_line": 61,
+          "end_line": 65,
           "char_count": 344
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 65,
-          "end_line": 70,
+          "start_line": 66,
+          "end_line": 71,
           "char_count": 371
         }
       ]
@@ -1408,26 +1412,32 @@
         "spot",
         "futures",
         "funding_rate",
-        "emergency_close"
+        "emergency_close",
+        "oco",
+        "oco_failed",
+        "live",
+        "mytrades"
       ],
       "triggers": [
         "connecting SimBot to any real crypto exchange API",
-        "modifying ExchangeExecutionGateway, ExchangeExecutionConfig, or ExchangeSymbolFilters",
-        "auditing real-market execution realism, fees, slippage, or kill-switches"
+        "modifying ExchangeExecutionGateway, ExchangeExecutionConfig, ExchangeSymbolFilters, BinanceLiveExecutionManager, or BinanceSpotExecutionGateway",
+        "auditing real-market execution realism, fees, slippage, OCO safety, or kill-switches"
       ],
-      "summary": "Architecture specification and live-trading readiness contract for plugging any crypto exchange API into SimBot without rewriting SimBotEngine rules.",
-      "last_verified": "2026-12-22",
+      "summary": "Architecture specification and implemented Binance Spot live-trading contract covering ExchangeExecutionGateway, BinanceLiveExecutionManager Dual/Single-OCO safety, fee backfill, and kill-switches.",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
-        "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt"
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceLiveExecutionManager.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceSpotExecutionGateway.kt"
       ],
       "related_ids": [
         "know-simbot",
         "chk-simbot-compliance",
         "rule-inputs-simbot"
       ],
-      "content_hash": "c9373e33f7587b62",
+      "content_hash": "386a8d5cbba1e2a8",
       "sections": [
         {
           "heading": "1. Decoupled Execution Boundary (`ExchangeExecutionGateway`)",
@@ -1435,7 +1445,7 @@
           "level": 2,
           "start_line": 18,
           "end_line": 25,
-          "char_count": 956
+          "char_count": 843
         },
         {
           "heading": "2. Exchange Symbol Filters & Anti-Dust Protection (`ExchangeSymbolFilters`)",
@@ -1451,7 +1461,7 @@
           "level": 2,
           "start_line": 36,
           "end_line": 51,
-          "char_count": 1143
+          "char_count": 1281
         },
         {
           "heading": "4. Market Modes: Spot vs. Perpetual Futures (`ExchangeMarketMode`)",
@@ -1478,11 +1488,19 @@
           "char_count": 719
         },
         {
+          "heading": "7. Implemented Binance Spot Live Execution (`binance/execution/`)",
+          "anchor": "7-implemented-binance-spot-live-execution-binanceexecution",
+          "level": 2,
+          "start_line": 78,
+          "end_line": 93,
+          "char_count": 2106
+        },
+        {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 78,
-          "end_line": 82,
+          "start_line": 94,
+          "end_line": 98,
           "char_count": 341
         }
       ]
@@ -1962,12 +1980,13 @@
         "changing TradingConfluenceSetupBuilder or TradingConfluenceCalculator",
         "auditing compliance across SimBot layers before completing a task"
       ],
-      "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M14), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.",
+      "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M15), SimBotSessionManager and BinanceLiveExecutionManager orchestration, report exports, docs, and end-to-end invariant tests.",
       "last_verified": "2026-12-28",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt",
+        "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceLiveExecutionManager.kt",
         "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceSetupBuilder.kt",
         "docs/simbot-calibration-log.md"
       ],
@@ -1979,7 +1998,7 @@
         "chk-build-tests",
         "chk-android-review"
       ],
-      "content_hash": "a32965f27d25372e",
+      "content_hash": "4940bca7a8f6149b",
       "sections": [
         {
           "heading": "Layer 1 — Signal & Setup Generation (`:data:market`)",
@@ -1987,46 +2006,46 @@
           "level": 2,
           "start_line": 18,
           "end_line": 26,
-          "char_count": 1766
+          "char_count": 1812
         },
         {
           "heading": "Layer 2 — Pure Engine Rules (`SimBotModels` & `SimBotEngine`)",
           "anchor": "layer-2-pure-engine-rules-simbotmodels-simbotengine",
           "level": 2,
           "start_line": 27,
-          "end_line": 34,
-          "char_count": 2040
+          "end_line": 35,
+          "char_count": 2778
         },
         {
           "heading": "Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)",
           "anchor": "layer-3-real-time-orchestrator-simbotmarketcoordinator-simbotsessionmanager",
           "level": 2,
-          "start_line": 35,
-          "end_line": 40,
+          "start_line": 36,
+          "end_line": 41,
           "char_count": 743
         },
         {
           "heading": "Layer 4 — Telemetry, Docs & End-to-End Verification",
           "anchor": "layer-4-telemetry-docs-end-to-end-verification",
           "level": 2,
-          "start_line": 41,
-          "end_line": 45,
-          "char_count": 664
+          "start_line": 42,
+          "end_line": 46,
+          "char_count": 715
         },
         {
           "heading": "Layer 5 — Real-Exchange & Market Compliance (`ExchangeExecutionGateway`)",
           "anchor": "layer-5-real-exchange-market-compliance-exchangeexecutiongateway",
           "level": 2,
-          "start_line": 46,
-          "end_line": 53,
+          "start_line": 47,
+          "end_line": 54,
           "char_count": 1369
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 54,
-          "end_line": 59,
+          "start_line": 55,
+          "end_line": 60,
           "char_count": 405
         }
       ]

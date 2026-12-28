@@ -121,11 +121,8 @@ object SimBotEngine {
         if (isCounterTrendHtf && spec.blockCounterTrendHtf) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.CONFLICT_DETECTED)
         }
-        val effectiveMinScore = if (isCounterTrendHtf) {
-            spec.minScore + spec.counterTrendMinScoreBoost
-        } else {
-            spec.minScore
-        }
+        // Single HTF penalty lives in TradingConfluenceCalculator (-25% headwind); avoid stacking an extra score boost here.
+        val effectiveMinScore = spec.minScore
         if (abs(signal.score) < effectiveMinScore) {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.SCORE_BELOW_MIN)
         }
@@ -187,14 +184,7 @@ object SimBotEngine {
             return SimSetupEvaluation(skipReason = SimSetupSkipReason.STYLE_NOT_ALLOWED)
         }
 
-        val rrMatched = styleMatched.filter { setup ->
-            setup.riskRewardRatio >= spec.minRiskReward
-        }
-        if (rrMatched.isEmpty()) {
-            return SimSetupEvaluation(skipReason = SimSetupSkipReason.RR_BELOW_MIN)
-        }
-
-        val geometryMatched = rrMatched.filter { setup ->
+        val geometryMatched = styleMatched.filter { setup ->
             isSetupGeometryValid(
                 setup = setup,
                 minStopDistancePct = spec.minStopDistancePct,
@@ -441,7 +431,6 @@ object SimBotEngine {
         val spotTp1Dist = abs(marketTp1 - spot)
         if (spotTp1Dist <= spot * 1e-6) return null
         val spotGrossRr = spotTp1Dist / spotStopDist
-        if (spotGrossRr < spec.minRiskReward) return null
 
         val marketCandidate = baseSetup.copy(
             style = STYLE_MARKET_MOMENTUM,
@@ -1237,11 +1226,8 @@ object SimBotEngine {
             val isCounterTrendHtf =
                 (signal.higherTimeframeTrend.equals("BEARISH", ignoreCase = true) && trade.direction == SimTradeDirection.LONG) ||
                     (signal.higherTimeframeTrend.equals("BULLISH", ignoreCase = true) && trade.direction == SimTradeDirection.SHORT)
-            val effectiveMinScore = if (isCounterTrendHtf) {
-                spec.minScore + spec.counterTrendMinScoreBoost
-            } else {
-                spec.minScore
-            }
+            // Single HTF penalty lives in TradingConfluenceCalculator (-25% headwind); avoid stacking an extra score boost here.
+            val effectiveMinScore = spec.minScore
             // M10: Allow small hysteresis (5 pts) on delayed fills so natural pullback cooling doesn't cancel valid entries
             val revalidationMinScore = (effectiveMinScore - spec.delayedFillScoreHysteresis).coerceAtLeast(15)
             val blockedAlert = signal.smartAlerts.firstOrNull { it in spec.blockedAlerts }

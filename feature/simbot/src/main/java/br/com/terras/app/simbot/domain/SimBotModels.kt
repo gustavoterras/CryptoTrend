@@ -155,7 +155,8 @@ object SimBotProfileMatrix {
             stopLossCooldownMillis = 20L * 60L * 1000L,
             minStopDistancePct = 0.80,
             blockCounterTrendHtf = false,
-            counterTrendMinScoreBoost = 15,
+            // Single HTF penalty: TradingConfluenceCalculator already applies a 25% counter-trend headwind.
+            counterTrendMinScoreBoost = 0,
             maxEntryDistanceAtrMultiple = 1.2,
             maxEntryDistancePctCap = 1.8,
             highVolMaxEntryDistancePctCap = 3.0,
@@ -202,7 +203,8 @@ object SimBotProfileMatrix {
             stopLossCooldownMillis = 15L * 60L * 1000L,
             minStopDistancePct = 0.80,
             blockCounterTrendHtf = false,
-            counterTrendMinScoreBoost = 15,
+            // Single HTF penalty: TradingConfluenceCalculator already applies a 25% counter-trend headwind.
+            counterTrendMinScoreBoost = 0,
             maxEntryDistanceAtrMultiple = 1.0,
             maxEntryDistancePctCap = 1.4,
             highVolMaxEntryDistancePctCap = 2.5,

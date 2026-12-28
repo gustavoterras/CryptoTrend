@@ -507,18 +507,18 @@ class SimBotEndToEndInvariantsTest {
         assertNull(conEval.setup)
         assertEquals(SimSetupSkipReason.CONFLICT_DETECTED, conEval.skipReason)
 
-        // ADVANCED & MODERATE reject counter-trend below boosted floor (30 + 15 = 45)
-        val advWeakCounter = SimBotEngine.evaluateSetupWithReason(
-            signal = counterTrendLong.copy(score = 40),
+        // ADVANCED rejects below minScore (29); single -25% HTF headwind lives in TradingConfluenceCalculator
+        val advBelowMin = SimBotEngine.evaluateSetupWithReason(
+            signal = counterTrendLong.copy(score = 29),
             profile = SimBotRiskProfile.ADVANCED,
             activeTrades = emptyList(),
             lastClosedAtMillis = null,
             nowMillis = counterTrendLong.timestampMillis
         )
-        assertNull(advWeakCounter.setup)
-        assertEquals(SimSetupSkipReason.SCORE_BELOW_MIN, advWeakCounter.skipReason)
+        assertNull(advBelowMin.setup)
+        assertEquals(SimSetupSkipReason.SCORE_BELOW_MIN, advBelowMin.skipReason)
 
-        // Even at score = 50 (>= 45), counter-trend 1h MUST NEVER promote to MARKET_MOMENTUM
+        // Even at score = 50 (conflict-free), counter-trend 1h MUST NEVER promote to MARKET_MOMENTUM
         val advStrongCounter = SimBotEngine.selectEligibleSetup(
             signal = counterTrendLong,
             profile = SimBotRiskProfile.ADVANCED,

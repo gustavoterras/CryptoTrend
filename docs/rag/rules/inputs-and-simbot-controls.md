@@ -8,7 +8,7 @@ scope_paths: ["feature/simbot/**", "app/src/main/java/**/simbot/**", "docs/simbo
 keywords: [inputs, placeholder, equity, simbot, profile, conservative, moderate, advanced, keep_screen_on, on_stop, calibration, report]
 triggers: ["editing amount/equity input fields", "modifying SimBot setup, lifecycle, or analyzing a SimBot report JSON"]
 summary: Enforces empty numeric inputs with placeholders, profile-driven SimBot defaults without extra knobs, automatic screen-on/auto-pause, and mandatory calibration log checks.
-last_verified: 2026-12-21
+last_verified: 2026-12-28
 source_of_truth: ["docs/simbot-calibration-log.md", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotModels.kt"]
 related_ids: ["know-simbot", "wf-simbot-report", "rule-charts-overlays", "chk-simbot-compliance"]
 ---
@@ -29,9 +29,9 @@ Read this rule before changing user numeric inputs, SimBot configuration flows, 
 - Compare every new report side-by-side against previous baseline(s) using the standardized breakdowns:
   - Instant (`< 1s`) vs delayed (`>= 1s`) fills
   - `|score|` at exact profile floor vs above floor
-  - Breakdown by coin, direction (`LONG`/`SHORT`), and close reason (`SL_FULL`, `DEFENSIVE_BE`, `TP1_BE`, `TP1_TRAILING`, `TP2`)
-  - Realized R:R (`avgWin / |avgLoss|`), `MFE >= 0.90%` reversals, post-stop bursts, and `hadAppPause`
-- Record which calibration items (`M0`, `M1`, ...) were active, append every new report with deltas to `docs/simbot-calibration-log.md`, and mark improvement checkboxes `[x]` **only after code implementation**.
+  - Breakdown by coin, direction (`LONG`/`SHORT`), and close reason (`SL_FULL`, `DEFENSIVE_BE`, `PRE_TP1_PROFIT_LOCK`, `TP1_BE`, `TP1_TRAILING`, `TP2`, `EMERGENCY_CLOSE`)
+  - Realized R:R (`avgWin / |avgLoss|`), `MFE >= 0.90%` reversals, post-stop bursts, `OCO_FAILED` events, and `hadAppPause`
+- Record which calibration items (`M0`–`M15`, ...) were active, append every new report with deltas to `docs/simbot-calibration-log.md`, and mark improvement checkboxes `[x]` **only after code implementation**.
 
 ## See Also
 

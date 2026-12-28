@@ -4,11 +4,11 @@ title: SimBot Real-Exchange API Readiness and Market Compliance Architecture
 kind: knowledge
 domain: simbot
 modules: [":feature:simbot", ":data:market", ":app"]
-keywords: [exchange, api, binance, bybit, okx, coinbase, gateway, ticksize, stepsize, minnotional, dust, spread, slippage, maker, taker, reduce_only, kill_switch, daily_loss, idempotency, client_order_id, spot, futures, funding_rate, emergency_close]
-triggers: ["connecting SimBot to any real crypto exchange API", "modifying ExchangeExecutionGateway, ExchangeExecutionConfig, or ExchangeSymbolFilters", "auditing real-market execution realism, fees, slippage, or kill-switches"]
-summary: Architecture specification and live-trading readiness contract for plugging any crypto exchange API into SimBot without rewriting SimBotEngine rules.
-last_verified: 2026-12-22
-source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt"]
+keywords: [exchange, api, binance, bybit, okx, coinbase, gateway, ticksize, stepsize, minnotional, dust, spread, slippage, maker, taker, reduce_only, kill_switch, daily_loss, idempotency, client_order_id, spot, futures, funding_rate, emergency_close, oco, oco_failed, live, mytrades]
+triggers: ["connecting SimBot to any real crypto exchange API", "modifying ExchangeExecutionGateway, ExchangeExecutionConfig, ExchangeSymbolFilters, BinanceLiveExecutionManager, or BinanceSpotExecutionGateway", "auditing real-market execution realism, fees, slippage, OCO safety, or kill-switches"]
+summary: Architecture specification and implemented Binance Spot live-trading contract covering ExchangeExecutionGateway, BinanceLiveExecutionManager Dual/Single-OCO safety, fee backfill, and kill-switches.
+last_verified: 2026-12-28
+source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceLiveExecutionManager.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/binance/execution/BinanceSpotExecutionGateway.kt"]
 related_ids: ["know-simbot", "chk-simbot-compliance", "rule-inputs-simbot"]
 ---
 
@@ -20,9 +20,9 @@ Use this specification whenever maintaining simulated market realism or implemen
 
 `SimBotEngine` remains a pure, deterministic decision engine with zero network or Android dependencies. All venue-specific behavior crosses `ExchangeExecutionGateway`:
 
-- **Today (Simulated):** Bound via Hilt in `SimBotModule` to `SimulatedExchangeExecutionGateway`, using `ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT`.
-- **Future (Live Exchange Adapter):** Implement `ExchangeExecutionGateway` for the target exchange and handle asynchronous order lifecycle states (`SUBMITTED` -> `OPEN` -> `PARTIALLY_FILLED` -> `FILLED` / `CANCELLED` / `EXPIRED` / `REJECTED`) plus startup balance/position reconciliation via `fetchAccountSnapshot()`.
-- **Idempotency (`clientOrderId`):** Every order submission generates a deterministic, unique `clientOrderId` (`CT_<SYMBOL>_<ACTION>_<TS>_<SEQ>`). Retrying after a network timeout with the same `clientOrderId` must never create duplicate positions.
+- **Simulated:** Bound via Hilt in `SimBotModule` to `SimulatedExchangeExecutionGateway`, using `ExchangeExecutionConfig.REALISTIC_CRYPTO_DEFAULT`.
+- **Live Binance Spot:** Implemented via `BinanceSpotExecutionGateway`, `BinanceLiveExecutionManager`, `BinanceLiveSessionCoordinator`, and `BinanceSymbolFiltersCache` (see Section 7 below).
+- **Idempotency (`clientOrderId`):** Every order submission generates a deterministic, unique `clientOrderId` (`CT_<SYMBOL>_<ACTION>_<TS>_<SEQ>` or `CTL_...` for live). Retrying after a network timeout with the same `clientOrderId` must never create duplicate positions.
 
 ## 2. Exchange Symbol Filters & Anti-Dust Protection (`ExchangeSymbolFilters`)
 
@@ -47,7 +47,7 @@ Real exchanges reject orders that violate trading-pair precision or minimum noti
 | `SL_FULL` / `BE` / `Trailing` stop exit | `TAKER` | `0.10%` | `7 bps` (`2 bps` half-spread + `5 bps` stop slippage) |
 | `EMERGENCY_CLOSE` market exit | `TAKER` | `0.10%` | `5 bps` (`2 bps` half-spread + `3 bps` market slippage) |
 
-- `calculateNetRiskReward` deducts entry fee + exit fee + aggressive entry/stop friction before approving any setup (`M8`).
+- `calculateNetRiskReward` (`>= minNetRiskReward`) deducts entry fee + exit fee + aggressive entry/stop friction and acts as the **sole** R:R execution gate in `SimBotEngine` (`M8`/`M15`; redundant gross `riskRewardRatio >= minRiskReward` filters were removed).
 - `calculateBreakEvenStopPrice` adds `stopFrictionRate` on top of round-trip fees so defensive BE exits cover real slippage.
 
 ## 4. Market Modes: Spot vs. Perpetual Futures (`ExchangeMarketMode`)
@@ -75,6 +75,22 @@ Before shipping any real-money exchange integration:
 2. Throttle stop-loss / renewal order updates per symbol to respect exchange REST/WebSocket rate limits (already aided by `minStep` thresholds and `renewMinAgeMillis`).
 3. Reconcile local Room state against `fetchAccountSnapshot()` on every reconnect before arming new trades.
 4. Review Google Play Financial Services & Real-Money Trading disclosures before enabling live execution in production releases.
+
+## 7. Implemented Binance Spot Live Execution (`binance/execution/`)
+
+- **Order Lifecycle & Timeout Safety (`BinanceLiveExecutionManager`):**
+  - `SPOT_ONLY` blocks `SHORT` signals before submission.
+  - Unresolved `MARKET` order timeouts stay `ARMED` (`syncStatus = EXCHANGE_OPEN`) for reconciliation instead of triggering duplicate reject cooldowns.
+  - Transient `openOrderLists` sync failures (`openOrderListsLoaded == false`) never falsely close open live positions.
+- **Dual-OCO & Collapsed Single-OCO Reconciliation (`M15`):**
+  - When a position fits both legs above `minNotionalUsd`, `placeProtectiveOcosOrEmergencyExit` attaches Dual-OCO lists (`_OC1_` at `TP1`, `_OC2_` at `TP2`). Partial acceptance cancels any orphan leg before emergency liquidation.
+  - When a small position collapses into a single OCO leg targeting `target1Price` (`tp1OrderListId != null && tp2OrderListId == null && !tp1Hit`), `reconcileOpenLiveTrade` checks `price >= target1Price * 0.995` **before** falling through to `SL_FULL` — recording a winning `TP1_TRAILING` exit at `target1Price` (`tp1Hit = true`, **no** `LIVE_SL_FULL` cooldown).
+- **Emergency Market Sell Failure Safety (`M15`):**
+  - If `placeProtectiveOcosOrEmergencyExit` triggers `emergencyMarketSell` and receives `ExchangeOrderStatus.REJECTED` or `executedQty <= 0.0`, the trade remains **`OPEN`** (never marked `CLOSED`, `remainingQuantity` untouched) with `syncStatus = SYNC_OCO_FAILED`, an urgent event detailing the rejection is persisted, `TradeClosed` is **not** emitted, and the live bot pauses under `OCO_FAILED`.
+  - Similarly, `TIME_STOP` checks `sellAck.status == REJECTED || sellAck.executedQty <= 0.0` before closing and attempts to re-protect the position instead.
+- **Commission Accounting (`BinanceSpotExecutionGateway`):**
+  - Because `GET /api/v3/order` omits `fills`, reconciled orders backfill fills from `/api/v3/myTrades`.
+  - USD-pegged stablecoins (`USDT`, `USDC`, `FDUSD`) count at face value; third-party fee assets (e.g., `BNB`) resolve via `assetUsdPriceProvider`; `BUY` commissions paid in `baseAsset` deduct from `netQty`.
 
 ## See Also
 

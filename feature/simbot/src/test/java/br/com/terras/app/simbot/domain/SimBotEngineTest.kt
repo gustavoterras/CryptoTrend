@@ -352,14 +352,28 @@ class SimBotEngineTest {
             SimSetupSkipReason.SCORE_BELOW_MIN,
             SimBotEngine.evaluateSetupWithReason(buy29, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L).skipReason
         )
-        // Score 32 with RR 1.32: rejected by Moderate (RR < 1.4), accepted by Advanced (score >= 30, RR >= 1.3)
-        val buy32 = longSignal(score = 32, rr = 1.32)
+        // Score 32 with low geometric net R:R (~1.00): rejected by Moderate (>=1.15) and Advanced (>=1.10)
+        val buy32 = longSignal(score = 32, rr = 1.32).let { sig ->
+            sig.copy(
+                setups = sig.setups.map { it.copy(stopLossPrice = 96.5, target1Price = 102.0, target2Price = 105.0) }
+            )
+        }
         assertEquals(
             SimSetupSkipReason.RR_BELOW_MIN,
             SimBotEngine.evaluateSetupWithReason(buy32, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
         )
+        // With geometric net R:R ~1.12 (>= 1.10 Advanced, < 1.15 Moderate): rejected by Moderate, accepted by Advanced
+        val buy32BorderlineNetRr = longSignal(score = 32, rr = 1.32).let { sig ->
+            sig.copy(
+                setups = sig.setups.map { it.copy(stopLossPrice = 96.5, target1Price = 102.2, target2Price = 105.0) }
+            )
+        }
+        assertEquals(
+            SimSetupSkipReason.RR_BELOW_MIN,
+            SimBotEngine.evaluateSetupWithReason(buy32BorderlineNetRr, SimBotRiskProfile.MODERATE, emptyList(), null, 2_000L).skipReason
+        )
         assertNotNull(
-            SimBotEngine.selectEligibleSetup(buy32, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)
+            SimBotEngine.selectEligibleSetup(buy32BorderlineNetRr, SimBotRiskProfile.ADVANCED, emptyList(), null, 2_000L)
         )
     }
 
@@ -1955,16 +1969,26 @@ class SimBotEngineTest {
             ).skipReason
         )
 
-        // MODERATE and ADVANCED require minScore + 15 (45) and conflict-free when counter-trend
+        // MODERATE and ADVANCED no longer stack an extra +15 score boost (25% HTF headwind lives in calculator),
+        // but still reject scores below minScore (30) and reject conflicted counter-trend signals.
         assertEquals(
             SimSetupSkipReason.SCORE_BELOW_MIN,
             SimBotEngine.evaluateSetupWithReason(
-                signal = weakCounterLong,
+                signal = weakCounterLong.copy(score = 29),
                 profile = SimBotRiskProfile.ADVANCED,
                 activeTrades = emptyList(),
                 lastClosedAtMillis = null,
                 nowMillis = 2_000L
             ).skipReason
+        )
+        assertNotNull(
+            SimBotEngine.selectEligibleSetup(
+                signal = weakCounterLong,
+                profile = SimBotRiskProfile.ADVANCED,
+                activeTrades = emptyList(),
+                lastClosedAtMillis = null,
+                nowMillis = 2_000L
+            )
         )
         assertEquals(
             SimSetupSkipReason.CONFLICT_DETECTED,
