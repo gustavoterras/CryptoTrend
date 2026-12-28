@@ -13,12 +13,19 @@ internal data class TechnicalContextSnapshot(
     val emaSpreadPct: Double,
     val rsiValue: Double,
     val vwapPrice: Double?,
+    val vwapUpper: Double? = null,
+    val vwapLower: Double? = null,
     val vwapDistancePct: Double?,
     val bollUpper: Double?,
     val bollMiddle: Double?,
     val bollLower: Double?,
     val bollPctB: Double?,
     val bollBandwidth: Double?,
+    val keltnerUpper: Double? = null,
+    val keltnerMiddle: Double? = null,
+    val keltnerLower: Double? = null,
+    val fibGoldenZoneLow: Double? = null,
+    val fibGoldenZoneHigh: Double? = null,
     val atrValue: Double,
     val atrPercent: Double,
     val swingHigh: Double?,
@@ -39,6 +46,10 @@ internal object TradingConfluenceSetupBuilder {
     private const val FIFTEEN_MIN_MAX_DELTA_MS = 18L * 60_000L
     private const val ONE_HOUR_BUCKET_MS = 60L * 60_000L
     private const val MIN_HTF_HOURLY_CANDLES = 24
+    private const val MIN_FIB_SWING_CANDLES = 16
+    private const val FIB_SWING_LOOKBACK_CANDLES = 60
+    private const val FIB_GOLDEN_ZONE_TOLERANCE_PCT = 0.0010
+    private const val FIB_CONFLUENCE_RANK_BONUS_PCT = 0.0025
 
     fun analyzeTechnicalContext(
         prices: List<Double>,
@@ -124,18 +135,54 @@ internal object TradingConfluenceSetupBuilder {
         }
 
         val hasVolumes = cleanVolumes.any { it > 0.0 }
-        val vwapPrice = if (hasVolumes) {
+        val vwapResult = if (hasVolumes) {
             MarketTechnicalMath.calculateVwapSeries(
                 prices = cleanCloses,
                 volumes = cleanVolumes,
                 highs = cleanHighs,
                 lows = cleanLows,
                 timestamps = cleanTimestamps.takeIf { it.any { ts -> ts > 0L } }
-            ).vwap.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+            )
         } else {
             null
         }
+        val vwapPrice = vwapResult?.vwap?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+        val vwapUpper = vwapResult?.upper?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+        val vwapLower = vwapResult?.lower?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
         val vwapDistancePct = vwapPrice?.let { ((spot - it) / it) * 100.0 }
+
+        val keltnerResult = if (cleanCloses.size >= max(MarketTechnicalMath.DEFAULT_KELTNER_EMA_PERIOD, MarketTechnicalMath.DEFAULT_KELTNER_ATR_PERIOD)) {
+            MarketTechnicalMath.calculateKeltnerChannel(
+                closes = cleanCloses,
+                highs = cleanHighs,
+                lows = cleanLows,
+                emaPeriod = MarketTechnicalMath.DEFAULT_KELTNER_EMA_PERIOD,
+                atrPeriod = MarketTechnicalMath.DEFAULT_KELTNER_ATR_PERIOD,
+                multiplier = MarketTechnicalMath.DEFAULT_KELTNER_MULTIPLIER
+            )
+        } else {
+            null
+        }
+        val keltnerUpper = keltnerResult?.upper?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+        val keltnerMiddle = keltnerResult?.middle?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+        val keltnerLower = keltnerResult?.lower?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+
+        val fibResult = if (cleanCloses.size >= MIN_FIB_SWING_CANDLES) {
+            val fibLookback = min(FIB_SWING_LOOKBACK_CANDLES, cleanCloses.size)
+            MarketTechnicalMath.calculateFibonacciRetracement(
+                closes = cleanCloses,
+                highs = cleanHighs,
+                lows = cleanLows,
+                startIndex = (cleanCloses.size - fibLookback).coerceAtLeast(0),
+                endIndex = cleanCloses.lastIndex,
+                visibleLevels = listOf(0.382, 0.618)
+            )
+        } else {
+            null
+        }
+        val fibGoldenPrices = fibResult?.levels?.map { it.price }?.filter { it.isFinite() && it > 0.0 }.orEmpty()
+        val fibGoldenZoneLow = fibGoldenPrices.minOrNull()?.takeIf { fibGoldenPrices.size >= 2 }
+        val fibGoldenZoneHigh = fibGoldenPrices.maxOrNull()?.takeIf { fibGoldenPrices.size >= 2 }
 
         val atrValue = computeAtrValue(
             closes = cleanCloses,
@@ -181,7 +228,11 @@ internal object TradingConfluenceSetupBuilder {
             bollBandwidth = bollBandwidth,
             hasValidVolatility = hasSpread,
             atrPercent = atrPercent,
-            medianHistoricalBandwidth = medianHistoricalBandwidth
+            medianHistoricalBandwidth = medianHistoricalBandwidth,
+            bollUpper = bollUpper,
+            bollLower = bollLower,
+            keltnerUpper = keltnerUpper,
+            keltnerLower = keltnerLower
         )
 
         val higherTimeframeTrend = evaluateHigherTimeframeTrend(
@@ -196,12 +247,19 @@ internal object TradingConfluenceSetupBuilder {
             emaSpreadPct = emaSpreadPct,
             rsiValue = rsiValue,
             vwapPrice = vwapPrice,
+            vwapUpper = vwapUpper,
+            vwapLower = vwapLower,
             vwapDistancePct = vwapDistancePct,
             bollUpper = bollUpper,
             bollMiddle = bollMiddle,
             bollLower = bollLower,
             bollPctB = bollPctB,
             bollBandwidth = bollBandwidth,
+            keltnerUpper = keltnerUpper,
+            keltnerMiddle = keltnerMiddle,
+            keltnerLower = keltnerLower,
+            fibGoldenZoneLow = fibGoldenZoneLow,
+            fibGoldenZoneHigh = fibGoldenZoneHigh,
             atrValue = atrValue,
             atrPercent = atrPercent,
             swingHigh = swingHigh,
@@ -329,16 +387,26 @@ internal object TradingConfluenceSetupBuilder {
         bollBandwidth: Double?,
         hasValidVolatility: Boolean,
         atrPercent: Double = 1.0,
-        medianHistoricalBandwidth: Double? = null
+        medianHistoricalBandwidth: Double? = null,
+        bollUpper: Double? = null,
+        bollLower: Double? = null,
+        keltnerUpper: Double? = null,
+        keltnerLower: Double? = null
     ): MarketRegime {
         if (hasValidVolatility && bollBandwidth != null) {
-            val isSqueeze = if (medianHistoricalBandwidth != null && medianHistoricalBandwidth > 0.0 &&
-                medianHistoricalBandwidth < SQUEEZE_BANDWIDTH_THRESHOLD
-            ) {
-                // Low-volatility assets (e.g. BTC) must compress relative to their own baseline
-                bollBandwidth <= min(SQUEEZE_BANDWIDTH_THRESHOLD, medianHistoricalBandwidth * 0.78)
-            } else {
-                bollBandwidth <= SQUEEZE_BANDWIDTH_THRESHOLD
+            val hasKeltnerBounds = bollUpper != null && bollLower != null &&
+                keltnerUpper != null && keltnerLower != null &&
+                bollUpper.isFinite() && bollLower.isFinite() &&
+                keltnerUpper.isFinite() && keltnerLower.isFinite() &&
+                keltnerUpper > keltnerLower
+            val isSqueeze = when {
+                // Classic TTM Squeeze: Bollinger Bands compressed inside the Keltner Channel
+                hasKeltnerBounds -> bollUpper!! <= keltnerUpper!! && bollLower!! >= keltnerLower!!
+                medianHistoricalBandwidth != null && medianHistoricalBandwidth > 0.0 &&
+                    medianHistoricalBandwidth < SQUEEZE_BANDWIDTH_THRESHOLD ->
+                    // Low-volatility assets (e.g. BTC) must compress relative to their own baseline
+                    bollBandwidth <= min(SQUEEZE_BANDWIDTH_THRESHOLD, medianHistoricalBandwidth * 0.78)
+                else -> bollBandwidth <= SQUEEZE_BANDWIDTH_THRESHOLD
             }
             if (isSqueeze) {
                 return MarketRegime.SQUEEZE_BREAKOUT
@@ -429,9 +497,14 @@ internal object TradingConfluenceSetupBuilder {
     ): List<ConfluenceSmartAlert> {
         val alerts = mutableListOf<ConfluenceSmartAlert>()
 
-        val stretchedUp = tech.rsiValue >= 71.0 &&
-            ((tech.bollPctB != null && tech.bollPctB >= 0.88) ||
-                (tech.vwapDistancePct != null && tech.vwapDistancePct >= 2.2))
+        val doubleBandBreakUp = tech.bollUpper != null && tech.keltnerUpper != null &&
+            tech.spotPrice > tech.bollUpper && tech.spotPrice > tech.keltnerUpper &&
+            tech.rsiValue >= 68.0
+        val stretchedUp = doubleBandBreakUp || (
+            tech.rsiValue >= 71.0 &&
+                ((tech.bollPctB != null && tech.bollPctB >= 0.88) ||
+                    (tech.vwapDistancePct != null && tech.vwapDistancePct >= 2.2))
+            )
         val pinnedUnderWall = orderBookWalls?.strongestAskWall?.let { wall ->
             abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE
         } == true
@@ -439,9 +512,14 @@ internal object TradingConfluenceSetupBuilder {
             alerts.add(ConfluenceSmartAlert.OVEREXTENDED_BUY)
         }
 
-        val stretchedDown = tech.rsiValue <= 29.0 &&
-            ((tech.bollPctB != null && tech.bollPctB <= 0.12) ||
-                (tech.vwapDistancePct != null && tech.vwapDistancePct <= -2.2))
+        val doubleBandBreakDown = tech.bollLower != null && tech.keltnerLower != null &&
+            tech.spotPrice < tech.bollLower && tech.spotPrice < tech.keltnerLower &&
+            tech.rsiValue <= 32.0
+        val stretchedDown = doubleBandBreakDown || (
+            tech.rsiValue <= 29.0 &&
+                ((tech.bollPctB != null && tech.bollPctB <= 0.12) ||
+                    (tech.vwapDistancePct != null && tech.vwapDistancePct <= -2.2))
+            )
         val pinnedAboveWall = orderBookWalls?.strongestBidWall?.let { wall ->
             abs(wall.distancePercentFromSpot) <= 0.85 && wall.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE
         } == true
@@ -568,20 +646,62 @@ internal object TradingConfluenceSetupBuilder {
         return (tech.atrPercent * atrMultiple).coerceIn(minPct, maxPct) / 100.0
     }
 
+    private fun adaptiveMinCandidateGap(tech: TechnicalContextSnapshot): Double {
+        return (tech.atrPercent * 0.30 / 100.0).coerceIn(0.0015, 0.0022)
+    }
+
+    private fun adaptiveMinPullbackGap(tech: TechnicalContextSnapshot): Double {
+        return (tech.atrPercent * 0.45 / 100.0).coerceIn(0.0020, 0.0045)
+    }
+
+    internal fun isNearFibonacciGoldenZone(
+        price: Double,
+        tech: TechnicalContextSnapshot,
+        spot: Double
+    ): Boolean {
+        val low = tech.fibGoldenZoneLow ?: return false
+        val high = tech.fibGoldenZoneHigh ?: return false
+        if (!price.isFinite() || spot <= 0.0 || low <= 0.0 || high < low) return false
+        val tolerance = spot * FIB_GOLDEN_ZONE_TOLERANCE_PCT
+        return price >= (low - tolerance) && price <= (high + tolerance)
+    }
+
+    private fun selectPreferredTechnicalCandidate(
+        spot: Double,
+        techCandidates: List<AnchoredLevel>,
+        tech: TechnicalContextSnapshot
+    ): AnchoredLevel? {
+        if (techCandidates.isEmpty() || spot <= 0.0) return null
+        return techCandidates.minByOrNull { candidate ->
+            val distancePct = abs(spot - candidate.price) / spot
+            val fibBonus = if (isNearFibonacciGoldenZone(candidate.price, tech, spot)) {
+                FIB_CONFLUENCE_RANK_BONUS_PCT
+            } else {
+                0.0
+            }
+            distancePct - fibBonus
+        }
+    }
+
     private fun resolveSupportLevel(
         spot: Double,
         tech: TechnicalContextSnapshot,
         walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
         val maxWallDist = adaptiveIntradayMaxDist(tech)
+        val minCandidateGap = adaptiveMinCandidateGap(tech)
+        val upperCandidateBound = spot * (1.0 - minCandidateGap)
         val minAllowedPrice = spot * (1.0 - maxWallDist)
         val maxTechPrice = spot * (1.0 - maxWallDist * 1.15)
+        val isBullishTrendRegime =
+            tech.marketRegime == MarketRegime.TRENDING_UP ||
+                tech.marketRegime == MarketRegime.SQUEEZE_BREAKOUT
         val candidates = mutableListOf<AnchoredLevel>()
 
         walls?.strongestBidWall
             ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
             ?.let { w ->
-                if (w.price > 0.0 && w.price < spot * 0.998 && w.price >= minAllowedPrice) {
+                if (w.price > 0.0 && w.price < upperCandidateBound && w.price >= minAllowedPrice) {
                     candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
                 }
             }
@@ -589,33 +709,61 @@ internal object TradingConfluenceSetupBuilder {
             ?.asSequence()
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
-            ?.filter { it > 0.0 && it < spot * 0.998 && it >= minAllowedPrice }
+            ?.filter { it > 0.0 && it < upperCandidateBound && it >= minAllowedPrice }
             ?.maxOrNull()
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
-        tech.vwapPrice?.takeIf { it < spot * 0.998 && it >= maxTechPrice }?.let {
+        tech.vwapPrice?.takeIf { it < upperCandidateBound && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
         }
-        tech.emaLong.takeIf { it > 0.0 && it < spot * 0.998 && it >= maxTechPrice }?.let {
+        tech.emaLong.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_BAND))
         }
-        tech.bollLower?.takeIf { it > 0.0 && it < spot * 0.998 && it >= maxTechPrice }?.let {
+        tech.bollLower?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
+        }
+
+        if (isBullishTrendRegime) {
+            tech.emaShort.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_FAST))
+            }
+            tech.keltnerMiddle?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
+            tech.keltnerLower?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
+            tech.bollMiddle?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
+            }
+        } else {
+            tech.vwapLower?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
+            }
+            tech.keltnerLower?.takeIf { it > 0.0 && it < upperCandidateBound && it >= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
         }
 
         val bestOb = candidates
             .filter { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
             .maxByOrNull { it.price }
         if (bestOb != null) {
-            val nearbyTech = candidates.firstOrNull {
+            val nearbyTechs = candidates.filter {
                 it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL &&
                     abs(it.price - bestOb.price) / spot <= 0.008
             }
+            val nearbyTech = nearbyTechs.firstOrNull { isNearFibonacciGoldenZone(it.price, tech, spot) }
+                ?: nearbyTechs.firstOrNull()
             val blended = if (nearbyTech != null) (bestOb.price + nearbyTech.price) / 2.0 else bestOb.price
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
-        val bestTech = candidates.maxByOrNull { it.price }
+        val bestTech = selectPreferredTechnicalCandidate(
+            spot = spot,
+            techCandidates = candidates.filter { it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL },
+            tech = tech
+        )
         if (bestTech != null) return bestTech
 
         val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
@@ -628,14 +776,19 @@ internal object TradingConfluenceSetupBuilder {
         walls: OrderBookWhaleWalls?
     ): AnchoredLevel {
         val maxWallDist = adaptiveIntradayMaxDist(tech)
+        val minCandidateGap = adaptiveMinCandidateGap(tech)
+        val lowerCandidateBound = spot * (1.0 + minCandidateGap)
         val maxAllowedPrice = spot * (1.0 + maxWallDist)
         val maxTechPrice = spot * (1.0 + maxWallDist * 1.15)
+        val isBearishTrendRegime =
+            tech.marketRegime == MarketRegime.TRENDING_DOWN ||
+                tech.marketRegime == MarketRegime.SQUEEZE_BREAKOUT
         val candidates = mutableListOf<AnchoredLevel>()
 
         walls?.strongestAskWall
             ?.takeIf { it.medianMultiple >= ANOMALOUS_WALL_MIN_MULTIPLE }
             ?.let { w ->
-                if (w.price > spot * 1.002 && w.price <= maxAllowedPrice) {
+                if (w.price > lowerCandidateBound && w.price <= maxAllowedPrice) {
                     candidates.add(AnchoredLevel(w.price, EntrySetupAnchor.ORDER_BOOK_WALL))
                 }
             }
@@ -643,33 +796,61 @@ internal object TradingConfluenceSetupBuilder {
             ?.asSequence()
             ?.filter { it.isWhaleWall }
             ?.map { it.price }
-            ?.filter { it > spot * 1.002 && it <= maxAllowedPrice }
+            ?.filter { it > lowerCandidateBound && it <= maxAllowedPrice }
             ?.minOrNull()
             ?.let { candidates.add(AnchoredLevel(it, EntrySetupAnchor.ORDER_BOOK_WALL)) }
 
-        tech.vwapPrice?.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
+        tech.vwapPrice?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
         }
-        tech.emaLong.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
+        tech.emaLong.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_BAND))
         }
-        tech.bollUpper?.takeIf { it > spot * 1.002 && it <= maxTechPrice }?.let {
+        tech.bollUpper?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
             candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
+        }
+
+        if (isBearishTrendRegime) {
+            tech.emaShort.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.EMA_FAST))
+            }
+            tech.keltnerMiddle?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
+            tech.keltnerUpper?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
+            tech.bollMiddle?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.BOLLINGER_BAND))
+            }
+        } else {
+            tech.vwapUpper?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.VWAP))
+            }
+            tech.keltnerUpper?.takeIf { it > lowerCandidateBound && it <= maxTechPrice }?.let {
+                candidates.add(AnchoredLevel(it, EntrySetupAnchor.KELTNER_CHANNEL))
+            }
         }
 
         val bestOb = candidates
             .filter { it.anchor == EntrySetupAnchor.ORDER_BOOK_WALL }
             .minByOrNull { it.price }
         if (bestOb != null) {
-            val nearbyTech = candidates.firstOrNull {
+            val nearbyTechs = candidates.filter {
                 it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL &&
                     abs(it.price - bestOb.price) / spot <= 0.008
             }
+            val nearbyTech = nearbyTechs.firstOrNull { isNearFibonacciGoldenZone(it.price, tech, spot) }
+                ?: nearbyTechs.firstOrNull()
             val blended = if (nearbyTech != null) (bestOb.price + nearbyTech.price) / 2.0 else bestOb.price
             return AnchoredLevel(blended, EntrySetupAnchor.ORDER_BOOK_WALL)
         }
 
-        val bestTech = candidates.minByOrNull { it.price }
+        val bestTech = selectPreferredTechnicalCandidate(
+            spot = spot,
+            techCandidates = candidates.filter { it.anchor != EntrySetupAnchor.ORDER_BOOK_WALL },
+            tech = tech
+        )
         if (bestTech != null) return bestTech
 
         val atrOffset = (tech.atrValue * 0.65).coerceIn(spot * 0.004, spot * maxWallDist)
@@ -760,7 +941,8 @@ internal object TradingConfluenceSetupBuilder {
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_BUY in smartAlerts
         val hasSpoofing = ConfluenceSmartAlert.SPOOFING_RISK in smartAlerts
 
-        val pullbackCenter = min(support.price, spot * 0.996)
+        val minPullbackGap = adaptiveMinPullbackGap(tech)
+        val pullbackCenter = min(support.price, spot * (1.0 - minPullbackGap))
         val pullbackLow = (pullbackCenter - bandHalf).coerceAtLeast(spot * 0.80)
         val pullbackHigh = min(pullbackCenter + bandHalf, spot * 0.999).coerceAtLeast(pullbackLow)
         val pullbackTrigger = (pullbackLow + pullbackHigh) / 2.0
@@ -901,7 +1083,8 @@ internal object TradingConfluenceSetupBuilder {
         val isOverextended = ConfluenceSmartAlert.OVEREXTENDED_SELL in smartAlerts
         val hasShortTrap = ConfluenceSmartAlert.SHORT_TRAP_RISK in smartAlerts
 
-        val rallyCenter = max(resistance.price, spot * 1.004)
+        val minPullbackGap = adaptiveMinPullbackGap(tech)
+        val rallyCenter = max(resistance.price, spot * (1.0 + minPullbackGap))
         val rallyLow = max(rallyCenter - bandHalf, spot * 1.001)
         val rallyHigh = (rallyCenter + bandHalf).coerceAtLeast(rallyLow)
         val rallyTrigger = (rallyLow + rallyHigh) / 2.0

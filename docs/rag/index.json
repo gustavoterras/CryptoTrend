@@ -723,6 +723,10 @@
         "ema",
         "boll",
         "bollinger",
+        "keltner",
+        "kc",
+        "fibonacci",
+        "fib",
         "vwap",
         "vol",
         "volume",
@@ -738,8 +742,8 @@
       "triggers": [
         "editing LineChartCompose, BarChartCompose, ChartIndicatorControls, ChartLiquidityWallsRenderer, or ChartTradeMarkerOverlay"
       ],
-      "summary": "Documents Line and Candlestick charts, persisted technical indicators (MA/EMA/BOLL/VWAP/VOL/RSI), portfolio trade markers, liquidity walls, and SimBot overlay rules.",
-      "last_verified": "2026-12-21",
+      "summary": "Documents Line and Candlestick charts, persisted technical indicators (MA/EMA/BOLL/KC/FIB/VWAP/VOL/RSI), portfolio trade markers, liquidity walls, and SimBot overlay rules.",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/LineChartCompose.kt",
         "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/BarChartCompose.kt",
@@ -753,7 +757,7 @@
         "know-simbot",
         "know-onchain-whales"
       ],
-      "content_hash": "afbbd7ce55c8d015",
+      "content_hash": "cefbc57ea7c8fb17",
       "sections": [
         {
           "heading": "Chart Modes & Timeframes (`DetailActivityCompose`)",
@@ -769,7 +773,7 @@
           "level": 2,
           "start_line": 27,
           "end_line": 38,
-          "char_count": 814
+          "char_count": 873
         },
         {
           "heading": "Overlays Drawn on Top of Price Charts",
@@ -1122,17 +1126,24 @@
         "confluence",
         "score",
         "privacy",
-        "zero-retention"
+        "zero-retention",
+        "keltner",
+        "fibonacci",
+        "ttm_squeeze",
+        "golden_zone",
+        "pullback",
+        "ema_fast"
       ],
       "triggers": [
         "editing whale radar, exchange flow, Order Book, liquidity walls, confluence score, or on-chain wallet clients"
       ],
-      "summary": "Covers Mempool/Blockscout/Solana on-chain clients, zero-retention wallet privacy, WhaleOrderBookAnalyzer, KnownWhaleRegistry, and TradingConfluenceCalculator (-100..+100).",
-      "last_verified": "2026-12-21",
+      "summary": "Covers Mempool/Blockscout/Solana on-chain clients, zero-retention wallet privacy, WhaleOrderBookAnalyzer, KnownWhaleRegistry, TradingConfluenceCalculator (-100..+100), TTM Squeeze, Fibonacci Golden Zone confluence, and regime-aware pullback anchors.",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "data/onchain/src/main/java/br/com/terras/app/onchain/repository/OnChainPortfolioRepository.kt",
         "data/onchain/src/main/java/br/com/terras/app/onchain/repository/WhaleActivityRepository.kt",
         "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceCalculator.kt",
+        "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceSetupBuilder.kt",
         "data/market/src/main/java/br/com/terras/app/market/analysis/WhaleOrderBookAnalyzer.kt"
       ],
       "related_ids": [
@@ -1141,7 +1152,7 @@
         "know-simbot",
         "know-alerts-work"
       ],
-      "content_hash": "559cc124f2af6e3d",
+      "content_hash": "d5a24efaf2d5e8d4",
       "sections": [
         {
           "heading": "Direct Blockchain Clients (`:data:onchain`)",
@@ -1164,15 +1175,15 @@
           "anchor": "multi-pillar-confluence-signal-datamarket",
           "level": 2,
           "start_line": 31,
-          "end_line": 39,
-          "char_count": 1138
+          "end_line": 52,
+          "char_count": 3607
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 40,
-          "end_line": 43,
+          "start_line": 53,
+          "end_line": 56,
           "char_count": 174
         }
       ]
@@ -1952,7 +1963,7 @@
         "auditing compliance across SimBot layers before completing a task"
       ],
       "summary": "Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M14), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.",
-      "last_verified": "2026-12-23",
+      "last_verified": "2026-12-28",
       "source_of_truth": [
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt",
         "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt",
@@ -1968,54 +1979,54 @@
         "chk-build-tests",
         "chk-android-review"
       ],
-      "content_hash": "57bf6288de2d80e2",
+      "content_hash": "a32965f27d25372e",
       "sections": [
         {
           "heading": "Layer 1 — Signal & Setup Generation (`:data:market`)",
           "anchor": "layer-1-signal-setup-generation-datamarket",
           "level": 2,
           "start_line": 18,
-          "end_line": 23,
-          "char_count": 789
+          "end_line": 26,
+          "char_count": 1766
         },
         {
           "heading": "Layer 2 — Pure Engine Rules (`SimBotModels` & `SimBotEngine`)",
           "anchor": "layer-2-pure-engine-rules-simbotmodels-simbotengine",
           "level": 2,
-          "start_line": 24,
-          "end_line": 31,
+          "start_line": 27,
+          "end_line": 34,
           "char_count": 2040
         },
         {
           "heading": "Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)",
           "anchor": "layer-3-real-time-orchestrator-simbotmarketcoordinator-simbotsessionmanager",
           "level": 2,
-          "start_line": 32,
-          "end_line": 37,
+          "start_line": 35,
+          "end_line": 40,
           "char_count": 743
         },
         {
           "heading": "Layer 4 — Telemetry, Docs & End-to-End Verification",
           "anchor": "layer-4-telemetry-docs-end-to-end-verification",
           "level": 2,
-          "start_line": 38,
-          "end_line": 42,
+          "start_line": 41,
+          "end_line": 45,
           "char_count": 664
         },
         {
           "heading": "Layer 5 — Real-Exchange & Market Compliance (`ExchangeExecutionGateway`)",
           "anchor": "layer-5-real-exchange-market-compliance-exchangeexecutiongateway",
           "level": 2,
-          "start_line": 43,
-          "end_line": 50,
+          "start_line": 46,
+          "end_line": 53,
           "char_count": 1369
         },
         {
           "heading": "See Also",
           "anchor": "see-also",
           "level": 2,
-          "start_line": 51,
-          "end_line": 56,
+          "start_line": 54,
+          "end_line": 59,
           "char_count": 405
         }
       ]

@@ -7,7 +7,7 @@ modules: [":data:market", ":feature:simbot", ":feature:coins", ":feature:portfol
 keywords: [simbot, compliance, audit, invariants, breakout, pullback, market_momentum, htf, hysteresis, net_rr, cooldown, calibration, glossary]
 triggers: ["modifying any SimBot rule, threshold, or lifecycle handler", "changing TradingConfluenceSetupBuilder or TradingConfluenceCalculator", "auditing compliance across SimBot layers before completing a task"]
 summary: Mandatory cross-layer compliance checklist verifying signal generation, pure SimBotEngine rules (M0-M14), SimBotSessionManager real-time orchestration, report exports, docs, and end-to-end invariant tests.
-last_verified: 2026-12-23
+last_verified: 2026-12-28
 source_of_truth: ["feature/simbot/src/main/java/br/com/terras/app/simbot/domain/SimBotEngine.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/domain/ExchangeExecutionGateway.kt", "feature/simbot/src/main/java/br/com/terras/app/simbot/session/SimBotSessionManager.kt", "data/market/src/main/java/br/com/terras/app/market/analysis/TradingConfluenceSetupBuilder.kt", "docs/simbot-calibration-log.md"]
 related_ids: ["rule-inputs-simbot", "know-simbot", "know-simbot-exchange-readiness", "wf-simbot-report", "chk-build-tests", "chk-android-review"]
 ---
@@ -18,7 +18,10 @@ Run this cross-layer audit **before finishing any change** that touches `:data:m
 
 ## Layer 1 — Signal & Setup Generation (`:data:market`)
 - [ ] `TradingConfluenceSetupBuilder.evaluateHigherTimeframeTrend` resamples confirmed `15m` candles (`>= 24h`) into `1h` `higherTimeframeTrend` (`BULLISH` / `BEARISH` / `NEUTRAL`) with zero extra network calls (`M7`).
-- [ ] `CONSERVATIVE_PULLBACK` entry zones stay strictly away from live spot (`pullbackHigh <= spot * 0.999` for LONG, `rallyLow >= spot * 1.001` for SHORT) so limit orders never false-fill at arming time (`M10`).
+- [ ] `CONSERVATIVE_PULLBACK` entry zones stay strictly away from live spot (`pullbackHigh <= spot * 0.999` for LONG, `rallyLow >= spot * 1.001` for SHORT) so limit orders never false-fill at arming time (`M10`), using ATR-proportional gaps (`adaptiveMinCandidateGap` `[0.15%, 0.22%]`, `adaptiveMinPullbackGap` `[0.20%, 0.45%]`).
+- [ ] Regime-aware pullback anchors unlock `EMA_FAST`, `KELTNER_CHANNEL`, and `bollMiddle` in trending/squeeze regimes while keeping `RANGING`/counter-trend conservative (no POC / Volume Profile); `EMA_FAST`, `KELTNER_CHANNEL`, and trend-mode `bollMiddle` do not falsely clamp `TP1`.
+- [ ] `detectMarketRegime` uses **TTM Squeeze** (`bollUpper <= keltnerUpper && bollLower >= keltnerLower`) when Keltner bounds exist (bandwidth heuristic as fallback only), and `detectOverextendedAlerts` flags double-band breaks outside both Bollinger and Keltner with `RSI >= 68` / `<= 32`.
+- [ ] Fibonacci Golden Zone (`0.382–0.618`, `±0.10%` tolerance) acts strictly as confluence: `0.25%` anchor ranking bonus + `±5.0` score reinforcement only when `|score| >= 12.0` and `marketRegime` is aligned (`TRENDING_UP` / `TRENDING_DOWN`) — never a standalone directional signal.
 - [ ] `BREAKOUT_MOMENTUM` triggers sit beyond spot (`>= spot * 1.004` LONG / `<= spot * 0.996` SHORT) with structural stops `>= 0.80%` from `breakTrigger` (`M5`/`M9`).
 - [ ] Hard barriers (`ORDER_BOOK_WALL`, `RANGING` Bollinger) clamp `TP1` and downgrade setups with net R:R `< 1.10` to `WAIT` (`M8`).
 

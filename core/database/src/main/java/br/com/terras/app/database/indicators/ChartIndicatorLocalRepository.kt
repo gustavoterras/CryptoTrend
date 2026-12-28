@@ -12,6 +12,8 @@ data class SavedChartIndicatorSetup(
     val isVolumeEnabled: Boolean = false,
     val isRsiEnabled: Boolean = false,
     val isWallsEnabled: Boolean = false,
+    val isKeltnerEnabled: Boolean = false,
+    val isFibonacciEnabled: Boolean = false,
     val configJson: String = ""
 )
 
@@ -83,6 +85,8 @@ class RoomChartIndicatorLocalRepository @Inject constructor(
                 isVolumeEnabled = entity.isVolumeEnabled,
                 isRsiEnabled = entity.isRsiEnabled,
                 isWallsEnabled = entity.isWallsEnabled,
+                isKeltnerEnabled = entity.isKeltnerEnabled,
+                isFibonacciEnabled = entity.isFibonacciEnabled,
                 configJson = entity.configJson
             ),
             activeProfileId = entity.activeProfileId
@@ -98,6 +102,8 @@ class RoomChartIndicatorLocalRepository @Inject constructor(
                 isVolumeEnabled = state.setup.isVolumeEnabled,
                 isRsiEnabled = state.setup.isRsiEnabled,
                 isWallsEnabled = state.setup.isWallsEnabled,
+                isKeltnerEnabled = state.setup.isKeltnerEnabled,
+                isFibonacciEnabled = state.setup.isFibonacciEnabled,
                 configJson = state.setup.configJson,
                 activeProfileId = state.activeProfileId,
                 updatedAtMillis = System.currentTimeMillis()
@@ -124,6 +130,8 @@ class RoomChartIndicatorLocalRepository @Inject constructor(
                 isVolumeEnabled = setup.isVolumeEnabled,
                 isRsiEnabled = setup.isRsiEnabled,
                 isWallsEnabled = setup.isWallsEnabled,
+                isKeltnerEnabled = setup.isKeltnerEnabled,
+                isFibonacciEnabled = setup.isFibonacciEnabled,
                 configJson = setup.configJson,
                 createdAtMillis = now,
                 updatedAtMillis = now
@@ -158,6 +166,8 @@ class RoomChartIndicatorLocalRepository @Inject constructor(
             isVolumeEnabled = setup.isVolumeEnabled,
             isRsiEnabled = setup.isRsiEnabled,
             isWallsEnabled = setup.isWallsEnabled,
+            isKeltnerEnabled = setup.isKeltnerEnabled,
+            isFibonacciEnabled = setup.isFibonacciEnabled,
             configJson = setup.configJson,
             updatedAtMillis = now
         )
@@ -198,6 +208,8 @@ class RoomChartIndicatorLocalRepository @Inject constructor(
                 isVolumeEnabled = isVolumeEnabled,
                 isRsiEnabled = isRsiEnabled,
                 isWallsEnabled = isWallsEnabled,
+                isKeltnerEnabled = isKeltnerEnabled,
+                isFibonacciEnabled = isFibonacciEnabled,
                 configJson = configJson
             ),
             createdAtMillis = createdAtMillis,

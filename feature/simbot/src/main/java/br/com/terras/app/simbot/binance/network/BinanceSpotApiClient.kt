@@ -145,6 +145,30 @@ class BinanceSpotApiClient @Inject constructor(
         return json.decodeFromString(body)
     }
 
+    suspend fun getTickerPrice(symbol: String): BinanceTickerPriceResponse {
+        val safeSymbol = symbol.trim().uppercase()
+        require(safeSymbol.matches(SYMBOL_REGEX)) { "Invalid Binance symbol format" }
+        val body = executePublicGet("/api/v3/ticker/price", listOf("symbol" to safeSymbol))
+        return json.decodeFromString(body)
+    }
+
+    suspend fun getMyTradesForOrder(
+        credentials: BinanceCredentials,
+        symbol: String,
+        orderId: Long
+    ): List<BinanceMyTradeDto> {
+        val body = executeSignedRequest(
+            method = HttpMethodKind.GET,
+            path = "/api/v3/myTrades",
+            params = listOf(
+                "symbol" to symbol,
+                "orderId" to orderId.toString()
+            ),
+            credentials = credentials
+        )
+        return json.decodeFromString(body)
+    }
+
     suspend fun queryOrderByClientId(
         credentials: BinanceCredentials,
         symbol: String,

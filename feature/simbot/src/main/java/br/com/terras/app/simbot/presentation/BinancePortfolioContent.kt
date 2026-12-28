@@ -195,6 +195,53 @@ fun BinancePortfolioContent(
         BinanceAssetFilter.filterOrdersBySymbols(snapshot?.openOrders.orEmpty(), relevantSymbols)
     }
 
+    val ordersAllocationValue = remember(lockedUsdt, freeUsdt, filteredOpenOrders, activeTrades, activeQuoteSymbol) {
+        val quoteUpper = activeQuoteSymbol.uppercase(Locale.US)
+        val openBuyNotional = filteredOpenOrders
+            .filter {
+                it.side.equals("BUY", ignoreCase = true) &&
+                    it.symbol.uppercase(Locale.US).endsWith(quoteUpper)
+            }
+            .sumOf { order ->
+                val orig = order.origQty.toDoubleOrNull() ?: 0.0
+                val executed = order.executedQty.toDoubleOrNull() ?: 0.0
+                val price = order.price.toDoubleOrNull() ?: 0.0
+                ((orig - executed).coerceAtLeast(0.0) * price).coerceAtLeast(0.0)
+            }
+        val exchangeOpenArmedReserved = activeTrades
+            .filter {
+                it.status == SimTradeStatus.ARMED &&
+                    it.syncStatus.equals("EXCHANGE_OPEN", ignoreCase = true)
+            }
+            .sumOf { trade ->
+                when {
+                    trade.reservedMarginUsd > 0.0 -> trade.reservedMarginUsd
+                    trade.initialQuantity > 0.0 && trade.entryTriggerPrice > 0.0 ->
+                        trade.initialQuantity * trade.entryTriggerPrice
+                    else -> 0.0
+                }.coerceAtLeast(0.0)
+            }
+        val localArmedReserved = activeTrades
+            .filter {
+                it.status == SimTradeStatus.ARMED &&
+                    it.exchangeOrderId.isNullOrBlank() &&
+                    !it.syncStatus.equals("EXCHANGE_OPEN", ignoreCase = true)
+            }
+            .sumOf { trade ->
+                when {
+                    trade.reservedMarginUsd > 0.0 -> trade.reservedMarginUsd
+                    trade.initialQuantity > 0.0 && trade.entryTriggerPrice > 0.0 ->
+                        trade.initialQuantity * trade.entryTriggerPrice
+                    else -> 0.0
+                }.coerceAtLeast(0.0)
+            }
+        val exchangeLocked = maxOf(lockedUsdt, openBuyNotional, exchangeOpenArmedReserved)
+        val extraExchangeLocked = (exchangeLocked - lockedUsdt).coerceAtLeast(0.0)
+        val freeAfterExtraExchange = (freeUsdt - extraExchangeLocked).coerceAtLeast(0.0)
+        val localSlice = localArmedReserved.coerceAtMost(freeAfterExtraExchange)
+        (exchangeLocked + localSlice).coerceAtLeast(0.0)
+    }
+
     val assetsLabel = stringResource(R.string.simbot_subtab_assets)
     val ordersLabel = stringResource(R.string.simbot_subtab_orders)
     val evolutionLabel = stringResource(R.string.simbot_subtab_evolution)
@@ -270,6 +317,7 @@ fun BinancePortfolioContent(
                     BinanceAllocationSection(
                         freeUsdt = freeUsdt,
                         lockedUsdt = lockedUsdt,
+                        ordersValue = ordersAllocationValue,
                         quoteSymbol = activeQuoteSymbol,
                         openPositions = openPositions,
                         livePricesByCoin = livePricesByCoin,
@@ -712,6 +760,7 @@ private fun BinanceMetricInlineRow(
 private fun BinanceAllocationSection(
     freeUsdt: Double,
     lockedUsdt: Double,
+    ordersValue: Double,
     quoteSymbol: String,
     openPositions: List<SimulatedTrade>,
     livePricesByCoin: Map<String, Double>,
@@ -730,6 +779,7 @@ private fun BinanceAllocationSection(
     val slices = remember(
         freeUsdt,
         lockedUsdt,
+        ordersValue,
         openPositions,
         livePricesByCoin,
         totalEquity,
@@ -761,7 +811,9 @@ private fun BinanceAllocationSection(
             .sortedByDescending { it.third }
 
         val assetSum = grouped.sumOf { it.third }
-        val denominator = (assetSum + lockedUsdt + freeUsdt).coerceAtLeast(safeTotal)
+        val nonExchangeOrders = (ordersValue - lockedUsdt).coerceAtLeast(0.0)
+        val cashSliceValue = (freeUsdt - nonExchangeOrders).coerceAtLeast(0.0)
+        val denominator = (assetSum + ordersValue + cashSliceValue).coerceAtLeast(safeTotal)
 
         grouped.take(5).forEachIndexed { idx, (coinId, sample, value) ->
             val pct = (value / denominator) * 100.0
@@ -777,35 +829,35 @@ private fun BinanceAllocationSection(
             )
         }
 
-        if (lockedUsdt > 0.01) {
-            val pct = (lockedUsdt / denominator) * 100.0
+        if (ordersValue > 0.01) {
+            val pct = (ordersValue / denominator) * 100.0
             built += AllocationSlice(
                 id = BINANCE_ORDERS_SLICE_ID,
                 symbol = ordersSymbol,
                 label = ordersLabel,
-                valueText = formatUsd(lockedUsdt, displayCurrency),
+                valueText = formatUsd(ordersValue, displayCurrency),
                 percentage = pct.toFloat(),
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = ordersSliceColor,
-                rawValue = displayCurrency.convertFromUsd(lockedUsdt)
+                rawValue = displayCurrency.convertFromUsd(ordersValue)
             )
         }
 
-        if (freeUsdt > 0.01 || built.isEmpty()) {
-            val pct = if (built.isEmpty() && freeUsdt <= 0.01) {
+        if (cashSliceValue > 0.01 || built.isEmpty()) {
+            val pct = if (built.isEmpty() && cashSliceValue <= 0.01) {
                 100.0
             } else {
-                (freeUsdt / denominator) * 100.0
+                (cashSliceValue / denominator) * 100.0
             }
             built += AllocationSlice(
                 id = BINANCE_CASH_SLICE_ID,
                 symbol = cashSymbol,
                 label = cashLabel,
-                valueText = formatUsd(freeUsdt, displayCurrency),
+                valueText = formatUsd(cashSliceValue, displayCurrency),
                 percentage = pct.toFloat(),
                 percentageText = String.format(Locale.US, "%.1f%%", pct),
                 color = palette.last(),
-                rawValue = displayCurrency.convertFromUsd(freeUsdt)
+                rawValue = displayCurrency.convertFromUsd(cashSliceValue)
             )
         }
         built

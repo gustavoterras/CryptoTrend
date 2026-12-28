@@ -86,6 +86,7 @@ import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.common.formatAxisMoney
+import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.common.formatPercentage
 import br.com.terras.app.common.toChartAxisTime
@@ -367,6 +368,8 @@ fun BarChartCompose(
     candlesOverride: List<CandlePoint>? = null,
     indicatorOverlay: ChartIndicatorOverlayData? = null,
     vwapOverlay: ChartIndicatorOverlayData? = null,
+    keltnerOverlay: ChartIndicatorOverlayData? = null,
+    fibonacciOverlay: br.com.terras.app.coins.detail.domain.ChartFibonacciOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
@@ -508,6 +511,47 @@ fun BarChartCompose(
         }
     }
 
+    var displayedKeltnerOverlay by remember { mutableStateOf(keltnerOverlay) }
+    if (keltnerOverlay != null) displayedKeltnerOverlay = keltnerOverlay
+    val keltnerRevealAnim = remember { Animatable(if (keltnerOverlay != null) 1f else 0f) }
+    LaunchedEffect(
+        keltnerOverlay?.lines?.map { "${it.label}:${it.colorHex}" },
+        keltnerOverlay?.bandUpper != null,
+        keltnerOverlay != null
+    ) {
+        if (keltnerOverlay != null) {
+            keltnerRevealAnim.snapTo(0f)
+            keltnerRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+            )
+        } else {
+            keltnerRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            displayedKeltnerOverlay = null
+        }
+    }
+
+    var displayedFibOverlay by remember { mutableStateOf(fibonacciOverlay) }
+    if (fibonacciOverlay != null) displayedFibOverlay = fibonacciOverlay
+    val fibRevealAnim = remember { Animatable(if (fibonacciOverlay != null) 1f else 0f) }
+    LaunchedEffect(fibonacciOverlay != null) {
+        if (fibonacciOverlay != null) {
+            fibRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            )
+        } else {
+            fibRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+            displayedFibOverlay = null
+        }
+    }
+
     var displayedVolumeOverlay by remember { mutableStateOf(volumeOverlay) }
     if (volumeOverlay != null) displayedVolumeOverlay = volumeOverlay
     val isVolumeTargetActive = volumeOverlay != null && volumeOverlay.volumes.isNotEmpty()
@@ -542,6 +586,7 @@ fun BarChartCompose(
     val rawCandlesMax = remember(candles) { candles.maxOf { it.high } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
     val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
+    val keltnerOverallBounds = remember(keltnerOverlay) { keltnerOverlay?.overallMinMax() }
     val wallsOverallBounds = remember(wallsOverlay) {
         val minW = wallsOverlay?.minWallPrice
         val maxW = wallsOverlay?.maxWallPrice
@@ -552,19 +597,21 @@ fun BarChartCompose(
             null
         }
     }
-    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
+    val allCandlesMin = remember(rawCandlesMin, overlayOverallBounds, vwapOverallBounds, keltnerOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             rawCandlesMin,
             overlayOverallBounds?.first,
             vwapOverallBounds?.first,
+            keltnerOverallBounds?.first,
             wallsOverallBounds?.first
         ).min()
     }
-    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
+    val allCandlesMax = remember(rawCandlesMax, overlayOverallBounds, vwapOverallBounds, keltnerOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             rawCandlesMax,
             overlayOverallBounds?.second,
             vwapOverallBounds?.second,
+            keltnerOverallBounds?.second,
             wallsOverallBounds?.second
         ).max()
     }
@@ -756,16 +803,21 @@ fun BarChartCompose(
     val visibleVwapBounds = remember(vwapOverlay, visibleCandleRange) {
         vwapOverlay?.minMaxInRange(visibleCandleRange.first, visibleCandleRange.last)
     }
+    val visibleKeltnerBounds = remember(keltnerOverlay, visibleCandleRange) {
+        keltnerOverlay?.minMaxInRange(visibleCandleRange.first, visibleCandleRange.last)
+    }
     val visibleMinForScale = listOfNotNull(
         overallMin,
         visibleOverlayBounds?.first,
         visibleVwapBounds?.first,
+        visibleKeltnerBounds?.first,
         wallsOverallBounds?.first
     ).min()
     val visibleMaxForScale = listOfNotNull(
         overallMax,
         visibleOverlayBounds?.second,
         visibleVwapBounds?.second,
+        visibleKeltnerBounds?.second,
         wallsOverallBounds?.second
     ).max()
 
@@ -1120,6 +1172,44 @@ fun BarChartCompose(
                     )
                 }
 
+                val activeKeltnerOverlay = displayedKeltnerOverlay
+                val keltnerProgress = keltnerRevealAnim.value
+                val activeFibOverlay = displayedFibOverlay
+                val fibProgress = fibRevealAnim.value
+
+                if (activeFibOverlay != null && fibProgress > 0.01f) {
+                    drawFibonacciOverlay(
+                        fibData = activeFibOverlay,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        chartTopPx = paddingTop,
+                        chartBottomPx = chartBottom,
+                        isDark = isDark,
+                        textMeasurer = textMeasurer,
+                        priceFormatter = { (it * fxRate).formatLivePrice(priceLocale) },
+                        drawFill = true,
+                        drawLines = true,
+                        drawLabels = false,
+                        alpha = fibProgress
+                    )
+                }
+
+                if (activeKeltnerOverlay != null && keltnerProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeKeltnerOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        revealProgress = keltnerProgress,
+                        drawBandFill = true,
+                        drawLines = false
+                    )
+                }
+
                 if (activeVwapOverlay != null && vwapProgress > 0.01f) {
                     drawChartIndicatorOverlay(
                         overlayData = activeVwapOverlay,
@@ -1202,6 +1292,39 @@ fun BarChartCompose(
                         revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
+                    )
+                }
+
+                if (activeKeltnerOverlay != null && keltnerProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeKeltnerOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        revealProgress = keltnerProgress,
+                        drawBandFill = false,
+                        drawLines = true
+                    )
+                }
+
+                if (activeFibOverlay != null && fibProgress > 0.01f) {
+                    drawFibonacciOverlay(
+                        fibData = activeFibOverlay,
+                        indexToX = ::candleCenterX,
+                        priceToY = ::priceToY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        chartTopPx = paddingTop,
+                        chartBottomPx = chartBottom,
+                        isDark = isDark,
+                        textMeasurer = textMeasurer,
+                        priceFormatter = { (it * fxRate).formatLivePrice(priceLocale) },
+                        drawFill = false,
+                        drawLines = false,
+                        drawLabels = true,
+                        alpha = fibProgress
                     )
                 }
 

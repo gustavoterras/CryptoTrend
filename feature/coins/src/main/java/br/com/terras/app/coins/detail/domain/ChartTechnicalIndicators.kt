@@ -9,6 +9,8 @@ enum class ChartOverlayIndicator {
     EMA,
     BOLL,
     VWAP,
+    KELTNER,
+    FIBONACCI,
     VOL,
     RSI,
     WALLS
@@ -40,6 +42,20 @@ data class ChartIndicatorConfig(
     val vwapShowBands: Boolean = false,
     val vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
     val vwapBandColorHex: Long = COLOR_INDIGO,
+    val keltnerEmaPeriod: Int = DEFAULT_KELTNER_EMA_PERIOD,
+    val keltnerAtrPeriod: Int = DEFAULT_KELTNER_ATR_PERIOD,
+    val keltnerMultiplier: Double = DEFAULT_KELTNER_MULTIPLIER,
+    val keltnerShowFill: Boolean = true,
+    val keltnerUpperColorHex: Long = COLOR_TEAL,
+    val keltnerMiddleColorHex: Long = COLOR_TEAL_MID,
+    val keltnerLowerColorHex: Long = COLOR_TEAL,
+    val fibAutoRange: Boolean = true,
+    val fibLookbackCandles: Int = DEFAULT_FIB_LOOKBACK_CANDLES,
+    val fibShowGoldenZone: Boolean = true,
+    val fibShowLabels: Boolean = true,
+    val fibShowGuideLine: Boolean = true,
+    val fibLevels: List<Double> = DEFAULT_FIB_LEVELS,
+    val fibColorHex: Long = COLOR_AMBER,
     val wallZonePercents: List<Double> = DEFAULT_WALL_PERCENTS,
     val useCustomLineList: Boolean = false
 ) {
@@ -64,6 +80,19 @@ data class ChartIndicatorConfig(
     fun isVwapStdDevValid(): Boolean =
         vwapStdDevMultiplier.isFinite() &&
             vwapStdDevMultiplier in MIN_VWAP_STD_DEV..MAX_VWAP_STD_DEV
+
+    fun isKeltnerEmaPeriodValid(): Boolean = keltnerEmaPeriod in MIN_KELTNER_EMA_PERIOD..MAX_KELTNER_EMA_PERIOD
+
+    fun isKeltnerAtrPeriodValid(): Boolean = keltnerAtrPeriod in MIN_KELTNER_ATR_PERIOD..MAX_KELTNER_ATR_PERIOD
+
+    fun isKeltnerMultiplierValid(): Boolean =
+        keltnerMultiplier.isFinite() &&
+            keltnerMultiplier in MIN_KELTNER_MULTIPLIER..MAX_KELTNER_MULTIPLIER
+
+    fun isFibLookbackValid(): Boolean = fibLookbackCandles in MIN_FIB_LOOKBACK..MAX_FIB_LOOKBACK
+
+    fun areFibLevelsValid(): Boolean =
+        fibLevels.isNotEmpty() && fibLevels.all { it.isFinite() && it in 0.0..1.0 }
 
     fun areMaLinesValid(): Boolean =
         maLines.size in 1..MAX_INDICATOR_LINES &&
@@ -93,10 +122,14 @@ data class ChartIndicatorConfig(
     fun isValid(): Boolean {
         val bollValid = isBollPeriodValid() && isBollStdDevValid()
         val vwapValid = isVwapDaysValid() && isVwapStdDevValid()
+        val keltnerValid = isKeltnerEmaPeriodValid() && isKeltnerAtrPeriodValid() && isKeltnerMultiplierValid()
+        val fibValid = isFibLookbackValid() && areFibLevelsValid()
         val wallsValid = areWallPercentsValid()
         return if (useCustomLineList) {
             bollValid &&
                 vwapValid &&
+                keltnerValid &&
+                fibValid &&
                 wallsValid &&
                 areMaLinesValid() &&
                 areEmaLinesValid() &&
@@ -109,6 +142,8 @@ data class ChartIndicatorConfig(
                 isEmaLongValid() &&
                 bollValid &&
                 vwapValid &&
+                keltnerValid &&
+                fibValid &&
                 wallsValid &&
                 areMaLinesValid() &&
                 areEmaLinesValid() &&
@@ -130,6 +165,10 @@ data class ChartIndicatorConfig(
         const val DEFAULT_BOLL_STD_DEV = 2.0
         const val DEFAULT_VWAP_DAYS = 1
         const val DEFAULT_VWAP_STD_DEV = 1.0
+        const val DEFAULT_KELTNER_EMA_PERIOD = MarketTechnicalMath.DEFAULT_KELTNER_EMA_PERIOD
+        const val DEFAULT_KELTNER_ATR_PERIOD = MarketTechnicalMath.DEFAULT_KELTNER_ATR_PERIOD
+        const val DEFAULT_KELTNER_MULTIPLIER = MarketTechnicalMath.DEFAULT_KELTNER_MULTIPLIER
+        const val DEFAULT_FIB_LOOKBACK_CANDLES = 60
         const val DEFAULT_WALL_PERCENT = 1.5
 
         const val MIN_SHORT_PERIOD = 2
@@ -144,11 +183,21 @@ data class ChartIndicatorConfig(
         const val MAX_VWAP_DAYS = 365
         const val MIN_VWAP_STD_DEV = 0.5
         const val MAX_VWAP_STD_DEV = 4.0
+        const val MIN_KELTNER_EMA_PERIOD = 5
+        const val MAX_KELTNER_EMA_PERIOD = 100
+        const val MIN_KELTNER_ATR_PERIOD = 5
+        const val MAX_KELTNER_ATR_PERIOD = 50
+        const val MIN_KELTNER_MULTIPLIER = 0.5
+        const val MAX_KELTNER_MULTIPLIER = 4.0
+        const val MIN_FIB_LOOKBACK = 10
+        const val MAX_FIB_LOOKBACK = 300
         const val MIN_WALL_PERCENT = 0.2
         const val MAX_WALL_PERCENT = 50.0
         const val DAY_MILLIS = 86_400_000L
         const val MAX_INDICATOR_LINES = 5
         const val MAX_WALL_ZONES = MAX_INDICATOR_LINES
+
+        val DEFAULT_FIB_LEVELS: List<Double> = MarketTechnicalMath.DEFAULT_FIB_LEVELS
 
         const val COLOR_AMBER = 0xFFFFD028L
         const val COLOR_PURPLE = 0xFFA78BFAL
@@ -157,11 +206,14 @@ data class ChartIndicatorConfig(
         const val COLOR_EMERALD = 0xFF4BFF7AL
         const val COLOR_ORANGE = 0xFFFB923CL
         const val COLOR_INDIGO = 0xFF818CF8L
+        const val COLOR_TEAL = 0xFF2DD4BFL
+        const val COLOR_TEAL_MID = 0xFF5EEAD4L
 
         val PRESET_COLOR_HEXES: List<Long> = listOf(
             COLOR_AMBER,
             COLOR_PURPLE,
             COLOR_SKY,
+            COLOR_TEAL,
             COLOR_ROSE,
             COLOR_EMERALD,
             COLOR_ORANGE,
@@ -222,6 +274,20 @@ data class ChartIndicatorConfig(
             vwapShowBands: Boolean = false,
             vwapStdDevMultiplier: Double = DEFAULT_VWAP_STD_DEV,
             vwapBandColorHex: Long = COLOR_INDIGO,
+            keltnerEmaPeriod: Int = DEFAULT_KELTNER_EMA_PERIOD,
+            keltnerAtrPeriod: Int = DEFAULT_KELTNER_ATR_PERIOD,
+            keltnerMultiplier: Double = DEFAULT_KELTNER_MULTIPLIER,
+            keltnerShowFill: Boolean = true,
+            keltnerUpperColorHex: Long = COLOR_TEAL,
+            keltnerMiddleColorHex: Long = COLOR_TEAL_MID,
+            keltnerLowerColorHex: Long = COLOR_TEAL,
+            fibAutoRange: Boolean = true,
+            fibLookbackCandles: Int = DEFAULT_FIB_LOOKBACK_CANDLES,
+            fibShowGoldenZone: Boolean = true,
+            fibShowLabels: Boolean = true,
+            fibShowGuideLine: Boolean = true,
+            fibLevels: List<Double> = DEFAULT_FIB_LEVELS,
+            fibColorHex: Long = COLOR_AMBER,
             wallZonePercents: List<Double> = DEFAULT_WALL_PERCENTS
         ): ChartIndicatorConfig {
             val firstMa = maLines.firstOrNull()?.period ?: DEFAULT_MA_SHORT
@@ -247,6 +313,20 @@ data class ChartIndicatorConfig(
                 vwapShowBands = vwapShowBands,
                 vwapStdDevMultiplier = vwapStdDevMultiplier,
                 vwapBandColorHex = vwapBandColorHex,
+                keltnerEmaPeriod = keltnerEmaPeriod,
+                keltnerAtrPeriod = keltnerAtrPeriod,
+                keltnerMultiplier = keltnerMultiplier,
+                keltnerShowFill = keltnerShowFill,
+                keltnerUpperColorHex = keltnerUpperColorHex,
+                keltnerMiddleColorHex = keltnerMiddleColorHex,
+                keltnerLowerColorHex = keltnerLowerColorHex,
+                fibAutoRange = fibAutoRange,
+                fibLookbackCandles = fibLookbackCandles,
+                fibShowGoldenZone = fibShowGoldenZone,
+                fibShowLabels = fibShowLabels,
+                fibShowGuideLine = fibShowGuideLine,
+                fibLevels = fibLevels,
+                fibColorHex = fibColorHex,
                 wallZonePercents = wallZonePercents,
                 useCustomLineList = true
             )
@@ -262,7 +342,10 @@ enum class IndicatorLineRole {
     BOLL_LOWER,
     VWAP,
     VWAP_UPPER,
-    VWAP_LOWER
+    VWAP_LOWER,
+    KELTNER_UPPER,
+    KELTNER_MIDDLE,
+    KELTNER_LOWER
 }
 
 @Immutable
@@ -455,6 +538,98 @@ object ChartTechnicalIndicatorCalculator {
 
 
 
+    fun calculateKeltner(
+        prices: List<Double>,
+        config: ChartIndicatorConfig,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null
+    ): ChartIndicatorOverlayData? {
+        if (prices.size < maxOf(config.keltnerEmaPeriod, config.keltnerAtrPeriod)) return null
+        val kc = MarketTechnicalMath.calculateKeltnerChannel(
+            closes = prices,
+            highs = highs,
+            lows = lows,
+            emaPeriod = config.keltnerEmaPeriod,
+            atrPeriod = config.keltnerAtrPeriod,
+            multiplier = config.keltnerMultiplier
+        )
+        if (kc.middle.none { it != null && it.isFinite() }) return null
+        val multTag = if (config.keltnerMultiplier % 1.0 == 0.0) {
+            config.keltnerMultiplier.toInt().toString()
+        } else {
+            String.format(java.util.Locale.US, "%.1f", config.keltnerMultiplier)
+        }
+        return ChartIndicatorOverlayData(
+            indicator = ChartOverlayIndicator.KELTNER,
+            lines = listOf(
+                IndicatorLineSeries(
+                    label = "UP",
+                    role = IndicatorLineRole.KELTNER_UPPER,
+                    values = kc.upper,
+                    colorHex = config.keltnerUpperColorHex
+                ),
+                IndicatorLineSeries(
+                    label = "KC(${config.keltnerEmaPeriod},${multTag})",
+                    role = IndicatorLineRole.KELTNER_MIDDLE,
+                    values = kc.middle,
+                    colorHex = config.keltnerMiddleColorHex
+                ),
+                IndicatorLineSeries(
+                    label = "DN",
+                    role = IndicatorLineRole.KELTNER_LOWER,
+                    values = kc.lower,
+                    colorHex = config.keltnerLowerColorHex
+                )
+            ),
+            bandUpper = if (config.keltnerShowFill) kc.upper else null,
+            bandLower = if (config.keltnerShowFill) kc.lower else null,
+            bandColorHex = config.keltnerUpperColorHex
+        )
+    }
+
+    fun calculateFibonacci(
+        prices: List<Double>,
+        config: ChartIndicatorConfig,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        visibleStartIndex: Int = 0,
+        visibleEndIndex: Int = prices.lastIndex
+    ): ChartFibonacciOverlayData? {
+        if (prices.size < 2) return null
+        val endIdx = visibleEndIndex.coerceIn(0, prices.lastIndex)
+        val startIdx = if (config.fibAutoRange) {
+            visibleStartIndex.coerceIn(0, endIdx)
+        } else {
+            (endIdx - config.fibLookbackCandles + 1).coerceIn(0, endIdx)
+        }
+        val result = MarketTechnicalMath.calculateFibonacciRetracement(
+            closes = prices,
+            highs = highs,
+            lows = lows,
+            startIndex = startIdx,
+            endIndex = endIdx,
+            visibleLevels = config.fibLevels
+        ) ?: return null
+        return ChartFibonacciOverlayData(
+            anchorHighPrice = result.anchorHighPrice,
+            anchorHighIndex = result.anchorHighIndex,
+            anchorLowPrice = result.anchorLowPrice,
+            anchorLowIndex = result.anchorLowIndex,
+            isUptrend = result.isUptrend,
+            levels = result.levels.map {
+                ChartFibonacciLevelData(
+                    ratio = it.ratio,
+                    price = it.price,
+                    isGoldenZone = it.isGoldenZone
+                )
+            },
+            showGoldenZone = config.fibShowGoldenZone,
+            showLabels = config.fibShowLabels,
+            showGuideLine = config.fibShowGuideLine,
+            baseColorHex = config.fibColorHex
+        )
+    }
+
     fun calculate(
         prices: List<Double>,
         indicator: ChartOverlayIndicator,
@@ -468,6 +643,7 @@ object ChartTechnicalIndicatorCalculator {
             indicator == ChartOverlayIndicator.VOL ||
             indicator == ChartOverlayIndicator.RSI ||
             indicator == ChartOverlayIndicator.WALLS ||
+            indicator == ChartOverlayIndicator.FIBONACCI ||
             prices.isEmpty()
         ) {
             return null
@@ -477,7 +653,8 @@ object ChartTechnicalIndicatorCalculator {
             ChartOverlayIndicator.NONE,
             ChartOverlayIndicator.VOL,
             ChartOverlayIndicator.RSI,
-            ChartOverlayIndicator.WALLS -> null
+            ChartOverlayIndicator.WALLS,
+            ChartOverlayIndicator.FIBONACCI -> null
             ChartOverlayIndicator.MA -> {
                 val activeSpecs = config.maLines.ifEmpty {
                     ChartIndicatorConfig.defaultMaLines(config.maShortPeriod, config.maLongPeriod)
@@ -553,6 +730,14 @@ object ChartTechnicalIndicatorCalculator {
                     highs = highs,
                     lows = lows,
                     timestamps = timestamps
+                )
+            }
+            ChartOverlayIndicator.KELTNER -> {
+                calculateKeltner(
+                    prices = prices,
+                    config = config,
+                    highs = highs,
+                    lows = lows
                 )
             }
         }
@@ -647,7 +832,8 @@ object ChartTechnicalIndicatorCalculator {
         isVolumeEnabled: Boolean,
         isRsiEnabled: Boolean,
         config: ChartIndicatorConfig,
-        candleIntervalMs: Long? = null
+        candleIntervalMs: Long? = null,
+        isKeltnerEnabled: Boolean = false
     ): Int {
         var maxWarmup = 0
 
@@ -676,6 +862,13 @@ object ChartTechnicalIndicatorCalculator {
                 }
             }
             else -> Unit
+        }
+
+        if (isKeltnerEnabled) {
+            val kcWarmup = maxOf(config.keltnerEmaPeriod, config.keltnerAtrPeriod)
+            if (kcWarmup > 1) {
+                maxWarmup = maxOf(maxWarmup, kcWarmup)
+            }
         }
 
         if (isVolumeEnabled) {
@@ -708,6 +901,27 @@ object ChartTechnicalIndicatorCalculator {
         return maxWarmup.coerceIn(0, ChartIndicatorConfig.MAX_LONG_PERIOD)
     }
 }
+
+@Immutable
+data class ChartFibonacciLevelData(
+    val ratio: Double,
+    val price: Double,
+    val isGoldenZone: Boolean
+)
+
+@Immutable
+data class ChartFibonacciOverlayData(
+    val anchorHighPrice: Double,
+    val anchorHighIndex: Int,
+    val anchorLowPrice: Double,
+    val anchorLowIndex: Int,
+    val isUptrend: Boolean,
+    val levels: List<ChartFibonacciLevelData>,
+    val showGoldenZone: Boolean = true,
+    val showLabels: Boolean = true,
+    val showGuideLine: Boolean = true,
+    val baseColorHex: Long = ChartIndicatorConfig.COLOR_AMBER
+)
 
 @Immutable
 data class ChartRsiOverlayData(

@@ -4,10 +4,10 @@ title: Coin Detail Charts, Technical Indicators, and Trading Overlays
 kind: knowledge
 domain: charts
 modules: [":feature:coins", ":feature:simbot", ":core:database", ":core:dsm"]
-keywords: [linechart, barchart, candle, candlestick, ma, ema, boll, bollinger, vwap, vol, volume, rsi, walls, liquidity, marker, simbot, overlay, glow, indicator]
+keywords: [linechart, barchart, candle, candlestick, ma, ema, boll, bollinger, keltner, kc, fibonacci, fib, vwap, vol, volume, rsi, walls, liquidity, marker, simbot, overlay, glow, indicator]
 triggers: ["editing LineChartCompose, BarChartCompose, ChartIndicatorControls, ChartLiquidityWallsRenderer, or ChartTradeMarkerOverlay"]
-summary: Documents Line and Candlestick charts, persisted technical indicators (MA/EMA/BOLL/VWAP/VOL/RSI), portfolio trade markers, liquidity walls, and SimBot overlay rules.
-last_verified: 2026-12-21
+summary: Documents Line and Candlestick charts, persisted technical indicators (MA/EMA/BOLL/KC/FIB/VWAP/VOL/RSI), portfolio trade markers, liquidity walls, and SimBot overlay rules.
+last_verified: 2026-12-28
 source_of_truth: ["feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/LineChartCompose.kt", "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/BarChartCompose.kt", "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartIndicatorControls.kt", "feature/coins/src/main/java/br/com/terras/app/coins/detail/domain/ChartTechnicalIndicators.kt", "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartLiquidityWallsRenderer.kt", "feature/coins/src/main/java/br/com/terras/app/coins/detail/presentation/ChartTradeMarkerOverlay.kt"]
 related_ids: ["rule-charts-overlays", "know-simbot", "know-onchain-whales"]
 ---
@@ -27,7 +27,7 @@ Use this reference before editing any chart renderer, indicator calculator, or o
 
 ## Technical Indicators (`ChartTechnicalIndicators.kt` & `ChartIndicatorControls.kt`)
 
-- Supported overlays & sub-panes: **MA**, **EMA**, **BOLL** (Bollinger Bands), **VWAP** (with configurable std-dev `0.5..4.0`), **VOL**, and **RSI**.
+- Supported overlays & sub-panes: **MA**, **EMA**, **BOLL** (Bollinger Bands), **KC** (Keltner Channel), **FIB** (Fibonacci Retracement), **VWAP** (with configurable std-dev `0.5..4.0`), **VOL**, and **RSI**.
 - Active toggles and custom parameter profiles persist in Room (`ChartIndicatorActiveStateEntity`, `ChartIndicatorProfileEntity` via `ChartIndicatorLocalRepository`).
 - **Indicator Line Palette (`ChartIndicatorPalette`)**:
   - `FAST` & `BOLL_UPPER`: Gold (`#FFD028` dark / `#F5B700` light)

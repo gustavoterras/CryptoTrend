@@ -16,6 +16,7 @@ import br.com.terras.app.coins.detail.domain.CoinDetailPortfolioCalculator
 import br.com.terras.app.coins.detail.domain.CoinPortfolioInsightVO
 import br.com.terras.app.coins.detail.domain.ConfluenceAiContextBuilder
 import br.com.terras.app.coins.detail.domain.DetailUseCase
+import br.com.terras.app.coins.detail.domain.IndicatorLineRole
 import br.com.terras.app.coins.detail.domain.model.CoinChartDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinDetailVO
 import br.com.terras.app.coins.detail.domain.model.CoinInsightVO
@@ -780,6 +781,12 @@ class DetailViewModel @Inject constructor(
     private val _isVwapIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isVwapIndicatorEnabled: StateFlow<Boolean> = _isVwapIndicatorEnabled.asStateFlow()
 
+    private val _isKeltnerIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isKeltnerIndicatorEnabled: StateFlow<Boolean> = _isKeltnerIndicatorEnabled.asStateFlow()
+
+    private val _isFibonacciIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isFibonacciIndicatorEnabled: StateFlow<Boolean> = _isFibonacciIndicatorEnabled.asStateFlow()
+
     private val _isVolumeIndicatorEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isVolumeIndicatorEnabled: StateFlow<Boolean> = _isVolumeIndicatorEnabled.asStateFlow()
 
@@ -846,13 +853,19 @@ class DetailViewModel @Inject constructor(
         _activeIndicatorProfileId,
         savedIndicatorProfileRecords,
         combine(
-            _activeChartIndicator,
-            _isVwapIndicatorEnabled,
-            _isVolumeIndicatorEnabled,
-            _isRsiIndicatorEnabled,
-            _isWallsIndicatorEnabled
-        ) { activeOverlay, vwap, vol, rsi, walls ->
-            listOf(activeOverlay, vwap, vol, rsi, walls)
+            combine(
+                _activeChartIndicator,
+                _isVwapIndicatorEnabled,
+                _isVolumeIndicatorEnabled,
+                _isRsiIndicatorEnabled,
+                _isWallsIndicatorEnabled
+            ) { activeOverlay, vwap, vol, rsi, walls ->
+                listOf(activeOverlay, vwap, vol, rsi, walls)
+            },
+            _isKeltnerIndicatorEnabled,
+            _isFibonacciIndicatorEnabled
+        ) { base, kc, fib ->
+            base + listOf(kc, fib)
         },
         _chartIndicatorConfig
     ) { profileId, records, _, _ ->
@@ -884,6 +897,8 @@ class DetailViewModel @Inject constructor(
                 val decoded = ChartIndicatorProfileCodec.decodeSetup(persisted.setup)
                 _activeChartIndicator.value = decoded.activeOverlay
                 _isVwapIndicatorEnabled.value = decoded.isVwapEnabled
+                _isKeltnerIndicatorEnabled.value = decoded.isKeltnerEnabled
+                _isFibonacciIndicatorEnabled.value = decoded.isFibonacciEnabled
                 _isVolumeIndicatorEnabled.value = decoded.isVolumeEnabled
                 _isRsiIndicatorEnabled.value = decoded.isRsiEnabled
                 _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
@@ -1098,6 +1113,8 @@ class DetailViewModel @Inject constructor(
         hasLocalIndicatorMutation = true
         when (indicator) {
             ChartOverlayIndicator.VWAP -> _isVwapIndicatorEnabled.update { !it }
+            ChartOverlayIndicator.KELTNER -> _isKeltnerIndicatorEnabled.update { !it }
+            ChartOverlayIndicator.FIBONACCI -> _isFibonacciIndicatorEnabled.update { !it }
             ChartOverlayIndicator.VOL -> _isVolumeIndicatorEnabled.update { !it }
             ChartOverlayIndicator.RSI -> _isRsiIndicatorEnabled.update { !it }
             ChartOverlayIndicator.WALLS -> _isWallsIndicatorEnabled.update { !it }
@@ -1129,6 +1146,8 @@ class DetailViewModel @Inject constructor(
         return ChartIndicatorProfileCodec.toSavedSetup(
             activeOverlay = _activeChartIndicator.value,
             isVwapEnabled = _isVwapIndicatorEnabled.value,
+            isKeltnerEnabled = _isKeltnerIndicatorEnabled.value,
+            isFibonacciEnabled = _isFibonacciIndicatorEnabled.value,
             isVolumeEnabled = _isVolumeIndicatorEnabled.value,
             isRsiEnabled = _isRsiIndicatorEnabled.value,
             isWallsEnabled = _isWallsIndicatorEnabled.value,
@@ -1174,6 +1193,8 @@ class DetailViewModel @Inject constructor(
             val decoded = ChartIndicatorProfileCodec.decodeSetup(selected.setup)
             _activeChartIndicator.value = decoded.activeOverlay
             _isVwapIndicatorEnabled.value = decoded.isVwapEnabled
+            _isKeltnerIndicatorEnabled.value = decoded.isKeltnerEnabled
+            _isFibonacciIndicatorEnabled.value = decoded.isFibonacciEnabled
             _isVolumeIndicatorEnabled.value = decoded.isVolumeEnabled
             _isRsiIndicatorEnabled.value = decoded.isRsiEnabled
             _isWallsIndicatorEnabled.value = decoded.isWallsEnabled
@@ -2252,10 +2273,14 @@ class DetailViewModel @Inject constructor(
     ): Pair<List<String>, String?> {
         val activeOverlay = _activeChartIndicator.value
         val isVwapEnabled = _isVwapIndicatorEnabled.value
+        val isKeltnerEnabled = _isKeltnerIndicatorEnabled.value
+        val isFibonacciEnabled = _isFibonacciIndicatorEnabled.value
         val isVolumeEnabled = _isVolumeIndicatorEnabled.value
         val isRsiEnabled = _isRsiIndicatorEnabled.value
         if (activeOverlay == ChartOverlayIndicator.NONE &&
             !isVwapEnabled &&
+            !isKeltnerEnabled &&
+            !isFibonacciEnabled &&
             !isVolumeEnabled &&
             !isRsiEnabled
         ) {
@@ -2398,6 +2423,8 @@ class DetailViewModel @Inject constructor(
 
             ChartOverlayIndicator.NONE,
             ChartOverlayIndicator.VWAP,
+            ChartOverlayIndicator.KELTNER,
+            ChartOverlayIndicator.FIBONACCI,
             ChartOverlayIndicator.VOL,
             ChartOverlayIndicator.RSI,
             ChartOverlayIndicator.WALLS -> Unit
@@ -2457,6 +2484,66 @@ class DetailViewModel @Inject constructor(
                     ""
                 }
                 summaryLines += "- VWAP(${config.vwapDays}d)=${(latestVwap * fxRate).formatLivePrice(locale)} ($positionText$slopeText)$bandsText"
+            }
+        }
+
+        if (isKeltnerEnabled) {
+            val multText = formatPlainInputDecimal(config.keltnerMultiplier)
+            labels += "KC(${config.keltnerEmaPeriod},$multText)"
+            val highs = if (isBarChart && candles.isNotEmpty()) candles.map { it.high } else null
+            val lows = if (isBarChart && candles.isNotEmpty()) candles.map { it.low } else null
+            val kcOverlay = ChartTechnicalIndicatorCalculator.calculateKeltner(
+                prices = seriesPrices,
+                config = config,
+                highs = highs,
+                lows = lows
+            )
+            val up = kcOverlay?.lines?.firstOrNull { it.role == IndicatorLineRole.KELTNER_UPPER }?.valueAtOrLatest(null)
+            val mid = kcOverlay?.lines?.firstOrNull { it.role == IndicatorLineRole.KELTNER_MIDDLE }?.valueAtOrLatest(null)
+            val dn = kcOverlay?.lines?.firstOrNull { it.role == IndicatorLineRole.KELTNER_LOWER }?.valueAtOrLatest(null)
+            if (up != null && mid != null && dn != null) {
+                val position = when {
+                    latestPrice >= up -> if (pt) "acima da banda superior KC" else "above upper KC band"
+                    latestPrice <= dn -> if (pt) "abaixo da banda inferior KC" else "below lower KC band"
+                    latestPrice >= mid -> if (pt) "acima da linha central EMA" else "above middle EMA line"
+                    else -> if (pt) "abaixo da linha central EMA" else "below middle EMA line"
+                }
+                summaryLines += if (pt) {
+                    "- Bandas de Keltner (${config.keltnerEmaPeriod}, ATR ${config.keltnerAtrPeriod}, ${multText}x): UP=${(up * fxRate).formatLivePrice(locale)}, MID=${(mid * fxRate).formatLivePrice(locale)}, DN=${(dn * fxRate).formatLivePrice(locale)} ($position)"
+                } else {
+                    "- Keltner Channels (${config.keltnerEmaPeriod}, ATR ${config.keltnerAtrPeriod}, ${multText}x): UP=${(up * fxRate).formatLivePrice(locale)}, MID=${(mid * fxRate).formatLivePrice(locale)}, DN=${(dn * fxRate).formatLivePrice(locale)} ($position)"
+                }
+            }
+        }
+
+        if (isFibonacciEnabled) {
+            labels += "FIB"
+            val highs = if (isBarChart && candles.isNotEmpty()) candles.map { it.high } else null
+            val lows = if (isBarChart && candles.isNotEmpty()) candles.map { it.low } else null
+            val fibOverlay = ChartTechnicalIndicatorCalculator.calculateFibonacci(
+                prices = seriesPrices,
+                config = config,
+                highs = highs,
+                lows = lows
+            )
+            if (fibOverlay != null && fibOverlay.levels.isNotEmpty()) {
+                val trendText = if (fibOverlay.isUptrend) {
+                    if (pt) "tendência de alta" else "uptrend"
+                } else {
+                    if (pt) "tendência de baixa" else "downtrend"
+                }
+                val lvls = fibOverlay.levels
+                    .filter { it.ratio in listOf(0.382, 0.5, 0.618) }
+                    .joinToString(", ") { lvl ->
+                        "${String.format(Locale.US, "%.1f", lvl.ratio * 100.0)}%=${(lvl.price * fxRate).formatLivePrice(locale)}"
+                    }
+                if (lvls.isNotEmpty()) {
+                    summaryLines += if (pt) {
+                        "- Retração de Fibonacci ($trendText): $lvls"
+                    } else {
+                        "- Fibonacci Retracement ($trendText): $lvls"
+                    }
+                }
             }
         }
 
@@ -3496,6 +3583,7 @@ class DetailViewModel @Inject constructor(
         val requiredCandles = ChartTechnicalIndicatorCalculator.requiredWarmupCandles(
             activeOverlay = _activeChartIndicator.value,
             isVwapEnabled = _isVwapIndicatorEnabled.value,
+            isKeltnerEnabled = _isKeltnerIndicatorEnabled.value,
             isVolumeEnabled = _isVolumeIndicatorEnabled.value,
             isRsiEnabled = _isRsiIndicatorEnabled.value,
             config = _chartIndicatorConfig.value,

@@ -235,6 +235,8 @@ fun DetailActivityCompose(
     val whaleUiState by whaleViewModel.uiState.collectAsStateWithLifecycle()
     val activeChartIndicator by viewModel.activeChartIndicator.collectAsStateWithLifecycle()
     val isVwapIndicatorEnabled by viewModel.isVwapIndicatorEnabled.collectAsStateWithLifecycle()
+    val isKeltnerIndicatorEnabled by viewModel.isKeltnerIndicatorEnabled.collectAsStateWithLifecycle()
+    val isFibonacciIndicatorEnabled by viewModel.isFibonacciIndicatorEnabled.collectAsStateWithLifecycle()
     val isVolumeIndicatorEnabled by viewModel.isVolumeIndicatorEnabled.collectAsStateWithLifecycle()
     val isRsiIndicatorEnabled by viewModel.isRsiIndicatorEnabled.collectAsStateWithLifecycle()
     val isWallsIndicatorEnabled by viewModel.isWallsIndicatorEnabled.collectAsStateWithLifecycle()
@@ -433,6 +435,8 @@ fun DetailActivityCompose(
                 },
                 activeChartIndicator = activeChartIndicator,
                 isVwapIndicatorEnabled = isVwapIndicatorEnabled,
+                isKeltnerIndicatorEnabled = isKeltnerIndicatorEnabled,
+                isFibonacciIndicatorEnabled = isFibonacciIndicatorEnabled,
                 isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
                 isRsiIndicatorEnabled = isRsiIndicatorEnabled,
                 isWallsIndicatorEnabled = isWallsIndicatorEnabled,
@@ -499,6 +503,8 @@ fun DetailActivityCompose(
                     val currentActiveIndicatorLabels = remember(
                         activeChartIndicator,
                         isVwapIndicatorEnabled,
+                        isKeltnerIndicatorEnabled,
+                        isFibonacciIndicatorEnabled,
                         isVolumeIndicatorEnabled,
                         isRsiIndicatorEnabled,
                         chartIndicatorConfig
@@ -531,6 +537,8 @@ fun DetailActivityCompose(
                                 }
                                 ChartOverlayIndicator.NONE,
                                 ChartOverlayIndicator.VWAP,
+                                ChartOverlayIndicator.KELTNER,
+                                ChartOverlayIndicator.FIBONACCI,
                                 ChartOverlayIndicator.VOL,
                                 ChartOverlayIndicator.RSI,
                                 ChartOverlayIndicator.WALLS -> Unit
@@ -546,6 +554,15 @@ fun DetailActivityCompose(
                                         "VWAP(${chartIndicatorConfig.vwapDays}d)"
                                     }
                                 )
+                            }
+                            if (isKeltnerIndicatorEnabled) {
+                                val multStr = String.format(Locale.US, "%.2f", chartIndicatorConfig.keltnerMultiplier)
+                                    .trimEnd('0')
+                                    .trimEnd('.')
+                                add("KC(${chartIndicatorConfig.keltnerEmaPeriod},$multStr)")
+                            }
+                            if (isFibonacciIndicatorEnabled) {
+                                add("FIB")
                             }
                             if (isVolumeIndicatorEnabled) {
                                 val volSpecs = chartIndicatorConfig.volMaLines.ifEmpty {
@@ -767,6 +784,8 @@ fun OnCoinDetailSuccess(
     onLoadOlderChartHistory: () -> Unit = {},
     activeChartIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
     isVwapIndicatorEnabled: Boolean = false,
+    isKeltnerIndicatorEnabled: Boolean = false,
+    isFibonacciIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean = false,
     isRsiIndicatorEnabled: Boolean = false,
     isWallsIndicatorEnabled: Boolean = false,
@@ -1495,6 +1514,8 @@ fun OnCoinDetailSuccess(
                                 IndicatorSpinnerButton(
                                     activeChartIndicator = activeChartIndicator,
                                     isVwapIndicatorEnabled = isVwapIndicatorEnabled,
+                                    isKeltnerIndicatorEnabled = isKeltnerIndicatorEnabled,
+                                    isFibonacciIndicatorEnabled = isFibonacciIndicatorEnabled,
                                     isVolumeIndicatorEnabled = isVolumeIndicatorEnabled,
                                     isRsiIndicatorEnabled = isRsiIndicatorEnabled,
                                     isWallsIndicatorEnabled = isWallsIndicatorEnabled,
@@ -1615,6 +1636,54 @@ fun OnCoinDetailSuccess(
                                     }
                                 }
 
+                                val keltnerOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    isKeltnerIndicatorEnabled,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (!isKeltnerIndicatorEnabled) {
+                                        null
+                                    } else if (isBarChart) {
+                                        ChartTechnicalIndicatorCalculator.calculateKeltner(
+                                            prices = candles.map { it.close },
+                                            config = chartIndicatorConfig,
+                                            highs = candles.map { it.high },
+                                            lows = candles.map { it.low }
+                                        )
+                                    } else {
+                                        ChartTechnicalIndicatorCalculator.calculateKeltner(
+                                            prices = chartData.map { it.y },
+                                            config = chartIndicatorConfig
+                                        )
+                                    }
+                                }
+
+                                val fibonacciOverlay = remember(
+                                    chartData,
+                                    candles,
+                                    isBarChart,
+                                    isFibonacciIndicatorEnabled,
+                                    chartIndicatorConfig
+                                ) {
+                                    if (!isFibonacciIndicatorEnabled) {
+                                        null
+                                    } else if (isBarChart) {
+                                        ChartTechnicalIndicatorCalculator.calculateFibonacci(
+                                            prices = candles.map { it.close },
+                                            config = chartIndicatorConfig,
+                                            highs = candles.map { it.high },
+                                            lows = candles.map { it.low }
+                                        )
+                                    } else {
+                                        ChartTechnicalIndicatorCalculator.calculateFibonacci(
+                                            prices = chartData.map { it.y },
+                                            config = chartIndicatorConfig
+                                        )
+                                    }
+                                }
+
                                 val volumeOverlay = remember(
                                     chartData,
                                     candles,
@@ -1676,6 +1745,8 @@ fun OnCoinDetailSuccess(
                                         overlayData = indicatorOverlay,
                                         inspectedIndex = if (isBarChart) selectedCandleIndex else null,
                                         vwapData = vwapOverlay,
+                                        keltnerData = keltnerOverlay,
+                                        fibonacciData = fibonacciOverlay,
                                         volumeData = volumeOverlay,
                                         rsiData = rsiOverlay,
                                         wallsData = wallsOverlay,
@@ -1686,6 +1757,8 @@ fun OnCoinDetailSuccess(
                                             bottom = if (
                                                 indicatorOverlay != null ||
                                                 vwapOverlay != null ||
+                                                keltnerOverlay != null ||
+                                                fibonacciOverlay != null ||
                                                 volumeOverlay != null ||
                                                 rsiOverlay != null ||
                                                 wallsOverlay != null
@@ -1726,6 +1799,8 @@ fun OnCoinDetailSuccess(
                                                 candlesOverride = candles,
                                                 indicatorOverlay = indicatorOverlay,
                                                 vwapOverlay = vwapOverlay,
+                                                keltnerOverlay = keltnerOverlay,
+                                                fibonacciOverlay = fibonacciOverlay,
                                                 volumeOverlay = volumeOverlay,
                                                 rsiOverlay = rsiOverlay,
                                                 wallsOverlay = wallsOverlay,
@@ -1753,6 +1828,8 @@ fun OnCoinDetailSuccess(
                                                 onMarkerClick = { selectedTradeMarker = it },
                                                 indicatorOverlay = indicatorOverlay,
                                                 vwapOverlay = vwapOverlay,
+                                                keltnerOverlay = keltnerOverlay,
+                                                fibonacciOverlay = fibonacciOverlay,
                                                 volumeOverlay = volumeOverlay,
                                                 rsiOverlay = rsiOverlay,
                                                 wallsOverlay = wallsOverlay,
@@ -2378,6 +2455,8 @@ fun OnCoinDetailSuccess(
                 onDismiss = onDismissIndicatorSettings,
                 activeIndicator = activeChartIndicator,
                 isVwapEnabled = isVwapIndicatorEnabled,
+                isKeltnerEnabled = isKeltnerIndicatorEnabled,
+                isFibonacciEnabled = isFibonacciIndicatorEnabled,
                 isVolumeEnabled = isVolumeIndicatorEnabled,
                 isRsiEnabled = isRsiIndicatorEnabled,
                 isWallsEnabled = isWallsIndicatorEnabled,

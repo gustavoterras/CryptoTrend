@@ -43,6 +43,8 @@ enum class EntrySetupAnchor {
     ORDER_BOOK_WALL,
     VWAP,
     EMA_BAND,
+    EMA_FAST,
+    KELTNER_CHANNEL,
     BOLLINGER_BAND,
     ATR_VOLATILITY
 }

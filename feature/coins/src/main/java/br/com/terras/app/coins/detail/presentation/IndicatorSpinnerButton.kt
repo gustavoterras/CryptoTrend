@@ -88,6 +88,8 @@ private data class IndicatorSpinnerOption(
 internal fun IndicatorSpinnerButton(
     activeChartIndicator: ChartOverlayIndicator,
     isVwapIndicatorEnabled: Boolean,
+    isKeltnerIndicatorEnabled: Boolean = false,
+    isFibonacciIndicatorEnabled: Boolean = false,
     isVolumeIndicatorEnabled: Boolean,
     isRsiIndicatorEnabled: Boolean,
     isWallsIndicatorEnabled: Boolean,
@@ -106,6 +108,8 @@ internal fun IndicatorSpinnerButton(
     val emaLabel = stringResource(R.string.chart_indicator_ema)
     val bollLabel = stringResource(R.string.chart_indicator_boll)
     val vwapLabel = stringResource(R.string.chart_indicator_vwap)
+    val kcLabel = stringResource(R.string.chart_indicator_kc)
+    val fibLabel = stringResource(R.string.chart_indicator_fib)
     val volLabel = stringResource(R.string.chart_indicator_vol)
     val rsiLabel = stringResource(R.string.chart_indicator_rsi)
     val wallsLabel = stringResource(R.string.chart_indicator_walls)
@@ -113,6 +117,8 @@ internal fun IndicatorSpinnerButton(
     val options = remember(
         activeChartIndicator,
         isVwapIndicatorEnabled,
+        isKeltnerIndicatorEnabled,
+        isFibonacciIndicatorEnabled,
         isVolumeIndicatorEnabled,
         isRsiIndicatorEnabled,
         isWallsIndicatorEnabled,
@@ -121,6 +127,8 @@ internal fun IndicatorSpinnerButton(
         emaLabel,
         bollLabel,
         vwapLabel,
+        kcLabel,
+        fibLabel,
         volLabel,
         rsiLabel,
         wallsLabel
@@ -130,6 +138,8 @@ internal fun IndicatorSpinnerButton(
             add(IndicatorSpinnerOption(ChartOverlayIndicator.EMA, emaLabel, activeChartIndicator == ChartOverlayIndicator.EMA))
             add(IndicatorSpinnerOption(ChartOverlayIndicator.BOLL, bollLabel, activeChartIndicator == ChartOverlayIndicator.BOLL))
             add(IndicatorSpinnerOption(ChartOverlayIndicator.VWAP, vwapLabel, isVwapIndicatorEnabled))
+            add(IndicatorSpinnerOption(ChartOverlayIndicator.KELTNER, kcLabel, isKeltnerIndicatorEnabled))
+            add(IndicatorSpinnerOption(ChartOverlayIndicator.FIBONACCI, fibLabel, isFibonacciIndicatorEnabled))
             add(IndicatorSpinnerOption(ChartOverlayIndicator.VOL, volLabel, isVolumeIndicatorEnabled))
             add(IndicatorSpinnerOption(ChartOverlayIndicator.RSI, rsiLabel, isRsiIndicatorEnabled))
             if (isRealTimeAvailable) {
@@ -547,6 +557,8 @@ private fun IndicatorSpinnerPopupPreview() {
                         IndicatorSpinnerOption(ChartOverlayIndicator.EMA, "EMA", isActive = false),
                         IndicatorSpinnerOption(ChartOverlayIndicator.BOLL, "BOLL", isActive = false),
                         IndicatorSpinnerOption(ChartOverlayIndicator.VWAP, "VWAP", isActive = false),
+                        IndicatorSpinnerOption(ChartOverlayIndicator.KELTNER, "KC", isActive = false),
+                        IndicatorSpinnerOption(ChartOverlayIndicator.FIBONACCI, "FIB", isActive = false),
                         IndicatorSpinnerOption(ChartOverlayIndicator.VOL, "VOL", isActive = true),
                         IndicatorSpinnerOption(ChartOverlayIndicator.RSI, "RSI", isActive = false),
                         IndicatorSpinnerOption(ChartOverlayIndicator.WALLS, "WALLS", isActive = false)

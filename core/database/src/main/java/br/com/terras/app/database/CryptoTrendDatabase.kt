@@ -38,7 +38,7 @@ import br.com.terras.app.database.whale.WhaleWatchlistEntity
         ChartIndicatorActiveStateEntity::class,
         ChartIndicatorProfileEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class CryptoTrendDatabase : RoomDatabase() {

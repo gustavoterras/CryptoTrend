@@ -79,6 +79,24 @@ data class BinanceFillDto(
 )
 
 @Serializable
+data class BinanceTickerPriceResponse(
+    val symbol: String,
+    val price: String
+)
+
+@Serializable
+data class BinanceMyTradeDto(
+    val symbol: String = "",
+    val id: Long = 0L,
+    val orderId: Long = 0L,
+    val price: String = "0",
+    val qty: String = "0",
+    val quoteQty: String = "0",
+    val commission: String = "0",
+    val commissionAsset: String = ""
+)
+
+@Serializable
 data class BinanceOrderResponse(
     val symbol: String,
     val orderId: Long,

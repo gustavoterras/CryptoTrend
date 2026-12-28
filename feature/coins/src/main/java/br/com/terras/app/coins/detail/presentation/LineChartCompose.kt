@@ -72,6 +72,7 @@ import br.com.terras.app.coins.detail.domain.ChartVolumeOverlayData
 import br.com.terras.app.coins.detail.domain.model.DataPoint
 import br.com.terras.app.simbot.domain.SimBotChartOverlay
 import br.com.terras.app.common.formatAxisMoney
+import br.com.terras.app.common.formatLivePrice
 import br.com.terras.app.common.formatMoney
 import br.com.terras.app.cryptotrend.core.dsm.R
 import br.com.terras.app.dsm.ui.annotation.ThemePreviews
@@ -106,6 +107,8 @@ fun LineChartCompose(
     onMarkerClick: ((ChartTradeMarkerVO?) -> Unit)? = null,
     indicatorOverlay: ChartIndicatorOverlayData? = null,
     vwapOverlay: ChartIndicatorOverlayData? = null,
+    keltnerOverlay: ChartIndicatorOverlayData? = null,
+    fibonacciOverlay: br.com.terras.app.coins.detail.domain.ChartFibonacciOverlayData? = null,
     volumeOverlay: ChartVolumeOverlayData? = null,
     rsiOverlay: ChartRsiOverlayData? = null,
     wallsOverlay: ChartLiquidityWallsOverlay? = null,
@@ -192,6 +195,47 @@ fun LineChartCompose(
         }
     }
 
+    var displayedKeltnerOverlay by remember { mutableStateOf(keltnerOverlay) }
+    if (keltnerOverlay != null) displayedKeltnerOverlay = keltnerOverlay
+    val keltnerRevealAnim = remember { Animatable(if (keltnerOverlay != null) 1f else 0f) }
+    LaunchedEffect(
+        keltnerOverlay?.lines?.map { "${it.label}:${it.colorHex}" },
+        keltnerOverlay?.bandUpper != null,
+        keltnerOverlay != null
+    ) {
+        if (keltnerOverlay != null) {
+            keltnerRevealAnim.snapTo(0f)
+            keltnerRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+            )
+        } else {
+            keltnerRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            displayedKeltnerOverlay = null
+        }
+    }
+
+    var displayedFibOverlay by remember { mutableStateOf(fibonacciOverlay) }
+    if (fibonacciOverlay != null) displayedFibOverlay = fibonacciOverlay
+    val fibRevealAnim = remember { Animatable(if (fibonacciOverlay != null) 1f else 0f) }
+    LaunchedEffect(fibonacciOverlay != null) {
+        if (fibonacciOverlay != null) {
+            fibRevealAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            )
+        } else {
+            fibRevealAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+            displayedFibOverlay = null
+        }
+    }
+
     val hasActiveWalls = wallsOverlay != null && wallsOverlay.hasWalls
     var displayedWallsOverlay by remember { mutableStateOf(wallsOverlay?.takeIf { it.hasWalls }) }
     if (hasActiveWalls) {
@@ -247,6 +291,7 @@ fun LineChartCompose(
     val priceOverallMax = remember(data) { data.maxOf { it.y } }
     val overlayOverallBounds = remember(indicatorOverlay) { indicatorOverlay?.overallMinMax() }
     val vwapOverallBounds = remember(vwapOverlay) { vwapOverlay?.overallMinMax() }
+    val keltnerOverallBounds = remember(keltnerOverlay) { keltnerOverlay?.overallMinMax() }
     val wallsOverallBounds = remember(wallsOverlay) {
         val minW = wallsOverlay?.minWallPrice
         val maxW = wallsOverlay?.maxWallPrice
@@ -257,19 +302,21 @@ fun LineChartCompose(
             null
         }
     }
-    val overallMin = remember(priceOverallMin, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
+    val overallMin = remember(priceOverallMin, overlayOverallBounds, vwapOverallBounds, keltnerOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             priceOverallMin,
             overlayOverallBounds?.first,
             vwapOverallBounds?.first,
+            keltnerOverallBounds?.first,
             wallsOverallBounds?.first
         ).min()
     }
-    val overallMax = remember(priceOverallMax, overlayOverallBounds, vwapOverallBounds, wallsOverallBounds) {
+    val overallMax = remember(priceOverallMax, overlayOverallBounds, vwapOverallBounds, keltnerOverallBounds, wallsOverallBounds) {
         listOfNotNull(
             priceOverallMax,
             overlayOverallBounds?.second,
             vwapOverallBounds?.second,
+            keltnerOverallBounds?.second,
             wallsOverallBounds?.second
         ).max()
     }
@@ -492,16 +539,21 @@ fun LineChartCompose(
     val visibleVwapBounds = remember(vwapOverlay, visibleIndexRange) {
         vwapOverlay?.minMaxInRange(visibleIndexRange.first, visibleIndexRange.last)
     }
+    val visibleKeltnerBounds = remember(keltnerOverlay, visibleIndexRange) {
+        keltnerOverlay?.minMaxInRange(visibleIndexRange.first, visibleIndexRange.last)
+    }
     val visibleMinForScale = listOfNotNull(
         lowerValue.y,
         visibleOverlayBounds?.first,
         visibleVwapBounds?.first,
+        visibleKeltnerBounds?.first,
         wallsOverallBounds?.first
     ).min()
     val visibleMaxForScale = listOfNotNull(
         upperValue.y,
         visibleOverlayBounds?.second,
         visibleVwapBounds?.second,
+        visibleKeltnerBounds?.second,
         wallsOverallBounds?.second
     ).max()
 
@@ -882,6 +934,45 @@ fun LineChartCompose(
                     )
                 }
 
+                val activeKeltnerOverlay = displayedKeltnerOverlay
+                val keltnerProgress = keltnerRevealAnim.value
+                val activeFibOverlay = displayedFibOverlay
+                val fibProgress = fibRevealAnim.value
+
+                if (activeFibOverlay != null && fibProgress > 0.01f) {
+                    drawFibonacciOverlay(
+                        fibData = activeFibOverlay,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        chartTopPx = paddingTop,
+                        chartBottomPx = plotBottom,
+                        isDark = isDark,
+                        textMeasurer = textMeasurer,
+                        priceFormatter = { (it * fxRate).formatLivePrice(priceLocale) },
+                        drawFill = true,
+                        drawLines = true,
+                        drawLabels = false,
+                        alpha = enterProgress.coerceIn(0f, 1f) * fibProgress
+                    )
+                }
+
+                if (activeKeltnerOverlay != null && keltnerProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeKeltnerOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = keltnerProgress,
+                        drawBandFill = true,
+                        drawLines = false
+                    )
+                }
+
                 if (activeVwapOverlay != null && vwapProgress > 0.01f) {
                     drawChartIndicatorOverlay(
                         overlayData = activeVwapOverlay,
@@ -970,6 +1061,40 @@ fun LineChartCompose(
                         revealProgress = vwapProgress,
                         drawBandFill = false,
                         drawLines = true
+                    )
+                }
+
+                if (activeKeltnerOverlay != null && keltnerProgress > 0.01f) {
+                    drawChartIndicatorOverlay(
+                        overlayData = activeKeltnerOverlay,
+                        startIndex = drawStart,
+                        endIndex = drawEnd,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        isDark = isDark,
+                        alpha = enterProgress.coerceIn(0f, 1f),
+                        revealProgress = keltnerProgress,
+                        drawBandFill = false,
+                        drawLines = true
+                    )
+                }
+
+                if (activeFibOverlay != null && fibProgress > 0.01f) {
+                    drawFibonacciOverlay(
+                        fibData = activeFibOverlay,
+                        indexToX = ::indexToX,
+                        priceToY = ::priceToY,
+                        chartLeftPx = chartLeftPx,
+                        chartRightPx = chartRight,
+                        chartTopPx = paddingTop,
+                        chartBottomPx = plotBottom,
+                        isDark = isDark,
+                        textMeasurer = textMeasurer,
+                        priceFormatter = { (it * fxRate).formatLivePrice(priceLocale) },
+                        drawFill = false,
+                        drawLines = false,
+                        drawLabels = true,
+                        alpha = enterProgress.coerceIn(0f, 1f) * fibProgress
                     )
                 }
 

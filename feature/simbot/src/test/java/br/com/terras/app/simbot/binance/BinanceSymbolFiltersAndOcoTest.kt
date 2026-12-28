@@ -4,9 +4,11 @@ import br.com.terras.app.simbot.binance.execution.BinancePermissionGate
 import br.com.terras.app.simbot.binance.execution.BinanceSpotMath
 import br.com.terras.app.simbot.binance.execution.BinanceSymbolFilterParser
 import br.com.terras.app.simbot.binance.network.BinanceApiRestrictionsResponse
+import br.com.terras.app.simbot.binance.network.BinanceFillDto
 import br.com.terras.app.simbot.binance.network.BinanceSymbolFilterDto
 import br.com.terras.app.simbot.binance.network.BinanceSymbolInfoDto
 import br.com.terras.app.simbot.domain.ExchangeSymbolFilters
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -106,6 +108,36 @@ class BinanceSymbolFiltersAndOcoTest {
             filters = btcFilters
         )
         assertEquals(0.01000, untouchedWhenUsdtFee, 1e-8)
+    }
+
+    @Test
+    fun `computeTotalFeeUsd converts stablecoin base asset and BNB fees with memoized price lookup`() = runBlocking {
+        var bnbLookups = 0
+        val fills = listOf(
+            BinanceFillDto(price = "2.18", qty = "5.0", commission = "0.01", commissionAsset = "USDT"),
+            BinanceFillDto(price = "2.18", qty = "5.0", commission = "0.005", commissionAsset = "FDUSD"),
+            BinanceFillDto(price = "2.20", qty = "5.0", commission = "0.01", commissionAsset = "NEAR"),
+            BinanceFillDto(price = "2.18", qty = "5.0", commission = "0.00002", commissionAsset = "BNB"),
+            BinanceFillDto(price = "2.19", qty = "5.0", commission = "0.00003", commissionAsset = "bnb"),
+            BinanceFillDto(price = "2.19", qty = "5.0", commission = "0.01", commissionAsset = "UNKNOWN")
+        )
+        val total = BinanceSpotMath.computeTotalFeeUsd(
+            fills = fills,
+            baseAsset = "NEAR",
+            avgFillPrice = 2.185,
+            assetUsdPriceProvider = { asset ->
+                when (asset) {
+                    "BNB" -> {
+                        bnbLookups++
+                        600.0
+                    }
+                    else -> null
+                }
+            }
+        )
+        // 0.01 (USDT) + 0.005 (FDUSD) + 0.01*2.20 (NEAR) + 0.00005*600 (BNB) + 0.0 (UNKNOWN)
+        assertEquals(0.01 + 0.005 + 0.022 + 0.03, total, 1e-9)
+        assertEquals(1, bnbLookups)
     }
 
     @Test

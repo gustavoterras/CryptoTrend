@@ -20,6 +20,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -57,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import br.com.terras.app.coins.detail.domain.ChartFibonacciOverlayData
 import br.com.terras.app.coins.detail.domain.ChartIndicatorConfig
 import br.com.terras.app.coins.detail.domain.ChartIndicatorOverlayData
 import br.com.terras.app.coins.detail.domain.ChartIndicatorProfileUiModel
@@ -134,6 +138,9 @@ object ChartIndicatorPalette {
             IndicatorLineRole.VWAP -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
             IndicatorLineRole.VWAP_UPPER,
             IndicatorLineRole.VWAP_LOWER -> if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+            IndicatorLineRole.KELTNER_UPPER,
+            IndicatorLineRole.KELTNER_LOWER -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+            IndicatorLineRole.KELTNER_MIDDLE -> if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
         }
     }
 
@@ -145,6 +152,28 @@ object ChartIndicatorPalette {
         val base = bandColorHex?.let { Color(it) }
             ?: if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
         return base.copy(alpha = if (isDark) 0.085f else 0.075f)
+    }
+
+    fun keltnerFillColor(isDark: Boolean, bandColorHex: Long? = null): Color {
+        val base = bandColorHex?.let { Color(it) }
+            ?: if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+        return base.copy(alpha = if (isDark) 0.07f else 0.06f)
+    }
+
+    fun resolveColorHex(colorHex: Long, isDark: Boolean): Color {
+        if (isDark) return Color(colorHex)
+        return when (colorHex) {
+            ChartIndicatorConfig.COLOR_AMBER -> Color(0xFFD97706)
+            ChartIndicatorConfig.COLOR_TEAL -> Color(0xFF0D9488)
+            ChartIndicatorConfig.COLOR_TEAL_MID -> Color(0xFF0F766E)
+            ChartIndicatorConfig.COLOR_SKY -> Color(0xFF0284C7)
+            ChartIndicatorConfig.COLOR_PURPLE -> Color(0xFF7C3AED)
+            ChartIndicatorConfig.COLOR_ROSE -> Color(0xFFE11D48)
+            ChartIndicatorConfig.COLOR_EMERALD -> Color(0xFF059669)
+            ChartIndicatorConfig.COLOR_ORANGE -> Color(0xFFEA580C)
+            ChartIndicatorConfig.COLOR_INDIGO -> Color(0xFF4F46E5)
+            else -> Color(colorHex)
+        }
     }
 }
 
@@ -256,8 +285,11 @@ fun DrawScope.drawChartIndicatorOverlay(
         if (drawBandFill && overlayData.bandUpper != null && overlayData.bandLower != null) {
             val upper = overlayData.bandUpper
             val lower = overlayData.bandLower
-            val fillColor = ChartIndicatorPalette.bollFillColor(isDark, overlayData.bandColorHex)
-                .let { it.copy(alpha = it.alpha * clampedAlpha) }
+            val fillColor = (if (overlayData.indicator == ChartOverlayIndicator.KELTNER) {
+                ChartIndicatorPalette.keltnerFillColor(isDark, overlayData.bandColorHex)
+            } else {
+                ChartIndicatorPalette.bollFillColor(isDark, overlayData.bandColorHex)
+            }).let { it.copy(alpha = it.alpha * clampedAlpha) }
 
             val maxIdx = minOf(endIndex, upper.lastIndex, lower.lastIndex)
             var i = startIndex.coerceAtLeast(0)
@@ -295,12 +327,23 @@ fun DrawScope.drawChartIndicatorOverlay(
         }
 
         if (drawLines) {
-            val strokeWidthPx = 1.85.dp.toPx()
+            val defaultStrokePx = 1.85.dp.toPx()
+            val kcBandStrokePx = 1.2.dp.toPx()
+            val kcMidStrokePx = 1.4.dp.toPx()
+            val kcDashEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
             overlayData.lines.forEach { series ->
                 val values = series.values
                 if (values.isEmpty()) return@forEach
+                val isKcBand = series.role == IndicatorLineRole.KELTNER_UPPER ||
+                    series.role == IndicatorLineRole.KELTNER_LOWER
+                val isKcMid = series.role == IndicatorLineRole.KELTNER_MIDDLE
+                val strokePx = when {
+                    isKcBand -> kcBandStrokePx
+                    isKcMid -> kcMidStrokePx
+                    else -> defaultStrokePx
+                }
                 val lineColor = ChartIndicatorPalette.seriesColor(series, isDark)
-                    .copy(alpha = 0.96f * clampedAlpha)
+                    .copy(alpha = (if (isKcBand) 0.88f else 0.96f) * clampedAlpha)
                 val maxIdx = minOf(endIndex, values.lastIndex)
                 var i = startIndex.coerceAtLeast(0)
 
@@ -332,14 +375,174 @@ fun DrawScope.drawChartIndicatorOverlay(
                             path = path,
                             color = lineColor,
                             style = Stroke(
-                                width = strokeWidthPx,
+                                width = strokePx,
                                 cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                                join = StrokeJoin.Round,
+                                pathEffect = if (isKcBand) kcDashEffect else null
                             )
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+fun DrawScope.drawFibonacciOverlay(
+    fibData: br.com.terras.app.coins.detail.domain.ChartFibonacciOverlayData,
+    indexToX: (Int) -> Float,
+    priceToY: (Double) -> Float,
+    chartLeftPx: Float,
+    chartRightPx: Float,
+    chartTopPx: Float,
+    chartBottomPx: Float,
+    isDark: Boolean,
+    textMeasurer: TextMeasurer,
+    priceFormatter: (Double) -> String,
+    drawFill: Boolean = true,
+    drawLines: Boolean = true,
+    drawLabels: Boolean = true,
+    alpha: Float = 1f
+) {
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
+    if (clampedAlpha <= 0.01f || fibData.levels.isEmpty()) return
+
+    val baseAccent = Color(fibData.baseColorHex)
+    val mutedBase = if (isDark) Color(0xFFB8C0CC) else Color(0xFF4B5563)
+
+    clipRect(
+        left = chartLeftPx,
+        top = chartTopPx,
+        right = chartRightPx,
+        bottom = chartBottomPx
+    ) {
+        if (drawFill && fibData.showGoldenZone) {
+            val l382 = fibData.levels.firstOrNull { abs(it.ratio - 0.382) < 0.01 }
+            val l618 = fibData.levels.firstOrNull { abs(it.ratio - 0.618) < 0.01 }
+            if (l382 != null && l618 != null) {
+                val yA = priceToY(l382.price)
+                val yB = priceToY(l618.price)
+                val topY = minOf(yA, yB)
+                val bandH = abs(yB - yA)
+                if (bandH > 1f) {
+                    val zoneAlpha = (if (isDark) 0.065f else 0.055f) * clampedAlpha
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                baseAccent.copy(alpha = zoneAlpha * 1.1f),
+                                baseAccent.copy(alpha = zoneAlpha * 0.65f),
+                                baseAccent.copy(alpha = zoneAlpha * 1.1f)
+                            ),
+                            startY = topY,
+                            endY = topY + bandH
+                        ),
+                        topLeft = Offset(chartLeftPx, topY),
+                        size = Size((chartRightPx - chartLeftPx).coerceAtLeast(0f), bandH)
+                    )
+                }
+            }
+        }
+
+        if (drawLines) {
+            if (fibData.showGuideLine) {
+                val startX = indexToX(fibData.anchorLowIndex)
+                val startY = priceToY(fibData.anchorLowPrice)
+                val endX = indexToX(fibData.anchorHighIndex)
+                val endY = priceToY(fibData.anchorHighPrice)
+                drawLine(
+                    color = mutedBase.copy(alpha = (if (isDark) 0.25f else 0.22f) * clampedAlpha),
+                    start = Offset(startX, startY),
+                    end = Offset(endX, endY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()), 0f)
+                )
+            }
+
+            val dottedEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 4.dp.toPx()), 0f)
+            val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+            fibData.levels.forEach { level ->
+                val y = priceToY(level.price)
+                if (y < chartTopPx - 2f || y > chartBottomPx + 2f) return@forEach
+                val isExtreme = abs(level.ratio) < 0.001 || abs(level.ratio - 1.0) < 0.001
+                val isMid = abs(level.ratio - 0.5) < 0.01
+                val isMinor = abs(level.ratio - 0.236) < 0.01 || abs(level.ratio - 0.786) < 0.01
+                val lineColor = when {
+                    isExtreme -> mutedBase.copy(alpha = (if (isDark) 0.65f else 0.60f) * clampedAlpha)
+                    isMinor -> baseAccent.copy(alpha = (if (isDark) 0.45f else 0.50f) * clampedAlpha)
+                    isMid -> baseAccent.copy(alpha = 0.85f * clampedAlpha)
+                    else -> baseAccent.copy(alpha = 0.95f * clampedAlpha)
+                }
+                val strokePx = if (isExtreme || isMinor) 1.dp.toPx() else 1.2.dp.toPx()
+                val effect = when {
+                    isMinor -> dottedEffect
+                    isMid -> dashedEffect
+                    else -> null
+                }
+                drawLine(
+                    color = lineColor,
+                    start = Offset(chartLeftPx, y),
+                    end = Offset(chartRightPx, y),
+                    strokeWidth = strokePx,
+                    pathEffect = effect
+                )
+            }
+        }
+    }
+
+    if (drawLabels && fibData.showLabels) {
+        val labelStyle = TextStyle(
+            fontFamily = MoneyFontFamily,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum"
+        )
+        val badgeBg = (if (isDark) Color(0xFF0E1117) else Color(0xFFFFFFFF)).copy(alpha = 0.78f * clampedAlpha)
+        val minSpacingPx = 13.dp.toPx()
+        val placedYs = mutableListOf<Float>()
+
+        // Higher-priority levels keep labels when vertical space is tight on 360dp phones
+        val prioritized = fibData.levels.sortedBy { level ->
+            when {
+                abs(level.ratio) < 0.001 || abs(level.ratio - 1.0) < 0.001 -> 0
+                abs(level.ratio - 0.382) < 0.01 || abs(level.ratio - 0.618) < 0.01 -> 1
+                abs(level.ratio - 0.5) < 0.01 -> 2
+                else -> 3
+            }
+        }
+        prioritized.forEach { level ->
+            val y = priceToY(level.price)
+            if (y < chartTopPx + 4f || y > chartBottomPx - 4f) return@forEach
+            if (placedYs.any { abs(it - y) < minSpacingPx }) return@forEach
+            placedYs += y
+
+            val pctText = String.format(Locale.US, "%.1f%%", level.ratio * 100.0)
+            val labelText = "$pctText ${priceFormatter(level.price)}"
+            val isExtreme = abs(level.ratio) < 0.001 || abs(level.ratio - 1.0) < 0.001
+            val textColor = if (isExtreme) {
+                mutedBase.copy(alpha = 0.92f * clampedAlpha)
+            } else {
+                baseAccent.copy(alpha = 0.96f * clampedAlpha)
+            }
+            val measured = textMeasurer.measure(
+                text = labelText,
+                style = labelStyle.copy(color = textColor)
+            )
+            val padH = 4.dp.toPx()
+            val padV = 1.5.dp.toPx()
+            val pillW = measured.size.width + padH * 2f
+            val pillH = measured.size.height + padV * 2f
+            val leftX = (chartRightPx - pillW - 4.dp.toPx()).coerceAtLeast(chartLeftPx)
+            val topY = (y - pillH * 0.5f).coerceIn(chartTopPx, (chartBottomPx - pillH).coerceAtLeast(chartTopPx))
+            drawRoundRect(
+                color = badgeBg,
+                topLeft = Offset(leftX, topY),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            )
+            drawText(
+                textLayoutResult = measured,
+                topLeft = Offset(leftX + padH, topY + padV)
+            )
         }
     }
 }
@@ -755,6 +958,8 @@ fun ChartIndicatorControlRow(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     isVwapEnabled: Boolean = false,
+    isKeltnerEnabled: Boolean = false,
+    isFibonacciEnabled: Boolean = false,
     isVolumeEnabled: Boolean = false,
     isRsiEnabled: Boolean = false,
     isWallsEnabled: Boolean = false,
@@ -763,6 +968,8 @@ fun ChartIndicatorControlRow(
     val activePeriodSummary = remember(
         activeIndicator,
         isVwapEnabled,
+        isKeltnerEnabled,
+        isFibonacciEnabled,
         isVolumeEnabled,
         isRsiEnabled,
         isWallsEnabled,
@@ -771,6 +978,8 @@ fun ChartIndicatorControlRow(
         val overlayPart = when (activeIndicator) {
             ChartOverlayIndicator.NONE,
             ChartOverlayIndicator.VWAP,
+            ChartOverlayIndicator.KELTNER,
+            ChartOverlayIndicator.FIBONACCI,
             ChartOverlayIndicator.VOL,
             ChartOverlayIndicator.RSI,
             ChartOverlayIndicator.WALLS -> null
@@ -800,6 +1009,16 @@ fun ChartIndicatorControlRow(
         } else {
             null
         }
+        val kcPart = if (isKeltnerEnabled || activeIndicator == ChartOverlayIndicator.KELTNER) {
+            "${config.keltnerEmaPeriod}, ${formatStdDevCompact(config.keltnerMultiplier)}×"
+        } else {
+            null
+        }
+        val fibPart = if (isFibonacciEnabled || activeIndicator == ChartOverlayIndicator.FIBONACCI) {
+            if (config.fibAutoRange) "FIB" else "FIB(${config.fibLookbackCandles})"
+        } else {
+            null
+        }
         val volPart = if (isVolumeEnabled || activeIndicator == ChartOverlayIndicator.VOL) {
             val specs = config.volMaLines.ifEmpty { ChartIndicatorConfig.defaultVolMaLines() }
             specs.joinToString("/") { it.period.toString() }
@@ -818,7 +1037,7 @@ fun ChartIndicatorControlRow(
         } else {
             null
         }
-        listOfNotNull(overlayPart, vwapPart, volPart, rsiPart, wallsPart)
+        listOfNotNull(overlayPart, vwapPart, kcPart, fibPart, volPart, rsiPart, wallsPart)
             .takeIf { it.isNotEmpty() }
             ?.joinToString(" • ")
     }
@@ -861,6 +1080,18 @@ fun ChartIndicatorControlRow(
                 selected = isVwapEnabled || activeIndicator == ChartOverlayIndicator.VWAP,
                 onClick = { onToggleIndicator(ChartOverlayIndicator.VWAP) },
                 modifier = Modifier.testTag("chart_indicator_vwap")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_kc),
+                selected = isKeltnerEnabled || activeIndicator == ChartOverlayIndicator.KELTNER,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.KELTNER) },
+                modifier = Modifier.testTag("chart_indicator_kc")
+            )
+            IndicatorToggleChip(
+                label = stringResource(R.string.chart_indicator_fib),
+                selected = isFibonacciEnabled || activeIndicator == ChartOverlayIndicator.FIBONACCI,
+                onClick = { onToggleIndicator(ChartOverlayIndicator.FIBONACCI) },
+                modifier = Modifier.testTag("chart_indicator_fib")
             )
             IndicatorToggleChip(
                 label = stringResource(R.string.chart_indicator_vol),
@@ -975,6 +1206,8 @@ fun ChartIndicatorReadoutStrip(
     inspectedIndex: Int?,
     modifier: Modifier = Modifier,
     vwapData: ChartIndicatorOverlayData? = null,
+    keltnerData: ChartIndicatorOverlayData? = null,
+    fibonacciData: ChartFibonacciOverlayData? = null,
     volumeData: ChartVolumeOverlayData? = null,
     rsiData: ChartRsiOverlayData? = null,
     wallsData: ChartLiquidityWallsOverlay? = null,
@@ -991,6 +1224,10 @@ fun ChartIndicatorReadoutStrip(
     if (overlayData != null) lastOverlayData = overlayData
     var lastVwapData by remember { mutableStateOf(vwapData) }
     if (vwapData != null) lastVwapData = vwapData
+    var lastKeltnerData by remember { mutableStateOf(keltnerData) }
+    if (keltnerData != null) lastKeltnerData = keltnerData
+    var lastFibonacciData by remember { mutableStateOf(fibonacciData) }
+    if (fibonacciData != null) lastFibonacciData = fibonacciData
     var lastVolumeData by remember { mutableStateOf(volumeData) }
     if (volumeData != null) lastVolumeData = volumeData
     var lastRsiData by remember { mutableStateOf(rsiData) }
@@ -999,7 +1236,13 @@ fun ChartIndicatorReadoutStrip(
     if (wallsData != null) lastWallsData = wallsData
 
     AnimatedVisibility(
-        visible = overlayData != null || vwapData != null || volumeData != null || rsiData != null || wallsData != null,
+        visible = overlayData != null ||
+            vwapData != null ||
+            keltnerData != null ||
+            fibonacciData != null ||
+            volumeData != null ||
+            rsiData != null ||
+            wallsData != null,
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
             expandVertically(tween(240, easing = FastOutSlowInEasing)),
         exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
@@ -1059,6 +1302,42 @@ fun ChartIndicatorReadoutStrip(
                     fxRate = fxRate,
                     priceLocale = priceLocale
                 )
+            }
+
+            AnimatedVisibility(
+                visible = keltnerData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeKeltner = keltnerData ?: lastKeltnerData
+                OverlaySeriesReadoutGroup(
+                    overlay = activeKeltner,
+                    inspectedIndex = inspectedIndex,
+                    isDark = isDark,
+                    unavailableLabel = unavailableLabel,
+                    fxRate = fxRate,
+                    priceLocale = priceLocale
+                )
+            }
+
+            AnimatedVisibility(
+                visible = fibonacciData != null,
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkHorizontally(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val activeFib = fibonacciData ?: lastFibonacciData
+                if (activeFib != null) {
+                    FibonacciReadoutGroup(
+                        fib = activeFib,
+                        isDark = isDark,
+                        fxRate = fxRate,
+                        priceLocale = priceLocale
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -1230,6 +1509,79 @@ fun ChartIndicatorReadoutStrip(
                         vsCurrency = vsCurrency
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FibonacciReadoutGroup(
+    fib: ChartFibonacciOverlayData,
+    isDark: Boolean,
+    fxRate: Double,
+    priceLocale: Locale
+) {
+    val baseColor = ChartIndicatorPalette.resolveColorHex(fib.baseColorHex, isDark)
+    val fibLabel = stringResource(R.string.chart_indicator_fib)
+    val trendArrow = stringResource(
+        if (fib.isUptrend) R.string.chart_indicator_fib_uptrend_tag
+        else R.string.chart_indicator_fib_downtrend_tag
+    )
+    val keyLevels = remember(fib.levels) {
+        val preferred = fib.levels.filter { it.ratio in listOf(0.382, 0.5, 0.618) }
+        if (preferred.isNotEmpty()) preferred else fib.levels.take(3)
+    }
+
+    Row(
+        modifier = Modifier.testTag("chart_indicator_fib_readout"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(baseColor)
+            )
+            Text(
+                text = "$fibLabel $trendArrow",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = baseColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        keyLevels.forEach { level ->
+            val pctText = String.format(Locale.US, "%.1f%%", level.ratio * 100.0)
+            val priceText = (level.price * fxRate).formatLivePrice(priceLocale)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$pctText:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (level.isGoldenZone) baseColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = priceText,
+                    style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -1424,11 +1776,12 @@ private fun indicatorColorLabel(colorHex: Long): String {
         ChartIndicatorConfig.COLOR_EMERALD -> stringResource(R.string.chart_indicator_color_emerald)
         ChartIndicatorConfig.COLOR_ORANGE -> stringResource(R.string.chart_indicator_color_orange)
         ChartIndicatorConfig.COLOR_INDIGO -> stringResource(R.string.chart_indicator_color_indigo)
+        ChartIndicatorConfig.COLOR_TEAL -> stringResource(R.string.chart_indicator_color_teal)
         else -> stringResource(R.string.chart_indicator_color_amber)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChartIndicatorSettingsSheet(
     config: ChartIndicatorConfig,
@@ -1437,6 +1790,8 @@ fun ChartIndicatorSettingsSheet(
     onDismiss: () -> Unit,
     activeIndicator: ChartOverlayIndicator = ChartOverlayIndicator.NONE,
     isVwapEnabled: Boolean = false,
+    isKeltnerEnabled: Boolean = false,
+    isFibonacciEnabled: Boolean = false,
     isVolumeEnabled: Boolean = false,
     isRsiEnabled: Boolean = false,
     isWallsEnabled: Boolean = false,
@@ -1511,6 +1866,28 @@ fun ChartIndicatorSettingsSheet(
     }
     var vwapBandColorHex by remember(config) { mutableLongStateOf(config.vwapBandColorHex) }
 
+    var keltnerEmaPeriodText by remember(config) { mutableStateOf(config.keltnerEmaPeriod.toString()) }
+    var keltnerAtrPeriodText by remember(config) { mutableStateOf(config.keltnerAtrPeriod.toString()) }
+    var keltnerMultiplierText by remember(config) {
+        mutableStateOf(formatStdDevCompact(config.keltnerMultiplier))
+    }
+    var keltnerShowFill by remember(config) { mutableStateOf(config.keltnerShowFill) }
+    var keltnerUpperColorHex by remember(config) { mutableLongStateOf(config.keltnerUpperColorHex) }
+    var keltnerMiddleColorHex by remember(config) { mutableLongStateOf(config.keltnerMiddleColorHex) }
+    var keltnerLowerColorHex by remember(config) { mutableLongStateOf(config.keltnerLowerColorHex) }
+
+    var fibAutoRange by remember(config) { mutableStateOf(config.fibAutoRange) }
+    var fibLookbackText by remember(config) { mutableStateOf(config.fibLookbackCandles.toString()) }
+    var fibShowGoldenZone by remember(config) { mutableStateOf(config.fibShowGoldenZone) }
+    var fibShowLabels by remember(config) { mutableStateOf(config.fibShowLabels) }
+    var fibShowGuideLine by remember(config) { mutableStateOf(config.fibShowGuideLine) }
+    var fibColorHex by remember(config) { mutableLongStateOf(config.fibColorHex) }
+    val fibSelectedLevels = remember(config) {
+        mutableStateListOf<Double>().apply {
+            addAll(config.fibLevels.ifEmpty { ChartIndicatorConfig.DEFAULT_FIB_LEVELS })
+        }
+    }
+
     val wallDraftPercents = remember(config) {
         val initial = config.wallZonePercents.ifEmpty {
             ChartIndicatorConfig.DEFAULT_WALL_PERCENTS
@@ -1571,6 +1948,10 @@ fun ChartIndicatorSettingsSheet(
     val parsedBollStdDev = bollStdDevText.trim().replace(',', '.').toDoubleOrNull()
     val parsedVwapDays = vwapDaysText.trim().toIntOrNull()
     val parsedVwapStdDev = vwapStdDevText.trim().replace(',', '.').toDoubleOrNull()
+    val parsedKeltnerEma = keltnerEmaPeriodText.trim().toIntOrNull()
+    val parsedKeltnerAtr = keltnerAtrPeriodText.trim().toIntOrNull()
+    val parsedKeltnerMultiplier = keltnerMultiplierText.trim().replace(',', '.').toDoubleOrNull()
+    val parsedFibLookback = fibLookbackText.trim().toIntOrNull()
     val parsedWallPercents = wallDraftPercents.map { it.trim().replace(',', '.').toDoubleOrNull() }
 
     val bollPeriodError = when {
@@ -1596,6 +1977,33 @@ fun ChartIndicatorSettingsSheet(
             stringResource(R.string.chart_indicator_error_boll_stddev)
         else -> null
     }
+    val keltnerEmaError = when {
+        parsedKeltnerEma == null || parsedKeltnerEma !in ChartIndicatorConfig.MIN_KELTNER_EMA_PERIOD..ChartIndicatorConfig.MAX_KELTNER_EMA_PERIOD ->
+            stringResource(R.string.chart_indicator_kc_error_ema)
+        else -> null
+    }
+    val keltnerAtrError = when {
+        parsedKeltnerAtr == null || parsedKeltnerAtr !in ChartIndicatorConfig.MIN_KELTNER_ATR_PERIOD..ChartIndicatorConfig.MAX_KELTNER_ATR_PERIOD ->
+            stringResource(R.string.chart_indicator_kc_error_atr)
+        else -> null
+    }
+    val keltnerMultiplierError = when {
+        parsedKeltnerMultiplier == null || !parsedKeltnerMultiplier.isFinite() ||
+            parsedKeltnerMultiplier !in ChartIndicatorConfig.MIN_KELTNER_MULTIPLIER..ChartIndicatorConfig.MAX_KELTNER_MULTIPLIER ->
+            stringResource(R.string.chart_indicator_kc_error_multiplier)
+        else -> null
+    }
+    val fibLookbackError = when {
+        fibAutoRange -> null
+        parsedFibLookback == null || parsedFibLookback !in ChartIndicatorConfig.MIN_FIB_LOOKBACK..ChartIndicatorConfig.MAX_FIB_LOOKBACK ->
+            stringResource(R.string.chart_indicator_fib_error_lookback)
+        else -> null
+    }
+    val fibLevelsError = if (fibSelectedLevels.isEmpty()) {
+        stringResource(R.string.chart_indicator_fib_error_levels)
+    } else {
+        null
+    }
     val wallRangeErrorText = stringResource(R.string.chart_indicator_walls_error_range)
     val wallDuplicateErrorText = stringResource(R.string.chart_indicator_walls_error_duplicate)
     val wallZoneErrors = parsedWallPercents.mapIndexed { index, pct ->
@@ -1616,6 +2024,13 @@ fun ChartIndicatorSettingsSheet(
             it.isFinite() && it in ChartIndicatorConfig.MIN_VWAP_STD_DEV..ChartIndicatorConfig.MAX_VWAP_STD_DEV
         } ?: config.vwapStdDevMultiplier
     }
+    val resolvedFibLookback = if (!fibAutoRange) {
+        parsedFibLookback
+    } else {
+        parsedFibLookback?.takeIf {
+            it in ChartIndicatorConfig.MIN_FIB_LOOKBACK..ChartIndicatorConfig.MAX_FIB_LOOKBACK
+        } ?: config.fibLookbackCandles
+    }
 
     val draftConfig = if (
         maLineErrors.all { it == null } &&
@@ -1626,11 +2041,20 @@ fun ChartIndicatorSettingsSheet(
         bollStdDevError == null &&
         vwapDaysError == null &&
         vwapStdDevError == null &&
+        keltnerEmaError == null &&
+        keltnerAtrError == null &&
+        keltnerMultiplierError == null &&
+        fibLookbackError == null &&
+        fibLevelsError == null &&
         wallZoneErrors.all { it == null } &&
         parsedBollPeriod != null &&
         parsedBollStdDev != null &&
         parsedVwapDays != null &&
         resolvedVwapStdDev != null &&
+        parsedKeltnerEma != null &&
+        parsedKeltnerAtr != null &&
+        parsedKeltnerMultiplier != null &&
+        resolvedFibLookback != null &&
         maDraftLines.isNotEmpty() &&
         emaDraftLines.isNotEmpty() &&
         volDraftLines.isNotEmpty() &&
@@ -1669,6 +2093,20 @@ fun ChartIndicatorSettingsSheet(
             vwapShowBands = vwapShowBands,
             vwapStdDevMultiplier = resolvedVwapStdDev,
             vwapBandColorHex = vwapBandColorHex,
+            keltnerEmaPeriod = parsedKeltnerEma,
+            keltnerAtrPeriod = parsedKeltnerAtr,
+            keltnerMultiplier = parsedKeltnerMultiplier,
+            keltnerShowFill = keltnerShowFill,
+            keltnerUpperColorHex = keltnerUpperColorHex,
+            keltnerMiddleColorHex = keltnerMiddleColorHex,
+            keltnerLowerColorHex = keltnerLowerColorHex,
+            fibAutoRange = fibAutoRange,
+            fibLookbackCandles = resolvedFibLookback,
+            fibShowGoldenZone = fibShowGoldenZone,
+            fibShowLabels = fibShowLabels,
+            fibShowGuideLine = fibShowGuideLine,
+            fibLevels = fibSelectedLevels.sorted(),
+            fibColorHex = fibColorHex,
             wallZonePercents = wallSpecs
         ).takeIf { it.isValid() }
     } else {
@@ -1732,6 +2170,8 @@ fun ChartIndicatorSettingsSheet(
                     ChartOverlayIndicator.EMA -> stringResource(R.string.chart_indicator_section_ema)
                     ChartOverlayIndicator.BOLL -> stringResource(R.string.chart_indicator_section_boll)
                     ChartOverlayIndicator.VWAP -> stringResource(R.string.chart_indicator_section_vwap)
+                    ChartOverlayIndicator.KELTNER -> stringResource(R.string.chart_indicator_section_kc)
+                    ChartOverlayIndicator.FIBONACCI -> stringResource(R.string.chart_indicator_section_fib)
                     ChartOverlayIndicator.VOL -> stringResource(R.string.chart_indicator_section_vol)
                     ChartOverlayIndicator.RSI -> stringResource(R.string.chart_indicator_section_rsi)
                     ChartOverlayIndicator.WALLS -> stringResource(R.string.chart_indicator_section_walls)
@@ -1743,6 +2183,8 @@ fun ChartIndicatorSettingsSheet(
                     ChartOverlayIndicator.EMA -> activeIndicator == ChartOverlayIndicator.EMA
                     ChartOverlayIndicator.BOLL -> activeIndicator == ChartOverlayIndicator.BOLL
                     ChartOverlayIndicator.VWAP -> isVwapEnabled
+                    ChartOverlayIndicator.KELTNER -> isKeltnerEnabled
+                    ChartOverlayIndicator.FIBONACCI -> isFibonacciEnabled
                     ChartOverlayIndicator.VOL -> isVolumeEnabled
                     ChartOverlayIndicator.RSI -> isRsiEnabled
                     ChartOverlayIndicator.WALLS -> isWallsEnabled
@@ -1902,6 +2344,47 @@ fun ChartIndicatorSettingsSheet(
                         onClick = { selectedIndicator = ChartOverlayIndicator.VWAP },
                         testTag = "indicator_select_vwap",
                         toggleTestTag = "indicator_toggle_vwap"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_kc),
+                        title = stringResource(R.string.chart_indicator_section_kc),
+                        summary = "${keltnerEmaPeriodText.ifBlank { "—" }}, ${keltnerAtrPeriodText.ifBlank { "—" }}, ${keltnerMultiplierText.ifBlank { "—" }}×",
+                        colorHexes = listOf(keltnerUpperColorHex, keltnerMiddleColorHex, keltnerLowerColorHex),
+                        isEnabled = isKeltnerEnabled,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.KELTNER) },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.KELTNER },
+                        testTag = "indicator_select_kc",
+                        toggleTestTag = "indicator_toggle_kc"
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    val fibSummary = if (fibAutoRange) {
+                        "${fibSelectedLevels.size} lvls"
+                    } else {
+                        "${fibLookbackText.ifBlank { "—" }}c • ${fibSelectedLevels.size} lvls"
+                    }
+                    IndicatorSelectorRow(
+                        code = stringResource(R.string.chart_indicator_fib),
+                        title = stringResource(R.string.chart_indicator_section_fib),
+                        summary = fibSummary,
+                        colorHexes = listOf(fibColorHex),
+                        isEnabled = isFibonacciEnabled,
+                        activeThumbColor = activeAccentTextColor,
+                        onToggle = { onToggleIndicator(ChartOverlayIndicator.FIBONACCI) },
+                        onClick = { selectedIndicator = ChartOverlayIndicator.FIBONACCI },
+                        testTag = "indicator_select_fib",
+                        toggleTestTag = "indicator_toggle_fib"
                     )
 
                     HorizontalDivider(
@@ -2277,6 +2760,297 @@ fun ChartIndicatorSettingsSheet(
                         }
                     }
 
+                    ChartOverlayIndicator.KELTNER -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chart_indicator_kc_description),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                IndicatorNumericField(
+                                    value = keltnerEmaPeriodText,
+                                    onValueChange = { input ->
+                                        keltnerEmaPeriodText = input.filter { it.isDigit() }.take(3)
+                                    },
+                                    label = stringResource(R.string.chart_indicator_kc_ema_label),
+                                    errorMessage = keltnerEmaError,
+                                    dotColor = Color(keltnerMiddleColorHex),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("indicator_kc_ema_input")
+                                )
+                                IndicatorNumericField(
+                                    value = keltnerAtrPeriodText,
+                                    onValueChange = { input ->
+                                        keltnerAtrPeriodText = input.filter { it.isDigit() }.take(2)
+                                    },
+                                    label = stringResource(R.string.chart_indicator_kc_atr_label),
+                                    errorMessage = keltnerAtrError,
+                                    dotColor = null,
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("indicator_kc_atr_input")
+                                )
+                            }
+
+                            IndicatorNumericField(
+                                value = keltnerMultiplierText,
+                                onValueChange = { input ->
+                                    val filtered = input.filter { it.isDigit() || it == '.' || it == ',' }
+                                    val sepCount = filtered.count { it == '.' || it == ',' }
+                                    if (sepCount <= 1 && filtered.length <= 4) {
+                                        keltnerMultiplierText = filtered
+                                    }
+                                },
+                                label = stringResource(R.string.chart_indicator_kc_multiplier_label),
+                                errorMessage = keltnerMultiplierError,
+                                dotColor = Color(keltnerUpperColorHex),
+                                keyboardType = KeyboardType.Decimal,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("indicator_kc_multiplier_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_kc_fill_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = keltnerShowFill,
+                                    onCheckedChange = { keltnerShowFill = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_kc_fill_switch")
+                                )
+                            }
+
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_kc_upper_color),
+                                selectedColorHex = keltnerUpperColorHex,
+                                onSelectColor = { keltnerUpperColorHex = it },
+                                tagPrefix = "indicator_kc_upper_color"
+                            )
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_kc_middle_color),
+                                selectedColorHex = keltnerMiddleColorHex,
+                                onSelectColor = { keltnerMiddleColorHex = it },
+                                tagPrefix = "indicator_kc_middle_color"
+                            )
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_kc_lower_color),
+                                selectedColorHex = keltnerLowerColorHex,
+                                onSelectColor = { keltnerLowerColorHex = it },
+                                tagPrefix = "indicator_kc_lower_color"
+                            )
+                        }
+                    }
+
+                    ChartOverlayIndicator.FIBONACCI -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chart_indicator_fib_description),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_fib_auto_range_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = fibAutoRange,
+                                    onCheckedChange = { fibAutoRange = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_fib_auto_range_switch")
+                                )
+                            }
+
+                            AnimatedVisibility(visible = !fibAutoRange) {
+                                IndicatorNumericField(
+                                    value = fibLookbackText,
+                                    onValueChange = { input ->
+                                        fibLookbackText = input.filter { it.isDigit() }.take(3)
+                                    },
+                                    label = stringResource(R.string.chart_indicator_fib_lookback_label),
+                                    errorMessage = fibLookbackError,
+                                    dotColor = null,
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("indicator_fib_lookback_input")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_fib_golden_zone_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = fibShowGoldenZone,
+                                    onCheckedChange = { fibShowGoldenZone = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_fib_golden_zone_switch")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_fib_labels_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = fibShowLabels,
+                                    onCheckedChange = { fibShowLabels = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_fib_labels_switch")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_fib_guide_line_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = fibShowGuideLine,
+                                    onCheckedChange = { fibShowGuideLine = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccentTextColor,
+                                        checkedTrackColor = MaterialTheme.colorScheme.scrim
+                                    ),
+                                    modifier = Modifier.testTag("indicator_fib_guide_line_switch")
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.chart_indicator_fib_levels_header),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.surface
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ChartIndicatorConfig.DEFAULT_FIB_LEVELS.forEach { level ->
+                                        val isSelected = fibSelectedLevels.any { abs(it - level) < 0.0001 }
+                                        val chipLabel = if (level == 0.0 || level == 0.5 || level == 1.0) {
+                                            String.format(Locale.US, "%.0f%%", level * 100.0)
+                                        } else {
+                                            String.format(Locale.US, "%.1f%%", level * 100.0)
+                                        }
+                                        val chipBg = if (isSelected) MaterialTheme.colorScheme.scrim else MaterialTheme.colorScheme.tertiary
+                                        val chipText = if (isSelected) activeAccentTextColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(chipBg)
+                                                .clickable {
+                                                    if (isSelected) {
+                                                        fibSelectedLevels.removeAll { abs(it - level) < 0.0001 }
+                                                    } else {
+                                                        fibSelectedLevels.add(level)
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp)
+                                                .testTag("indicator_fib_level_$chipLabel"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = chipLabel,
+                                                style = MaterialTheme.typography.labelSmall.asMoneyStyle(),
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = chipText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                if (fibLevelsError != null) {
+                                    Text(
+                                        text = fibLevelsError,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+
+                            BollBandColorRow(
+                                label = stringResource(R.string.chart_indicator_fib_color_label),
+                                selectedColorHex = fibColorHex,
+                                onSelectColor = { fibColorHex = it },
+                                tagPrefix = "indicator_fib_base_color"
+                            )
+                        }
+                    }
+
                     ChartOverlayIndicator.WALLS -> {
                         WallsZoneListSection(
                             zonePercents = wallDraftPercents,
@@ -2369,6 +3143,25 @@ fun ChartIndicatorSettingsSheet(
                                 vwapStdDevText = formatStdDevCompact(defaults.vwapStdDevMultiplier)
                                 vwapBandColorHex = defaults.vwapBandColorHex
                             }
+                            ChartOverlayIndicator.KELTNER -> {
+                                keltnerEmaPeriodText = defaults.keltnerEmaPeriod.toString()
+                                keltnerAtrPeriodText = defaults.keltnerAtrPeriod.toString()
+                                keltnerMultiplierText = formatStdDevCompact(defaults.keltnerMultiplier)
+                                keltnerShowFill = defaults.keltnerShowFill
+                                keltnerUpperColorHex = defaults.keltnerUpperColorHex
+                                keltnerMiddleColorHex = defaults.keltnerMiddleColorHex
+                                keltnerLowerColorHex = defaults.keltnerLowerColorHex
+                            }
+                            ChartOverlayIndicator.FIBONACCI -> {
+                                fibAutoRange = defaults.fibAutoRange
+                                fibLookbackText = defaults.fibLookbackCandles.toString()
+                                fibShowGoldenZone = defaults.fibShowGoldenZone
+                                fibShowLabels = defaults.fibShowLabels
+                                fibShowGuideLine = defaults.fibShowGuideLine
+                                fibColorHex = defaults.fibColorHex
+                                fibSelectedLevels.clear()
+                                fibSelectedLevels.addAll(defaults.fibLevels)
+                            }
                             ChartOverlayIndicator.VOL -> {
                                 volDraftLines.clear()
                                 volDraftLines.addAll(
@@ -2414,6 +3207,21 @@ fun ChartIndicatorSettingsSheet(
                                 vwapShowBands = defaults.vwapShowBands
                                 vwapStdDevText = formatStdDevCompact(defaults.vwapStdDevMultiplier)
                                 vwapBandColorHex = defaults.vwapBandColorHex
+                                keltnerEmaPeriodText = defaults.keltnerEmaPeriod.toString()
+                                keltnerAtrPeriodText = defaults.keltnerAtrPeriod.toString()
+                                keltnerMultiplierText = formatStdDevCompact(defaults.keltnerMultiplier)
+                                keltnerShowFill = defaults.keltnerShowFill
+                                keltnerUpperColorHex = defaults.keltnerUpperColorHex
+                                keltnerMiddleColorHex = defaults.keltnerMiddleColorHex
+                                keltnerLowerColorHex = defaults.keltnerLowerColorHex
+                                fibAutoRange = defaults.fibAutoRange
+                                fibLookbackText = defaults.fibLookbackCandles.toString()
+                                fibShowGoldenZone = defaults.fibShowGoldenZone
+                                fibShowLabels = defaults.fibShowLabels
+                                fibShowGuideLine = defaults.fibShowGuideLine
+                                fibColorHex = defaults.fibColorHex
+                                fibSelectedLevels.clear()
+                                fibSelectedLevels.addAll(defaults.fibLevels)
                                 wallDraftPercents.clear()
                                 wallDraftPercents.addAll(
                                     defaults.wallZonePercents.map { formatStdDevCompact(it) }
@@ -2461,6 +3269,8 @@ fun ChartIndicatorSettingsSheet(
         val currentSummary = buildCurrentSetupSummary(
             activeIndicator = activeIndicator,
             isVwapEnabled = isVwapEnabled,
+            isKeltnerEnabled = isKeltnerEnabled,
+            isFibonacciEnabled = isFibonacciEnabled,
             isVolumeEnabled = isVolumeEnabled,
             isRsiEnabled = isRsiEnabled,
             isWallsEnabled = isWallsEnabled,
@@ -2828,6 +3638,8 @@ private fun SaveIndicatorProfileDialog(
 private fun buildCurrentSetupSummary(
     activeIndicator: ChartOverlayIndicator,
     isVwapEnabled: Boolean,
+    isKeltnerEnabled: Boolean = false,
+    isFibonacciEnabled: Boolean = false,
     isVolumeEnabled: Boolean,
     isRsiEnabled: Boolean,
     isWallsEnabled: Boolean,
@@ -2845,6 +3657,12 @@ private fun buildCurrentSetupSummary(
     }
     if (isVwapEnabled) {
         parts += "VWAP(${config.vwapDays}d)"
+    }
+    if (isKeltnerEnabled) {
+        parts += "KC(${config.keltnerEmaPeriod})"
+    }
+    if (isFibonacciEnabled) {
+        parts += "FIB"
     }
     if (isVolumeEnabled) {
         parts += "VOL"

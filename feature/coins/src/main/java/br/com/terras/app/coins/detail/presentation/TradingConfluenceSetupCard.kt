@@ -277,6 +277,8 @@ private fun SetupDetailBody(
             EntrySetupAnchor.ORDER_BOOK_WALL -> stringResource(R.string.analysis_setup_anchor_order_book)
             EntrySetupAnchor.VWAP -> stringResource(R.string.analysis_setup_anchor_vwap)
             EntrySetupAnchor.EMA_BAND -> stringResource(R.string.analysis_setup_anchor_ema)
+            EntrySetupAnchor.EMA_FAST -> stringResource(R.string.analysis_setup_anchor_ema_fast)
+            EntrySetupAnchor.KELTNER_CHANNEL -> stringResource(R.string.analysis_setup_anchor_keltner)
             EntrySetupAnchor.BOLLINGER_BAND -> stringResource(R.string.analysis_setup_anchor_bollinger)
             EntrySetupAnchor.ATR_VOLATILITY -> stringResource(
                 R.string.analysis_setup_anchor_atr,

@@ -287,6 +287,23 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `chart_indicator_active_state` ADD COLUMN `isKeltnerEnabled` INTEGER NOT NULL DEFAULT 0"
+            )
+            db.execSQL(
+                "ALTER TABLE `chart_indicator_active_state` ADD COLUMN `isFibonacciEnabled` INTEGER NOT NULL DEFAULT 0"
+            )
+            db.execSQL(
+                "ALTER TABLE `chart_indicator_profiles` ADD COLUMN `isKeltnerEnabled` INTEGER NOT NULL DEFAULT 0"
+            )
+            db.execSQL(
+                "ALTER TABLE `chart_indicator_profiles` ADD COLUMN `isFibonacciEnabled` INTEGER NOT NULL DEFAULT 0"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCryptoTrendDatabase(
@@ -306,7 +323,8 @@ object DatabaseModule {
                 MIGRATION_7_8,
                 MIGRATION_8_9,
                 MIGRATION_9_10,
-                MIGRATION_10_11
+                MIGRATION_10_11,
+                MIGRATION_11_12
             )
             .fallbackToDestructiveMigration()
             .build()

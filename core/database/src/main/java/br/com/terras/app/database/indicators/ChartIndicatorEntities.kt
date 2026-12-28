@@ -13,6 +13,8 @@ data class ChartIndicatorActiveStateEntity(
     val isVolumeEnabled: Boolean,
     val isRsiEnabled: Boolean,
     val isWallsEnabled: Boolean,
+    val isKeltnerEnabled: Boolean = false,
+    val isFibonacciEnabled: Boolean = false,
     val configJson: String,
     val activeProfileId: Long?,
     val updatedAtMillis: Long
@@ -37,6 +39,8 @@ data class ChartIndicatorProfileEntity(
     val isVolumeEnabled: Boolean,
     val isRsiEnabled: Boolean,
     val isWallsEnabled: Boolean,
+    val isKeltnerEnabled: Boolean = false,
+    val isFibonacciEnabled: Boolean = false,
     val configJson: String,
     val createdAtMillis: Long,
     val updatedAtMillis: Long

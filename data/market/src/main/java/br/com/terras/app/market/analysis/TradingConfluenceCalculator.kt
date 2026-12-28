@@ -167,6 +167,8 @@ object TradingConfluenceCalculator {
     const val SWING_HALF_LIFE_SECONDS = 90.0
     private const val MIN_ELAPSED_SECONDS = 0.25
     private const val MAX_ELAPSED_SECONDS = 300.0
+    private const val FIB_CONFLUENCE_MIN_TREND_SCORE = 12.0
+    private const val FIB_GOLDEN_ZONE_SCORE_BOOST = 5.0
 
     fun calculate(input: TradingConfluenceInput): TradingConfluenceResult {
         val fallbackSpot = input.spotPrice.takeIf { it.isFinite() && it > 0.0 }
@@ -281,6 +283,24 @@ object TradingConfluenceCalculator {
 
         if (ConfluenceSmartAlert.BUY_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble += 8.0
         if (ConfluenceSmartAlert.SELL_ABSORPTION in flowAndTrapAlerts) adjustedScoreDouble -= 8.0
+
+        // Modest Fibonacci Golden Zone (0.382-0.618) pullback confluence boost — never standalone
+        if (TradingConfluenceSetupBuilder.isNearFibonacciGoldenZone(
+                price = techContext.spotPrice,
+                tech = techContext,
+                spot = techContext.spotPrice
+            )
+        ) {
+            if (adjustedScoreDouble >= FIB_CONFLUENCE_MIN_TREND_SCORE &&
+                techContext.marketRegime == MarketRegime.TRENDING_UP
+            ) {
+                adjustedScoreDouble += FIB_GOLDEN_ZONE_SCORE_BOOST
+            } else if (adjustedScoreDouble <= -FIB_CONFLUENCE_MIN_TREND_SCORE &&
+                techContext.marketRegime == MarketRegime.TRENDING_DOWN
+            ) {
+                adjustedScoreDouble -= FIB_GOLDEN_ZONE_SCORE_BOOST
+            }
+        }
 
         // M7: Apply a 25% counter-trend headwind when 15m signal opposes the derived 1h macro trend
         val isCounterTrendHtf =

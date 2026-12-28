@@ -15,6 +15,8 @@ data class DecodedChartIndicatorSetup(
     val isVolumeEnabled: Boolean,
     val isRsiEnabled: Boolean,
     val isWallsEnabled: Boolean,
+    val isKeltnerEnabled: Boolean = false,
+    val isFibonacciEnabled: Boolean = false,
     val config: ChartIndicatorConfig
 )
 
@@ -61,6 +63,20 @@ object ChartIndicatorProfileCodec {
         val vwapShowBands: Boolean = false,
         val vwapStdDevMultiplier: Double = ChartIndicatorConfig.DEFAULT_VWAP_STD_DEV,
         val vwapBandColorHex: Long = ChartIndicatorConfig.COLOR_INDIGO,
+        val keltnerEmaPeriod: Int = ChartIndicatorConfig.DEFAULT_KELTNER_EMA_PERIOD,
+        val keltnerAtrPeriod: Int = ChartIndicatorConfig.DEFAULT_KELTNER_ATR_PERIOD,
+        val keltnerMultiplier: Double = ChartIndicatorConfig.DEFAULT_KELTNER_MULTIPLIER,
+        val keltnerShowFill: Boolean = true,
+        val keltnerUpperColorHex: Long = ChartIndicatorConfig.COLOR_TEAL,
+        val keltnerMiddleColorHex: Long = ChartIndicatorConfig.COLOR_TEAL_MID,
+        val keltnerLowerColorHex: Long = ChartIndicatorConfig.COLOR_TEAL,
+        val fibAutoRange: Boolean = true,
+        val fibLookbackCandles: Int = ChartIndicatorConfig.DEFAULT_FIB_LOOKBACK_CANDLES,
+        val fibShowGoldenZone: Boolean = true,
+        val fibShowLabels: Boolean = true,
+        val fibShowGuideLine: Boolean = true,
+        val fibLevels: List<Double> = ChartIndicatorConfig.DEFAULT_FIB_LEVELS,
+        val fibColorHex: Long = ChartIndicatorConfig.COLOR_AMBER,
         val wallZonePercents: List<Double> = ChartIndicatorConfig.DEFAULT_WALL_PERCENTS,
         val useCustomLineList: Boolean = false
     )
@@ -85,6 +101,20 @@ object ChartIndicatorProfileCodec {
             vwapShowBands = config.vwapShowBands,
             vwapStdDevMultiplier = config.vwapStdDevMultiplier,
             vwapBandColorHex = config.vwapBandColorHex,
+            keltnerEmaPeriod = config.keltnerEmaPeriod,
+            keltnerAtrPeriod = config.keltnerAtrPeriod,
+            keltnerMultiplier = config.keltnerMultiplier,
+            keltnerShowFill = config.keltnerShowFill,
+            keltnerUpperColorHex = config.keltnerUpperColorHex,
+            keltnerMiddleColorHex = config.keltnerMiddleColorHex,
+            keltnerLowerColorHex = config.keltnerLowerColorHex,
+            fibAutoRange = config.fibAutoRange,
+            fibLookbackCandles = config.fibLookbackCandles,
+            fibShowGoldenZone = config.fibShowGoldenZone,
+            fibShowLabels = config.fibShowLabels,
+            fibShowGuideLine = config.fibShowGuideLine,
+            fibLevels = config.fibLevels,
+            fibColorHex = config.fibColorHex,
             wallZonePercents = config.wallZonePercents,
             useCustomLineList = config.useCustomLineList
         )
@@ -120,6 +150,20 @@ object ChartIndicatorProfileCodec {
             vwapShowBands = parsed.vwapShowBands,
             vwapStdDevMultiplier = parsed.vwapStdDevMultiplier,
             vwapBandColorHex = parsed.vwapBandColorHex,
+            keltnerEmaPeriod = parsed.keltnerEmaPeriod,
+            keltnerAtrPeriod = parsed.keltnerAtrPeriod,
+            keltnerMultiplier = parsed.keltnerMultiplier,
+            keltnerShowFill = parsed.keltnerShowFill,
+            keltnerUpperColorHex = parsed.keltnerUpperColorHex,
+            keltnerMiddleColorHex = parsed.keltnerMiddleColorHex,
+            keltnerLowerColorHex = parsed.keltnerLowerColorHex,
+            fibAutoRange = parsed.fibAutoRange,
+            fibLookbackCandles = parsed.fibLookbackCandles,
+            fibShowGoldenZone = parsed.fibShowGoldenZone,
+            fibShowLabels = parsed.fibShowLabels,
+            fibShowGuideLine = parsed.fibShowGuideLine,
+            fibLevels = parsed.fibLevels.ifEmpty { ChartIndicatorConfig.DEFAULT_FIB_LEVELS },
+            fibColorHex = parsed.fibColorHex,
             wallZonePercents = parsed.wallZonePercents.ifEmpty { ChartIndicatorConfig.DEFAULT_WALL_PERCENTS },
             useCustomLineList = parsed.useCustomLineList
         )
@@ -132,7 +176,9 @@ object ChartIndicatorProfileCodec {
         isVolumeEnabled: Boolean,
         isRsiEnabled: Boolean,
         isWallsEnabled: Boolean,
-        config: ChartIndicatorConfig
+        config: ChartIndicatorConfig,
+        isKeltnerEnabled: Boolean = false,
+        isFibonacciEnabled: Boolean = false
     ): SavedChartIndicatorSetup {
         val normalizedOverlay = when (activeOverlay) {
             ChartOverlayIndicator.MA,
@@ -146,6 +192,8 @@ object ChartIndicatorProfileCodec {
             isVolumeEnabled = isVolumeEnabled,
             isRsiEnabled = isRsiEnabled,
             isWallsEnabled = isWallsEnabled,
+            isKeltnerEnabled = isKeltnerEnabled,
+            isFibonacciEnabled = isFibonacciEnabled,
             configJson = encodeConfig(config)
         )
     }
@@ -163,6 +211,8 @@ object ChartIndicatorProfileCodec {
             isVolumeEnabled = setup.isVolumeEnabled,
             isRsiEnabled = setup.isRsiEnabled,
             isWallsEnabled = setup.isWallsEnabled,
+            isKeltnerEnabled = setup.isKeltnerEnabled,
+            isFibonacciEnabled = setup.isFibonacciEnabled,
             config = decodeConfig(setup.configJson)
         )
     }
@@ -200,6 +250,14 @@ object ChartIndicatorProfileCodec {
             parts += "RSI(${cfg.rsiLines.joinToString("/") { it.period.toString() }})"
             dots += cfg.rsiLines.map { it.colorHex }
         }
+        if (decoded.isKeltnerEnabled) {
+            parts += "KC(${cfg.keltnerEmaPeriod})"
+            dots += cfg.keltnerUpperColorHex
+        }
+        if (decoded.isFibonacciEnabled) {
+            parts += "FIB"
+            dots += cfg.fibColorHex
+        }
         if (decoded.isWallsEnabled) {
             parts += "WALLS"
             dots += listOf(ChartIndicatorConfig.COLOR_EMERALD, ChartIndicatorConfig.COLOR_ROSE)
@@ -208,6 +266,8 @@ object ChartIndicatorProfileCodec {
         val activeCount =
             (if (decoded.activeOverlay != ChartOverlayIndicator.NONE) 1 else 0) +
                 (if (decoded.isVwapEnabled) 1 else 0) +
+                (if (decoded.isKeltnerEnabled) 1 else 0) +
+                (if (decoded.isFibonacciEnabled) 1 else 0) +
                 (if (decoded.isVolumeEnabled) 1 else 0) +
                 (if (decoded.isRsiEnabled) 1 else 0) +
                 (if (decoded.isWallsEnabled) 1 else 0)

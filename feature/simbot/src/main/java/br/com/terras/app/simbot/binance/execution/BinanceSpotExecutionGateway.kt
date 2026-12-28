@@ -1,6 +1,7 @@
 package br.com.terras.app.simbot.binance.execution
 
 import br.com.terras.app.simbot.binance.network.BinanceApiError
+import br.com.terras.app.simbot.binance.network.BinanceFillDto
 import br.com.terras.app.simbot.binance.network.BinanceOcoResponse
 import br.com.terras.app.simbot.binance.network.BinanceOrderResponse
 import br.com.terras.app.simbot.binance.network.BinanceSpotApiClient
@@ -25,6 +26,7 @@ import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -77,6 +79,45 @@ object BinanceSpotMath {
         }
         val rawNet = (executedQty - feeInBase).coerceAtLeast(0.0)
         return filters.roundQtyDown(rawNet)
+    }
+
+    /**
+     * Converts Binance execution fills into total USD fee value:
+     * - USD-pegged stablecoins (`USDT`, `USDC`, `FDUSD`) count at face value.
+     * - Base-asset commissions use the fill price (falling back to [avgFillPrice]).
+     * - Third-party fee assets (e.g. `BNB`) resolve through [assetUsdPriceProvider].
+     */
+    suspend fun computeTotalFeeUsd(
+        fills: List<BinanceFillDto>,
+        baseAsset: String,
+        avgFillPrice: Double,
+        assetUsdPriceProvider: suspend (String) -> Double?
+    ): Double {
+        if (fills.isEmpty()) return 0.0
+        var total = 0.0
+        val resolvedPrices = HashMap<String, Double?>()
+        for (fill in fills) {
+            val amt = fill.commission.toDoubleOrNull() ?: 0.0
+            if (amt <= 0.0) continue
+            val asset = fill.commissionAsset.trim().uppercase(Locale.US)
+            total += when {
+                asset.isEmpty() -> 0.0
+                asset == "USDT" || asset == "USDC" || asset == "FDUSD" -> amt
+                asset.equals(baseAsset, ignoreCase = true) -> {
+                    val fillPx = fill.price.toDoubleOrNull()?.takeIf { it > 0.0 } ?: avgFillPrice
+                    amt * fillPx.coerceAtLeast(0.0)
+                }
+                else -> {
+                    val usdPx = if (resolvedPrices.containsKey(asset)) {
+                        resolvedPrices[asset]
+                    } else {
+                        assetUsdPriceProvider(asset).also { resolvedPrices[asset] = it }
+                    }
+                    if (usdPx != null && usdPx > 0.0) amt * usdPx else 0.0
+                }
+            }
+        }
+        return total
     }
 
     fun formatDecimal(value: Double, stepOrTick: Double): String {
@@ -200,6 +241,7 @@ class BinanceSpotExecutionGateway @Inject constructor(
     )
 
     private val sequence = AtomicLong(1L)
+    private val assetUsdPriceCache = ConcurrentHashMap<String, Pair<Double, Long>>()
 
     override fun generateClientOrderId(coinSymbol: String, action: String, timestampMillis: Long): String =
         BinanceSpotMath.buildClientOrderId(
@@ -315,7 +357,7 @@ class BinanceSpotExecutionGateway @Inject constructor(
                 )
             }
 
-            mapOrderResponse(response, filters, rule.baseAsset)
+            mapOrderResponse(credentials, pair, response, filters, rule.baseAsset)
         } finally {
             credentials.wipe()
         }
@@ -353,7 +395,7 @@ class BinanceSpotExecutionGateway @Inject constructor(
             val response = runCatching {
                 apiClient.queryOrderByClientId(credentials, pair, clientOrderId)
             }.getOrNull() ?: return null
-            mapOrderResponse(response, rule.filters, rule.baseAsset)
+            mapOrderResponse(credentials, pair, response, rule.filters, rule.baseAsset)
         } finally {
             credentials.wipe()
         }
@@ -531,7 +573,9 @@ class BinanceSpotExecutionGateway @Inject constructor(
         }
     }
 
-    private fun mapOrderResponse(
+    private suspend fun mapOrderResponse(
+        credentials: BinanceCredentials,
+        pair: String,
         response: BinanceOrderResponse,
         filters: ExchangeSymbolFilters,
         baseAsset: String
@@ -552,16 +596,16 @@ class BinanceSpotExecutionGateway @Inject constructor(
             "REJECTED" -> ExchangeOrderStatus.REJECTED
             else -> ExchangeOrderStatus.SUBMITTED
         }
-        val feeUsd = response.fills.sumOf { fill ->
-            val amt = fill.commission.toDoubleOrNull() ?: 0.0
-            when {
-                fill.commissionAsset.equals("USDT", ignoreCase = true) ||
-                    fill.commissionAsset.equals("USDC", ignoreCase = true) -> amt
-                fill.commissionAsset.equals(baseAsset, ignoreCase = true) -> amt * (fill.price.toDoubleOrNull() ?: avgPrice)
-                else -> 0.0
-            }
-        }
-        val baseCommission = response.fills
+        // `GET /api/v3/order` omits `fills`; backfill from `/api/v3/myTrades` so reconciled
+        // LIMIT fills and timeout recoveries report accurate USD fees and net base quantities.
+        val fills = resolveFills(credentials, pair, response, status, executedQty)
+        val feeUsd = BinanceSpotMath.computeTotalFeeUsd(
+            fills = fills,
+            baseAsset = baseAsset,
+            avgFillPrice = avgPrice,
+            assetUsdPriceProvider = ::resolveAssetUsdPrice
+        )
+        val baseCommission = fills
             .filter { it.commissionAsset.equals(baseAsset, ignoreCase = true) }
             .sumOf { it.commission.toDoubleOrNull() ?: 0.0 }
         val netQty = if (response.side.equals("BUY", ignoreCase = true) && baseCommission > 0.0) {
@@ -591,10 +635,66 @@ class BinanceSpotExecutionGateway @Inject constructor(
         )
     }
 
+    private suspend fun resolveFills(
+        credentials: BinanceCredentials,
+        pair: String,
+        response: BinanceOrderResponse,
+        status: ExchangeOrderStatus,
+        executedQty: Double
+    ): List<BinanceFillDto> {
+        if (response.fills.isNotEmpty()) return response.fills
+        val shouldBackfill = executedQty > 0.0 &&
+            response.orderId > 0L &&
+            (status == ExchangeOrderStatus.FILLED || status == ExchangeOrderStatus.PARTIALLY_FILLED)
+        if (!shouldBackfill) return emptyList()
+        return try {
+            apiClient.getMyTradesForOrder(credentials, pair, response.orderId).map { trade ->
+                BinanceFillDto(
+                    price = trade.price,
+                    qty = trade.qty,
+                    commission = trade.commission,
+                    commissionAsset = trade.commissionAsset
+                )
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private suspend fun resolveAssetUsdPrice(asset: String): Double? {
+        val upper = asset.trim().uppercase(Locale.US)
+        if (upper.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        assetUsdPriceCache[upper]?.let { (cachedPrice, cachedAt) ->
+            if (now - cachedAt < ASSET_PRICE_CACHE_TTL_MS) return cachedPrice
+        }
+        val candidates = listOf("${upper}USDT", "${upper}USDC")
+        for (symbol in candidates) {
+            val price = try {
+                apiClient.getTickerPrice(symbol).price.toDoubleOrNull()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                null
+            }
+            if (price != null && price.isFinite() && price > 0.0) {
+                assetUsdPriceCache[upper] = price to now
+                return price
+            }
+        }
+        return null
+    }
+
     private fun rejectedAck(clientOrderId: String, reason: String) = ExchangeOrderAck(
         clientOrderId = clientOrderId,
         exchangeOrderId = "",
         status = ExchangeOrderStatus.REJECTED,
         rejectReason = reason
     )
+
+    companion object {
+        private const val ASSET_PRICE_CACHE_TTL_MS = 60_000L
+    }
 }

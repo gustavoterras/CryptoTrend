@@ -110,4 +110,58 @@ class ChartIndicatorProfileCodecTest {
         assertEquals("MA(9/21) • VWAP(3d) • RSI(6/14) • WALLS", uiModel.activeIndicatorsSummary)
         assertTrue(uiModel.colorHexes.size in 1..4)
     }
+
+    @Test
+    fun `WHEN keltner and fibonacci configs are encoded and decoded THEN all fields and flags round-trip`() {
+        val custom = ChartIndicatorConfig.fromCustomLines(
+            maLines = ChartIndicatorConfig.defaultMaLines(),
+            emaLines = ChartIndicatorConfig.defaultEmaLines(),
+            bollPeriod = 20,
+            bollStdDevMultiplier = 2.0,
+            keltnerEmaPeriod = 21,
+            keltnerAtrPeriod = 10,
+            keltnerMultiplier = 2.0,
+            keltnerShowFill = false,
+            keltnerUpperColorHex = ChartIndicatorConfig.COLOR_SKY,
+            keltnerMiddleColorHex = ChartIndicatorConfig.COLOR_TEAL_MID,
+            keltnerLowerColorHex = ChartIndicatorConfig.COLOR_INDIGO,
+            fibAutoRange = false,
+            fibLookbackCandles = 80,
+            fibShowGoldenZone = true,
+            fibShowLabels = false,
+            fibShowGuideLine = false,
+            fibLevels = listOf(0.0, 0.382, 0.5, 0.618, 1.0),
+            fibColorHex = ChartIndicatorConfig.COLOR_ORANGE
+        )
+
+        val setup = ChartIndicatorProfileCodec.toSavedSetup(
+            activeOverlay = ChartOverlayIndicator.NONE,
+            isVwapEnabled = false,
+            isKeltnerEnabled = true,
+            isFibonacciEnabled = true,
+            isVolumeEnabled = false,
+            isRsiEnabled = false,
+            isWallsEnabled = false,
+            config = custom
+        )
+        val decoded = ChartIndicatorProfileCodec.decodeSetup(setup)
+
+        assertTrue(decoded.isKeltnerEnabled)
+        assertTrue(decoded.isFibonacciEnabled)
+        assertEquals(custom, decoded.config)
+        assertTrue(decoded.config.isValid())
+
+        val uiModel = ChartIndicatorProfileCodec.toUiModel(
+            ChartIndicatorProfileRecord(
+                id = 7L,
+                name = "KC+FIB",
+                setup = setup,
+                createdAtMillis = 100L,
+                updatedAtMillis = 200L
+            )
+        )
+        assertEquals(2, uiModel.activeCount)
+        assertTrue(uiModel.activeIndicatorsSummary.contains("KC(21)"))
+        assertTrue(uiModel.activeIndicatorsSummary.contains("FIB"))
+    }
 }

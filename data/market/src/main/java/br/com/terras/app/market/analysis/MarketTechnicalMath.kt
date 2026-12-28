@@ -1,24 +1,52 @@
 package br.com.terras.app.market.analysis
 
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Pure JVM technical indicator math (SMA, EMA, Bollinger Bands, rolling VWAP, Wilder RSI)
- * shared by the 5-pillar confluence engine in `:data:market` and the chart overlay renderer
- * in `:feature:coins` so indicator formulas have a single source of truth.
+ * Pure JVM technical indicator math (SMA, EMA, Bollinger Bands, Keltner Channels, Fibonacci
+ * Retracement, rolling VWAP, Wilder RSI, Wilder ATR) shared by the confluence engine in
+ * `:data:market` and chart overlay renderers in `:feature:coins`.
  */
 object MarketTechnicalMath {
 
     const val DEFAULT_BOLL_STD_DEV = 2.0
+    const val DEFAULT_KELTNER_EMA_PERIOD = 20
+    const val DEFAULT_KELTNER_ATR_PERIOD = 14
+    const val DEFAULT_KELTNER_MULTIPLIER = 1.5
     const val DEFAULT_VWAP_DAYS = 1
     const val MIN_VWAP_DAYS = 1
     const val DEFAULT_VWAP_STD_DEV = 1.0
     const val DAY_MILLIS = 86_400_000L
 
+    val DEFAULT_FIB_LEVELS: List<Double> = listOf(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
+
     data class BollingerResult(
         val upper: List<Double?>,
         val middle: List<Double?>,
         val lower: List<Double?>
+    )
+
+    data class KeltnerChannelResult(
+        val upper: List<Double?>,
+        val middle: List<Double?>,
+        val lower: List<Double?>
+    )
+
+    data class FibonacciLevel(
+        val ratio: Double,
+        val price: Double,
+        val isGoldenZone: Boolean
+    )
+
+    data class FibonacciRetracementResult(
+        val anchorHighPrice: Double,
+        val anchorHighIndex: Int,
+        val anchorLowPrice: Double,
+        val anchorLowIndex: Int,
+        val isUptrend: Boolean,
+        val levels: List<FibonacciLevel>
     )
 
     data class VwapResult(
@@ -313,5 +341,182 @@ object MarketTechnicalMath {
             }
         }
         return result
+    }
+
+    /**
+     * Wilder Average True Range series aligned to input candle indices.
+     * Falls back to `close` when `highs` or `lows` are missing/invalid at an index.
+     */
+    fun calculateAtrSeries(
+        closes: List<Double>,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        period: Int = DEFAULT_KELTNER_ATR_PERIOD
+    ): List<Double?> {
+        if (closes.isEmpty() || period <= 0 || closes.size < period) {
+            return List(closes.size) { null }
+        }
+        val tr = DoubleArray(closes.size) { Double.NaN }
+        var prevValidClose: Double? = null
+        for (i in closes.indices) {
+            val close = closes[i]
+            if (!close.isFinite() || close <= 0.0) continue
+            val high = highs?.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: close
+            val low = lows?.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: close
+            val hi = max(high, max(low, close))
+            val lo = minOf(low, minOf(high, close))
+            val range = hi - lo
+            val prev = prevValidClose
+            tr[i] = if (prev != null) {
+                max(range, max(abs(hi - prev), abs(lo - prev)))
+            } else {
+                range
+            }
+            prevValidClose = close
+        }
+
+        val result = ArrayList<Double?>(closes.size)
+        var sumTr = 0.0
+        var validCount = 0
+        var atr = 0.0
+        var seeded = false
+
+        for (i in closes.indices) {
+            val value = tr[i]
+            if (!value.isFinite()) {
+                result.add(if (seeded) atr else null)
+                continue
+            }
+            if (!seeded) {
+                sumTr += value
+                validCount++
+                if (validCount < period) {
+                    result.add(null)
+                } else {
+                    atr = sumTr / period
+                    seeded = true
+                    result.add(atr)
+                }
+            } else {
+                atr = ((atr * (period - 1)) + value) / period
+                result.add(atr)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Keltner Channel: `EMA(emaPeriod)` center line with `± (multiplier * ATR(atrPeriod))` bands.
+     */
+    fun calculateKeltnerChannel(
+        closes: List<Double>,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        emaPeriod: Int = DEFAULT_KELTNER_EMA_PERIOD,
+        atrPeriod: Int = DEFAULT_KELTNER_ATR_PERIOD,
+        multiplier: Double = DEFAULT_KELTNER_MULTIPLIER
+    ): KeltnerChannelResult {
+        if (closes.isEmpty() || emaPeriod <= 0 || atrPeriod <= 0) {
+            val nulls = List<Double?>(closes.size) { null }
+            return KeltnerChannelResult(upper = nulls, middle = nulls, lower = nulls)
+        }
+        val safeMult = if (multiplier.isFinite() && multiplier > 0.0) multiplier else DEFAULT_KELTNER_MULTIPLIER
+        val ema = calculateEma(closes, emaPeriod)
+        val atr = calculateAtrSeries(closes, highs, lows, atrPeriod)
+
+        val upper = ArrayList<Double?>(closes.size)
+        val middle = ArrayList<Double?>(closes.size)
+        val lower = ArrayList<Double?>(closes.size)
+        for (i in closes.indices) {
+            val mid = ema.getOrNull(i)
+            val range = atr.getOrNull(i)
+            if (mid != null && mid.isFinite() && range != null && range.isFinite() && range >= 0.0) {
+                val offset = range * safeMult
+                middle.add(mid)
+                upper.add(mid + offset)
+                lower.add(mid - offset)
+            } else {
+                middle.add(null)
+                upper.add(null)
+                lower.add(null)
+            }
+        }
+        return KeltnerChannelResult(upper = upper, middle = middle, lower = lower)
+    }
+
+    /**
+     * Automatic Fibonacci Retracement across startIndex..endIndex.
+     * Detects swing direction from anchor ordering:
+     * - Low before High (`anchorLowIndex < anchorHighIndex`) => uptrend retracement (`0%` at High, `100%` at Low).
+     * - High before Low => downtrend retracement (`0%` at Low, `100%` at High).
+     */
+    fun calculateFibonacciRetracement(
+        closes: List<Double>,
+        highs: List<Double>? = null,
+        lows: List<Double>? = null,
+        startIndex: Int = 0,
+        endIndex: Int = closes.lastIndex,
+        visibleLevels: List<Double> = DEFAULT_FIB_LEVELS
+    ): FibonacciRetracementResult? {
+        if (closes.size < 2 || startIndex > endIndex) return null
+        val safeStart = startIndex.coerceIn(0, closes.lastIndex)
+        val safeEnd = endIndex.coerceIn(safeStart, closes.lastIndex)
+        if (safeEnd - safeStart < 1) return null
+
+        var maxPrice = Double.NEGATIVE_INFINITY
+        var maxIdx = safeStart
+        var minPrice = Double.POSITIVE_INFINITY
+        var minIdx = safeStart
+
+        for (i in safeStart..safeEnd) {
+            val close = closes[i]
+            if (!close.isFinite() || close <= 0.0) continue
+            val hi = highs?.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: close
+            val lo = lows?.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: close
+            val effHi = max(hi, max(lo, close))
+            val effLo = minOf(lo, minOf(hi, close))
+            if (effHi >= maxPrice) {
+                maxPrice = effHi
+                maxIdx = i
+            }
+            if (effLo <= minPrice) {
+                minPrice = effLo
+                minIdx = i
+            }
+        }
+        if (!maxPrice.isFinite() || !minPrice.isFinite() || maxPrice <= minPrice) {
+            return null
+        }
+
+        val isUptrend = minIdx <= maxIdx
+        val range = maxPrice - minPrice
+        val sortedRatios = visibleLevels
+            .filter { it.isFinite() && it in 0.0..1.0 }
+            .distinct()
+            .sorted()
+            .ifEmpty { DEFAULT_FIB_LEVELS }
+
+        val levels = sortedRatios.map { ratio ->
+            val price = if (isUptrend) {
+                maxPrice - range * ratio
+            } else {
+                minPrice + range * ratio
+            }
+            val isGolden = ratio in 0.381..0.619
+            FibonacciLevel(
+                ratio = ratio,
+                price = price,
+                isGoldenZone = isGolden
+            )
+        }
+
+        return FibonacciRetracementResult(
+            anchorHighPrice = maxPrice,
+            anchorHighIndex = maxIdx,
+            anchorLowPrice = minPrice,
+            anchorLowIndex = minIdx,
+            isUptrend = isUptrend,
+            levels = levels
+        )
     }
 }
