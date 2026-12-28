@@ -219,6 +219,9 @@ internal object TradingConfluenceSetupBuilder {
             null
         }
 
+        val hasSeparateHighLow = cleanHighs.indices.any { idx ->
+            cleanHighs[idx] > cleanCloses[idx] * 1.0001 || cleanLows[idx] < cleanCloses[idx] * 0.9999
+        }
         val marketRegime = detectMarketRegime(
             spot = spot,
             emaShort = emaShort,
@@ -231,8 +234,8 @@ internal object TradingConfluenceSetupBuilder {
             medianHistoricalBandwidth = medianHistoricalBandwidth,
             bollUpper = bollUpper,
             bollLower = bollLower,
-            keltnerUpper = keltnerUpper,
-            keltnerLower = keltnerLower
+            keltnerUpper = keltnerUpper.takeIf { hasSeparateHighLow },
+            keltnerLower = keltnerLower.takeIf { hasSeparateHighLow }
         )
 
         val higherTimeframeTrend = evaluateHigherTimeframeTrend(
