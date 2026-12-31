@@ -17,6 +17,7 @@
 | **#4 (Limpo pós-M9..M11)** | 2026-12-22 12:36 → 2026-12-23 10:15 | `ADVANCED` | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M11` + fricção realista) | **9** *(21,2% fill incl. 2 abertos)* | 11,11% *(1W / 8L)* | -$15,86 | -1,59% | 0,49 | -$1,76 | 2,60% | **+0,78%** | -1,37% | 6 (16,7% WR, -$9,76) | 3 (0% WR, -$6,09) | 0 / 52 (false) |
 | **#5 (Limpo pós-M12..M14/P2)** | 2026-12-24 04:33 → 2026-12-25 13:02 | `ADVANCED` | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M14`, `S0`–`P2`) | **6** *(9,0% fill; 10,4% incl. 1 aberto)* | **83,33%** *(5W / 1L)* | **+$6,38** | **+0,64%** | **3,28** | **+$1,06** | **0,28%** | **+1,70%** | **-0,41%** | 2 (100% WR, +$1,00) | 4 (75% WR, +$5,38) | 0 / 67 (false) |
 | **#6 (Binance Live pós-P14/P15)** | 2026-12-25 14:27 → 2026-12-28 04:18 | `ADVANCED` (`LONG`-only, $100 cap) | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M14`, `S0`–`P2`, `P14`, `P15`) | **5** *(7,7% fill)* | **60,00%** *(3W / 2L)* | **-$0,05** | **-0,05%** | **0,88** | **-$0,01** | **0,28%** *(3015m)* | +0,47% | -0,62% | 1 (0% WR, -$0,25) | 4 (75% WR, +$0,20) | 0 / 65 (false) |
+| **#7 (Binance Live acum. pós-M15/P19a)** | 2026-12-25 14:27 → 2026-12-30 23:53 | `ADVANCED` (`LONG`-only, $100 cap) | BTC, ETH, HYPE, NEAR, SOL | `15m` + `1h` HTF (`M0`–`M15`, `S0`–`P2`, `P14`, `P15`, `P19a`) | **13** *(7,3% fechados; +2 ativos)* | **53,85%** *(7W / 6L; 63,6% s/ #209/#238)* | **-$0,14** *(+$0,03 s/ #209/#238)* | **-0,14%** | **0,86** *(1,04 s/ #209/#238)* | **-$0,01** | **0,77%** *(7207m)* | **+0,73%** | -0,67% | 2 (50% WR, -$0,25) | 11 (54,55% WR, +$0,11) | 0 / 178 (false) |
 
 ---
 
@@ -521,6 +522,96 @@ Implementados em `2026-12-23` sem novos controles na UI, mantendo `SimBotEngine`
   - **`M8` somente R:R líquido:** removido o filtro bruto redundante `riskRewardRatio >= spec.minRiskReward` em `evaluateSetupWithReason` e `buildEligibleMarketMomentumCandidate`, mantendo `minNetRiskReward` (pós-taxas e fricção) como gate único de execução (`minRiskReward` permanece para exibição na UI e piso de `targetTp1R`).
   - **Bug crítico A (OCO único colapsado no TP1):** `BinanceLiveExecutionManager.reconcileOpenLiveTrade` agora detecta `tp1OrderListId != null && tp2OrderListId == null && !tp1Hit` com `price >= target1Price * 0.995` e fecha como `TP1_TRAILING` em `target1Price` (`tp1Hit = true`), sem classificar lucro como `SL_FULL` nem aplicar cooldown `LIVE_SL_FULL`.
   - **Bug crítico B (venda de emergência rejeitada):** `BinanceLiveExecutionManager.placeProtectiveOcosOrEmergencyExit` verifica `panicAck.status == REJECTED || panicAck.executedQty <= 0.0`; em falha/rejeição, mantém o trade `OPEN` com `remainingQuantity` intacta, `syncStatus = SYNC_OCO_FAILED`, registra alerta urgente e pausa o bot (`OCO_FAILED`).
+
+---
+
+## Relatório #7 — Binance Spot Live Acumulado Pós-M15 + P19a (2026-12-25 → 2026-12-30)
+
+### Metadados da Execução
+- **Modo:** `BINANCE_SPOT_LIVE` (`ED25519`, chave `****Dhfd`, `withdrawalsDisabledConfirmed: true`)
+- **Exportado em:** `2026-12-30T23:57:59.476Z` | **Última reconciliação:** `2026-12-30T23:57:37.454Z` | **Permissões verificadas:** `2026-12-24T13:56:34.605Z`
+- **Saúde:** `ONLINE` (`usedWeight1m=321`), `lastPauseReason: null`, `isLiveBotActive: true`
+- **Capital / Saldo:** `maxAllocatedCapitalUsd = $100,00` (`USDT`) | **`freeUsdt = $7,26`**, `lockedUsdt = $0,00` | `2` trades ativos (`1` posição aberta `#357 HYPE` + `1` ordem `OPEN` `#360 NEAR`), `2` ordens abertas na Binance (`HYPEUSDT` `STOP_LOSS_LIMIT` `64,65` e `LIMIT_MAKER` `67,77`, ambas qty `0,109` ≈ `$7,20`) e `1` OCO aberta
+- **Janela observada:** `2026-12-25T14:27:58.460Z` (`#71`) → `2026-12-30T23:53:28.515Z` (`#360`) (IDs `#71`–`#360`, acumulado incluindo os 5 fechados do Relatório #6 + **8 novos fechados**)
+- **Perfil:** `ADVANCED` (`M0`–`M15`, `S0`–`P2`, `P14`, `P15` e `P19a` ativos na porção final; **Spot `LONG`-only**)
+- **Moedas monitoradas:** `BTC`, `SOL`, `HYPE`, `NEAR`, `ETH`
+- **Estabilidade em background:** `hadAppPause = false` (sem pausas de lifecycle registradas)
+- **Total de registros no JSON:** `178` (`13` `CLOSED`, `2` ativos: `#360 NEAR OPEN` + `#357 HYPE EXECUTED`, `163` `CANCELLED`/`EXPIRED`)
+
+### KPIs Principais (Acumulado vs Relatório #6, e Recorte dos +8 Novos)
+| Métrica | Relatório #6 (n=5) | **Relatório #7 Acum. (n=13)** | Delta vs #6 | Novos `#7` (`+8`, s/ #209/#238 = `6`) |
+|---|---:|---:|---:|---:|
+| Trades fechados | 5 (3W / 2L) | **13** (7W / 6L) | **+8** | 8 (4W / 4L; **4W / 2L limpos**) |
+| Cancelados / Expirados | 60 | **163** | +103 | +103 |
+| Win Rate | 60,00% | **53,85%** *(63,64% limpo)* | -6,15 pp | 50,00% (**66,67% limpo**) |
+| Net PnL / Retorno | -$0,05 (-0,05%) | **-$0,14 (-0,14%)** | -$0,09 (-0,09 pp) | -$0,07 *(soma indiv.)* / **+$0,09 limpo** |
+| Taxas totais | $0,1011 | **$0,2563** | +$0,1552 | **$0,1551** *(zero `$0,0000` nos novos)* |
+| Profit Factor | 0,88 | **0,86** *(1,04 limpo)* | -0,02 | — |
+| Expectancy por trade | -$0,01 | **-$0,01** | $0,00 | — |
+| Max Drawdown | 0,28% (3015m) | **0,77%** (7207m) | +0,49 pp | — |
+| Sharpe / Sortino / Calmar / SQN | -0,0524 / -0,0757 / -0,1863 / 0,0152 | **-0,0627 / -0,0900 / -0,1749 / -0,3531** | — | — |
+| Máx. perdas consecutivas | 1 | **4** | +3 | — |
+| Duração média | 261,00m | **121,92m** | -139,08m | — |
+| R:R planejado médio / R realizado médio | 2,04 / 0,01 | **2,00 / -0,11** | -0,04 / -0,12 | — |
+| Lucro bruto / Prejuízo bruto | +$0,37 / -$0,43 | **+$0,81 / -$0,94** *(arred. $0,01)* | +$0,44 / -$0,51 | — |
+| Ganho médio / Perda média | +$0,123 / -$0,21 | **+$0,116 / -$0,157** | — | — |
+| **Payoff / R:R realizado (`avgWin / |avgLoss|`)** | **0,59** | **0,74** | **+0,15** | — |
+| TP1 / TP2 Hit Rate | 0,00% / 0,00% | **7,69% (1/13) / 0,00%** | **+7,69 pp** (`#331 NEAR`) | — |
+| Avg MFE / Avg MAE | +0,47% / -0,62% | **+0,73% / -0,67%** | **+0,26 pp** / -0,05 pp | — |
+
+### Os 8 Novos Trades Fechados (desde o Relatório #6)
+| ID | Moeda | Dir. | Estilo / Âncora | Regime | Score | ATR | Latência | Entrada → Saída (SL) | Motivo | HTF | Fees | PnL | MFE / MAE |
+|---:|---|---|---|---|---:|---:|---:|---|---|---|---:|---:|---|
+| #209 ⚠️ | HYPE | LONG | `CONSERVATIVE_PULLBACK` / `BOLLINGER_BAND` | `RANGING` | 30 | 0,40% | 26m11s | 67,81 → 67,18 *(fechou em **1,12s**)* | **`SL_FULL`** *(suspeito)* | `NEUTRAL`/`NEUTRAL` | $0,0161 | -$0,08 | 0,00% / **0,00%** |
+| #231 | NEAR | LONG | `BREAKOUT_MOMENTUM` / `VWAP` | `TRENDING_UP` | 32 | 0,96% | 2m36s | 2,277 → 2,246 (SL 2,246) | `SL_FULL` | `BULLISH`/`ALIGNED` | $0,0237 | -$0,17 | +0,44% / -1,53% |
+| #238 ⚠️ | SOL | LONG | `CONSERVATIVE_PULLBACK` / `BOLLINGER_BAND` | `RANGING` | 34 | 0,48% | 34m24s | 58,73 → 58,18 *(fechou em **0,69s**)* | **`SL_FULL`** *(suspeito)* | `NEUTRAL`/`NEUTRAL` | $0,0155 | -$0,08 | 0,00% / **-0,05%** |
+| #297 | BTC | LONG | `MARKET_MOMENTUM` / `KELTNER_CHANNEL` | `SQUEEZE_BREAKOUT` | 35 | 0,40% | 0ms | 48687,89 → 48785,73 (SL → 48892,38) | `PRE_TP1_PROFIT_LOCK` | `BULLISH`/`ALIGNED` | $0,0151 | **+$0,01** | +1,02% / -0,40% |
+| #298 | NEAR | LONG | `BREAKOUT_MOMENTUM` / `KELTNER_CHANNEL` | `TRENDING_UP` | 30 | 1,05% | 4m18s | 2,467 → 2,475 (SL → 2,477) | `PRE_TP1_PROFIT_LOCK` | `BULLISH`/`ALIGNED` | $0,0156 | **+$0,02** | +1,11% / -0,89% |
+| #322 | NEAR | LONG | `CONSERVATIVE_PULLBACK` / `ORDER_BOOK_WALL` | `RANGING` | 30 | 1,14% | 7m25s | 2,437 → 2,399 (SL 2,399) | `SL_FULL` | `BULLISH`/`ALIGNED` | $0,0220 | -$0,18 | +0,36% / -1,62% |
+| #331 ✅ | NEAR | LONG | `BREAKOUT_MOMENTUM` / `ORDER_BOOK_WALL` | `SQUEEZE_BREAKOUT` | 31 | 1,10% | 2m56s | 2,474 → 2,537 *(TP1)* | **`TP1_TRAILING`** (`tp1Hit=true`) | `BULLISH`/`ALIGNED` | $0,0218 | **+$0,26** | **+2,95%** / -0,80% |
+| #351 | NEAR | LONG | `BREAKOUT_MOMENTUM` / `KELTNER_CHANNEL` | `TRENDING_UP` | 46 | 1,19% | 14m34s | 2,544 → 2,5773 (SL → 2,559) | `PRE_TP1_PROFIT_LOCK` | `BULLISH`/`ALIGNED` | $0,0253 | **+$0,15** | +1,31% / -0,37% |
+
+*Ativos no momento do snapshot:* `#360 NEAR LONG` (`BREAKOUT_MOMENTUM` / `ORDER_BOOK_WALL`, `TRENDING_UP`, `OPEN`, score `41`, ATR `1,15%`, entrada `2,569`, SL `2,537`, TP1 `2,633`, TP2 `2,673`, `BULLISH`/`ALIGNED`) e `#357 HYPE LONG` (`MARKET_MOMENTUM` / `EMA_FAST`, `TRENDING_UP`, `EXECUTED`, score `49`, ATR `0,56%`, entrada `66,06`, SL `64,98`, TP1 `67,77`, TP2 `68,65`, fees `$0,0073`, MFE `+0,33%` / MAE `-0,36%`, `NEUTRAL`/`NEUTRAL`).
+
+### Quebras Obrigatórias (Acumulado, n=13 fechados)
+- **Latência de execução (`byFillType`):**
+  - `INSTANT (<1s)`: **2** (50,00% WR, `-$0,25`, PF `0,03`)
+  - `DELAYED (>=1s)`: **11** (54,55% WR, **`+$0,11`**, PF **`1,16`**)
+- **Faixa de Score (`|score|`):**
+  - `|score| == 30` (piso exato): **4** (`#139 +$0,07`, `#209 -$0,08` ⚠️, `#298 +$0,02`, `#322 -$0,18` → 50,0% WR, `-$0,17`)
+  - `|score| > 30` (`31`–`46`): **9** (`5W / 4L`, 55,6% WR, **`+$0,05`**)
+  - Buckets do relatório: `30-34` (8, 50,00% WR, `+$0,06`, PF `1,11`), `35-44` (4, 50,00% WR, `-$0,35`, PF `0,19`), `45-54` (1, 100,00% WR, `+$0,15`, PF `99,90`).
+- **Por Moeda:** `NEAR` 6 (4W/2L, 66,7% WR, **`+$0,15`**), `SOL` 2 (1W/1L, 50,0% WR, **`+$0,15`** — 1 stop suspeito `#238`), `HYPE` 2 (1W/1L, 50,0% WR, `-$0,01` — 1 stop suspeito `#209`), `BTC` 3 (1W/2L, 33,3% WR, `-$0,41`), `ETH` 0 fechados.
+- **Por Direção:** `LONG` 13 (7W/6L, 53,85% WR, `-$0,14`); `SHORT` 0 (Spot-only).
+- **Por Estilo:** **`BREAKOUT_MOMENTUM` 5 (80,00% WR, `+$0,33`, PF `2,90`)** · `CONSERVATIVE_PULLBACK` 6 (33,33% WR, `-$0,22`, PF `0,58` — inclui `#209` e `#238` suspeitos!) · `MARKET_MOMENTUM` 2 (50,00% WR, `-$0,25`, PF `0,03`).
+- **Por Âncora (destaque novo):** **`KELTNER_CHANNEL` 3/3 (100% WR, `+$0,18`: `#297`, `#298`, `#351`)**; `EMA_FAST` ativo em `#357 HYPE`.
+- **Por Regime:** `TRENDING_UP` 3 (66,67% WR, `-$0,01`, PF `0,97`), `SQUEEZE_BREAKOUT` 5 (60,00% WR, `-$0,09`, PF `0,80`), `RANGING` 5 (40,00% WR, `-$0,05`, PF `0,87`).
+- **Por Motivo de Fechamento:** `PRE_TP1_PROFIT_LOCK` 5 (`+$0,48`), `TP1_TRAILING` 1 (`+$0,26`), `EMERGENCY_CLOSE` 1 (`+$0,07`), `SL_FULL` 6 (`-$0,94`, sendo 2 suspeitos = `-$0,16`).
+- **Por Alinhamento HTF (`byHtfAlignment`):** `ALIGNED` 9 (55,56% WR, `-$0,12`, PF `0,85`), `NEUTRAL` 4 (50,00% WR, `-$0,02`, PF `0,88`) — **0 `UNKNOWN` (`P14` mantido)**.
+- **Reversões `MFE >= 0,90%`:** **0** viraram prejuízo (`#76 +1,42%`, `#297 +1,02%`, `#298 +1,11%`, `#331 +2,95%`, `#351 +1,31%` fecharam todas positivas).
+- **Rajadas pós-stop na mesma moeda (`< 15m`):** **0** violações (menores intervalos pós-stop: `NEAR` ~`1h21m` entre `#322` e `#331`).
+- **Micro-stops `< 0,80%`:** **0** em stops reais (`-0,80%` a `-1,62%`); `#209` (`0,00%`) e `#238` (`-0,05%`) são falhas de reconciliação, não ruído de mercado.
+
+### Destaques dos 163 Cancelados / Expirados (`+103` desde o #6)
+- *Nota de auditoria:* o corpo bruto completo dos 163 registros foi truncado no resumo desta janela; abaixo constam apenas os eventos verificados com ID exato:
+  - **Rejeições `-2010: Account has insufficient balance` (5):** `#145` BTC (`LIMIT`), `#146` SOL (`MARKET`), `#147` ETH (`LIMIT`), `#158` SOL (`MARKET`), `#346` NEAR (`MARKET`). (`#146`/`#147` também exibiram `htfTrend: UNKNOWN` em `2026-12-28T19:35:36Z`.)
+  - **Invalidações por `SPOOFING_RISK`:** `#183` HYPE, `#184` HYPE, `#334` NEAR.
+  - **Sequência rápida `tocou Stop antes da entrada` (`BREAKOUT_MOMENTUM`):** `#305`–`#307` NEAR (3 em ~5 min: `15:14:24`, `15:15:01`, `15:15:09`), além de `#198, #215, #217, #219, #301, #304, #308, #310, #312, #338`.
+  - **Expiradas com score alto (`45m`):** `#180` SOL (62), `#192` HYPE (57), `#196` SOL (57), `#144` HYPE (54), `#118` SOL (54), `#170` SOL (52), `#264` SOL (48), `#268` SOL (47), `#117` HYPE (45), `#266` BTC (43), `#284` ETH (41).
+  - **Renovações (`REPLACED`) que levaram a setups ativos/vencedores:** `#348`/`#349` NEAR → `#351` (`+$0,15`); `#359` NEAR → `#360` (`OPEN`).
+
+### Validação de Invariantes e Causas Raiz Verificadas em Código
+- **`M15` — Correção OCO único colapsado no TP1 (`#331 NEAR`):** **CONFIRMADA AO VIVO** — `#331` (`TP1 2,537`, `MFE +2,95%`) fechou corretamente como **`TP1_TRAILING` (`tp1Hit=true`, `+$0,26`)**, primeiro acerto de TP1 do modo Live.
+- **`P19a` — Backfill de taxas via `myTrades` / conversão `BNB`:** **CONFIRMADA AO VIVO** — todos os 8 novos trades fechados e o ativo `#357 HYPE` (`$0,0073`) registraram taxas reais não-zero (`$0,0151`–`$0,0253`), sem nenhum `$0,0000` após `#139`.
+- **BUG CRÍTICO VERIFICADO — Falsos `SL_FULL` instantâneos em `#209 HYPE` (`1,12s`, `MAE 0,00%`) e `#238 SOL` (`0,69s`, `MAE -0,05%`):**
+  1. `BinanceLiveSessionCoordinator.reconcileNow()` (`BinanceLiveSessionCoordinator.kt:197, 313-368`) é disparado por **dois coletores paralelos** (`BinanceLiveSessionCoordinator:197` e `BinanceLiveMarketCoordinator:54`) sem `Mutex`. Uma chamada atrasada pode sobrescrever `_accountSnapshot.value` com `openOrderLists` antigo/vazio (de antes da criação das OCOs ou afetado por consistência eventual da REST API).
+  2. `BinanceLiveExecutionManager.reconcileOpenLiveTrade()` (`BinanceLiveExecutionManager.kt:945-994`) ao ver `tp1Id !in openOrderListIds && tp2Id !in openOrderListIds` **assume imediatamente** que ambas as OCOs executaram — sem consultar o status real da OCO (`GET /api/v3/orderList`), sem checar se o saldo do ativo-base continua na conta e sem janela de graça após `enteredAtMillis`.
+  3. Resultado: grava `SL_FULL` falso no preço de stop (`-$0,08` cada), aplica cooldown `LIVE_SL_FULL` de `15m` e **deixa de rastrear a posição/OCO real na Binance** — potencialmente contribuindo para a divergência de saldo (`freeUsdt: $16,29 → $7,26`).
+- **Nota menor verificada — `closePrice` abaixo do stop elevado em `#297 BTC` e `#298 NEAR`:** em `BinanceLiveExecutionManager.reconcileOpenLiveTrade()` (linha 1000), `PRE_TP1_PROFIT_LOCK` estima o preço de saída com `lastObservedPrice` em vez de consultar o fill real da ordem executada na Binance (ex.: `#297` SL `48892,38` vs `closePrice 48785,73`; `#298` SL `2,477` vs `closePrice 2,475`).
+
+### Novos Itens de Backlog Diagnosticados (Pós-Relatório #7 — Pendentes)
+- [x] **P21 — Corrigir race condition de snapshot stale de `openOrderLists` (`#209 HYPE` / `#238 SOL`):** *(aplicado em 2026-12-30)* `reconcileNow()` serializado com `Mutex` e `syncedAtMillis = requestStartedAt`, coletor duplicado de `executionReports` removido de `BinanceLiveSessionCoordinator.init`, guarda `lastOcoPlacedAtByTradeId` em `BinanceLiveExecutionManager`, e verificação REST real (`GET /api/v3/orderList` + `GET /api/v3/order`) via `queryOrderListStatus` antes de fechar qualquer trade por ausência de OCO (mantendo `OPEN` quando `EXECUTING`/`UNKNOWN`, marcando `SYNC_OCO_FAILED` sem falso `SL_FULL` quando cancelada sem execução, e usando preço/taxa reais de execução inclusive em `PRE_TP1_PROFIT_LOCK`). Coberto por 4 novos testes de regressão em `BinanceLiveExecutionManagerTest`.
+- [ ] **P22 — Saldo livre `USDT` (`$7,26`) / rejeições `-2010` (`#145, #146, #147, #158, #346`) e sequência rápida `#305`–`#307`:** conferir na conta Binance Spot os saldos reais de `SOL`, `HYPE`, `NEAR` e histórico de ordens após os falsos `SL_FULL` de `#209`/`#238` (continuação de `P18`). Avaliar cooldown curto após `tocou Stop antes da entrada` em `BREAKOUT_MOMENTUM` no Live (3 tentativas seguidas em ~5 min em `NEAR`). Não afrouxar pisos de entrada enquanto `n < 20` trades limpos e `P21` estiver aberto.
 
 ---
 

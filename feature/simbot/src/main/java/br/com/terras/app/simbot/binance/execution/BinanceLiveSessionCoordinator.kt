@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -171,6 +173,7 @@ class BinanceLiveSessionCoordinator @Inject constructor(
     private val settingsRepository: AppSettingsRepository = NoOpAppSettingsRepository()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val reconcileMutex = Mutex()
     private var streamJob: Job? = null
 
     val vaultState: StateFlow<BinanceVaultState> = vaultStore.state
@@ -191,11 +194,6 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 if (vaultState.value.isConfigured) {
                     _healthStatus.value = status
                 }
-            }
-        }
-        scope.launch {
-            userDataStreamClient.executionReports.collect {
-                reconcileNow()
             }
         }
         scope.launch {
@@ -310,18 +308,19 @@ class BinanceLiveSessionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun reconcileNow(): Boolean {
+    suspend fun reconcileNow(): Boolean = reconcileMutex.withLock {
         val credentials = vaultStore.loadCredentials() ?: run {
             _healthStatus.value = BinanceHealthStatus.Disconnected
-            return false
+            return@withLock false
         }
         if (rateLimiter.shouldThrottleNonCritical()) {
             credentials.wipe()
             val retrySec = rateLimiter.remainingBackoffSeconds().coerceAtLeast(10)
             _healthStatus.value = BinanceHealthStatus.RateLimited(retrySec)
-            return false
+            return@withLock false
         }
-        return try {
+        val requestStartedAt = System.currentTimeMillis()
+        try {
             apiClient.syncServerTime()
             val account = apiClient.getAccount(credentials)
             val openOrdersResult = try {
@@ -352,7 +351,7 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                     BinanceAssetBalanceUi(asset = dto.asset.uppercase(), free = free, locked = locked)
                 } else null
             }
-            val now = System.currentTimeMillis()
+            val syncedCompletedAt = System.currentTimeMillis()
             _accountSnapshot.value = BinanceLiveAccountSnapshot(
                 quoteAsset = vaultState.value.resolvedQuoteAsset.symbol,
                 freeUsdt = usdt?.free?.toDoubleOrNull() ?: 0.0,
@@ -364,12 +363,12 @@ class BinanceLiveSessionCoordinator @Inject constructor(
                 openOrderLists = openLists,
                 openOrdersLoaded = openOrdersLoaded,
                 openOrderListsLoaded = openListsLoaded,
-                syncedAtMillis = now
+                syncedAtMillis = requestStartedAt
             )
             if (openOrdersLoaded && openListsLoaded) {
-                vaultStore.updateLiveConfig(lastReconciledAtMillis = now)
+                vaultStore.updateLiveConfig(lastReconciledAtMillis = syncedCompletedAt)
                 _healthStatus.value = BinanceHealthStatus.Online(
-                    syncedAtMillis = now,
+                    syncedAtMillis = syncedCompletedAt,
                     usedWeight1m = rateLimiter.currentUsedWeight1m()
                 )
                 true

@@ -1,6 +1,8 @@
 package br.com.terras.app.simbot.domain
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -66,15 +68,32 @@ data class SimCalibrationReport(
     val bySessionIntegrity: List<SimBreakdownRow>,
     val byFillType: List<SimBreakdownRow> = emptyList(),
     val byHtfAlignment: List<SimBreakdownRow> = emptyList(),
-    val filteredTrades: List<SimulatedTrade>
+    val filteredTrades: List<SimulatedTrade>,
+    val periodStartMillis: Long? = null,
+    val periodEndMillis: Long? = null
 )
+
+data class SimDailyPnlSummary(
+    val date: LocalDate,
+    val netPnlUsd: Double,
+    val closedCount: Int,
+    val winCount: Int,
+    val lossCount: Int,
+    val feesUsd: Double,
+    val cancelledOrExpiredCount: Int
+) {
+    val winRatePct: Double
+        get() = if (closedCount > 0) (winCount.toDouble() / closedCount) * 100.0 else 0.0
+}
 
 data class SimReportFilter(
     val coinId: String? = null,
     val profile: SimBotRiskProfile? = null,
     val direction: SimTradeDirection? = null,
     val closeReason: SimTradeCloseReason? = null,
-    val onlyContinuousSessions: Boolean = false
+    val onlyContinuousSessions: Boolean = false,
+    val startTimeMillis: Long? = null,
+    val endTimeMillis: Long? = null
 )
 
 object SimCalibrationReportBuilder {
@@ -86,11 +105,7 @@ object SimCalibrationReportBuilder {
         htfTrendByTradeId: Map<Long, String> = emptyMap()
     ): SimCalibrationReport {
         val filtered = allTrades.filter { trade ->
-            (filter.coinId == null || trade.coinId == filter.coinId) &&
-                (filter.profile == null || trade.profile == filter.profile) &&
-                (filter.direction == null || trade.direction == filter.direction) &&
-                (filter.closeReason == null || trade.closeReason == filter.closeReason) &&
-                (!filter.onlyContinuousSessions || !trade.hadAppPause)
+            matchesNonDateFilter(trade, filter) && matchesDateRange(trade, filter.startTimeMillis, filter.endTimeMillis)
         }
 
         val closed = filtered
@@ -251,8 +266,90 @@ object SimCalibrationReportBuilder {
             bySessionIntegrity = breakdownBy(closed) { if (it.hadAppPause) "PAUSA_APP" else "CONTINUA" },
             byFillType = breakdownBy(closed) { fillTypeOf(it) },
             byHtfAlignment = breakdownBy(closed) { htfAlignmentOf(it, htfTrendByTradeId[it.id] ?: it.entryHtfTrend) },
-            filteredTrades = filtered
+            filteredTrades = filtered,
+            periodStartMillis = filter.startTimeMillis,
+            periodEndMillis = filter.endTimeMillis
         )
+    }
+
+    /**
+     * Converts an inclusive [startDate]..[endDate] range in [zoneId] into inclusive epoch-millisecond bounds.
+     */
+    fun localDateRangeToBounds(
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Pair<Long, Long> {
+        val safeStart = if (startDate <= endDate) startDate else endDate
+        val safeEnd = if (startDate <= endDate) endDate else startDate
+        val startMs = safeStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endMs = safeEnd.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+        return startMs to endMs
+    }
+
+    /**
+     * Aggregates daily P&L summaries across all matching trades (ignoring any active date filter
+     * so the calendar always displays full green/red history while browsing or selecting ranges).
+     */
+    fun buildDailyPnlMap(
+        allTrades: List<SimulatedTrade>,
+        filter: SimReportFilter = SimReportFilter(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Map<LocalDate, SimDailyPnlSummary> {
+        val grouped = HashMap<LocalDate, MutableList<SimulatedTrade>>()
+        allTrades.forEach { trade ->
+            if (!matchesNonDateFilter(trade, filter)) return@forEach
+            val ts = when (trade.status) {
+                SimTradeStatus.CLOSED,
+                SimTradeStatus.CANCELLED,
+                SimTradeStatus.EXPIRED -> trade.closedAtMillis ?: trade.createdAtMillis
+                else -> return@forEach
+            }
+            if (ts <= 0L) return@forEach
+            val date = Instant.ofEpochMilli(ts).atZone(zoneId).toLocalDate()
+            grouped.getOrPut(date) { mutableListOf() }.add(trade)
+        }
+        return grouped.mapValues { (date, trades) ->
+            val closed = trades.filter { it.status == SimTradeStatus.CLOSED }
+            val wins = closed.count { it.realizedPnlUsd > 0.0 }
+            val losses = closed.count { it.realizedPnlUsd <= 0.0 }
+            val skipped = trades.count {
+                it.status == SimTradeStatus.CANCELLED || it.status == SimTradeStatus.EXPIRED
+            }
+            SimDailyPnlSummary(
+                date = date,
+                netPnlUsd = closed.sumOf { it.realizedPnlUsd },
+                closedCount = closed.size,
+                winCount = wins,
+                lossCount = losses,
+                feesUsd = closed.sumOf { it.totalFeesUsd },
+                cancelledOrExpiredCount = skipped
+            )
+        }
+    }
+
+    private fun matchesNonDateFilter(trade: SimulatedTrade, filter: SimReportFilter): Boolean =
+        (filter.coinId == null || trade.coinId == filter.coinId) &&
+            (filter.profile == null || trade.profile == filter.profile) &&
+            (filter.direction == null || trade.direction == filter.direction) &&
+            (filter.closeReason == null || trade.closeReason == filter.closeReason) &&
+            (!filter.onlyContinuousSessions || !trade.hadAppPause)
+
+    private fun matchesDateRange(
+        trade: SimulatedTrade,
+        startTimeMillis: Long?,
+        endTimeMillis: Long?
+    ): Boolean {
+        if (startTimeMillis == null && endTimeMillis == null) return true
+        val ts = when (trade.status) {
+            SimTradeStatus.CLOSED,
+            SimTradeStatus.CANCELLED,
+            SimTradeStatus.EXPIRED -> trade.closedAtMillis ?: trade.createdAtMillis
+            else -> trade.createdAtMillis
+        }
+        val afterStart = startTimeMillis == null || ts >= startTimeMillis
+        val beforeEnd = endTimeMillis == null || ts <= endTimeMillis
+        return afterStart && beforeEnd
     }
 
     private fun computeSharpe(returns: List<Double>): Double {
@@ -404,6 +501,12 @@ object SimCalibrationReportBuilder {
     ): String {
         val sb = StringBuilder()
         sb.append("{\n")
+        if (report.periodStartMillis != null) {
+            sb.append("  \"periodStart\": \"${formatIsoTimestamp(report.periodStartMillis)}\",\n")
+        }
+        if (report.periodEndMillis != null) {
+            sb.append("  \"periodEnd\": \"${formatIsoTimestamp(report.periodEndMillis)}\",\n")
+        }
         sb.append("  \"totalClosedTrades\": ${report.totalClosedTrades},\n")
         sb.append("  \"totalCancelledOrExpired\": ${report.totalCancelledOrExpired},\n")
         sb.append("  \"winCount\": ${report.winCount},\n")

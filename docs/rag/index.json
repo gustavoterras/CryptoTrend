@@ -1998,7 +1998,7 @@
         "chk-build-tests",
         "chk-android-review"
       ],
-      "content_hash": "4940bca7a8f6149b",
+      "content_hash": "3001589ebb41813e",
       "sections": [
         {
           "heading": "Layer 1 — Signal & Setup Generation (`:data:market`)",
@@ -2014,7 +2014,7 @@
           "level": 2,
           "start_line": 27,
           "end_line": 35,
-          "char_count": 2778
+          "char_count": 3197
         },
         {
           "heading": "Layer 3 — Real-Time Orchestrator (`SimBotMarketCoordinator` & `SimBotSessionManager`)",

@@ -186,6 +186,23 @@ class BinanceSpotApiClient @Inject constructor(
         return json.decodeFromString(body)
     }
 
+    suspend fun queryOrderById(
+        credentials: BinanceCredentials,
+        symbol: String,
+        orderId: Long
+    ): BinanceOrderResponse {
+        val body = executeSignedRequest(
+            method = HttpMethodKind.GET,
+            path = "/api/v3/order",
+            params = listOf(
+                "symbol" to symbol,
+                "orderId" to orderId.toString()
+            ),
+            credentials = credentials
+        )
+        return json.decodeFromString(body)
+    }
+
     suspend fun cancelOrder(
         credentials: BinanceCredentials,
         symbol: String,
@@ -197,6 +214,21 @@ class BinanceSpotApiClient @Inject constructor(
             params = listOf(
                 "symbol" to symbol,
                 "origClientOrderId" to origClientOrderId
+            ),
+            credentials = credentials
+        )
+        return json.decodeFromString(body)
+    }
+
+    suspend fun queryOrderList(
+        credentials: BinanceCredentials,
+        orderListId: Long
+    ): BinanceOcoResponse {
+        val body = executeSignedRequest(
+            method = HttpMethodKind.GET,
+            path = "/api/v3/orderList",
+            params = listOf(
+                "orderListId" to orderListId.toString()
             ),
             credentials = credentials
         )

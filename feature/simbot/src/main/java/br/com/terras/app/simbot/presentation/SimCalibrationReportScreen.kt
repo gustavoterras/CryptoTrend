@@ -74,6 +74,7 @@ fun SimCalibrationReportScreen(
     viewModel: SimBotViewModel = hiltViewModel()
 ) {
     val report by viewModel.report.collectAsStateWithLifecycle()
+    val allTrades by viewModel.allTrades.collectAsStateWithLifecycle()
     val terminalEventByTradeId by viewModel.terminalEventByTradeId.collectAsStateWithLifecycle()
     val filter by viewModel.reportFilter.collectAsStateWithLifecycle()
     val displayCurrency by viewModel.displayCurrency.collectAsStateWithLifecycle()
@@ -134,7 +135,7 @@ fun SimCalibrationReportScreen(
                 actions = {
                     TextButton(
                         onClick = { shareExport(viewModel.exportCsv(), "text/csv") },
-                        enabled = report.totalClosedTrades > 0,
+                        enabled = report.filteredTrades.isNotEmpty(),
                         modifier = Modifier.testTag("simbot_export_csv_button")
                     ) {
                         Text(
@@ -145,7 +146,7 @@ fun SimCalibrationReportScreen(
                     }
                     TextButton(
                         onClick = { shareExport(viewModel.exportJson(), "application/json") },
-                        enabled = report.totalClosedTrades > 0,
+                        enabled = report.filteredTrades.isNotEmpty(),
                         modifier = Modifier.testTag("simbot_export_json_button")
                     ) {
                         Text(
@@ -193,6 +194,21 @@ fun SimCalibrationReportScreen(
                     },
                     layout = OptionChipLayout.SCROLLABLE,
                     size = OptionChipSize.SMALL,
+                    modifier = Modifier.widthIn(max = 840.dp)
+                )
+            }
+
+            item(key = "pnl_calendar") {
+                SimReportPnlCalendar(
+                    allTrades = allTrades,
+                    filter = filter,
+                    displayCurrency = displayCurrency,
+                    onApplyDateRange = { start, end ->
+                        viewModel.updateFilter {
+                            it.copy(startTimeMillis = start, endTimeMillis = end)
+                        }
+                    },
+                    testTagPrefix = "simbot",
                     modifier = Modifier.widthIn(max = 840.dp)
                 )
             }

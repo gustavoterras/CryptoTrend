@@ -283,4 +283,106 @@ class SimCalibrationReportBuilderTest {
         assertTrue(json.contains("\"htfTrend\":\"BEARISH\",\"htfAlignment\":\"COUNTER\""))
         assertTrue(json.contains("\"htfTrend\":\"NEUTRAL\",\"htfAlignment\":\"NEUTRAL\""))
     }
+
+    @Test
+    fun `localDateRangeToBounds returns inclusive bounds and normalizes reversed dates`() {
+        val zone = java.time.ZoneOffset.UTC
+        val d1 = java.time.LocalDate.of(2026, 12, 20)
+        val d2 = java.time.LocalDate.of(2026, 12, 22)
+
+        val (startMs, endMs) = SimCalibrationReportBuilder.localDateRangeToBounds(d1, d2, zone)
+        val (revStartMs, revEndMs) = SimCalibrationReportBuilder.localDateRangeToBounds(d2, d1, zone)
+
+        assertEquals(java.time.Instant.parse("2026-12-20T00:00:00Z").toEpochMilli(), startMs)
+        assertEquals(java.time.Instant.parse("2026-12-22T23:59:59.999Z").toEpochMilli(), endMs)
+        assertEquals(startMs, revStartMs)
+        assertEquals(endMs, revEndMs)
+    }
+
+    @Test
+    fun `buildDailyPnlMap groups wins losses fees and skipped ignoring active date filter`() {
+        val zone = java.time.ZoneOffset.UTC
+        val day1Win = closedTrade(1, SimBotRiskProfile.ADVANCED, SimTradeDirection.LONG, 12.0, 40, SimTradeCloseReason.TP2, true, false, 40)
+            .copy(
+                createdAtMillis = java.time.Instant.parse("2026-12-20T10:00:00Z").toEpochMilli(),
+                closedAtMillis = java.time.Instant.parse("2026-12-20T12:00:00Z").toEpochMilli(),
+                totalFeesUsd = 0.5
+            )
+        val day1Loss = closedTrade(2, SimBotRiskProfile.ADVANCED, SimTradeDirection.LONG, -4.0, 35, SimTradeCloseReason.SL_FULL, false, false, 30)
+            .copy(
+                createdAtMillis = java.time.Instant.parse("2026-12-20T14:00:00Z").toEpochMilli(),
+                closedAtMillis = java.time.Instant.parse("2026-12-20T15:00:00Z").toEpochMilli(),
+                totalFeesUsd = 0.25
+            )
+        val day1Cancelled = day1Loss.copy(
+            id = 3,
+            status = SimTradeStatus.CANCELLED,
+            realizedPnlUsd = 0.0,
+            totalFeesUsd = 0.0,
+            closedAtMillis = java.time.Instant.parse("2026-12-20T18:00:00Z").toEpochMilli()
+        )
+        val day2Loss = closedTrade(4, SimBotRiskProfile.ADVANCED, SimTradeDirection.SHORT, -7.5, -45, SimTradeCloseReason.SL_FULL, false, false, -40)
+            .copy(
+                createdAtMillis = java.time.Instant.parse("2026-12-21T08:00:00Z").toEpochMilli(),
+                closedAtMillis = java.time.Instant.parse("2026-12-21T09:00:00Z").toEpochMilli(),
+                totalFeesUsd = 0.4
+            )
+        val day3Expired = day2Loss.copy(
+            id = 5,
+            status = SimTradeStatus.EXPIRED,
+            realizedPnlUsd = 0.0,
+            totalFeesUsd = 0.0,
+            closedAtMillis = java.time.Instant.parse("2026-12-22T23:59:59Z").toEpochMilli()
+        )
+
+        val (filterStart, filterEnd) = SimCalibrationReportBuilder.localDateRangeToBounds(
+            java.time.LocalDate.of(2026, 12, 21),
+            java.time.LocalDate.of(2026, 12, 21),
+            zone
+        )
+        val filter = SimReportFilter(startTimeMillis = filterStart, endTimeMillis = filterEnd)
+
+        val dailyMap = SimCalibrationReportBuilder.buildDailyPnlMap(
+            allTrades = listOf(day1Win, day1Loss, day1Cancelled, day2Loss, day3Expired),
+            filter = filter,
+            zoneId = zone
+        )
+
+        assertEquals(3, dailyMap.size)
+        val d1 = dailyMap[java.time.LocalDate.of(2026, 12, 20)]!!
+        assertEquals(8.0, d1.netPnlUsd, 0.001)
+        assertEquals(2, d1.closedCount)
+        assertEquals(1, d1.winCount)
+        assertEquals(1, d1.lossCount)
+        assertEquals(50.0, d1.winRatePct, 0.001)
+        assertEquals(0.75, d1.feesUsd, 0.001)
+        assertEquals(1, d1.cancelledOrExpiredCount)
+
+        val d2 = dailyMap[java.time.LocalDate.of(2026, 12, 21)]!!
+        assertEquals(-7.5, d2.netPnlUsd, 0.001)
+        assertEquals(1, d2.closedCount)
+        assertEquals(0, d2.winCount)
+        assertEquals(1, d2.lossCount)
+
+        val d3 = dailyMap[java.time.LocalDate.of(2026, 12, 22)]!!
+        assertEquals(0, d3.closedCount)
+        assertEquals(1, d3.cancelledOrExpiredCount)
+
+        val rangeReport = SimCalibrationReportBuilder.build(
+            allTrades = listOf(day1Win, day1Loss, day1Cancelled, day2Loss, day3Expired),
+            initialEquityUsd = 1_000.0,
+            filter = filter
+        )
+        assertEquals(1, rangeReport.totalClosedTrades)
+        assertEquals(0, rangeReport.totalCancelledOrExpired)
+        assertEquals(-7.5, rangeReport.netPnlUsd, 0.001)
+        assertEquals(1, rangeReport.filteredTrades.size)
+
+        val json = SimCalibrationReportBuilder.exportJson(rangeReport)
+        assertTrue(json.contains("\"periodStart\": \"2026-12-21T00:00:00Z\""))
+        assertTrue(json.contains("\"periodEnd\": \"2026-12-21T23:59:59.999Z\""))
+        assertTrue(json.contains("\"id\":4,"))
+        assertTrue(!json.contains("\"id\":1,"))
+        assertTrue(!json.contains("\"id\":5,"))
+    }
 }

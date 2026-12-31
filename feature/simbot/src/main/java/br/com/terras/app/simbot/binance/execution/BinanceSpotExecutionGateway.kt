@@ -41,6 +41,18 @@ data class DualOcoTranchePlan(
     val isSingleCollapsedOco: Boolean
 )
 
+enum class BinanceOcoListState {
+    EXECUTING,
+    ALL_DONE,
+    UNKNOWN
+}
+
+data class BinanceOcoListStatus(
+    val orderListId: Long,
+    val state: BinanceOcoListState,
+    val filledOrderAck: ExchangeOrderAck? = null
+)
+
 /**
  * Pure Binance Spot math helpers (clientOrderId length cap, base-asset fee net qty, dual-OCO split).
  */
@@ -396,6 +408,48 @@ class BinanceSpotExecutionGateway @Inject constructor(
                 apiClient.queryOrderByClientId(credentials, pair, clientOrderId)
             }.getOrNull() ?: return null
             mapOrderResponse(credentials, pair, response, rule.filters, rule.baseAsset)
+        } finally {
+            credentials.wipe()
+        }
+    }
+
+    suspend fun queryOrderListStatus(symbol: String, orderListId: Long): BinanceOcoListStatus {
+        val credentials = vaultStore.loadCredentials()
+            ?: return BinanceOcoListStatus(orderListId, BinanceOcoListState.UNKNOWN)
+        return try {
+            val quote = activeQuoteAsset()
+            val pair = filtersCache.toQuotePair(symbol, quote)
+            val rule = filtersCache.getOrRefreshRule(symbol, quote)
+                ?: return BinanceOcoListStatus(orderListId, BinanceOcoListState.UNKNOWN)
+            val oco = apiClient.queryOrderList(credentials, orderListId)
+            when (oco.listOrderStatus.uppercase(Locale.US)) {
+                "EXECUTING" -> BinanceOcoListStatus(orderListId, BinanceOcoListState.EXECUTING)
+                "ALL_DONE", "REJECT" -> {
+                    val filledAck = oco.orders
+                        .mapNotNull { lite ->
+                            val resp = try {
+                                apiClient.queryOrderById(credentials, lite.symbol.ifBlank { pair }, lite.orderId)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Throwable) {
+                                return@mapNotNull null
+                            }
+                            mapOrderResponse(credentials, resp.symbol.ifBlank { pair }, resp, rule.filters, rule.baseAsset)
+                        }
+                        .filter { it.executedQty > 0.0 && (it.status == ExchangeOrderStatus.FILLED || it.status == ExchangeOrderStatus.PARTIALLY_FILLED) }
+                        .maxByOrNull { it.executedQty }
+                    BinanceOcoListStatus(
+                        orderListId = orderListId,
+                        state = BinanceOcoListState.ALL_DONE,
+                        filledOrderAck = filledAck
+                    )
+                }
+                else -> BinanceOcoListStatus(orderListId, BinanceOcoListState.UNKNOWN)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            BinanceOcoListStatus(orderListId, BinanceOcoListState.UNKNOWN)
         } finally {
             credentials.wipe()
         }

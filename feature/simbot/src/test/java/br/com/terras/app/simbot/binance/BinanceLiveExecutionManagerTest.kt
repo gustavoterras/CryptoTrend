@@ -162,6 +162,8 @@ class BinanceLiveExecutionManagerTest {
         var partialOcoShouldFail = false
         var emergencySellShouldReject = false
         var queriedStatusAck: ExchangeOrderAck? = null
+        var ocoListStatusOverride: ((Long) -> BinanceOcoListStatus)? = null
+        var queriedOrderListCalls = 0
         var submitStatus = ExchangeOrderStatus.OPEN
         var marketSubmitStatusOverride: ExchangeOrderStatus? = null
         var fillPriceOverride: Double? = null
@@ -202,6 +204,12 @@ class BinanceLiveExecutionManagerTest {
         }
 
         override suspend fun queryOrderStatus(symbol: String, clientOrderId: String): ExchangeOrderAck? = queriedStatusAck
+
+        override suspend fun queryOrderListStatus(symbol: String, orderListId: Long): BinanceOcoListStatus {
+            queriedOrderListCalls++
+            return ocoListStatusOverride?.invoke(orderListId)
+                ?: BinanceOcoListStatus(orderListId, BinanceOcoListState.UNKNOWN)
+        }
 
         override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean = true
 
@@ -634,6 +642,20 @@ class BinanceLiveExecutionManagerTest {
             isNewTrade = true
         )
 
+        port.ocoListStatusOverride = { listId ->
+            BinanceOcoListStatus(
+                orderListId = listId,
+                state = BinanceOcoListState.ALL_DONE,
+                filledOrderAck = ExchangeOrderAck(
+                    clientOrderId = "CTL_BTC_OC1_FILL",
+                    exchangeOrderId = "9001",
+                    status = ExchangeOrderStatus.FILLED,
+                    executedQty = 0.2,
+                    avgFillPrice = 103.0,
+                    feeUsd = 0.0206
+                )
+            )
+        }
         manager.updateLivePrice("bitcoin", 103.1)
         coordinator.setAccountSnapshotForTest(
             BinanceLiveAccountSnapshot(
@@ -650,8 +672,220 @@ class BinanceLiveExecutionManagerTest {
         assertEquals(SimTradeStatus.CLOSED, closed.status)
         assertEquals(SimTradeCloseReason.TP1_TRAILING, closed.closeReason)
         assertEquals(103.0, closed.closePrice ?: 0.0, 0.0001)
+        assertEquals(0.0406, closed.totalFeesUsd, 0.0001)
         assertTrue(closed.tp1Hit)
         assertTrue(closed.realizedPnlUsd > 0.0)
         assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 21_000L))
+    }
+
+    @Test
+    fun `stale openOrderLists snapshot predating OCO placement never falsely closes new trade as SL_FULL`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply {
+            // Even if port would say ALL_DONE, snapshot predates OCO creation so it must be ignored
+            ocoListStatusOverride = { listId ->
+                BinanceOcoListStatus(
+                    orderListId = listId,
+                    state = BinanceOcoListState.ALL_DONE,
+                    filledOrderAck = ExchangeOrderAck("C", "1", ExchangeOrderStatus.FILLED, 1.0, 98.5, 0.01)
+                )
+            }
+        }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 34, price = 100.0, ts = 10_000L))
+        val armed = repo.liveTrades.single()
+        port.queriedStatusAck = ExchangeOrderAck(
+            clientOrderId = armed.clientOrderId!!,
+            exchangeOrderId = armed.exchangeOrderId!!,
+            status = ExchangeOrderStatus.FILLED,
+            executedQty = armed.initialQuantity,
+            avgFillPrice = 99.55,
+            feeUsd = 0.01
+        )
+        // Snapshot synced at t=24_000 (empty openOrderLists) BEFORE fill reconciliation creates OCOs at t=25_000
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 400.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = true,
+                syncedAtMillis = 24_000L
+            )
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 25_000L)
+        assertEquals(SimTradeStatus.OPEN, repo.liveTrades.single().status)
+
+        // Second executionReport arrives 691ms later while snapshot is still from t=24_000 (< 25_000)
+        manager.reconcileActiveTradesWithExchange(nowMillis = 25_691L)
+
+        val stillOpen = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.OPEN, stillOpen.status)
+        assertEquals(0, port.queriedOrderListCalls)
+        assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 25_691L))
+    }
+
+    @Test
+    fun `missing OCO in snapshot stays OPEN when REST queryOrderListStatus reports EXECUTING or UNKNOWN`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0, ts = 10_000L))
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 400.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = true,
+                syncedAtMillis = 15_000L
+            )
+        )
+
+        port.ocoListStatusOverride = { listId -> BinanceOcoListStatus(listId, BinanceOcoListState.EXECUTING) }
+        manager.reconcileActiveTradesWithExchange(nowMillis = 16_000L)
+        assertEquals(SimTradeStatus.OPEN, repo.liveTrades.single().status)
+
+        port.ocoListStatusOverride = { listId -> BinanceOcoListStatus(listId, BinanceOcoListState.UNKNOWN) }
+        manager.reconcileActiveTradesWithExchange(nowMillis = 17_000L)
+        assertEquals(SimTradeStatus.OPEN, repo.liveTrades.single().status)
+        assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 17_000L))
+    }
+
+    @Test
+    fun `all OCO lists ALL_DONE without any fill keeps trade OPEN as OCO_FAILED instead of fake SL_FULL`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort().apply {
+            ocoListStatusOverride = { listId ->
+                BinanceOcoListStatus(listId, BinanceOcoListState.ALL_DONE, filledOrderAck = null)
+            }
+        }
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        manager.onSignalAndPriceUpdate(bullishPullbackSignal(score = 45, price = 100.0, ts = 10_000L))
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 400.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = true,
+                syncedAtMillis = 15_000L
+            )
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 16_000L)
+
+        val saved = repo.liveTrades.single()
+        assertEquals(SimTradeStatus.OPEN, saved.status)
+        assertEquals("OCO_FAILED", saved.syncStatus)
+        assertEquals(null, saved.tp1OrderListId)
+        assertEquals(null, saved.tp2OrderListId)
+        assertEquals(null, repo.getActiveCoinCooldownUntil("live:bitcoin", 16_000L))
+    }
+
+    @Test
+    fun `PRE_TP1_PROFIT_LOCK reconciliation uses actual Binance fill price and fee instead of lastObservedPrice`() = runBlocking {
+        val vault = FakeVaultStore(activeVault())
+        val coordinator = buildCoordinator(vault)
+        val repo = FakeLiveRepository()
+        val port = FakeExecutionPort()
+        val manager = BinanceLiveExecutionManager(repo, coordinator, port)
+
+        val tradeId = repo.commitLiveTrade(
+            trade = SimulatedTrade(
+                coinId = "bitcoin",
+                coinSymbol = "BTC",
+                coinName = "Bitcoin",
+                coinImageUrl = "",
+                profile = SimBotRiskProfile.ADVANCED,
+                direction = SimTradeDirection.LONG,
+                status = SimTradeStatus.OPEN,
+                setupStyle = "BREAKOUT_MOMENTUM",
+                setupAnchor = "KELTNER_CHANNEL",
+                horizon = "SHORT_TERM",
+                entryLow = 99.8,
+                entryHigh = 100.2,
+                entryTriggerPrice = 100.0,
+                avgEntryPrice = 100.0,
+                initialStopLossPrice = 98.5,
+                currentStopLossPrice = 100.8,
+                target1Price = 103.0,
+                target2Price = 106.0,
+                plannedRiskReward = 2.0,
+                riskAllocatedUsd = 0.30,
+                initialQuantity = 0.2,
+                remainingQuantity = 0.2,
+                reservedMarginUsd = 0.0,
+                totalFeesUsd = 0.02,
+                realizedPnlUsd = 0.0,
+                closePrice = null,
+                closeReason = SimTradeCloseReason.NONE,
+                tp1Hit = false,
+                tp1FillPrice = null,
+                tp1FilledAtMillis = null,
+                createdAtMillis = 10_000L,
+                enteredAtMillis = 10_000L,
+                closedAtMillis = null,
+                expiresAtMillis = 50_000L,
+                lastObservedPrice = 100.6,
+                mfePct = 1.2,
+                maePct = -0.2,
+                hadAppPause = false,
+                entryScore = 40,
+                entryVerdict = "BUY",
+                entryAgreementPct = 80,
+                entryMarketRegime = "TRENDING_UP",
+                entryHtfTrend = "BULLISH",
+                entryAtrPct = 1.0,
+                entryVwapDistancePct = 0.0,
+                entrySmartAlerts = emptyList(),
+                entryPillars = emptyList(),
+                tp1Fraction = 1.0,
+                tp1OrderListId = 3001L,
+                tp2OrderListId = null,
+                executionMode = "LIVE",
+                syncStatus = "SYNCED"
+            ),
+            events = emptyList(),
+            isNewTrade = true
+        )
+
+        manager.updateLivePrice("bitcoin", 100.6) // stale spot lower than actual raised stop fill 100.8
+        port.ocoListStatusOverride = { listId ->
+            BinanceOcoListStatus(
+                orderListId = listId,
+                state = BinanceOcoListState.ALL_DONE,
+                filledOrderAck = ExchangeOrderAck(
+                    clientOrderId = "CTL_BTC_OC1_SL",
+                    exchangeOrderId = "9002",
+                    status = ExchangeOrderStatus.FILLED,
+                    executedQty = 0.2,
+                    avgFillPrice = 100.82,
+                    feeUsd = 0.015
+                )
+            )
+        }
+        coordinator.setAccountSnapshotForTest(
+            BinanceLiveAccountSnapshot(
+                quoteAsset = "USDT",
+                freeUsdt = 500.0,
+                openOrderLists = emptyList(),
+                openOrderListsLoaded = true,
+                syncedAtMillis = 20_000L
+            )
+        )
+        manager.reconcileActiveTradesWithExchange(nowMillis = 21_000L)
+
+        val closed = repo.getTradeById(tradeId)!!
+        assertEquals(SimTradeStatus.CLOSED, closed.status)
+        assertEquals(SimTradeCloseReason.PRE_TP1_PROFIT_LOCK, closed.closeReason)
+        assertEquals(100.82, closed.closePrice ?: 0.0, 0.0001)
+        assertEquals(0.035, closed.totalFeesUsd, 0.0001)
+        assertEquals(((100.82 - 100.0) * 0.2) - 0.015, closed.realizedPnlUsd, 0.0001)
     }
 }

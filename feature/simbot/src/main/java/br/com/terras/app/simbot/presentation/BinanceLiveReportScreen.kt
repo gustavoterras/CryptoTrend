@@ -141,7 +141,7 @@ fun BinanceLiveReportScreen(
                 actions = {
                     TextButton(
                         onClick = { shareExport(viewModel.exportCsv(), "text/csv") },
-                        enabled = report.totalClosedTrades > 0,
+                        enabled = report.filteredTrades.isNotEmpty(),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("binance_export_csv_button")
@@ -222,6 +222,21 @@ fun BinanceLiveReportScreen(
                     },
                     layout = OptionChipLayout.SCROLLABLE,
                     size = OptionChipSize.SMALL,
+                    modifier = Modifier.widthIn(max = 840.dp)
+                )
+            }
+
+            item(key = "pnl_calendar") {
+                SimReportPnlCalendar(
+                    allTrades = liveTrades,
+                    filter = filter,
+                    displayCurrency = displayCurrency,
+                    onApplyDateRange = { start, end ->
+                        viewModel.updateReportFilter {
+                            it.copy(startTimeMillis = start, endTimeMillis = end)
+                        }
+                    },
+                    testTagPrefix = "binance",
                     modifier = Modifier.widthIn(max = 840.dp)
                 )
             }

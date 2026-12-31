@@ -46,6 +46,7 @@ interface BinanceLiveExecutionPort {
     suspend fun getOrRefreshFilters(coinSymbol: String): CachedBinanceSymbolRule?
     suspend fun submitOrder(request: ExchangeOrderRequest): ExchangeOrderAck
     suspend fun queryOrderStatus(symbol: String, clientOrderId: String): ExchangeOrderAck?
+    suspend fun queryOrderListStatus(symbol: String, orderListId: Long): BinanceOcoListStatus
     suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean
     suspend fun cancelOrderList(symbol: String, orderListId: Long): Boolean
     suspend fun syncProtectiveOrders(
@@ -83,6 +84,9 @@ class BinanceSpotLiveExecutionPort @Inject constructor(
 
     override suspend fun queryOrderStatus(symbol: String, clientOrderId: String): ExchangeOrderAck? =
         gateway.queryOrderStatus(symbol, clientOrderId)
+
+    override suspend fun queryOrderListStatus(symbol: String, orderListId: Long): BinanceOcoListStatus =
+        gateway.queryOrderListStatus(symbol, orderListId)
 
     override suspend fun cancelOrder(symbol: String, clientOrderId: String): Boolean =
         gateway.cancelOrder(symbol, clientOrderId)
@@ -140,6 +144,7 @@ class BinanceLiveExecutionManager @Inject constructor(
     private val evalMutex = Mutex()
     private val lastObservedPriceByCoin = ConcurrentHashMap<String, Double>()
     private val lastExcursionPersistAt = ConcurrentHashMap<Long, Long>()
+    private val lastOcoPlacedAtByTradeId = ConcurrentHashMap<Long, Long>()
 
     private val _latestPricesFlow = MutableStateFlow<Map<String, Double>>(emptyMap())
     val latestPricesFlow: StateFlow<Map<String, Double>> = _latestPricesFlow.asStateFlow()
@@ -389,6 +394,7 @@ class BinanceLiveExecutionManager @Inject constructor(
                         isNewTrade = false
                     )
                     lastExcursionPersistAt.remove(trade.id)
+                    lastOcoPlacedAtByTradeId.remove(trade.id)
                     _notifications.tryEmit(
                         SimBotNotificationEvent.TradeClosed(
                             symbol = trade.coinSymbol,
@@ -520,6 +526,7 @@ class BinanceLiveExecutionManager @Inject constructor(
                     )
                 )
                 lastExcursionPersistAt.remove(trade.id)
+                lastOcoPlacedAtByTradeId.remove(trade.id)
                 return
             }
             val stopTightened = next.status.isPositionOpen && next.currentStopLossPrice > trade.currentStopLossPrice * 1.0005
@@ -851,7 +858,7 @@ class BinanceLiveExecutionManager @Inject constructor(
 
         val tp1ListId = accepted.firstOrNull { it.clientOrderId.contains("_OC1_") }?.exchangeOrderId?.toLongOrNull()
         val tp2ListId = accepted.firstOrNull { it.clientOrderId.contains("_OC2_") }?.exchangeOrderId?.toLongOrNull()
-        repository.commitLiveTrade(
+        val committedId = repository.commitLiveTrade(
             trade = openTrade.copy(
                 tp1OrderListId = tp1ListId,
                 tp2OrderListId = tp2ListId,
@@ -861,6 +868,9 @@ class BinanceLiveExecutionManager @Inject constructor(
             events = priorEvents,
             isNewTrade = isNewTrade
         )
+        if (committedId > 0L) {
+            lastOcoPlacedAtByTradeId[committedId] = nowMillis
+        }
         return true
     }
 
@@ -942,21 +952,51 @@ class BinanceLiveExecutionManager @Inject constructor(
         val tp2Id = trade.tp2OrderListId
         if (tp1Id == null && tp2Id == null) return
 
+        // Never evaluate OCO disappearance against a snapshot fetched before this trade's OCOs were created
+        val ocoPlacedAt = lastOcoPlacedAtByTradeId[trade.id] ?: 0L
+        if (ocoPlacedAt > 0L && snapshot.syncedAtMillis < ocoPlacedAt) return
+
         val tp1Open = tp1Id != null && tp1Id in openOrderListIds
         val tp2Open = tp2Id != null && tp2Id in openOrderListIds
         if (tp1Open || (tp1Id == null && tp2Open)) return
 
         val price = lastObservedPriceByCoin[trade.coinId] ?: trade.lastObservedPrice
         if (tp1Id != null && !tp1Open && tp2Open && !trade.tp1Hit) {
-            val tp1Qty = (trade.initialQuantity * trade.tp1Fraction).coerceAtMost(trade.remainingQuantity)
-            val tp1Pnl = (trade.target1Price - trade.avgEntryPrice) * tp1Qty
+            val tp1Status = executionPort.queryOrderListStatus(trade.coinSymbol, tp1Id)
+            if (tp1Status.state != BinanceOcoListState.ALL_DONE) return
+            val tp1Fill = tp1Status.filledOrderAck
+            if (tp1Fill == null) {
+                repository.commitLiveTrade(
+                    trade = trade.copy(
+                        tp1OrderListId = null,
+                        executionMode = MODE_LIVE,
+                        syncStatus = SYNC_OCO_FAILED
+                    ),
+                    events = listOf(
+                        SimulatedTradeEvent(
+                            tradeId = trade.id,
+                            type = SimTradeEventType.STOP_LOSS_HIT,
+                            price = price,
+                            detail = "ALERTA: OCO TP1 encerrado na Binance sem execução — verifique a proteção manualmente.",
+                            timestampMillis = nowMillis
+                        )
+                    ),
+                    isNewTrade = false
+                )
+                return
+            }
+            val tp1Qty = tp1Fill.executedQty.coerceAtMost(trade.remainingQuantity)
+            val tp1ExitPrice = tp1Fill.avgFillPrice.takeIf { it > 0.0 } ?: trade.target1Price
+            val tp1Fee = tp1Fill.feeUsd
+            val tp1Pnl = ((tp1ExitPrice - trade.avgEntryPrice) * tp1Qty) - tp1Fee
             val updated = trade.copy(
                 status = SimTradeStatus.PARTIAL_TP1,
                 tp1Hit = true,
-                tp1FillPrice = trade.target1Price,
+                tp1FillPrice = tp1ExitPrice,
                 tp1FilledAtMillis = nowMillis,
                 tp1OrderListId = null,
                 remainingQuantity = (trade.remainingQuantity - tp1Qty).coerceAtLeast(0.0),
+                totalFeesUsd = trade.totalFeesUsd + tp1Fee,
                 realizedPnlUsd = trade.realizedPnlUsd + tp1Pnl,
                 executionMode = MODE_LIVE
             )
@@ -966,7 +1006,7 @@ class BinanceLiveExecutionManager @Inject constructor(
                     SimulatedTradeEvent(
                         tradeId = trade.id,
                         type = SimTradeEventType.TP1_HIT_BE_MOVED,
-                        price = trade.target1Price,
+                        price = tp1ExitPrice,
                         detail = "OCO TP1 executado na Binance",
                         timestampMillis = nowMillis
                     )
@@ -976,31 +1016,63 @@ class BinanceLiveExecutionManager @Inject constructor(
             _notifications.tryEmit(
                 SimBotNotificationEvent.TradeTp1Hit(
                     symbol = updated.coinSymbol,
-                    price = trade.target1Price,
+                    price = tp1ExitPrice,
                     pnlUsd = tp1Pnl
                 )
             )
             return
         }
 
-        // All protective OCO lists closed on Binance
+        // Verify every tracked OCO list directly via REST before closing, preventing false SL_FULL
+        // closures from stale openOrderLists snapshots or exchange eventual-consistency lag.
+        val ocoIds = listOfNotNull(tp1Id, tp2Id)
+        val ocoStatuses = ocoIds.map { id -> executionPort.queryOrderListStatus(trade.coinSymbol, id) }
+        if (ocoStatuses.any { it.state != BinanceOcoListState.ALL_DONE }) return
+
+        val filledAcks = ocoStatuses.mapNotNull { it.filledOrderAck }
+        if (filledAcks.isEmpty()) {
+            // All OCO lists were cancelled/expired without executing — never record a fake SL_FULL loss
+            // or trigger LIVE_SL_FULL cooldown while the Spot asset may still be held.
+            repository.commitLiveTrade(
+                trade = trade.copy(
+                    tp1OrderListId = null,
+                    tp2OrderListId = null,
+                    executionMode = MODE_LIVE,
+                    syncStatus = SYNC_OCO_FAILED
+                ),
+                events = listOf(
+                    SimulatedTradeEvent(
+                        tradeId = trade.id,
+                        type = SimTradeEventType.STOP_LOSS_HIT,
+                        price = price,
+                        detail = "ALERTA: OCO encerrado na Binance sem execução — posição mantida ABERTA para verificação manual.",
+                        timestampMillis = nowMillis
+                    )
+                ),
+                isNewTrade = false
+            )
+            lastOcoPlacedAtByTradeId.remove(trade.id)
+            return
+        }
+
+        val totalFilledQty = filledAcks.sumOf { it.executedQty }.takeIf { it > 0.0 } ?: trade.remainingQuantity
+        val weightedExitPrice = filledAcks
+            .sumOf { (it.avgFillPrice.takeIf { px -> px > 0.0 } ?: price) * it.executedQty }
+            .takeIf { totalFilledQty > 0.0 && it > 0.0 }
+            ?.div(totalFilledQty)
+            ?: price
+        val actualFeeUsd = filledAcks.sumOf { it.feeUsd }
+
         val isSingleCollapsedTp1Oco = tp1Id != null && tp2Id == null && !trade.tp1Hit
         val reason = when {
-            isSingleCollapsedTp1Oco && price >= trade.target1Price * 0.995 -> SimTradeCloseReason.TP1_TRAILING
-            price >= trade.target2Price * 0.995 -> SimTradeCloseReason.TP2
-            trade.tp1Hit -> if (price >= trade.avgEntryPrice) SimTradeCloseReason.TP1_TRAILING else SimTradeCloseReason.TP1_SL
+            isSingleCollapsedTp1Oco && weightedExitPrice >= trade.target1Price * 0.995 -> SimTradeCloseReason.TP1_TRAILING
+            weightedExitPrice >= trade.target2Price * 0.995 -> SimTradeCloseReason.TP2
+            trade.tp1Hit -> if (weightedExitPrice >= trade.avgEntryPrice) SimTradeCloseReason.TP1_TRAILING else SimTradeCloseReason.TP1_SL
             trade.currentStopLossPrice > trade.avgEntryPrice -> SimTradeCloseReason.PRE_TP1_PROFIT_LOCK
             else -> SimTradeCloseReason.SL_FULL
         }
         val hitCollapsedTp1Win = isSingleCollapsedTp1Oco && reason == SimTradeCloseReason.TP1_TRAILING
-        val estimatedExit = when {
-            hitCollapsedTp1Win -> trade.target1Price
-            reason == SimTradeCloseReason.TP2 -> trade.target2Price
-            reason == SimTradeCloseReason.SL_FULL -> trade.currentStopLossPrice
-            else -> price
-        }
-        val feeEst = estimatedExit * trade.remainingQuantity * executionPort.executionConfig.makerFeeRate
-        val realizedPnl = trade.realizedPnlUsd + ((estimatedExit - trade.avgEntryPrice) * trade.remainingQuantity) - feeEst
+        val realizedPnl = trade.realizedPnlUsd + ((weightedExitPrice - trade.avgEntryPrice) * trade.remainingQuantity) - actualFeeUsd
         val closeEventType = when {
             hitCollapsedTp1Win -> SimTradeEventType.TP1_HIT_BE_MOVED
             reason == SimTradeCloseReason.TP2 -> SimTradeEventType.TP2_HIT
@@ -1015,14 +1087,14 @@ class BinanceLiveExecutionManager @Inject constructor(
             trade = trade.copy(
                 status = SimTradeStatus.CLOSED,
                 closeReason = reason,
-                closePrice = estimatedExit,
+                closePrice = weightedExitPrice,
                 closedAtMillis = nowMillis,
                 tp1Hit = if (hitCollapsedTp1Win) true else trade.tp1Hit,
-                tp1FillPrice = if (hitCollapsedTp1Win) trade.target1Price else trade.tp1FillPrice,
+                tp1FillPrice = if (hitCollapsedTp1Win) weightedExitPrice else trade.tp1FillPrice,
                 tp1FilledAtMillis = if (hitCollapsedTp1Win) nowMillis else trade.tp1FilledAtMillis,
                 remainingQuantity = 0.0,
                 reservedMarginUsd = 0.0,
-                totalFeesUsd = trade.totalFeesUsd + feeEst,
+                totalFeesUsd = trade.totalFeesUsd + actualFeeUsd,
                 realizedPnlUsd = realizedPnl,
                 tp1OrderListId = null,
                 tp2OrderListId = null,
@@ -1033,7 +1105,7 @@ class BinanceLiveExecutionManager @Inject constructor(
                 SimulatedTradeEvent(
                     tradeId = trade.id,
                     type = closeEventType,
-                    price = estimatedExit,
+                    price = weightedExitPrice,
                     detail = closeDetail,
                     timestampMillis = nowMillis
                 )
@@ -1048,6 +1120,7 @@ class BinanceLiveExecutionManager @Inject constructor(
             )
         )
         lastExcursionPersistAt.remove(trade.id)
+        lastOcoPlacedAtByTradeId.remove(trade.id)
         if (reason == SimTradeCloseReason.SL_FULL) {
             val slCooldown = SimBotProfileMatrix.specFor(trade.profile).stopLossCooldownMillis
             repository.saveCoinCooldown(liveCooldownKey(trade.coinId), nowMillis + slCooldown, "LIVE_SL_FULL")
